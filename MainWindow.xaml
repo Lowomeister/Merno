@@ -320,7 +320,6 @@
                                 <TextBlock Text="Настройка Windows" Style="{StaticResource H2}"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,4,0,8" TextWrapping="Wrap"
                                            Text="По шагам: режим, программы, внешний вид, драйверы. Пока не нажмёте «Начать», ничего не меняется."/>
-                                <StackPanel x:Name="FirstRunPanel"/>
                             </StackPanel>
                         </Border>
                         <Border x:Name="Wizard" Visibility="Collapsed">
@@ -723,81 +722,103 @@
             <!-- МОЙ КОМПЬЮТЕР -->
             <!-- ПЕРВЫЙ ЗАПУСК: пошаговый мастер (MainWindow.FirstRun.cs) -->
             <ScrollViewer x:Name="PageFirstRun" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                <local:PageShell Scrolling="False">
-                    <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
-                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
+                <local:PageShell Scrolling="False" SideHidden="True">
+                    <StackPanel local:PageShell.Part="Header" Margin="0,0,0,18">
+                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
                             <StackPanel Orientation="Horizontal">
                                 <RadioButton x:Name="FrTabOpt" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Обзор" ToolTip="Состояние системы, рекомендации и быстрые действия"/>
                                 <RadioButton x:Name="FrTabPc" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Мой компьютер"/>
                                 <RadioButton x:Name="FrTabFirst" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Мастер настройки" Margin="0" ToolTip="Пошаговая настройка Windows: режим, программы, внешний вид, драйверы"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Text="Мастер настройки" Style="{StaticResource H1}"/>
-                        <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                                   Text="Настройка Windows по шагам: режим, программы, внешний вид, драйверы. Лишнее можно пропустить."/>
                     </StackPanel>
-                    <StackPanel x:Name="FirstRunPanelOld" local:PageShell.Part="Main"/>
-                    <StackPanel local:PageShell.Part="Side">
-                        <TextBlock Text="КАК ЭТО РАБОТАЕТ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
-                        <TextBlock Style="{StaticResource SubText}"
-                                   Text="На каждом шаге отметьте нужное. Пока вы не нажали «Начать», ничего не меняется. В конце Merno сделает всё сам."/>
-                        <Border Style="{StaticResource RailDivider}"/>
-                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5"
-                                   Text="Сохранённые настройки можно вернуть в «Откате изменений». Очистку файлов и удаление приложений отменить нельзя."/>
+                    <StackPanel local:PageShell.Part="Main" MaxWidth="880" HorizontalAlignment="Stretch" Margin="0,0,0,24">
+                        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                CornerRadius="10" Padding="24,22" SnapsToDevicePixels="True">
+                            <StackPanel x:Name="FirstRunPanel"/>
+                        </Border>
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="4,12,4,0" TextWrapping="Wrap"
+                                   Text="Пока вы не нажали «Начать», ничего не меняется. Сохранённые настройки можно вернуть в «Откате изменений»."/>
                     </StackPanel>
                 </local:PageShell>
             </ScrollViewer>
 
+            <!-- МОЙ КОМПЬЮТЕР -->
             <ScrollViewer x:Name="PageSystem" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                <local:PageShell Scrolling="False">
-                    <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
-                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
+                <local:PageShell Scrolling="False" SideHidden="True">
+                    <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
+                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
                             <StackPanel Orientation="Horizontal">
                                 <RadioButton x:Name="SysTabOpt" Style="{StaticResource SubTab}" GroupName="sysTabs" Content="Обзор" ToolTip="Состояние системы, рекомендации и быстрые действия"/>
                                 <RadioButton x:Name="SysTabPc" Style="{StaticResource SubTab}" GroupName="sysTabs" Content="Мой компьютер"/>
                                 <RadioButton x:Name="SysTabFirst" Style="{StaticResource SubTab}" GroupName="sysTabs" Content="Мастер настройки" Margin="0" ToolTip="Пошаговая настройка Windows: режим, программы, внешний вид, драйверы"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Text="Мой компьютер" Style="{StaticResource H1}"/>
-                        <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                                   Text="Что внутри компьютера и что стоит исправить."/>
                     </StackPanel>
-                    <StackPanel local:PageShell.Part="Main">
-                        <!-- 4-опорная сводка железа (BuildSysHero в MainWindow.xaml.cs) -->
-                        <Border x:Name="SysHeroCard" Style="{StaticResource GroupedSurface}" Margin="0,0,0,12" Visibility="Collapsed">
-                            <Grid x:Name="SysHeroGrid"/>
-                        </Border>
-                        <!-- Монитор: частота обновления экрана (MainWindow.Monitor.cs). -->
-                        <Border x:Name="MonCard" Style="{StaticResource GroupedSurface}" Padding="16" Margin="0,0,0,12">
+                    <StackPanel local:PageShell.Part="Main" Margin="0,0,0,24">
+                        <!-- Зона 1: статус здоровья + копирование + 4-опорная сводка железа -->
+                        <Border x:Name="SysHeroCard" Style="{StaticResource GroupedSurface}" Margin="0,0,0,18">
                             <StackPanel>
-                                <TextBlock Text="МОНИТОР" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,10" TextWrapping="Wrap"
-                                           Text="Чем выше частота, тем плавнее картинка и игры. Если экран погаснет, через 15 секунд всё вернётся само."/>
-                                <StackPanel x:Name="MonList"/>
+                                <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="16,10" SnapsToDevicePixels="True">
+                                    <DockPanel>
+                                        <Button x:Name="BtnCopyInfo" DockPanel.Dock="Right" Content="Скопировать сведения"
+                                                Style="{StaticResource Outline}" Padding="12,5" FontSize="12.5" VerticalAlignment="Center"
+                                                ToolTip="Скопировать сведения о компьютере одним текстом в буфер обмена"/>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
+                                            <Ellipse x:Name="SysHealthDot" Width="8" Height="8" Fill="{StaticResource Ok}" VerticalAlignment="Center" Margin="0,1,8,0"/>
+                                            <TextBlock x:Name="SysHealthText" Text="Собираю сведения о системе…" FontSize="13" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Grid x:Name="SysHeroGrid"/>
                             </StackPanel>
                         </Border>
-                        <!-- две независимые колонки: карточки не растягиваются под соседнюю, нет пустот -->
-                        <Grid x:Name="SysCards" Margin="0,0,-12,0">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <StackPanel x:Name="SysColL"/>
-                            <StackPanel x:Name="SysColR" Grid.Column="1"/>
+
+                        <!-- Зона 2: сбалансированный сплит 50/50 (вертикально при <820px) -->
+                        <Grid x:Name="SysCards">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="20"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Левая колонка: мониторы, температуры, замечания -->
+                            <StackPanel x:Name="SysLeftCol" Grid.Column="0">
+                                <TextBlock Text="МОНИТОРЫ И ЧАСТОТА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                                <Border x:Name="MonCard" Style="{StaticResource GroupedSurface}" Padding="16,14" Margin="0,0,0,18">
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="0,0,0,10" TextWrapping="Wrap"
+                                                   Text="Чем выше частота, тем плавнее картинка и игры. Если экран погаснет, через 15 секунд всё вернётся само."/>
+                                        <StackPanel x:Name="MonList"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <TextBlock Text="ТЕМПЕРАТУРЫ И ДАТЧИКИ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                                <StackPanel x:Name="SysTemps" Margin="0,0,0,18"/>
+
+                                <StackPanel x:Name="SysIssuesCard" Visibility="Collapsed" Margin="0,0,0,18">
+                                    <TextBlock Text="ЧТО СТОИТ ИСПРАВИТЬ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                                    <Border Style="{StaticResource GroupedSurface}" Padding="16,12">
+                                        <StackPanel>
+                                            <StackPanel x:Name="SysIssues"/>
+                                            <TextBlock x:Name="SysIssuesEmpty" Style="{StaticResource SubText}" Text="Проблем не найдено." Visibility="Collapsed"/>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- Правая колонка: единая таблица характеристик с тонкими разделителями -->
+                            <StackPanel x:Name="SysRightCol" Grid.Column="2">
+                                <TextBlock Text="ХАРАКТЕРИСТИКИ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                                <Border Style="{StaticResource GroupedSurface}">
+                                    <StackPanel>
+                                        <StackPanel x:Name="SysColL"/>
+                                        <StackPanel x:Name="SysColR" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </Grid>
-                    </StackPanel>
-                    <StackPanel local:PageShell.Part="Side">
-                        <StackPanel>
-                            <TextBlock Text="ЧТО СТОИТ ИСПРАВИТЬ" Style="{StaticResource RailSecTitle}"/>
-                            <StackPanel x:Name="SysIssues"/>
-                            <TextBlock x:Name="SysIssuesEmpty" Style="{StaticResource SubText}" Text="Проблем не найдено." Visibility="Collapsed"/>
-                        </StackPanel>
-                        <Border Style="{StaticResource RailDivider}"/>
-                        <!-- Температура в реальном времени (MainWindow.Temps.cs) -->
-                        <StackPanel x:Name="SysTemps"/>
-                        <Border Style="{StaticResource RailDivider}"/>
-                        <StackPanel>
-                            <TextBlock Text="СВЕДЕНИЯ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
-                            <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Скопируйте сведения одним текстом и вставьте их в сообщение в Telegram."/>
-                            <Button x:Name="BtnCopyInfo" Content="Скопировать сведения" HorizontalAlignment="Stretch"/>
-                        </StackPanel>
                     </StackPanel>
                 </local:PageShell>
             </ScrollViewer>

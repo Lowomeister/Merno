@@ -19,13 +19,40 @@ public partial class MainWindow : Window
 
     private void AddTempsBlock(StackPanel column)
     {
-        var (card, box) = DrvCard("Температура", Glyph.Thermo);
         var rows = new StackPanel();
-        box.Children.Add(rows);
-        var live = new TextBlock { Text = "Обновляется само, пока открыт этот раздел", Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(12, 6, 12, 0) };
-        box.Children.Add(live);
+        var hint = new TextBlock
+        {
+            Text = "Обновляется автоматически, пока открыт этот раздел.",
+            Style = (Style)FindResource("SubText"),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
+        };
+        var hintWrap = new Border
+        {
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(14, 9, 14, 10),
+            SnapsToDevicePixels = true,
+            Child = hint
+        };
+
+        var root = new StackPanel();
+        root.Children.Add(rows);
+        root.Children.Add(hintWrap);
+
+        var card = new Border
+        {
+            Style = (Style)FindResource("GroupedSurface"),
+            Child = root
+        };
         column.Children.Add(card);
-        rows.Children.Add(DrvRow("Читаю датчики…", "Обычно пара секунд."));
+
+        rows.Children.Add(new TextBlock
+        {
+            Text = "Читаю датчики…",
+            Style = (Style)FindResource("SubText"),
+            Margin = new Thickness(14, 12, 14, 12)
+        });
 
         var gpu = new List<TempReading>();
         var disks = new List<TempReading>();
@@ -35,19 +62,39 @@ public partial class MainWindow : Window
         int tick = 0;
 
         // уровень («норма/тепло/горячо») виден по цвету градусов — в подписи только загрузка и память
-        static string Sub(TempReading t) => t.C.HasValue ? (t.Extra ?? "") : (t.Why ?? "нет данных");
+        static string Sub(TempReading t) => t.C.HasValue ? (t.Extra ?? "") : (t.Why ?? "");
 
-        // Своя строка датчика: название и подпись слева (одна строка, без переноса — строка не прыгает по высоте),
-        // градусы справа с автошириной (MinWidth=64), чтобы «нет данных» и градусы никогда не обрезались.
-        (Border Row, TextBlock Value, TextBlock Sub) SensorRow(TempReading t)
+        // Своя строка датчика: название и подпись слева (без переноса — строка не прыгает по высоте),
+        // градусы справа с автошириной (MinWidth=80), чтобы «нет данных» и градусы никогда не обрезались.
+        (Border Row, TextBlock Value, TextBlock Sub) SensorRow(TempReading t, bool last)
         {
-            var row = new Border { Style = (Style)FindResource("Row"), MinHeight = 0, Padding = new Thickness(12, 8, 12, 8) };
+            var row = new Border
+            {
+                Style = (Style)FindResource("GroupedRow"),
+                BorderThickness = last ? new Thickness(0) : new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(14, 10, 14, 10)
+            };
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 64 });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 80 });
             var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            left.Children.Add(new TextBlock { Text = t.Name, FontWeight = FontWeights.SemiBold, FontSize = 13.5, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
-            var sub = new TextBlock { Text = Sub(t), Style = (Style)FindResource("SubText"), FontSize = 12.5, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
+            left.Children.Add(new TextBlock
+            {
+                Text = t.Name,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 13.5,
+                Foreground = B("Text"),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            var sub = new TextBlock
+            {
+                Text = Sub(t),
+                Style = (Style)FindResource("SubText"),
+                FontSize = 12,
+                TextWrapping = TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
             sub.Visibility = sub.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             left.Children.Add(sub);
             var value = new TextBlock
@@ -57,7 +104,8 @@ public partial class MainWindow : Window
                 FontWeight = t.C.HasValue ? FontWeights.SemiBold : FontWeights.Normal,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 TextAlignment = TextAlignment.Right,
-                Margin = new Thickness(10, 0, 0, 0),
+                TextWrapping = TextWrapping.NoWrap,
+                Margin = new Thickness(12, 0, 0, 0),
                 Foreground = TempPaint(t.C),
                 VerticalAlignment = VerticalAlignment.Center,
                 FontFamily = (FontFamily)FindResource("Display")
@@ -89,17 +137,14 @@ public partial class MainWindow : Window
             rows.Children.Clear(); values.Clear();
             for (int i = 0; i < all.Count; i++)
             {
-                var (row, value, sub) = SensorRow(all[i]);
+                var (row, value, sub) = SensorRow(all[i], i == all.Count - 1);
                 values[i.ToString()] = (value, sub);
                 rows.Children.Add(row);
             }
-            if (all.All(t => !t.C.HasValue))
-                rows.Children.Add(DrvRow("Windows не отдаёт температуру на этом компьютере",
-                    "Это не поломка. Температуру покажет OCCT («Программы» → «Проверка железа и разгон»).", titleBrush: B("Sub"), glyph: Glyph.Info));
+            if (all.Count == 0 || all.All(t => !t.C.HasValue))
+                hint.Text = "Windows не отдаёт температуру на этом компьютере — это не поломка. Подробные датчики покажет OCCT («Программы» → «Проверка железа и разгон»).";
             else
-                // процессор и плата: Windows их не отдаёт без отдельного драйвера
-                rows.Children.Add(DrvRow("Процессор и материнская плата",
-                    "Windows не отдаёт их температуру. Её покажет OCCT («Программы» → «Проверка железа и разгон»).", titleBrush: B("Sub"), glyph: Glyph.Info));
+                hint.Text = "Обновляется автоматически. Температуру процессора и материнской платы Windows не отдаёт — её покажет OCCT.";
         }
 
         async void Tick()
