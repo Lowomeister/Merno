@@ -13,22 +13,50 @@ public partial class MainWindow
 {
     private void AddResult(string glyph, Brush color, string title, string text, string? page = null, string? target = null, Button? action = null, Action? go = null)
     {
-        var dp = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var ic = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 16, Foreground = color, Margin = new Thickness(0, 1, 12, 0), VerticalAlignment = VerticalAlignment.Top };
+        if (CheckResults.Children.Count > 0)
+            CheckResults.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 10) });
+
+        var dp = new DockPanel();
+        var ic = new TextBlock
+        {
+            Text = glyph,
+            FontFamily = (FontFamily)FindResource("Icons"),
+            FontSize = 15,
+            Foreground = color,
+            Width = 24,
+            Margin = new Thickness(0, 2, 8, 0),
+            VerticalAlignment = VerticalAlignment.Top
+        };
         DockPanel.SetDock(ic, Dock.Left);
-        var sp = new StackPanel();
-        sp.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = B("Text") });
-        if (!string.IsNullOrEmpty(text)) sp.Children.Add(new TextBlock { Text = text, Style = (Style)FindResource("SubText"), FontSize = 13.5, Margin = new Thickness(0, 2, 0, 0) });
-        if (page != null || go != null)
-        {   // где именно это исправить — переход прямо к нужному месту с подсветкой
-            var link = new TextBlock { Margin = new Thickness(0, 3, 0, 0), FontSize = 13.5 };
-            var h = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("Где исправить →")) { Foreground = B("Accent"), Cursor = System.Windows.Input.Cursors.Hand };
-            h.Click += (_, _) => { if (go != null) go(); else if (page != null) OpenFeature(page, target); };
-            link.Inlines.Add(h);
-            sp.Children.Add(link);
+        dp.Children.Add(ic);
+
+        if (action != null)
+        {
+            action.VerticalAlignment = VerticalAlignment.Center;
+            action.Margin = new Thickness(14, 0, 0, 0);
+            DockPanel.SetDock(action, Dock.Right);
+            dp.Children.Add(action);
         }
-        if (action != null) { action.HorizontalAlignment = HorizontalAlignment.Left; action.Margin = new Thickness(0, 6, 0, 0); sp.Children.Add(action); }
-        dp.Children.Add(ic); dp.Children.Add(sp);
+        else if (page != null || go != null)
+        {   // где именно это исправить — переход прямо к нужному месту с подсветкой
+            var link = new Button
+            {
+                Content = "Где исправить →",
+                Style = (Style)FindResource("Link"),
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(14, 0, 0, 0)
+            };
+            link.Click += (_, _) => { if (go != null) go(); else if (page != null) OpenFeature(page, target); };
+            DockPanel.SetDock(link, Dock.Right);
+            dp.Children.Add(link);
+        }
+
+        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        sp.Children.Add(new TextBlock { Text = title.Replace('\n', ' '), FontSize = 13.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = B("Text") });
+        if (!string.IsNullOrEmpty(text))
+            sp.Children.Add(new TextBlock { Text = text, Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap });
+        dp.Children.Add(sp);
         CheckResults.Children.Add(dp);
     }
 
@@ -39,6 +67,7 @@ public partial class MainWindow
     private int _adviceCleanGeneration;
     private void RenderCheckAdvice()
     {
+        RefreshHomeStatusFromCache();
         if (!_homeChecked || _settings.CheckDismissed) return;
         CheckResults.Children.Clear();
         CheckResults.Visibility = Visibility.Visible;
@@ -54,7 +83,7 @@ public partial class MainWindow
         var bin = _clean.FirstOrDefault(c => c.Recycle);
         if (bin != null && AdvicePolicy.SuggestRecycle(_adviceRecycle))
         {
-            var empty = new Button { Content = "Очистить корзину" };
+            var empty = new Button { Content = "Очистить корзину", Style = (Style)FindResource("Outline"), Padding = new Thickness(12, 5, 12, 5) };
             empty.Click += (_, _) => Fire(() => CleanSelectedAsync(bin), "Корзина");
             AddResult("", B("Warn"), $"В корзине: {Sh.Size(_adviceRecycle)}", "Перед очисткой проверьте, нет ли там нужных файлов.", action: empty);
         }
@@ -162,14 +191,14 @@ public partial class MainWindow
         SetHealth("tweaks", todo.Count > 0 ? 1 : 0, $"Не применено {todo.Count} {Plural(todo.Count, "рекомендуемая настройка", "рекомендуемые настройки", "рекомендуемых настроек")}. Подробнее на «Главной»");
         var worst = WorstHealth();
         SetStatus(worst.Sev >= 2 ? "Проверка завершена: есть проблемы" : worst.Sev == 1 ? "Проверка завершена: есть советы" : "Проверка завершена: всё в порядке");
-        string uptime = s.LastBoot != default ? $" · работает {(int)(DateTime.Now - s.LastBoot).TotalHours} ч {(DateTime.Now - s.LastBoot).Minutes} м" : "";
-        Step1Text.Text = s.OneLine() + uptime;
+        UpdateHomeHardwareLine();
         BtnCheck.Style = (Style)FindResource("Outline");
         BtnCheck.Content = "Проверить";
         BtnGo.Style = (Style)FindResource("Big");
         SetMark(1, 2); SetMark(2, 1); SetMark(3, 1);
         UpdateHomeQuickStats();
         _ = RefreshHomeInspectorAsync();
+        if (_updLast == null) _ = RefreshHomeUpdatesAsync(force: false);
         await BuildTweaksAsync();
         UpdatePlan();
     }
@@ -177,35 +206,68 @@ public partial class MainWindow
     /// <summary>Кнопка «Понятно» под итогами проверки: советы скрываются до следующей проверки, кружок внизу — обычный.</summary>
     private void AddDismiss()
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
-        var ok = new Button { Content = "Понятно", Padding = new Thickness(14, 6, 14, 6) };
+        if (CheckResults.Children.Count > 0)
+            CheckResults.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 12, 0, 10) });
+        var row = new DockPanel();
+        var ok = new Button { Content = "Понятно", Style = (Style)FindResource("Ghost"), Padding = new Thickness(12, 5, 12, 5), VerticalAlignment = VerticalAlignment.Center };
         ok.Click += (_, _) =>
         {
             _settings.CheckDismissed = true; _settings.Save();
             CheckResults.Visibility = Visibility.Collapsed;
-            HomeTipsEmpty.Text = "Советов нет.";
+            HomeTipsEmpty.Text = "Советы скрыты до следующей проверки.";
             HomeTipsEmpty.Visibility = Visibility.Visible;
             SetHealth("issues", 0, ""); SetHealth("tweaks", 0, "");
         };
+        DockPanel.SetDock(ok, Dock.Right);
         row.Children.Add(ok);
+        row.Children.Add(new TextBlock { Text = "Скрыть до следующей проверки", Style = (Style)FindResource("SubText"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
         CheckResults.Children.Add(row);
     }
 
     /// <summary>Кружок внизу по найденным проблемам: красный — есть важные, жёлтый — есть советы.</summary>
     private void UpdateIssueHealth()
     {
-        if (_settings.CheckDismissed) { SetHealth("issues", 0, ""); return; }   // «Понятно» — до следующей проверки
+        if (_settings.CheckDismissed)
+        {
+            if (!_homeChecked)
+            {
+                CheckResults.Visibility = Visibility.Collapsed;
+                HomeTipsEmpty.Text = "Советы скрыты до следующей проверки.";
+                HomeTipsEmpty.Visibility = Visibility.Visible;
+            }
+            SetHealth("issues", 0, "");
+            return;   // «Понятно» — до следующей проверки
+        }
         var iss = AdvicePolicy.VisibleIssues(_settings, _ctx.S?.Issues ?? new()).ToList();
         var bad = iss.Where(i => i.Severity >= 2).ToList();
         var tips = iss.Count(i => i.Severity == 1);
-        // До полной проверки советы из сведений о компьютере видны только на вкладке «Мой компьютер».
-        // Карточка «Советы» не должна говорить «нажмите проверить», когда вверху уже «Есть совет».
-        if (!_homeChecked && CheckResults.Visibility != Visibility.Visible)
+        if (!_homeChecked)
         {
-            int found = bad.Count + tips;
-            HomeTipsEmpty.Text = found == 0
-                ? "Чтобы узнать, что стоит исправить и где, нажмите «Проверить компьютер»."
-                : $"{(found == 1 ? "Один совет уже есть" : $"Советы уже есть: {found}")} на вкладке «Мой компьютер». Чтобы найти всё, нажмите «Проверить компьютер».";
+            var startupIssues = iss.Where(i => i.Severity >= 1).ToList();
+            CheckResults.Children.Clear();
+            if (startupIssues.Count > 0)
+            {
+                foreach (var i in startupIssues)
+                    AddResult("", i.Severity >= 2 ? B("Bad") : B("Warn"), i.Text, i.Advice, i.Page, i.Target);
+                CheckResults.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 10) });
+                CheckResults.Children.Add(new TextBlock
+                {
+                    Text = "Нажмите «Проверить», чтобы также оценить объём мусора, автозагрузку и настройки Windows.",
+                    Style = (Style)FindResource("SubText"),
+                    FontSize = 12.5,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                CheckResults.Visibility = Visibility.Visible;
+                HomeTipsEmpty.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                CheckResults.Visibility = Visibility.Collapsed;
+                HomeTipsEmpty.Visibility = Visibility.Visible;
+                HomeTipsEmpty.Text = PendingBox.Visibility == Visibility.Visible
+                    ? "Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows."
+                    : "Критичных проблем не найдено. Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows.";
+            }
         }
         if (bad.Count == 1) SetHealth("issues", 2, bad[0].Text);
         else if (bad.Count > 1) SetHealth("issues", 2, $"Найдено проблем: {bad.Count}. Подробнее на «Главной»");
@@ -340,6 +402,7 @@ public partial class MainWindow
     /// <summary>«О компьютере» на Главной: строки «значок — что — какое».</summary>
     private void BuildHwTags()
     {
+        UpdateHomeHardwareLine();
         HwTags.Children.Clear();
         var s = _ctx.S;
         if (s == null) { HwTags.Children.Add(new TextBlock { Text = "Собираю сведения…", Style = (Style)FindResource("SubText") }); return; }
@@ -422,6 +485,8 @@ public partial class MainWindow
         }
         if (HomeRecent.Children.Count == 0)
             HomeRecent.Children.Add(new TextBlock { Text = "Пока ничего не менялось.\nПосле оптимизации здесь появится запись. Сохранённые настройки можно будет вернуть.", Style = (Style)FindResource("SubText"), TextWrapping = TextWrapping.Wrap });
+        RefreshHomeStatusFromCache();
+        RenderHomeUpdates();
     }
 
     /// <summary>Прозрачность: заранее показать, что именно поменяет выбранный режим. Ничего не меняет.</summary>
