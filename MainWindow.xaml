@@ -549,30 +549,220 @@
                 <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
                     <TextBlock Text="Инструменты" Style="{StaticResource H1}"/>
                     <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               Text="На случай, если что-то работает не так."/>
+                               Text="Восстановление Windows, диагностика и быстрые системные утилиты."/>
                 </StackPanel>
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
-                    <!-- плитки: колонок столько, сколько помещается; вся карточка — кнопка -->
-                    <UniformGrid x:Name="ToolList" Columns="3" Margin="0,0,-12,20" VerticalAlignment="Top"/>
+                    <StackPanel Margin="0,0,0,24">
+                        <TextBlock Text="ВОССТАНОВЛЕНИЕ И ДИАГНОСТИКА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
+                        <!-- плитки: 2 или 3 колонки (6 плиток всегда ложатся ровной сеткой 2×3 или 3×2); вся карточка — кнопка -->
+                        <UniformGrid x:Name="ToolList" Columns="3" Margin="0,0,-10,0" VerticalAlignment="Top"/>
+
+                        <!-- 2-колоночная панель утилит: таймер выключения + быстрые системные действия -->
+                        <Grid x:Name="ToolsWorkbench" Margin="0,24,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition x:Name="ToolsWorkbenchGap" Width="16"/>
+                                <ColumnDefinition x:Name="ToolsWorkbenchCol2" Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- Левая панель: Таймер выключения ПК -->
+                            <Grid x:Name="ToolsShutdownPanel" Grid.Row="0" Grid.Column="0">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="ТАЙМЕР ВЫКЛЮЧЕНИЯ ПК" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
+                                <Border Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16">
+                                    <DockPanel LastChildFill="True">
+                                        <StackPanel DockPanel.Dock="Top">
+                                            <DockPanel VerticalAlignment="Center">
+                                                <TextBlock DockPanel.Dock="Left" Text="&#xE916;" FontFamily="{StaticResource Icons}" FontSize="17"
+                                                           Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                                <Ellipse x:Name="ToolsShutdownDot" DockPanel.Dock="Right" Width="8" Height="8"
+                                                         Fill="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                                <TextBlock x:Name="ToolsShutdownStatus" Text="Таймер не запущен" FontSize="15" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                            </DockPanel>
+                                            <TextBlock x:Name="ToolsShutdownHint" Style="{StaticResource SubText}" FontSize="12.5" Margin="0,6,0,0"
+                                                       Text="Выключит компьютер автоматически без запроса прав администратора. Можно отменить в любой момент."/>
+                                            <Border Height="1" Background="{StaticResource Line}" Margin="0,14,0,14"/>
+                                            <WrapPanel Margin="0,0,-8,-8">
+                                                <Button x:Name="BtnToolsShutdown15" Content="15 мин" Padding="12,7" Margin="0,0,8,8"/>
+                                                <Button x:Name="BtnToolsShutdown30" Content="30 мин" Padding="12,7" Margin="0,0,8,8"/>
+                                                <Button x:Name="BtnToolsShutdown60" Content="1 час" Padding="12,7" Margin="0,0,8,8"/>
+                                                <Button x:Name="BtnToolsShutdown120" Content="2 часа" Padding="12,7" Margin="0,0,8,8"/>
+                                                <Button x:Name="BtnToolsShutdownCancel" Content="Отменить" Style="{StaticResource Ghost}"
+                                                        Foreground="{StaticResource Warn}" Padding="10,7" Margin="0,0,8,8" Visibility="Collapsed"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                        <TextBlock VerticalAlignment="Bottom" Margin="0,16,0,0" FontSize="12" Foreground="{StaticResource Sub}" TextWrapping="Wrap"
+                                                   Text="Синхронизирован с быстрым таймером на «Главной». Завершает работу штатной командой Windows."/>
+                                    </DockPanel>
+                                </Border>
+                            </Grid>
+
+                            <!-- Правая панель: Быстрые системные действия (4 строки в один клик без UAC) -->
+                            <Grid x:Name="ToolsQuickPanel" Grid.Row="0" Grid.Column="2">
+                                <Grid.Resources>
+                                    <Style x:Key="ToolQuickRow" TargetType="Button">
+                                        <Setter Property="Background" Value="Transparent"/>
+                                        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+                                        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                        <Setter Property="Padding" Value="15,11"/>
+                                        <Setter Property="Cursor" Value="Hand"/>
+                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                        <Setter Property="VerticalContentAlignment" Value="Center"/>
+                                        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingInset}"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                                            BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="bd" Property="Background" Value="{StaticResource CardHover}"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Side}"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsEnabled" Value="False">
+                                                            <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                    <Style x:Key="ToolQuickRowFirst" TargetType="Button" BasedOn="{StaticResource ToolQuickRow}">
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7,7,0,0" Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="bd" Property="Background" Value="{StaticResource CardHover}"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Side}"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsEnabled" Value="False">
+                                                            <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                    <Style x:Key="ToolQuickRowLast" TargetType="Button" BasedOn="{StaticResource ToolQuickRow}">
+                                        <Setter Property="BorderThickness" Value="0"/>
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                                            BorderThickness="0" CornerRadius="0,0,7,7" Padding="{TemplateBinding Padding}">
+                                                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="bd" Property="Background" Value="{StaticResource CardHover}"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Side}"/>
+                                                        </Trigger>
+                                                        <Trigger Property="IsEnabled" Value="False">
+                                                            <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </Grid.Resources>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="БЫСТРЫЕ СИСТЕМНЫЕ ДЕЙСТВИЯ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
+                                <Border Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8">
+                                    <StackPanel>
+                                        <Button x:Name="BtnToolsExplorer" Style="{StaticResource ToolQuickRowFirst}" ToolTip="Перезапустить панель задач и Проводник без перезагрузки ПК">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Left" Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Width="26"/>
+                                                <TextBlock DockPanel.Dock="Right" Text="→" FontSize="13.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="Перезапустить Проводник" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="Обновит панель задач и открытые папки" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Button>
+                                        <Button x:Name="BtnToolsDns" Style="{StaticResource ToolQuickRow}" ToolTip="Выполнить ipconfig /flushdns без прав администратора">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Left" Text="&#xE774;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Width="26"/>
+                                                <TextBlock DockPanel.Dock="Right" Text="→" FontSize="13.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="Сбросить кэш DNS" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="Очистит адреса сайтов без перезагрузки" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Button>
+                                        <Button x:Name="BtnToolsTaskMgr" Style="{StaticResource ToolQuickRow}" ToolTip="Открыть Диспетчер задач Windows (taskmgr.exe)">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Left" Text="&#xE9D9;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Width="26"/>
+                                                <TextBlock DockPanel.Dock="Right" Text="→" FontSize="13.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="Диспетчер задач" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="Процессы, нагрузка на ЦП, память и диск" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Button>
+                                        <Button x:Name="BtnToolsResMon" Style="{StaticResource ToolQuickRowLast}" ToolTip="Открыть Монитор ресурсов Windows (resmon.exe)">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Left" Text="&#xE950;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Width="26"/>
+                                                <TextBlock DockPanel.Dock="Right" Text="→" FontSize="13.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="Монитор ресурсов" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="Подробная активность дисков, памяти и сети" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Grid>
+                    </StackPanel>
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="ОТКАТ ИЗМЕНЕНИЙ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6" TextWrapping="Wrap"/>
-                                <TextBlock Text="Что-то сломалось после Merno?" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,6" TextWrapping="Wrap"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Сохранённые настройки можно вернуть. Очистку файлов и удаление приложений отменить нельзя."/>
-                                <Button x:Name="BtnToolsRollback" Content="Откат изменений" HorizontalAlignment="Stretch"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16">
-                            <StackPanel>
-                                <TextBlock Text="ОБРАТНАЯ СВЯЗЬ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6" TextWrapping="Wrap"/>
-                                <TextBlock Text="Нашли ошибку в Merno?" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,6" TextWrapping="Wrap"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" TextWrapping="Wrap" Text="Напишите, что пошло не так. Это поможет нам подготовить исправление."/>
-                                <Button x:Name="BtnToolsContact" Content="Сообщить об ошибке" HorizontalAlignment="Stretch"/>
-                            </StackPanel>
-                        </Border>
+                        <TextBlock Text="ОТКАТ ИЗМЕНЕНИЙ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                        <TextBlock Text="Что-то сломалось после Merno?" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource Text}" Margin="0,0,0,6" TextWrapping="Wrap"/>
+                        <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Сохранённые настройки можно вернуть. Очистку файлов и удаление приложений отменить нельзя."/>
+                        <Button x:Name="BtnToolsRollback" Content="Откат изменений" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Padding="14,8"/>
+
+                        <Border Height="1" Background="{StaticResource Line}" Margin="0,18,0,18"/>
+
+                        <TextBlock Text="ЖУРНАЛ MERNO" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                        <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Пошаговая история всех операций и команд, выполненных программой."/>
+                        <Button x:Name="BtnToolsLog" Content="Открыть журнал" HorizontalAlignment="Stretch" Padding="14,8"/>
+
+                        <Border Height="1" Background="{StaticResource Line}" Margin="0,18,0,18"/>
+
+                        <TextBlock Text="ОБРАТНАЯ СВЯЗЬ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                        <TextBlock Text="Нашли ошибку в Merno?" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource Text}" Margin="0,0,0,6" TextWrapping="Wrap"/>
+                        <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" TextWrapping="Wrap" Text="Напишите, что пошло не так. Это поможет нам подготовить исправление."/>
+                        <Button x:Name="BtnToolsContact" Content="Сообщить об ошибке" HorizontalAlignment="Stretch" Padding="14,8"/>
                     </StackPanel>
                 </ScrollViewer>
             </local:PageShell>
@@ -1275,8 +1465,34 @@
 
             <!-- НАСТРОЙКИ ПРОГРАММЫ -->
             <ScrollViewer x:Name="PageSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                <!-- одна колонка строк + боковая панель (SetSidePanel) на вкладке «Настройки» -->
+                <!-- одна колонка сгруппированных таблиц + плоский правый инспектор (SetSidePanel) на вкладке «Настройки» -->
                 <local:PageShell x:Name="SetShell" Scrolling="False">
+                <local:PageShell.Resources>
+                    <Style x:Key="SetGroupBox" TargetType="Border">
+                        <Setter Property="Background" Value="{StaticResource Panel}"/>
+                        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+                        <Setter Property="BorderThickness" Value="1"/>
+                        <Setter Property="CornerRadius" Value="8"/>
+                    </Style>
+                    <Style x:Key="SetGroupRow" TargetType="Border">
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+                        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                        <Setter Property="Padding" Value="16,13"/>
+                        <Style.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="{StaticResource CardHover}"/>
+                            </Trigger>
+                        </Style.Triggers>
+                    </Style>
+                    <Style x:Key="SetGroupRowFirst" TargetType="Border" BasedOn="{StaticResource SetGroupRow}">
+                        <Setter Property="CornerRadius" Value="7,7,0,0"/>
+                    </Style>
+                    <Style x:Key="SetGroupRowLast" TargetType="Border" BasedOn="{StaticResource SetGroupRow}">
+                        <Setter Property="BorderThickness" Value="0"/>
+                        <Setter Property="CornerRadius" Value="0,0,7,7"/>
+                    </Style>
+                </local:PageShell.Resources>
                 <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
                     <TextBlock x:Name="SetTitle" Text="Настройки" Style="{StaticResource H1}"/>
                     <TextBlock x:Name="SetSubtitle" Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
@@ -1289,162 +1505,180 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <!-- справа на вкладке «Настройки»: версия и обновления, перенос (видимость — MainWindow.About.cs) -->
+                <!-- справа на вкладке «Настройки»: плоский инспектор с разделителями (видимость — MainWindow.About.cs) -->
                 <StackPanel x:Name="SetSidePanel" local:PageShell.Part="Side">
-                    <Border x:Name="RowUpdate" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                    <Border x:Name="RowUpdate">
                         <StackPanel>
-                            <TextBlock Text="ВЕРСИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,4"/>
-                            <TextBlock x:Name="AboutText" FontFamily="{DynamicResource Display}" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource Text}"
-                                       Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="ВЕРСИЯ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
+                            <TextBlock x:Name="AboutText" FontFamily="{DynamicResource Display}" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource Text}"
+                                       TextTrimming="CharacterEllipsis"/>
                             <TextBlock x:Name="UpdStatusText" Style="{StaticResource SubText}" Margin="0,4,0,0"/>
                             <Button x:Name="BtnUpdCheck" Content="Проверить обновления" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Margin="0,14,0,0" Padding="14,8"/>
                             <Button x:Name="BtnWhatsNew" Content="Что нового" Style="{StaticResource Ghost}" HorizontalAlignment="Stretch" Margin="0,6,0,0"/>
-                            <!-- авторы и лицензия -->
-                            <Border Height="1" Background="{StaticResource Line}" Margin="0,14,0,12"/>
-                            <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" FontSize="12.5" Text="Сделали Lowomeister и Rub1nchik."/>
-                            <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" FontSize="12.5" Margin="0,4,0,0" Text="Copyright © 2026 Merno contributors. Бесплатно. Лицензия GNU GPL 3.0 или новее, без гарантий. Название и значок Merno в неё не входят."/>
-                            <Button x:Name="BtnLicense" Content="Текст лицензии" Style="{StaticResource Ghost}" HorizontalAlignment="Stretch" Margin="0,6,0,0"/>
                         </StackPanel>
                     </Border>
+
+                    <Border Height="1" Background="{StaticResource Line}" Margin="0,18,0,18"/>
+
                     <!-- перенос на новую Windows (наполняется в MainWindow.Transfer.cs) -->
-                    <Border x:Name="RowTransfer" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12"/>
+                    <Border x:Name="RowTransfer"/>
+
+                    <Border Height="1" Background="{StaticResource Line}" Margin="0,18,0,18"/>
+
+                    <!-- авторы и лицензия -->
+                    <StackPanel>
+                        <TextBlock Text="О ПРОГРАММЕ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                        <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" FontSize="12.5" Text="Сделали Lowomeister и Rub1nchik."/>
+                        <TextBlock Style="{StaticResource SubText}" TextWrapping="Wrap" FontSize="12.5" Margin="0,4,0,0" Text="Copyright © 2026 Merno contributors. Бесплатно. Лицензия GNU GPL 3.0 или новее, без гарантий. Название и значок Merno в неё не входят."/>
+                        <Button x:Name="BtnLicense" Content="Текст лицензии" Style="{StaticResource Ghost}" HorizontalAlignment="Stretch" Margin="0,10,0,0"/>
+                    </StackPanel>
                 </StackPanel>
                 <StackPanel local:PageShell.Part="Main" HorizontalAlignment="Stretch">
-                    <!-- «Настройки»: одна колонка строк по разделам (значок · название и пояснение · переключатель/кнопка справа),
-                         справа — карточки «Версия» и «Перенос» (SetSide, только на этой вкладке) -->
-                    <StackPanel x:Name="SetPanelMain" HorizontalAlignment="Stretch">
-                    <TextBlock Text="ВИД И ПОВЕДЕНИЕ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="2,4,0,10"/>
-                    <Border Style="{StaticResource Plate}">
-                        <DockPanel>
-                            <CheckBox x:Name="SetAdvanced" DockPanel.Dock="Left" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE9E9;"/></Border>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource RowTitle}" Text="Расширенный режим"/>
-                                <TextBlock Style="{StaticResource RowSub}" Text="Добавит в меню «Настройки Windows» и «Контекстное меню». Для опытных пользователей."/>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <Border Style="{StaticResource Plate}" Visibility="Collapsed">
-                        <DockPanel>
-                            <CheckBox x:Name="SetSideOpen" DockPanel.Dock="Left" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE700;"/></Border>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource RowTitle}" Text="Показывать названия в меню"/>
-                                <TextBlock Style="{StaticResource RowSub}" Text="Если выключено, слева видны только значки."/>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <Border x:Name="RowAutostart" Style="{StaticResource Plate}">
-                        <DockPanel>
-                            <CheckBox x:Name="SetAutostart" DockPanel.Dock="Left" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE7E8;"/></Border>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource RowTitle}" Text="Запускать вместе с Windows"/>
-                                <TextBlock Style="{StaticResource RowSub}" Text="Merno запустится значком в трее, чтобы быстрая очистка всегда была под рукой."/>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <Border x:Name="RowCloseAction" Style="{StaticResource Plate}">
-                        <DockPanel>
-                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" VerticalAlignment="Top" Margin="30,2,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE8BB;"/></Border>
-                            <!-- выбор под описанием, как в «Ограничить скорость скачивания»: три кнопки справа сжимали строку в узком окне -->
+                    <!-- «Настройки»: три сгруппированные таблицы с тонкими 1px разделителями -->
+                    <StackPanel x:Name="SetPanelMain" HorizontalAlignment="Stretch" Margin="0,0,0,16">
+                        <TextBlock Text="ВИД И ПОВЕДЕНИЕ" Style="{StaticResource RailSecTitle}" Margin="0,2,0,10"/>
+                        <Border Style="{StaticResource SetGroupBox}">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource RowTitle}" Text="При закрытии окна"/>
-                                <TextBlock Style="{StaticResource RowSub}" Text="При выборе «В трей» Merno останется значком. Правый щелчок по нему откроет быструю очистку и команду «Выход»."/>
-                                <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left" Margin="0,10,0,0">
-                                    <StackPanel Orientation="Horizontal">
-                                        <RadioButton x:Name="SetCloseAsk" Style="{StaticResource Seg}" GroupName="closeAct" Content="Спросить"/>
-                                        <RadioButton x:Name="SetCloseTray" Style="{StaticResource Seg}" GroupName="closeAct" Content="В трей"/>
-                                        <RadioButton x:Name="SetCloseExit" Style="{StaticResource Seg}" GroupName="closeAct" Content="Закрыть"/>
-                                    </StackPanel>
+                                <Border Style="{StaticResource SetGroupRowFirst}">
+                                    <DockPanel>
+                                        <CheckBox x:Name="SetAdvanced" DockPanel.Dock="Right" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE9E9;"/></Border>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Расширенный режим"/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Добавит в меню «Настройки Windows» и «Контекстное меню». Для опытных пользователей."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Style="{StaticResource SetGroupRow}" Visibility="Collapsed">
+                                    <DockPanel>
+                                        <CheckBox x:Name="SetSideOpen" DockPanel.Dock="Right" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE700;"/></Border>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Показывать названия в меню"/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Если выключено, слева видны только значки."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border x:Name="RowAutostart" Style="{StaticResource SetGroupRow}">
+                                    <DockPanel>
+                                        <CheckBox x:Name="SetAutostart" DockPanel.Dock="Right" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE7E8;"/></Border>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Запускать вместе с Windows"/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Merno запустится значком в трее, чтобы быстрая очистка всегда была под рукой."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border x:Name="RowCloseAction" Style="{StaticResource SetGroupRow}">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" VerticalAlignment="Top" Margin="0,2,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE8BB;"/></Border>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="При закрытии окна"/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="При выборе «В трей» Merno останется значком. Правый щелчок по нему откроет быструю очистку и команду «Выход»."/>
+                                            <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left" Margin="0,10,0,0">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <RadioButton x:Name="SetCloseAsk" Style="{StaticResource Seg}" GroupName="closeAct" Content="Спросить"/>
+                                                    <RadioButton x:Name="SetCloseTray" Style="{StaticResource Seg}" GroupName="closeAct" Content="В трей"/>
+                                                    <RadioButton x:Name="SetCloseExit" Style="{StaticResource Seg}" GroupName="closeAct" Content="Закрыть"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <!-- Масштаб интерфейса (MainWindow.Scale.cs): «Авто» увеличивает всё на 2K и 4K, если в Windows стоит 100 % -->
+                                <Border x:Name="RowUiScale" Style="{StaticResource SetGroupRowLast}">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" VerticalAlignment="Top" Margin="0,2,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE740;"/></Border>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="20,0,0,0">
+                                            <CheckBox x:Name="UiScaleAuto" Style="{StaticResource Check}" Content="Авто" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                                            <Slider x:Name="UiScaleSlider" Style="{StaticResource Range}" Minimum="50" Maximum="200" TickFrequency="25" IsSnapToTickEnabled="True"
+                                                    SmallChange="25" LargeChange="25" Width="150" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="UiScaleVal" Width="52" TextAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="14"/>
+                                        </StackPanel>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Размер интерфейса"/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="На 2K и 4K всё может быть мелким. «Авто» подберёт размер сам."/>
+                                        </StackPanel>
+                                    </DockPanel>
                                 </Border>
                             </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <!-- Масштаб интерфейса (MainWindow.Scale.cs): «Авто» увеличивает всё на 2K и 4K, если в Windows стоит 100 % -->
-                    <Border x:Name="RowUiScale" Style="{StaticResource Plate}">
-                        <DockPanel>
-                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" Margin="30,0,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE740;"/></Border>
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="20,0,0,0">
-                                <CheckBox x:Name="UiScaleAuto" Style="{StaticResource Check}" Content="Авто" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                                <Slider x:Name="UiScaleSlider" Style="{StaticResource Range}" Minimum="50" Maximum="200" TickFrequency="25" IsSnapToTickEnabled="True"
-                                        SmallChange="25" LargeChange="25" Width="150" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="UiScaleVal" Width="52" TextAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="14"/>
-                            </StackPanel>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource RowTitle}" Text="Размер интерфейса"/>
-                                <TextBlock Style="{StaticResource RowSub}" Text="На 2K и 4K всё может быть мелким. «Авто» подберёт размер сам."/>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
+                        </Border>
 
-                    <TextBlock Text="СКАЧИВАНИЕ И ОБНОВЛЕНИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="2,18,0,10"/>
-                    <!-- Ограничение скорости скачивания (MainWindow.NetLimit.cs, Core/NetLimit.cs): варианты + «Своё» -->
-                    <Border x:Name="RowNetLimit" Style="{StaticResource Plate}">
-                        <DockPanel>
-                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" VerticalAlignment="Top" Margin="30,2,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE896;"/></Border>
+                        <TextBlock Text="СКАЧИВАНИЕ И ОБНОВЛЕНИЯ" Style="{StaticResource RailSecTitle}" Margin="0,22,0,10"/>
+                        <Border Style="{StaticResource SetGroupBox}">
                             <StackPanel>
-                                <TextBlock Style="{StaticResource RowTitle}" Text="Ограничить скорость скачивания"/>
-                                <TextBlock Style="{StaticResource RowSub}" Text="Чтобы игры, видео и звонки не тормозили, пока качаются обновления Windows, Microsoft Store и программы."/>
-                                <WrapPanel Margin="0,10,0,0">
-                                    <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                        <StackPanel x:Name="NetLimitSeg" Orientation="Horizontal"/>
-                                    </Border>
-                                    <TextBox x:Name="NetLimitCustom" Width="64" Height="32" Margin="10,0,0,0" Padding="8,0" VerticalContentAlignment="Center" FontSize="14"
-                                             Visibility="Collapsed" MaxLength="4" ToolTip="Своя скорость: от 1 до 1000 Мбит/с. Нажмите Enter."/>
-                                    <TextBlock x:Name="NetLimitUnit" Text="Мбит/с" Style="{StaticResource SubText}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                                </WrapPanel>
+                                <!-- Ограничение скорости скачивания (MainWindow.NetLimit.cs, Core/NetLimit.cs): варианты + «Своё» -->
+                                <Border x:Name="RowNetLimit" Style="{StaticResource SetGroupRowFirst}">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" VerticalAlignment="Top" Margin="0,2,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE896;"/></Border>
+                                        <StackPanel>
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Ограничить скорость скачивания"/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Чтобы игры, видео и звонки не тормозили, пока качаются обновления Windows, Microsoft Store и программы."/>
+                                            <WrapPanel Margin="0,10,0,0">
+                                                <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                    <StackPanel x:Name="NetLimitSeg" Orientation="Horizontal"/>
+                                                </Border>
+                                                <TextBox x:Name="NetLimitCustom" Width="64" Height="32" Margin="10,0,0,0" Padding="8,0" VerticalContentAlignment="Center" FontSize="14"
+                                                         Visibility="Collapsed" MaxLength="4" ToolTip="Своя скорость: от 1 до 1000 Мбит/с. Нажмите Enter."/>
+                                                <TextBlock x:Name="NetLimitUnit" Text="Мбит/с" Style="{StaticResource SubText}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                            </WrapPanel>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Style="{StaticResource SetGroupRowLast}">
+                                    <DockPanel>
+                                        <CheckBox x:Name="SetAutoUpdate" DockPanel.Dock="Right" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="16,0,0,0"/>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE895;"/></Border>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Проверять обновления Merno сам"/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Скажет, когда выйдет новая версия. Без вашего согласия ничего не ставится."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
                             </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <Border Style="{StaticResource Plate}">
-                        <DockPanel>
-                            <CheckBox x:Name="SetAutoUpdate" DockPanel.Dock="Left" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE895;"/></Border>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource RowTitle}" Text="Проверять обновления Merno сам"/>
-                                <TextBlock Style="{StaticResource RowSub}" Text="Скажет, когда выйдет новая версия. Без вашего согласия ничего не ставится."/>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
+                        </Border>
 
-                    <TextBlock Text="ЕСЛИ ЧТО-ТО ПОШЛО НЕ ТАК" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="2,18,0,10"/>
-                    <Border Style="{StaticResource Plate}">
-                        <DockPanel>
-                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" Margin="30,0,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE7A7;"/></Border>
-                            <Button x:Name="BtnOpenRollback" DockPanel.Dock="Right" Content="Открыть" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource RowTitle}" Text="Откат изменений"/>
-                                <TextBlock Style="{StaticResource RowSub}" Text="Вернуть настройки, которые изменил Merno."/>
+                        <TextBlock Text="ЕСЛИ ЧТО-ТО ПОШЛО НЕ ТАК" Style="{StaticResource RailSecTitle}" Margin="0,22,0,10"/>
+                        <Border Style="{StaticResource SetGroupBox}">
+                            <StackPanel>
+                                <Border Style="{StaticResource SetGroupRowFirst}">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE7A7;"/></Border>
+                                        <Button x:Name="BtnOpenRollback" DockPanel.Dock="Right" Content="Открыть" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Откат изменений"/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Вернуть настройки, которые изменил Merno."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Style="{StaticResource SetGroupRow}">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE8A5;"/></Border>
+                                        <Button x:Name="BtnOpenLog" DockPanel.Dock="Right" Content="Открыть" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Журнал"/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Всё, что делал Merno."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Style="{StaticResource SetGroupRowLast}">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE897;"/></Border>
+                                        <Button x:Name="BtnTour" DockPanel.Dock="Right" Content="Показать" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Обучение"/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Показать подсказки первого запуска ещё раз."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
                             </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <Border Style="{StaticResource Plate}">
-                        <DockPanel>
-                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" Margin="30,0,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE8A5;"/></Border>
-                            <Button x:Name="BtnOpenLog" DockPanel.Dock="Right" Content="Открыть" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource RowTitle}" Text="Журнал"/>
-                                <TextBlock Style="{StaticResource RowSub}" Text="Всё, что делал Merno."/>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <Border Style="{StaticResource Plate}">
-                        <DockPanel>
-                            <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" Margin="30,0,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE897;"/></Border>
-                            <Button x:Name="BtnTour" DockPanel.Dock="Right" Content="Показать" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Style="{StaticResource RowTitle}" Text="Обучение"/>
-                                <TextBlock Style="{StaticResource RowSub}" Text="Показать подсказки первого запуска ещё раз."/>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
+                        </Border>
                     </StackPanel>
 
                     <!-- ВНЕШНИЙ ВИД: темы оформления (MainWindow.Look.cs) -->
                     <StackPanel x:Name="SetPanelLook" Visibility="Collapsed">
                         <WrapPanel x:Name="LookList"/>
-                        <TextBlock Text="ЗНАЧОК" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="2,18,0,6"/>
+                        <TextBlock Text="ЗНАЧОК" Style="{StaticResource RailSecTitle}" Margin="2,18,0,6"/>
                         <TextBlock Style="{StaticResource SubText}" Margin="2,0,0,10" Text="В окне, на панели задач и в трее. У ярлыка и файла Merno всегда плавный значок."/>
                         <WrapPanel x:Name="LookIcons"/>
                         <DockPanel x:Name="LookRestart" Visibility="Collapsed" Margin="0,10,0,0">
@@ -1457,38 +1691,43 @@
                     <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="1000"/><ColumnDefinition Width="0.001*"/></Grid.ColumnDefinitions>
                     <StackPanel x:Name="SetPanelContact" Visibility="Collapsed">
+                        <TextBlock Text="СПОСОБЫ СВЯЗИ" Style="{StaticResource RailSecTitle}" Margin="0,2,0,10"/>
                         <!-- Merno сам ничего не отправляет: человек пишет в Telegram-бот поддержки (Core/Feedback.cs) -->
-                        <Border x:Name="FbTelegram" Style="{StaticResource Plate}">
-                            <DockPanel>
-                                <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" Margin="0,0,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE715;"/></Border>
-                                <Button x:Name="BtnFbTelegram" DockPanel.Dock="Right" Content="Написать" Style="{StaticResource Primary}" VerticalAlignment="Center" Margin="20,0,0,0"/>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Style="{StaticResource RowTitle}" Text="Написать в Telegram"/>
-                                    <TextBlock Style="{StaticResource RowSub}" TextWrapping="Wrap" Text="Ошибка, идея или вопрос. Можно приложить снимок экрана. Ответим там же."/>
-                                </StackPanel>
-                            </DockPanel>
+                        <Border Style="{StaticResource SetGroupBox}">
+                            <StackPanel>
+                                <Border x:Name="FbTelegram" Style="{StaticResource SetGroupRowFirst}">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE715;"/></Border>
+                                        <Button x:Name="BtnFbTelegram" DockPanel.Dock="Right" Content="Написать" Style="{StaticResource Primary}" VerticalAlignment="Center" Margin="20,0,0,0"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Написать в Telegram"/>
+                                            <TextBlock Style="{StaticResource RowSub}" TextWrapping="Wrap" Text="Ошибка, идея или вопрос. Можно приложить снимок экрана. Ответим там же."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border x:Name="FbGitHub" Style="{StaticResource SetGroupRow}">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xEBE8;"/></Border>
+                                        <Button x:Name="BtnFbGitHub" DockPanel.Dock="Right" Content="Открыть" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Сообщить на GitHub"/>
+                                            <TextBlock Style="{StaticResource RowSub}" TextWrapping="Wrap" Text="Если у вас есть аккаунт GitHub. Обращение увидят все, поэтому личное в него не пишите."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border x:Name="FbCopyInfo" Style="{StaticResource SetGroupRowLast}">
+                                    <DockPanel>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE8C8;"/></Border>
+                                        <Button x:Name="BtnFbCopy" DockPanel.Dock="Right" Content="Скопировать" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Скопировать сведения"/>
+                                            <TextBlock Style="{StaticResource RowSub}" TextWrapping="Wrap" Text="Версии Merno и Windows и последние ошибки, без имён и путей. Вставьте их в сообщение, чтобы мы быстрее нашли причину."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </StackPanel>
                         </Border>
-                        <Border x:Name="FbGitHub" Style="{StaticResource Plate}">
-                            <DockPanel>
-                                <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" Margin="0,0,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xEBE8;"/></Border>
-                                <Button x:Name="BtnFbGitHub" DockPanel.Dock="Right" Content="Открыть" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Style="{StaticResource RowTitle}" Text="Сообщить на GitHub"/>
-                                    <TextBlock Style="{StaticResource RowSub}" TextWrapping="Wrap" Text="Если у вас есть аккаунт GitHub. Обращение увидят все, поэтому личное в него не пишите."/>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
-                        <Border x:Name="FbCopyInfo" Style="{StaticResource Plate}">
-                            <DockPanel>
-                                <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" Margin="0,0,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE8C8;"/></Border>
-                                <Button x:Name="BtnFbCopy" DockPanel.Dock="Right" Content="Скопировать" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock Style="{StaticResource RowTitle}" Text="Скопировать сведения"/>
-                                    <TextBlock Style="{StaticResource RowSub}" TextWrapping="Wrap" Text="Версии Merno и Windows и последние ошибки, без имён и путей. Вставьте их в сообщение, чтобы мы быстрее нашли причину."/>
-                                </StackPanel>
-                            </DockPanel>
-                        </Border>
-                        <TextBlock x:Name="FbStatus" Margin="0,8,0,0" FontSize="14" TextWrapping="Wrap" Foreground="{StaticResource Sub}"/>
+                        <TextBlock x:Name="FbStatus" Margin="2,10,0,0" FontSize="13.5" TextWrapping="Wrap" Foreground="{StaticResource Sub}"/>
                     </StackPanel>
                     </Grid>
                 </StackPanel>
