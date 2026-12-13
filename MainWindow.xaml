@@ -35,6 +35,33 @@
                         <Trigger Property="IsEnabled" Value="False"><Setter TargetName="bb" Property="Opacity" Value="0.3"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
+                <ControlTemplate x:Key="CommandSearchTpl" TargetType="RadioButton">
+                    <Border x:Name="bg" CornerRadius="6" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                            Padding="10,4,6,4" SnapsToDevicePixels="True">
+                        <DockPanel LastChildFill="True" VerticalAlignment="Center">
+                            <TextBlock x:Name="ic" DockPanel.Dock="Left" Text="{TemplateBinding Tag}" FontFamily="{StaticResource Icons}" FontSize="12.5"
+                                       VerticalAlignment="Center" Margin="0,1,7,0" Foreground="{TemplateBinding Foreground}"/>
+                            <Border x:Name="kbd" DockPanel.Dock="Right" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    CornerRadius="4" Padding="5,1" Margin="14,0,0,0" VerticalAlignment="Center" SnapsToDevicePixels="True">
+                                <TextBlock x:Name="kbdText" Text="Ctrl+F" FontSize="10.5" FontFamily="Consolas, Segoe UI" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                            <Setter TargetName="bg" Property="Background" Value="{StaticResource CardHover}"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="bg" Property="Background" Value="{StaticResource AccentSoft}"/>
+                            <Setter TargetName="bg" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="kbd" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="kbdText" Property="Foreground" Value="{StaticResource Accent}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
             </Border.Resources>
             <StackPanel>
                 <!-- Строка 1: логотип + Назад/Вперёд слева; Поиск, Справка, Связь, Настройки справа -->
@@ -47,7 +74,10 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <Image x:Name="SideLogo" Source="/Assets/logo.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality"/>
                                 <TextBlock Text="Merno" FontFamily="{DynamicResource Display}" FontSize="15" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="VerText" Text="1.0.1" FontSize="11.5" Foreground="{StaticResource Sub}" Margin="7,1,0,0" VerticalAlignment="Center"/>
+                                <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                        CornerRadius="4" Padding="6,1" Margin="8,1,0,0" VerticalAlignment="Center" SnapsToDevicePixels="True">
+                                    <TextBlock x:Name="VerText" Text="1.0.1" FontSize="11" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
+                                </Border>
                             </StackPanel>
                         </Button>
                         <Button x:Name="BtnBack" Width="26" Height="26" Margin="16,0,2,0" IsEnabled="False" Cursor="Hand"
@@ -56,7 +86,7 @@
                                 ToolTip="Вперёд (Alt+→)" FocusVisualStyle="{x:Null}" Content="&#xE72A;" Template="{StaticResource NavArrowTpl}"/>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <RadioButton x:Name="NavSearch" Style="{StaticResource TopUtil}" Tag="&#xE721;" Content="Поиск  Ctrl+F" ToolTip="Найти раздел, настройку, программу или окно Windows (Ctrl+F)"/>
+                        <RadioButton x:Name="NavSearch" Style="{StaticResource TopUtil}" Template="{StaticResource CommandSearchTpl}" Tag="&#xE721;" Content="Поиск" MinWidth="168" Margin="0,0,6,0" ToolTip="Найти раздел, настройку, программу или окно Windows (Ctrl+F)"/>
                         <RadioButton x:Name="NavHelp" Style="{StaticResource TopUtil}" Tag="&#xE897;" Content="Справка" ToolTip="Частые вопросы и подробная инструкция"/>
                         <RadioButton x:Name="NavContact" Style="{StaticResource TopUtil}" Tag="&#xE715;" Content="Связь" ToolTip="Написать нам в Telegram или на GitHub"/>
                         <RadioButton x:Name="NavSettings" Style="{StaticResource TopUtil}" Tag="&#xE713;" Content="Настройки" ToolTip="Настройки программы"/>
@@ -615,6 +645,10 @@
                                    Text="Что внутри компьютера и что стоит исправить."/>
                     </StackPanel>
                     <StackPanel local:PageShell.Part="Main">
+                        <!-- 4-опорная сводка железа (BuildSysHero в MainWindow.xaml.cs) -->
+                        <Border x:Name="SysHeroCard" Style="{StaticResource GroupedSurface}" Margin="0,0,0,12" Visibility="Collapsed">
+                            <Grid x:Name="SysHeroGrid"/>
+                        </Border>
                         <!-- Монитор: частота обновления экрана (MainWindow.Monitor.cs). -->
                         <Border x:Name="MonCard" Style="{StaticResource GroupedSurface}" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
@@ -1783,6 +1817,7 @@
 
                     <!-- ВНЕШНИЙ ВИД: темы оформления (MainWindow.Look.cs) -->
                     <StackPanel x:Name="SetPanelLook" Visibility="Collapsed">
+                        <TextBlock Text="ТЕМА ОФОРМЛЕНИЯ" Style="{StaticResource RailSecTitle}" Margin="2,2,0,10"/>
                         <WrapPanel x:Name="LookList"/>
                         <TextBlock Text="ЗНАЧОК" Style="{StaticResource RailSecTitle}" Margin="2,18,0,6"/>
                         <TextBlock Style="{StaticResource SubText}" Margin="2,0,0,10" Text="В окне, на панели задач и в трее. У ярлыка и файла Merno всегда плавный значок."/>
