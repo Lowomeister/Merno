@@ -40,9 +40,6 @@ public partial class MainWindow
         };
         QaShutdown.Click += (_, _) => OpenShutdownTimerMenu();
         QaTools.Click += (_, _) => NavTools.IsChecked = true;
-        foreach (var rb in new[] { ProfRec, ProfGame, ProfMin })
-            rb.Checked += (_, _) => UpdateHomeProfDesc();
-        UpdateHomeProfDesc();
         QaGrid.SizeChanged += (_, e) =>
         {
             int cols = e.NewSize.Width < 560 ? 2 : 3;
@@ -53,8 +50,6 @@ public partial class MainWindow
             double rightW = e.NewSize.Width < 1050 ? 310 : 370;
             if (Math.Abs(HomeRightCol.Width.Value - rightW) > 1) HomeRightCol.Width = new GridLength(rightW);
         };
-        NarrowRow(HomeProfSeg, textMin: 180);
-        NarrowRow(HomeGoButtons, textMin: 220);
 
         Loaded += (_, _) => _ = RefreshHomeInspectorAsync();
     }
@@ -107,16 +102,6 @@ public partial class MainWindow
         {
             SetStatus("Не удалось поставить таймер выключения");
         }
-    }
-
-    private void UpdateHomeProfDesc()
-    {
-        if (HomeProfDesc == null) return;
-        HomeProfDesc.Text = ProfGame.IsChecked == true
-            ? "Рекомендуемый + игровой режим, приоритет игр и меньше задержек."
-            : ProfMin.IsChecked == true
-                ? "Только самое безопасное: телеметрия, реклама и фоновый мусор."
-                : "Убирает телеметрию, рекламу и лишние фоновые задачи. Подходит почти всем.";
     }
 
     private void UpdateHomeQuickStats()
