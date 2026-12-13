@@ -65,11 +65,33 @@ public static class Apps
         return m.Success && System.Version.TryParse(m.Groups[1].Value, out var v) ? v : new System.Version(0, 0);
     }
 
-    private static string? ResolveWinget()
+    internal static string? ResolveWingetForPrivilege(bool isPrivileged, Func<string?> privilegedResolver, Func<string?> userAliasResolver)
+    {
+        if (isPrivileged) return privilegedResolver();
+        string? alias = userAliasResolver();
+        if (!string.IsNullOrEmpty(alias)) return alias;
+        return privilegedResolver();
+    }
+
+    private static string? ResolveUserWingetAlias()
+    {
+        try
+        {
+            string alias = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WindowsApps", "winget.exe");
+            return File.Exists(alias) ? alias : null;
+        }
+        catch { return null; }
+    }
+
+    private static string? ResolveWinget() =>
+        ResolveWingetForPrivilege(Environment.IsPrivilegedProcess, ResolvePrivilegedWinget, ResolveUserWingetAlias);
+
+    private static string? ResolvePrivilegedWinget()
     {
         // Сначала сам пакет «Установщик приложений» в Program Files\WindowsApps — туда пишет только система.
         // Ярлык в профиле (%LOCALAPPDATA%\Microsoft\WindowsApps) может заменить любая программа пользователя,
-        // а Merno запускает winget с правами администратора.
+        // поэтому из повышенного процесса он никогда не используется.
         try
         {
             var apps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
