@@ -804,11 +804,9 @@
 
             <!-- ИНСТРУМЕНТЫ -->
             <local:PageShell x:Name="PageTools" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <TextBlock Text="Инструменты" Style="{StaticResource H1}"/>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               Text="Восстановление Windows, диагностика и быстрые системные утилиты."/>
-                </StackPanel>
+                <TextBlock local:PageShell.Part="Header" Margin="2,0,0,10" FontSize="12.5" Foreground="{StaticResource Sub}"
+                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                           Text="Восстановление Windows, диагностика и быстрые системные утилиты."/>
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
                     <StackPanel Margin="0,0,0,24">
                         <TextBlock Text="ВОССТАНОВЛЕНИЕ И ДИАГНОСТИКА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
@@ -1079,57 +1077,52 @@
                         </Setter>
                     </Style>
                 </local:PageShell.Resources>
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
-                    <TextBlock Text="Быстрый доступ" Style="{StaticResource H1}"/>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               Text="Открывайте в один клик окна и настройки Windows, которые обычно долго искать."/>
-                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0">
-                        <WrapPanel x:Name="QuickCatBar" Orientation="Horizontal">
-                            <RadioButton x:Name="QuickCatAll" Style="{StaticResource SubTab}" GroupName="quickCat" IsChecked="True"
-                                         ToolTip="Показать все окна Windows и ваши ярлыки">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="Все"/>
-                                    <TextBlock x:Name="QuickCatAllCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </RadioButton>
-                            <RadioButton x:Name="QuickCatMy" Style="{StaticResource SubTab}" GroupName="quickCat" Visibility="Collapsed"
-                                         ToolTip="Добавленные вами программы, папки и сайты">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="Мои"/>
-                                    <TextBlock x:Name="QuickCatMyCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </RadioButton>
-                            <RadioButton x:Name="QuickCatSys" Style="{StaticResource SubTab}" GroupName="quickCat"
-                                         ToolTip="Классические оснастки и системные окна Windows">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="Система"/>
-                                    <TextBlock x:Name="QuickCatSysCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </RadioButton>
-                            <RadioButton x:Name="QuickCatTools" Style="{StaticResource SubTab}" GroupName="quickCat"
-                                         ToolTip="Реестр, терминал, мониторинг и диагностика">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="Инструменты"/>
-                                    <TextBlock x:Name="QuickCatToolsCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </RadioButton>
-                            <RadioButton x:Name="QuickCatParams" Style="{StaticResource SubTab}" GroupName="quickCat" Margin="0"
-                                         ToolTip="Разделы современных «Параметров» Windows">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="Параметры"/>
-                                    <TextBlock x:Name="QuickCatParamsCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </RadioButton>
-                        </WrapPanel>
-                    </Border>
-                </StackPanel>
-                <Grid local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
-                    <TextBox x:Name="QuickSearch" Padding="36,0,34,0" VerticalContentAlignment="Center" FontSize="14" ToolTip="Поиск по названию и описанию в вашем списке и во всём каталоге"/>
+                <Grid local:PageShell.Part="Header" Margin="0,0,0,8" Height="38">
+                    <TextBox x:Name="QuickSearch" Padding="36,0,34,0" VerticalContentAlignment="Center" FontSize="13.5" ToolTip="Поиск по названию и описанию в вашем списке и во всём каталоге"/>
                     <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                    <TextBlock x:Name="QuickSearchHint" Text="Найти окно: реестр, звук, диски…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,36,0" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="QuickSearchHint" Text="Найти окно: реестр, звук, диски…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13.5" VerticalAlignment="Center" Margin="40,0,36,0" TextTrimming="CharacterEllipsis"/>
                     <Button x:Name="QuickSearchClear" Content="&#xE711;" FontFamily="{StaticResource Icons}" FontSize="11" Style="{StaticResource Ghost}"
                             Padding="8,6" Margin="0,0,4,0" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="Очистить поиск (Esc)" Visibility="Collapsed"/>
                 </Grid>
+                <Border local:PageShell.Part="Toolbar" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,10">
+                    <WrapPanel x:Name="QuickCatBar" Orientation="Horizontal">
+                        <RadioButton x:Name="QuickCatAll" Style="{StaticResource SubTab}" GroupName="quickCat" IsChecked="True"
+                                     ToolTip="Показать все окна Windows и ваши ярлыки">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Все"/>
+                                <TextBlock x:Name="QuickCatAllCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="QuickCatMy" Style="{StaticResource SubTab}" GroupName="quickCat" Visibility="Collapsed"
+                                     ToolTip="Добавленные вами программы, папки и сайты">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Мои"/>
+                                <TextBlock x:Name="QuickCatMyCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="QuickCatSys" Style="{StaticResource SubTab}" GroupName="quickCat"
+                                     ToolTip="Классические оснастки и системные окна Windows">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Система"/>
+                                <TextBlock x:Name="QuickCatSysCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="QuickCatTools" Style="{StaticResource SubTab}" GroupName="quickCat"
+                                     ToolTip="Реестр, терминал, мониторинг и диагностика">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Инструменты"/>
+                                <TextBlock x:Name="QuickCatToolsCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+                        <RadioButton x:Name="QuickCatParams" Style="{StaticResource SubTab}" GroupName="quickCat" Margin="0"
+                                     ToolTip="Разделы современных «Параметров» Windows">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Параметры"/>
+                                <TextBlock x:Name="QuickCatParamsCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </RadioButton>
+                    </WrapPanel>
+                </Border>
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
                     <StackPanel x:Name="QuickAdvList" Margin="0,0,0,20" VerticalAlignment="Top"/>
                 </ScrollViewer>
@@ -1177,13 +1170,14 @@
 
             <!-- ОТКАТ -->
             <local:PageShell x:Name="PageRollback" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <Button Content="← Настройки" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,0,0,8" x:Name="BackFromRollback" Visibility="Collapsed"/>
-                    <TextBlock Text="Откат изменений" Style="{StaticResource H1}"/>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               Text="Что-то работает не так после оптимизации? Выберите запись и верните как было."/>
-                </StackPanel>
-                <ListBox x:Name="BakList" local:PageShell.Part="Main" Margin="0,0,0,20" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                <DockPanel local:PageShell.Part="Header" Margin="2,0,0,10">
+                    <Button Content="← Настройки" Style="{StaticResource Link}" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0" x:Name="BackFromRollback" Visibility="Collapsed"/>
+                    <TextBlock FontSize="12.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                               Text="Выберите сохранённую запись, чтобы вернуть настройки Windows как было."/>
+                </DockPanel>
+                <Border local:PageShell.Part="Main" Style="{StaticResource GroupedSurface}" Margin="0,0,0,20" Padding="4">
+                    <ListBox x:Name="BakList" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+                </Border>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <StackPanel>
@@ -1206,25 +1200,24 @@
             <!-- ИНСТРУКЦИЯ -->
             <!-- ЧАСТЫЕ ВОПРОСЫ (пункт меню; раньше были внизу «Главной») + подробная инструкция ниже -->
             <local:PageShell x:Name="PageHelp" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <TextBlock Text="Частые вопросы" Style="{StaticResource H1}"/>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" Text="Как начать, что есть в программе и что делать, если что-то пошло не так."/>
-                </StackPanel>
+                <TextBlock local:PageShell.Part="Header" Margin="2,0,0,10" FontSize="12.5" Foreground="{StaticResource Sub}"
+                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                           Text="Как начать работу с Merno, обзор разделов и помощь при проблемах."/>
                 <ScrollViewer x:Name="HelpScroll" local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
                     <StackPanel Margin="0,0,0,24">
-                        <TextBlock x:Name="HelpStartHead" Text="Как начать" FontSize="15" FontWeight="SemiBold" Margin="4,0,0,10"/>
-                        <StackPanel x:Name="HelpStart"/>
-                        <TextBlock x:Name="HelpSecHead" Text="Что есть в программе" FontSize="15" FontWeight="SemiBold" Margin="4,22,0,10"/>
-                        <StackPanel x:Name="HelpSections"/>
+                        <TextBlock x:Name="HelpStartHead" Text="КАК НАЧАТЬ" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
+                        <StackPanel x:Name="HelpStart" Margin="0,0,0,18"/>
+                        <TextBlock x:Name="HelpSecHead" Text="ЧТО ЕСТЬ В ПРОГРАММЕ" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
+                        <StackPanel x:Name="HelpSections" Margin="0,0,0,18"/>
                         <!-- сами вопросы скрыты -->
-                        <TextBlock x:Name="HelpFaqHead" Visibility="Collapsed" Text="Частые вопросы" FontSize="15" FontWeight="SemiBold" Margin="4,22,0,10"/>
-                        <Grid Height="40" Margin="0,0,0,12" Visibility="Collapsed">
-                            <TextBox x:Name="FaqFilter" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14"/>
+                        <TextBlock x:Name="HelpFaqHead" Visibility="Collapsed" Text="ЧАСТЫЕ ВОПРОСЫ" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
+                        <Grid Height="38" Margin="0,0,0,12" Visibility="Collapsed">
+                            <TextBox x:Name="FaqFilter" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="13.5"/>
                             <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                            <TextBlock x:Name="FaqFilterHint" Text="Найти вопрос…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,0,0"/>
+                            <TextBlock x:Name="FaqFilterHint" Text="Найти вопрос…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13.5" VerticalAlignment="Center" Margin="40,0,0,0"/>
                         </Grid>
                         <StackPanel x:Name="FaqBox" Visibility="Collapsed"/>
-                        <TextBlock x:Name="HelpHead" Text="Если что-то пошло не так" FontSize="15" FontWeight="SemiBold" Margin="4,22,0,10"/>
+                        <TextBlock x:Name="HelpHead" Text="ЕСЛИ ЧТО-ТО ПОШЛО НЕ ТАК" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
                         <StackPanel x:Name="HelpPanel"/>
                     </StackPanel>
                 </ScrollViewer>
@@ -1242,14 +1235,13 @@
 
             <!-- ЖУРНАЛ -->
             <local:PageShell x:Name="PageLog" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <Button x:Name="BackFromLog" Content="← Настройки" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,0,0,8" Visibility="Collapsed"/>
-                    <TextBlock Text="Журнал" Style="{StaticResource H1}"/>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               Text="Всё, что делал Merno, по порядку."/>
-                </StackPanel>
-                <TextBox x:Name="LogBox" local:PageShell.Part="Main" Margin="0,0,0,20" IsReadOnly="True" FontFamily="Cascadia Mono, Consolas" FontSize="13" Padding="12,10"
-                         TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{StaticResource Side}"/>
+                <DockPanel local:PageShell.Part="Header" Margin="2,0,0,10">
+                    <Button x:Name="BackFromLog" Content="← Настройки" Style="{StaticResource Link}" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed"/>
+                    <TextBlock FontSize="12.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                               Text="Пошаговая история всех операций и команд Merno."/>
+                </DockPanel>
+                <TextBox x:Name="LogBox" local:PageShell.Part="Main" Margin="0,0,0,20" IsReadOnly="True" FontFamily="Cascadia Mono, Consolas" FontSize="12.5" Padding="14,12"
+                         TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"/>
                 <StackPanel local:PageShell.Part="Side">
                     <TextBlock Text="ФАЙЛЫ ЖУРНАЛА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
                     <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12"
@@ -1260,27 +1252,23 @@
 
             <!-- ПРОГРАММЫ -->
             <local:PageShell x:Name="PageApps" Visibility="Collapsed" SideHidden="True">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
-                    <TextBlock Text="Программы" Style="{StaticResource H1}"/>
-                    <TextBlock x:Name="AppsHint" Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left"
-                               Text="Проверенные программы с официальных сайтов без рекламы и лишних галочек." TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="ApAInst" Style="{StaticResource SubTab}" GroupName="segA" Content="Установить"/>
-                            <RadioButton x:Name="ApADel" Style="{StaticResource SubTab}" GroupName="segA" Content="Удалить"/>
-                            <RadioButton x:Name="ApAWin" Style="{StaticResource SubTab}" GroupName="segA" Content="Приложения Windows" Margin="0"/>
-                        </StackPanel>
-                    </Border>
+                <StackPanel local:PageShell.Part="Header" Visibility="Collapsed">
+                    <TextBlock x:Name="AppsHint" Style="{StaticResource SubText}" Text="Проверенные программы с официальных сайтов без рекламы и лишних галочек."/>
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="ApAInst" Style="{StaticResource SubTab}" GroupName="segA" Content="Установить"/>
+                        <RadioButton x:Name="ApADel" Style="{StaticResource SubTab}" GroupName="segA" Content="Удалить"/>
+                        <RadioButton x:Name="ApAWin" Style="{StaticResource SubTab}" GroupName="segA" Content="Приложения Windows" Margin="0"/>
+                    </StackPanel>
                 </StackPanel>
                 <!-- поиск: значок лупы внутри поля, кнопка той же высоты -->
-                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
-                    <Button x:Name="BtnAppSearch" DockPanel.Dock="Right" Content="Найти" Margin="8,0,0,0" VerticalAlignment="Stretch" Padding="22,0"/>
+                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="38">
+                    <Button x:Name="BtnAppSearch" DockPanel.Dock="Right" Content="Найти" Margin="8,0,0,0" VerticalAlignment="Stretch" Padding="20,0"/>
                     <Grid>
-                        <TextBox x:Name="AppSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14"/>
+                        <TextBox x:Name="AppSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="13.5"/>
                         <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False"
                                    VerticalAlignment="Center" Margin="14,1,0,0"/>
                         <TextBlock x:Name="AppSearchHint" Text="Найти другую программу: Visual Studio Code, OBS, qBittorrent…" IsHitTestVisible="False"
-                                   Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,0,0"/>
+                                   Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13.5" VerticalAlignment="Center" Margin="40,0,10,0" TextTrimming="CharacterEllipsis"/>
                     </Grid>
                 </DockPanel>
                 <Grid local:PageShell.Part="Main">
@@ -1321,17 +1309,15 @@
 
             <!-- ОБНОВЛЕНИЯ ПРОГРАММ -->
             <local:PageShell x:Name="PageAppUpdates" Visibility="Collapsed" SideHidden="True" IsVisibleChanged="OnAppUpdatesVisibleChanged">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                            <Button x:Name="BtnAppUpdCheck" Content="Проверить обновления" Style="{StaticResource Outline}" Padding="14,7" Margin="0,0,8,0" Click="OnAppUpdCheckClick"/>
-                            <Button x:Name="BtnAppUpdAll" Content="Обновить все" Style="{StaticResource Primary}" Padding="16,7" IsEnabled="False" Click="OnAppUpdAllClick"/>
-                        </StackPanel>
-                        <TextBlock Text="Обновления программ" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <TextBlock x:Name="AppUpdSub" Style="{StaticResource SubText}" Margin="0,6,0,0" HorizontalAlignment="Left" TextWrapping="Wrap"
-                               Text="Проверяю доступные обновления установленных программ…"/>
-                </StackPanel>
+                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" MinHeight="38" LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Button x:Name="BtnAppUpdCheck" Content="Проверить" Style="{StaticResource Outline}" Padding="12,6" FontSize="12.5" Margin="0,0,8,0" Click="OnAppUpdCheckClick"/>
+                        <Button x:Name="BtnAppUpdAll" Content="Обновить все" Style="{StaticResource Primary}" Padding="14,6" FontSize="12.5" IsEnabled="False" Click="OnAppUpdAllClick"/>
+                    </StackPanel>
+                    <TextBlock x:Name="AppUpdSub" FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                               Text="Проверяю обновления…"/>
+                </DockPanel>
                 <ScrollViewer x:Name="AppUpdScroll" local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
                     <StackPanel x:Name="AppUpdList" Margin="0,0,0,28"/>
                 </ScrollViewer>
@@ -1339,33 +1325,30 @@
 
             <!-- КОМПОНЕНТЫ -->
             <local:PageShell x:Name="PageRuntime" Visibility="Collapsed" SideHidden="True" Loaded="OnRuntimeLoaded">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
-                    <DockPanel>
-                        <Button x:Name="BtnRuntimeAll" DockPanel.Dock="Right" Content="Установить всё нужное" Style="{StaticResource Primary}"
-                                Padding="16,7" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                        <TextBlock Text="Компоненты и DLL" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <TextBlock x:Name="RuntimeAllNote" Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="760" HorizontalAlignment="Left"
-                               Text="Visual C++ всех версий, .NET и DirectX. Без них игры сообщают об ошибке вроде «не найден …dll»." TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-                </StackPanel>
+                <DockPanel local:PageShell.Part="Header" Margin="0,0,0,8" LastChildFill="True">
+                    <Button x:Name="BtnRuntimeAll" DockPanel.Dock="Right" Content="Установить всё нужное" Style="{StaticResource Primary}"
+                            Padding="13,5" FontSize="12.5" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                    <TextBlock x:Name="RuntimeAllNote" FontSize="12.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center"
+                               Text="Visual C++, .NET и DirectX для запуска игр и программ." TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                </DockPanel>
                 <StackPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12">
-                    <DockPanel Height="40">
+                    <DockPanel Height="38">
                         <Border x:Name="RuntimeFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" Margin="12,0,0,0">
                             <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="RuntimeFilterAll" Style="{StaticResource Seg}" Padding="12,7" GroupName="runtimeFilter" Content="Все" IsChecked="True" Checked="OnRuntimeFilterChanged"/>
-                                <RadioButton x:Name="RuntimeFilterInstalled" Style="{StaticResource Seg}" Padding="12,7" GroupName="runtimeFilter" Content="Установленные" Checked="OnRuntimeFilterChanged"/>
-                                <RadioButton x:Name="RuntimeFilterMissing" Style="{StaticResource Seg}" Padding="12,7" GroupName="runtimeFilter" Content="Отсутствуют" Checked="OnRuntimeFilterChanged"/>
+                                <RadioButton x:Name="RuntimeFilterAll" Style="{StaticResource Seg}" Padding="11,6" GroupName="runtimeFilter" Content="Все" IsChecked="True" Checked="OnRuntimeFilterChanged"/>
+                                <RadioButton x:Name="RuntimeFilterInstalled" Style="{StaticResource Seg}" Padding="11,6" GroupName="runtimeFilter" Content="Установленные" Checked="OnRuntimeFilterChanged"/>
+                                <RadioButton x:Name="RuntimeFilterMissing" Style="{StaticResource Seg}" Padding="11,6" GroupName="runtimeFilter" Content="Отсутствуют" Checked="OnRuntimeFilterChanged"/>
                             </StackPanel>
                         </Border>
                         <Grid>
-                            <TextBox x:Name="RuntimeSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14"
+                            <TextBox x:Name="RuntimeSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="13.5"
                                      ToolTip="Поиск по названию компонента или имени DLL (например, MSVCP140.dll)"
                                      TextChanged="OnRuntimeSearchChanged" PreviewKeyDown="OnRuntimeSearchKeyDown"/>
                             <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                            <TextBlock x:Name="RuntimeSearchHint" Text="Найти компонент или DLL (например, MSVCP140.dll)…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,10,0" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="RuntimeSearchHint" Text="Найти компонент или DLL (например, MSVCP140.dll)…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13.5" VerticalAlignment="Center" Margin="40,0,10,0" TextTrimming="CharacterEllipsis"/>
                         </Grid>
                     </DockPanel>
-                    <UniformGrid x:Name="RuntimeDllList" Columns="4" Margin="0,10,0,0"/>
+                    <UniformGrid x:Name="RuntimeDllList" Columns="4" Margin="0,8,0,0"/>
                 </StackPanel>
                 <Grid local:PageShell.Part="Main">
                     <ScrollViewer x:Name="RuntimeScroll" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
@@ -1394,22 +1377,15 @@
             </local:PageShell>
             <!-- ВЕРНУТЬ ПРИЛОЖЕНИЯ -->
             <local:PageShell x:Name="PageStore" Visibility="Collapsed" SideHidden="True">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
-                    <TextBlock Text="Приложения Windows" Style="{StaticResource H1}"/>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               Text="Встроенные приложения Windows. Если удалили нужное приложение, нажмите «Вернуть»."/>
-                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="ApWInst" Style="{StaticResource SubTab}" GroupName="segW" Content="Установить"/>
-                            <RadioButton x:Name="ApWDel" Style="{StaticResource SubTab}" GroupName="segW" Content="Удалить"/>
-                            <RadioButton x:Name="ApWWin" Style="{StaticResource SubTab}" GroupName="segW" Content="Приложения Windows" Margin="0"/>
-                        </StackPanel>
-                    </Border>
+                <StackPanel local:PageShell.Part="Header" Visibility="Collapsed" Orientation="Horizontal">
+                    <RadioButton x:Name="ApWInst" Style="{StaticResource SubTab}" GroupName="segW" Content="Установить"/>
+                    <RadioButton x:Name="ApWDel" Style="{StaticResource SubTab}" GroupName="segW" Content="Удалить"/>
+                    <RadioButton x:Name="ApWWin" Style="{StaticResource SubTab}" GroupName="segW" Content="Приложения Windows" Margin="0"/>
                 </StackPanel>
-                <Grid local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
-                    <TextBox x:Name="StoreFilter" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14"/>
+                <Grid local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="38">
+                    <TextBox x:Name="StoreFilter" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="13.5" TextChanged="OnStoreFilterChanged"/>
                     <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                    <TextBlock x:Name="StoreFilterHint" Text="Найти приложение: Фотографии, Калькулятор, Xbox…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,0,0"/>
+                    <TextBlock x:Name="StoreFilterHint" Text="Найти приложение Windows: Фотографии, Калькулятор, Xbox…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13.5" VerticalAlignment="Center" Margin="40,0,10,0" TextTrimming="CharacterEllipsis"/>
                 </Grid>
                 <Grid local:PageShell.Part="Main">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
@@ -1437,35 +1413,26 @@
 
             <!-- УДАЛИТЬ ПРОГРАММЫ -->
             <local:PageShell x:Name="PageUninstall" Visibility="Collapsed" SideHidden="True">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                            <Button x:Name="UnSort" Style="{StaticResource Ghost}" FontSize="12.5" Padding="10,6" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <Button x:Name="BtnUnRefresh" Content="Обновить" Style="{StaticResource Outline}" FontSize="12.5" Padding="12,6" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <TextBlock Text="Удалить программы" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               Text="Всё, что установлено на компьютере. Для обычной программы откроется её окно удаления."/>
-                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0" Visibility="Collapsed">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="ApDInst" Style="{StaticResource SubTab}" GroupName="segD" Content="Установить"/>
-                            <RadioButton x:Name="ApDDel" Style="{StaticResource SubTab}" GroupName="segD" Content="Удалить"/>
-                            <RadioButton x:Name="ApDWin" Style="{StaticResource SubTab}" GroupName="segD" Content="Приложения Windows" Margin="0"/>
-                        </StackPanel>
-                    </Border>
+                <StackPanel local:PageShell.Part="Header" Visibility="Collapsed" Orientation="Horizontal">
+                    <RadioButton x:Name="ApDInst" Style="{StaticResource SubTab}" GroupName="segD" Content="Установить"/>
+                    <RadioButton x:Name="ApDDel" Style="{StaticResource SubTab}" GroupName="segD" Content="Удалить"/>
+                    <RadioButton x:Name="ApDWin" Style="{StaticResource SubTab}" GroupName="segD" Content="Приложения Windows" Margin="0"/>
                 </StackPanel>
-                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
-                    <Border x:Name="UnViewBar" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" Margin="12,0,0,0">
-                        <StackPanel Orientation="Horizontal">
-                            <RadioButton x:Name="UnViewAll" Style="{StaticResource Seg}" GroupName="unView" Content="Все программы" IsChecked="True"/>
-                            <RadioButton x:Name="UnViewBuiltin" Style="{StaticResource Seg}" GroupName="unView" Content="Встроенные" ToolTip="Cortana, Xbox, Новости, Погода и другие предустановленные приложения"/>
-                        </StackPanel>
-                    </Border>
+                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="38">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                        <Border x:Name="UnViewBar" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="UnViewAll" Style="{StaticResource Seg}" Padding="10,6" GroupName="unView" Content="Все" IsChecked="True"/>
+                                <RadioButton x:Name="UnViewBuiltin" Style="{StaticResource Seg}" Padding="10,6" GroupName="unView" Content="Встроенные" ToolTip="Cortana, Xbox, Новости, Погода и другие предустановленные приложения"/>
+                            </StackPanel>
+                        </Border>
+                        <Button x:Name="UnSort" Style="{StaticResource Ghost}" FontSize="12" Padding="9,6" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                        <Button x:Name="BtnUnRefresh" Content="Обновить" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" VerticalAlignment="Center" Margin="4,0,0,0"/>
+                    </StackPanel>
                     <Grid>
-                        <TextBox x:Name="UnFilter" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14"/>
+                        <TextBox x:Name="UnFilter" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="13.5" TextChanged="OnUnFilterChanged"/>
                         <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                        <TextBlock x:Name="UnFilterHint" Text="Найти программу на компьютере…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,0,0"/>
+                        <TextBlock x:Name="UnFilterHint" Text="Найти установленную программу…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13.5" VerticalAlignment="Center" Margin="40,0,10,0" TextTrimming="CharacterEllipsis"/>
                     </Grid>
                 </DockPanel>
                 <Grid local:PageShell.Part="Main">
