@@ -480,7 +480,7 @@ public partial class MainWindow
         var ids = _tweakChecks.Where(x => x.Value.IsChecked == true).Select(x => x.Key).ToArray();
         try
         {
-            File.WriteAllText(dlg.FileName, JsonSerializer.Serialize(new { app = "Merno", version = App.Version, tweaks = ids }, new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(dlg.FileName, UI.TweaksPlanner.SerializePreset(ids, App.Version));
             Log.Ok("Набор сохранён: " + System.IO.Path.GetFileName(dlg.FileName));
         }
         catch (Exception ex) { Log.Warn("Сохранение набора: " + ex.Message); Warn("Не получилось сохранить файл. Выберите другую папку."); }
@@ -492,8 +492,7 @@ public partial class MainWindow
         if (dlg.ShowDialog(this) != true) return;
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllText(dlg.FileName));
-            var ids = doc.RootElement.GetProperty("tweaks").EnumerateArray().Select(x => x.GetString()).OfType<string>().ToList();
+            var ids = UI.TweaksPlanner.ParsePreset(File.ReadAllText(dlg.FileName));
             SetPreset(ids);
             Log.Ok("Набор загружен: " + System.IO.Path.GetFileName(dlg.FileName));
         }
@@ -515,16 +514,10 @@ public partial class MainWindow
             if (t.Confirm is string confirm && !MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", "Да, включить", "Отмена", true, B("Bad"), confirm)) return;
         // точка восстановления — если среди изменений есть «Осторожно»/«Риск» или необратимое действие:
         // обычные настройки и так откатываются из копии Merno, а точка — это минута ожидания и место на диске
-        bool rp = TweakRP.IsChecked == true && (sel.Any(t => t.Risk >= 1) || sel.Any(t => !t.CanRevert)), rep = TweakReport.IsChecked == true;
+        bool rp = TweakRP.IsChecked == true && UI.TweaksPlanner.NeedsRestorePoint(sel), rep = TweakReport.IsChecked == true;
         if (!App.IsAdmin)
         {
-            var job = new ElevatedJob
-            {
-                Apply = sel.Select(t => t.Id).ToList(),
-                Revert = undo.Select(t => t.Id).ToList(),
-                RestorePoint = rp,
-                Report = rep
-            };
+            var job = UI.TweaksPlanner.BuildElevatedJob(sel, undo, rp, rep);
             var r = await RunElevatedJobAsync(job, "Применяю настройки с правами администратора…");
             if (r == null) return;
             foreach (var t in sel.Concat(undo)) _tweakSel.Remove(t.Id);
