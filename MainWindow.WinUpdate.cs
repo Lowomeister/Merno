@@ -38,6 +38,10 @@ public partial class MainWindow
     private TextBlock? _winStageText, _winPercentText, _winItemText, _winSubText;
     private Border? _winProgressBox;
 
+    private Border? _winHeroTile;
+    private TextBlock? _winHeroIcon, _winHeroTitle, _winHeroSub;
+    private DateTime? _winLastChecked;
+
     private void InitWinTab()
     {
         BtnWinRefresh.Click += (_, _) =>
@@ -56,6 +60,315 @@ public partial class MainWindow
         WinNoteIcon.Foreground = B(tone switch { "ok" => "Ok", "warn" => "Warn", "bad" => "Bad", _ => "Sub" });
     }
 
+    private string WinBuildSummary()
+    {
+        var s = _ctx.S;
+        if (s != null && !string.IsNullOrWhiteSpace(s.OS))
+            return s.OS.Trim();
+        return $"Windows (сборка {Environment.OSVersion.Version.Build})";
+    }
+
+    private Border CreateWinHeroBar()
+    {
+        _winHeroIcon = new TextBlock
+        {
+            Text = Glyph.Sync,
+            FontFamily = (FontFamily)FindResource("Icons"),
+            FontSize = 16,
+            Foreground = B("Accent"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        _winHeroTile = new Border
+        {
+            Width = 36,
+            Height = 36,
+            CornerRadius = new CornerRadius(8),
+            Margin = new Thickness(0, 0, 14, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = _winHeroIcon
+        };
+
+        _winHeroTitle = new TextBlock
+        {
+            Text = "Проверяю обновления…",
+            FontSize = 16,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Text"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        _winHeroSub = new TextBlock
+        {
+            Text = Typo.Nbsp("Ищу обновления Windows и драйверов · " + WinBuildSummary()),
+            Style = (Style)FindResource("SubText"),
+            FontSize = 12.5,
+            Margin = new Thickness(0, 3, 0, 0)
+        };
+
+        var leftText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        leftText.Children.Add(_winHeroTitle);
+        leftText.Children.Add(_winHeroSub);
+
+        var left = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(_winHeroTile, Dock.Left);
+        left.Children.Add(_winHeroTile);
+        left.Children.Add(leftText);
+
+        var openWinUpd = new Button
+        {
+            Content = "Открыть Центр обновления",
+            Style = (Style)FindResource("Outline"),
+            Padding = new Thickness(12, 6, 12, 6),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        openWinUpd.Click += (_, _) => Sh.Open("ms-settings:windowsupdate");
+
+        string limitText = _settings.DownloadLimitMbps > 0
+            ? $"Лимит: {_settings.DownloadLimitMbps} Мбит/с"
+            : "Лимит скорости";
+        var limitBtn = new Button
+        {
+            Content = limitText,
+            FontSize = 13,
+            Padding = new Thickness(12, 6, 12, 6),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Настроить ограничение скорости скачивания обновлений и программ"
+        };
+        limitBtn.Click += (_, _) => OpenFeature("PageSettings", "RowNetLimit");
+
+        var actions = new WrapPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(16, 0, 0, 0)
+        };
+        actions.Children.Add(openWinUpd);
+        actions.Children.Add(limitBtn);
+
+        var dp = new DockPanel();
+        DockPanel.SetDock(actions, Dock.Right);
+        dp.Children.Add(actions);
+        dp.Children.Add(left);
+
+        // В узком окне (860px) переносим кнопки действий под заголовок, чтобы текст не сжимался в столбик
+        dp.SizeChanged += (_, _) =>
+        {
+            bool narrow = dp.ActualWidth - actions.DesiredSize.Width < 260;
+            if (narrow == (DockPanel.GetDock(actions) == Dock.Bottom)) return;
+            DockPanel.SetDock(actions, narrow ? Dock.Bottom : Dock.Right);
+            actions.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            actions.Margin = narrow ? new Thickness(50, 12, 0, 0) : new Thickness(16, 0, 0, 0);
+        };
+
+        UpdateWinHero("accent", Glyph.Sync, "Проверяю обновления…", "Ищу обновления Windows и драйверов · " + WinBuildSummary());
+
+        return new Border
+        {
+            Background = B("Panel"),
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(18, 14, 18, 14),
+            Margin = new Thickness(0, 0, 0, 18),
+            SnapsToDevicePixels = true,
+            Child = dp
+        };
+    }
+
+    private void UpdateWinHero(string tone, string glyph, string headline, string subtitle)
+    {
+        if (_winHeroTile == null || _winHeroIcon == null || _winHeroTitle == null || _winHeroSub == null) return;
+        string brushKey = tone switch { "ok" => "Ok", "warn" => "Warn", "bad" => "Bad", _ => "Accent" };
+        var brush = B(brushKey);
+        _winHeroIcon.Text = glyph;
+        _winHeroIcon.Foreground = brush;
+        if (brush is SolidColorBrush sb)
+            _winHeroTile.Background = new SolidColorBrush(Color.FromArgb(0x22, sb.Color.R, sb.Color.G, sb.Color.B));
+        else
+            _winHeroTile.Background = B("Surface2");
+        _winHeroTitle.Text = headline;
+        _winHeroSub.Text = Typo.Nbsp(subtitle);
+    }
+
+    private (StackPanel Section, TextBlock CountBadge, StackPanel Body) CreateHistorySection()
+    {
+        var section = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 2, 4) };
+        head.Children.Add(new TextBlock
+        {
+            Text = "\uE81C",
+            FontFamily = (FontFamily)FindResource("Icons"),
+            FontSize = 12.5,
+            Foreground = B("Accent"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 8, 0)
+        });
+        head.Children.Add(new TextBlock
+        {
+            Text = "УСТАНОВЛЕННЫЕ ОБНОВЛЕНИЯ",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var countBadge = new TextBlock
+        {
+            Text = "",
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Accent"),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed
+        };
+        head.Children.Add(countBadge);
+        section.Children.Add(head);
+
+        section.Children.Add(new TextBlock
+        {
+            Text = Typo.Nbsp("Последние обновления из журнала Windows. Нажмите на запись, чтобы открыть описание в базе Microsoft."),
+            Style = (Style)FindResource("SubText"),
+            FontSize = 12.5,
+            Margin = new Thickness(2, 0, 2, 10),
+            MaxWidth = 720,
+            HorizontalAlignment = HorizontalAlignment.Left
+        });
+
+        var body = new StackPanel();
+        var panel = new Border
+        {
+            Background = B("Panel"),
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(4, 2, 4, 2),
+            SnapsToDevicePixels = true,
+            Child = body
+        };
+        section.Children.Add(panel);
+        return (section, countBadge, body);
+    }
+
+    private void RenderInstalledHistory(StackPanel body, TextBlock countBadge, List<InstalledWinUpdate> items)
+    {
+        body.Children.Clear();
+        if (items.Count == 0)
+        {
+            countBadge.Text = "";
+            countBadge.Visibility = Visibility.Collapsed;
+            body.Children.Add(DrvRow("Сведения об установленных обновлениях недоступны.", "", null, B("Sub"), Glyph.Info));
+            TrimLastDivider(body);
+            return;
+        }
+
+        countBadge.Text = $"· {items.Count}";
+        countBadge.Visibility = Visibility.Visible;
+
+        var monoFont = new FontFamily("Cascadia Mono, Consolas, Courier New");
+        foreach (var item in items)
+        {
+            string? url = item.SupportUrl;
+            var row = new Border
+            {
+                Style = (Style)FindResource("Row"),
+                MinHeight = 46,
+                Padding = new Thickness(12, 9, 12, 9),
+                Cursor = url != null ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow
+            };
+            if (url != null)
+            {
+                row.ToolTip = $"Открыть {item.Kb} на сайте Microsoft";
+                row.MouseLeftButtonUp += (_, _) => Sh.Open(url);
+            }
+
+            var dp = new DockPanel();
+
+            var kbPill = new Border
+            {
+                Background = B("Surface2"),
+                BorderBrush = B("Line"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(8, 3, 8, 3),
+                MinWidth = 96,
+                Margin = new Thickness(0, 0, 14, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = item.Kb,
+                    FontFamily = monoFont,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = B("Accent"),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                }
+            };
+            DockPanel.SetDock(kbPill, Dock.Left);
+            dp.Children.Add(kbPill);
+
+            if (!string.IsNullOrEmpty(item.DateText) || url != null)
+            {
+                var right = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(14, 0, 0, 0)
+                };
+                if (!string.IsNullOrEmpty(item.DateText))
+                {
+                    right.Children.Add(new TextBlock
+                    {
+                        Text = item.DateText,
+                        FontSize = 12.5,
+                        Foreground = B("Sub"),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+                if (url != null)
+                {
+                    right.Children.Add(new TextBlock
+                    {
+                        Text = "\uE8A7",
+                        FontFamily = (FontFamily)FindResource("Icons"),
+                        FontSize = 11.5,
+                        Foreground = B("Sub"),
+                        Opacity = 0.72,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(string.IsNullOrEmpty(item.DateText) ? 0 : 10, 1, 0, 0)
+                    });
+                }
+                DockPanel.SetDock(right, Dock.Right);
+                dp.Children.Add(right);
+            }
+
+            var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            mid.Children.Add(new TextBlock
+            {
+                Text = item.Title,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Text"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            if (!string.IsNullOrEmpty(item.Description) && !string.Equals(item.Title, item.Description, StringComparison.OrdinalIgnoreCase))
+            {
+                mid.Children.Add(new TextBlock
+                {
+                    Text = item.Description,
+                    Style = (Style)FindResource("SubText"),
+                    FontSize = 12,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+            }
+            dp.Children.Add(mid);
+
+            row.Child = dp;
+            body.Children.Add(row);
+        }
+
+        TrimLastDivider(body);
+    }
+
     private async Task BuildWinTabAsync()
     {
         if (_winSearching || _winInstalling) return;
@@ -68,6 +381,9 @@ public partial class MainWindow
             NoteWin("Проверяю активацию и ищу обновления…");
             WinMain.Children.Clear();
             WinSide.Children.Clear();
+
+            // Верхняя карточка состояния и быстрых действий
+            WinMain.Children.Add(CreateWinHeroBar());
 
             // Плоские секции правого инспектора и секции левого полотна: страница не пустая, пока идёт долгий поиск
             WinSide.Children.Add(RailDivider());
@@ -87,14 +403,21 @@ public partial class MainWindow
             TrimLastDivider(drvBody);
             WinMain.Children.Add(drvSec);
 
+            var (histSec, histCount, histBody) = CreateHistorySection();
+            histBody.Children.Add(DrvRow("Читаю журнал установленных обновлений…", "Локальный опрос без выхода в сеть."));
+            TrimLastDivider(histBody);
+            WinMain.Children.Add(histSec);
+
+            bool rebootPending = WinUpdate.RebootPending();
             WinSide.Children.Add(RailDivider());
             WinSide.Children.Add(new TextBlock { Text = "СИСТЕМА", Style = (Style)FindResource("RailSecTitle") });
             var sysBody = new StackPanel();
             WinSide.Children.Add(sysBody);
-            FillWinSystem(sysBody);
+            FillWinSystem(sysBody, rebootPending);
 
-            // три проверки параллельно: активация быстрая, списки обновлений — нет
+            // четыре проверки параллельно: активация и локальный журнал быстрые, поиск обновлений — дольше
             var actTask = Task.Run(() => WinUpdate.Activation());
+            var histTask = Task.Run(() => WinUpdate.InstalledHistory(12));
             var updTask = Task.Run(() => WinUpdate.FindPending());
             var drvTask = Task.Run(() => Drivers.FindUpdates());
 
@@ -128,6 +451,10 @@ public partial class MainWindow
                 actBody.Children.Add(open);
             }
 
+            List<InstalledWinUpdate> history = new();
+            try { history = await histTask; } catch (Exception ex) { Log.Warn("Журнал обновлений: " + ex.Message); }
+            RenderInstalledHistory(histBody, histCount, history);
+
             List<WinPending>? pending = new(); string? updErr = null;
             try { (pending, updErr) = await updTask; } catch (Exception ex) { updErr = ex.Message; }
             pending ??= new();
@@ -140,19 +467,45 @@ public partial class MainWindow
             _drvUpdatesWin = drvUps;
             RenderDriverUpdates(drvBody, drvUps, drvErr);
 
+            _winLastChecked = DateTime.Now;
+            rebootPending = WinUpdate.RebootPending();
+            sysBody.Children.Clear();
+            FillWinSystem(sysBody, rebootPending);
+
             int problems = pending.Count + drvUps.Count;
-            NoteWin(updErr != null || drvErr != null ? "Не всё удалось проверить" : problems == 0 ? "Всё актуально" : $"Найдено обновлений: {problems}",
-                    updErr != null || drvErr != null ? "bad" : problems == 0 ? "ok" : "warn");
+            string checkedPrefix = $"Последняя проверка: {_winLastChecked:HH:mm} · {WinBuildSummary()}";
+            if (updErr != null || drvErr != null)
+            {
+                UpdateWinHero("warn", Glyph.Warn, "Не всё удалось проверить", checkedPrefix);
+                NoteWin("Не всё удалось проверить", "bad");
+            }
+            else if (problems > 0)
+            {
+                string sub = rebootPending ? checkedPrefix + " · Требуется перезагрузка" : checkedPrefix;
+                UpdateWinHero("accent", Glyph.Download, $"Доступно обновлений: {problems}", sub);
+                NoteWin($"Найдено обновлений: {problems}", "warn");
+            }
+            else if (rebootPending)
+            {
+                UpdateWinHero("warn", Glyph.Warn, "Требуется перезагрузка", checkedPrefix);
+                NoteWin("Требуется перезагрузка", "warn");
+            }
+            else
+            {
+                UpdateWinHero("ok", Glyph.Check, "Система актуальна", checkedPrefix);
+                NoteWin("Всё актуально", "ok");
+            }
         }
         catch (Exception ex)
         {
             Log.Warn("Windows: " + ex.Message); Log.Skip(ex.ToString());
+            UpdateWinHero("bad", Glyph.Warn, "Не удалось проверить обновления", WinBuildSummary());
             NoteWin("Не получилось проверить обновления. Нажмите «Проверить ещё раз».", "bad");
         }
         finally { _winSearching = false; SetOwn(BtnWinRefresh, true); }
     }
 
-    private void FillWinSystem(StackPanel body)
+    private void FillWinSystem(StackPanel body, bool reboot)
     {
         var s = _ctx.S;
         if (s == null)
@@ -162,8 +515,9 @@ public partial class MainWindow
         }
         string win = string.Join(" ", new[] { System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim(), s.Edition }.Where(x => !string.IsNullOrWhiteSpace(x)));
         body.Children.Add(new TextBlock { Text = win.Length > 0 ? win : "Windows", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
-        body.Children.Add(new TextBlock { Text = Environment.Is64BitOperatingSystem ? "64-битная система" : "32-битная система", Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 3, 0, 10) });
-        bool reboot = WinUpdate.RebootPending();
+        string arch = Environment.Is64BitOperatingSystem ? "64-битная система" : "32-битная система";
+        string buildInfo = s.Build > 0 ? $"{arch} · {s.Build}.{s.Ubr}" : arch;
+        body.Children.Add(new TextBlock { Text = buildInfo, Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 3, 0, 10) });
         var rb = new StackPanel { Orientation = Orientation.Horizontal };
         rb.Children.Add(new TextBlock
         {
@@ -199,7 +553,7 @@ public partial class MainWindow
         }
         if (list.Count == 0)
         {
-            body.Children.Add(DrvRow("Обновлений нет", "", null, B("Ok"), Glyph.Check));
+            body.Children.Add(DrvRow("Обновлений нет", "Новых обновлений системы не найдено.", null, B("Ok"), Glyph.Check));
             TrimLastDivider(body);
             return;
         }
