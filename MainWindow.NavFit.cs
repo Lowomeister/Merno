@@ -3,72 +3,113 @@
 
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
+using System.Windows.Controls.Primitives;
 
 namespace Merno;
 
-// Меню слева в невысоком окне. При масштабе Windows 150 % на ноутбуке 1920×1080 окну остаётся около 640 точек
-// по высоте, а меню нужно около 680: пункты ниже «Обновлений Windows» срезались без намёка, что их можно прокрутить.
-// Сначала пункты становятся ниже (34 вместо 40); если и так не влезает, сверху/снизу
-// появляется затухание со стрелкой. Полоса прокрутки остаётся скрытой: с ней меняется ширина меню и раскладка
-// зацикливается (см. MainWindow.xaml). Затухание лежит поверх списка и ширину не меняет.
+// Адаптивная верхняя полоска разделов: всё, что не помещается по ширине окна,
+// автоматически переносится в выпадающее меню «Ещё ▾» без горизонтальной прокрутки.
 public partial class MainWindow
 {
-    private const double NavNormalHeight = 40, NavCompactHeight = 34;
-    private bool _navCompact, _navFitBusy;
-    /// <summary>Высота меню, при которой обычные пункты помещаются целиком (замерена, когда они не поместились).</summary>
-    private double _navNeed;
+    private bool _navFitBusy;
+    private readonly List<RadioButton> _overflowNavItems = new();
+
+    private RadioButton[] TopNavItems() => new[]
+    {
+        NavHome, NavApps, NavRuntime, NavDrivers, NavUpdates,
+        NavStartup, NavClean, NavTools, NavQuick, NavTweaks, NavMenu
+    };
 
     private void InitNavFit()
     {
-        var side = ((SolidColorBrush)B("Side")).Color;
-        NavFadeTopBg.Background = Fade(side, opaqueAtTop: true);
-        NavFadeBottomBg.Background = Fade(side, opaqueAtTop: false);
-        NavScroll.ScrollChanged += (_, _) => UpdateNavFit();
-        SideBar.SizeChanged += (_, _) => UpdateNavFit();
-        NavMore.Click += (_, _) => NavScroll.ScrollToVerticalOffset(NavScroll.VerticalOffset + NavScroll.ViewportHeight * 0.8);
-        NavLess.Click += (_, _) => NavScroll.ScrollToVerticalOffset(NavScroll.VerticalOffset - NavScroll.ViewportHeight * 0.8);
+        TopNavBar.SizeChanged += (_, _) => UpdateNavFit();
+        NavOverflowBtn.Click += (_, _) => OpenNavOverflowMenu();
+        Loaded += (_, _) => UpdateNavFit();
     }
 
-    /// <summary>Затухание к краю меню: у края сплошной фон (на нём стрелка), дальше прозрачно (пункт уходит под него).</summary>
-    private static LinearGradientBrush Fade(Color c, bool opaqueAtTop)
+    private void OpenNavOverflowMenu()
     {
-        var solid = Color.FromArgb(255, c.R, c.G, c.B);
-        var clear = Color.FromArgb(0, c.R, c.G, c.B);
-        var stops = opaqueAtTop
-            ? new GradientStopCollection { new(solid, 0), new(solid, 0.45), new(clear, 1) }
-            : new GradientStopCollection { new(clear, 0), new(solid, 0.55), new(solid, 1) };
-        return new LinearGradientBrush(stops, 90);
+        if (_overflowNavItems.Count == 0) return;
+        var menu = new ContextMenu();
+        foreach (var rb in _overflowNavItems)
+        {
+            var target = rb;
+            var mi = new MenuItem
+            {
+                Header = target.Content?.ToString() ?? "",
+                IsCheckable = true,
+                IsChecked = target.IsChecked == true
+            };
+            mi.Click += (_, _) =>
+            {
+                target.IsChecked = true;
+                UpdateNavFit();
+            };
+            menu.Items.Add(mi);
+        }
+        menu.PlacementTarget = NavOverflowBtn;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
     }
 
     private void UpdateNavFit()
     {
-        if (_navFitBusy || NavScroll.ViewportHeight <= 0) return;
+        if (_navFitBusy || TopNavBar == null) return;
+        double available = TopNavBar.ActualWidth;
+        if (available <= 0) return;
         _navFitBusy = true;
         try
         {
-            double over = NavScroll.ExtentHeight - NavScroll.ViewportHeight;
-            if (!_navCompact && over > 0.5)
+            var items = TopNavItems();
+            var eligible = new List<RadioButton>(items.Length);
+            foreach (var rb in items)
             {
-                // запас по высоте запоминаем до сжатия: вернуть обычные пункты, только когда они точно поместятся
-                _navCompact = true;
-                _navNeed = SideBar.ActualHeight + over;
-                SideBar.Resources["NavItemHeight"] = NavCompactHeight;
+                bool isAdvanced = rb == NavTweaks || rb == NavMenu;
+                if (isAdvanced && !_settings.Advanced)
+                {
+                    rb.Visibility = Visibility.Collapsed;
+                    continue;
+                }
+                rb.Visibility = Visibility.Visible;
+                rb.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                eligible.Add(rb);
             }
-            else if (_navCompact && SideBar.ActualHeight >= _navNeed)
+
+            double totalWidth = eligible.Sum(r => r.DesiredSize.Width);
+            _overflowNavItems.Clear();
+
+            if (totalWidth <= available - 4)
             {
-                _navCompact = false;
-                SideBar.Resources["NavItemHeight"] = NavNormalHeight;
+                NavOverflowBtn.Visibility = Visibility.Collapsed;
+                return;
             }
-            bool below = NavScroll.VerticalOffset < NavScroll.ScrollableHeight - 0.5;
-            bool above = NavScroll.VerticalOffset > 0.5;
-            NavFadeBottom.Visibility = below ? Visibility.Visible : Visibility.Collapsed;
-            NavFadeTop.Visibility = above ? Visibility.Visible : Visibility.Collapsed;
+
+            double budget = Math.Max(0, available - 76); // место под «Ещё ▾»
+            double used = 0;
+            bool activeInOverflow = false;
+            foreach (var rb in eligible)
+            {
+                double w = rb.DesiredSize.Width;
+                if (used + w <= budget || used == 0)
+                {
+                    rb.Visibility = Visibility.Visible;
+                    used += w;
+                }
+                else
+                {
+                    rb.Visibility = Visibility.Collapsed;
+                    _overflowNavItems.Add(rb);
+                    if (rb.IsChecked == true) activeInOverflow = true;
+                }
+            }
+
+            NavOverflowBtn.Visibility = _overflowNavItems.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            NavOverflowBtn.Foreground = activeInOverflow ? B("Accent") : B("Sub");
         }
         finally { _navFitBusy = false; }
     }
 
-    /// <summary>Для снимков (--shot): плотное ли меню и есть ли скрытые пункты.</summary>
+    /// <summary>Для снимков (--shot): сколько пунктов ушло в «Ещё ▾».</summary>
     private string NavFitState() =>
-        (_navCompact ? "плотное" : "обычное") + (NavFadeBottom.Visibility == Visibility.Visible ? ", ниже есть ещё" : "");
+        _overflowNavItems.Count == 0 ? "все влезли" : $"в «Ещё»: {_overflowNavItems.Count}";
 }

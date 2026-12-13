@@ -244,6 +244,7 @@ public partial class MainWindow : Window
         BtnUnRefresh.Click += (_, _) => Fire(BuildUninstallAsync, "Удаление программ");
         // новые части — каждая в своём partial-файле
         InitFirstRun(); InitTransfer();
+        InitHomeCommand(); // MainWindow.HomeCommand.cs
         InitWhatsNew();   // MainWindow.WhatsNew.cs
         InitUpdate();     // MainWindow.Update.cs
         InitSorting();    // MainWindow.Builtin.cs
@@ -778,86 +779,23 @@ public partial class MainWindow : Window
     private bool _sideShown = true;
     private const double AutoCollapseBelow = 1000;
 
-    /// <summary>Окно стало уже 1000 — сворачиваем меню в иконки, чтобы страницам хватило места; шире — возвращаем как было.</summary>
-    private void AutoSide()
-    {
-        if (_settings == null || SideBar == null) return;
-        bool want = _settings.SideOpen && ActualWidth / _uiScale >= AutoCollapseBelow;   // в единицах содержимого (с учётом «Размера интерфейса»)
-        if (want != _sideShown) ApplySide(want, true);
-    }
+    private void AutoSide() => UpdateNavFit();
+    private void ApplySide(bool open, bool animate) => UpdateNavFit();
 
     private void SetSide(bool open, bool save)
     {
         _settings.SideOpen = open;
-        // в узком окне раскрытое меню не помещается: запоминаем выбор, показываем свёрнутым
-        ApplySide(open && (ActualWidth <= 0 || ActualWidth / _uiScale >= AutoCollapseBelow || save), save);
         if (SetSideOpen.IsChecked != open) SetSideOpen.IsChecked = open;
         if (save) _settings.Save();
-    }
-
-    private void ApplySide(bool open, bool animate)
-    {
-        _sideShown = open;
-        // Без анимации ширины: при ней вся страница перекладывалась на каждом кадре (на 144–165 Гц — до 165 раз
-        // в секунду, с подсчётом «ещё» в каждой строке) — окно тормозило, процессор нагружался. Теперь одна перекладка,
-        // а «свайп» рисуется поверх неё (AnimateSide): сдвиг и маска не перекладывают страницу.
-        SideBar.BeginAnimation(WidthProperty, null);
-        double from = SideBar.ActualWidth > 0 ? SideBar.ActualWidth : SideBar.Width;
-        SideBar.Width = open ? 224 : 64;
-        if (animate) AnimateSide(from, SideBar.Width);
-        NavToggle.Content = "\uE700";   // три полоски — привычный значок меню, одинаковый в обоих видах
-        NavToggle.ToolTip = open ? "Свернуть меню" : "Развернуть меню";
-        // кнопка сворачивания всегда под логотипом — не переезжает; «Назад» — справа от логотипа (раскрыто) или под ней (свёрнуто)
-        NavToggle.Margin = new Thickness(16, 48, 0, 0);
-        // раскрыто — «Назад» и «Вперёд» парой у правого края меню, свёрнуто — под кнопкой меню
-        BtnBack.HorizontalAlignment = open ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        BtnBack.Margin = open ? new Thickness(0, 48, 46, 0) : new Thickness(16, 84, 0, 0);
-         BtnForward.HorizontalAlignment = open ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        BtnForward.Margin = open ? new Thickness(0, 48, 16, 0) : new Thickness(16, 120, 0, 0);
-        SideHead.Height = open ? 84 : 156;
-        AdvLabel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        AdvLine.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
-        // ресурс — в самом меню, а не во всём окне: смена ресурса окна перепроверяла каждый элемент всех открытых
-        // разделов (до секунды фриза при сворачивании), а так затрагивается только меню
-        SideBar.Resources["NavLabelVis"] = open ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    /// <summary>
-    /// Плавный «свайп» меню без перекладки страницы на каждом кадре: ширина уже сменилась (одна перекладка),
-    /// содержимое справа стартует со старого места и доезжает сдвигом (RenderTransform), а раскрывающееся меню
-    /// проявляется маской слева направо. Если в Windows выключена анимация — сразу, без движения.
-    /// </summary>
-    private void AnimateSide(double from, double to)
-    {
-        double delta = to - from;
-        if (Math.Abs(delta) < 1 || ShotDir != null || !SystemParameters.ClientAreaAnimation || !IsLoaded) return;
-        var dur = new Duration(TimeSpan.FromMilliseconds(220));
-        var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
-
-        if (MainArea.RenderTransform is not System.Windows.Media.TranslateTransform shift)
-            MainArea.RenderTransform = shift = new System.Windows.Media.TranslateTransform();
-        double start = shift.X - delta;   // если прошлая анимация не доехала — продолжаем с текущего места
-        shift.BeginAnimation(System.Windows.Media.TranslateTransform.XProperty,
-            new System.Windows.Media.Animation.DoubleAnimation(start, 0, dur) { EasingFunction = ease });
-
-        if (delta > 0)
-        {
-            var clip = new System.Windows.Media.RectangleGeometry(new Rect(0, 0, from, Math.Max(1, SideBar.ActualHeight)));
-            SideBar.Clip = clip;
-            var reveal = new System.Windows.Media.Animation.RectAnimation(new Rect(0, 0, to, Math.Max(1, SideBar.ActualHeight)), dur) { EasingFunction = ease };
-            reveal.Completed += (_, _) => { if (SideBar.Clip == clip) SideBar.Clip = null; };
-            clip.BeginAnimation(System.Windows.Media.RectangleGeometry.RectProperty, reveal);
-        }
-        else SideBar.Clip = null;
+        UpdateNavFit();
     }
 
     private void SetAdvancedMode(bool on)
     {
         _settings.Advanced = on;
-        var v = on ? Visibility.Visible : Visibility.Collapsed;
-        AdvancedNav.Visibility = v;
         if (SetAdvanced.IsChecked != on) SetAdvanced.IsChecked = on;
         if (!on && (NavTweaks.IsChecked == true || NavMenu.IsChecked == true)) NavHome.IsChecked = true;
+        UpdateNavFit();
         _settings.Save();
     }
 
