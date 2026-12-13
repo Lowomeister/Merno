@@ -440,20 +440,21 @@ public static class Backup
 
     public static (bool Found, string Name, DateTime When) LastRestorePoint()
     {
-        try
+        int bestSeq = -1;
+        string bestName = "";
+        DateTime bestWhen = default;
+        Wmi.TryQuery("SELECT SequenceNumber, Description, CreationTime FROM SystemRestore", row =>
         {
-            var (_, o) = Sh.PS("$r = Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Sort-Object SequenceNumber | Select-Object -Last 1; " +
-                               "if ($r) { '{0}|{1:o}' -f $r.Description, [System.Management.ManagementDateTimeConverter]::ToDateTime($r.CreationTime) }", 60_000);
-            foreach (var line in (o ?? "").Split('\n').Select(l => l.Trim()))
+            int seq = Wmi.Int(row, "SequenceNumber", -1);
+            var when = Wmi.Date(row, "CreationTime");
+            if (seq >= bestSeq && when.HasValue)
             {
-                int i = line.LastIndexOf('|');
-                if (i <= 0) continue;
-                if (DateTime.TryParse(line[(i + 1)..], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var when))
-                    return (true, line[..i], when);
+                bestSeq = seq;
+                bestName = Wmi.Str(row, "Description");
+                bestWhen = when.Value;
             }
-        }
-        catch { }
-        return (false, "", default);
+        }, @"root\default");
+        return bestSeq >= 0 ? (true, bestName, bestWhen) : (false, "", default);
     }
 
     public static void Rollback(string file)

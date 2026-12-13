@@ -28,13 +28,25 @@ public class Ctx
     public bool AppxKnown;
     public bool DefenderDisabled;
 
+    internal static (bool Ok, bool RealTimeEnabled, bool TamperProtected) QueryDefenderStatus()
+    {
+        bool? rt = null, tamper = null;
+        bool ok = Wmi.TryQuery("SELECT RealTimeProtectionEnabled, IsTamperProtected FROM MSFT_MpComputerStatus", row =>
+        {
+            rt ??= Wmi.Bool(row, "RealTimeProtectionEnabled");
+            tamper ??= Wmi.Bool(row, "IsTamperProtected");
+        }, @"root\Microsoft\Windows\Defender");
+        if (ok && rt.HasValue && tamper.HasValue) return (true, rt.Value, tamper.Value);
+        return (false, false, false);
+    }
+
     public void RefreshAppx()
     {
         var (appxCode, o) = Sh.PS("Get-AppxPackage -AllUsers -ErrorAction Stop | ForEach-Object { $_.Name }", 120_000);
         AppxKnown = appxCode == 0;
         Appx = new HashSet<string>(o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0), StringComparer.OrdinalIgnoreCase);
-        var (code, status) = Sh.PS("$s=Get-MpComputerStatus -ErrorAction Stop; \"$($s.RealTimeProtectionEnabled)|$($s.IsTamperProtected)\"", 30_000);
-        DefenderDisabled = code == 0 && DefenderIsDisabled(status);
+        var def = QueryDefenderStatus();
+        DefenderDisabled = def.Ok && !def.RealTimeEnabled && !def.TamperProtected;
     }
     internal static bool DefenderIsDisabled(string status) => string.Equals(status?.Trim(), "False|False", StringComparison.OrdinalIgnoreCase);
     public bool HasAppx(params string[] names) => !AppxKnown || names.Any(n => Appx.Contains(n));
@@ -299,10 +311,14 @@ foreach ($a in @({list})) {{
                     D(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard", "EnableVirtualizationBasedSecurity", 0) },
             Do = c => {
                 // если защита закреплена в UEFI (часто на ноутбуках и рабочих ПК), реестр её не выключит — говорим честно
-                var (_, o) = Sh.PS("(Get-CimInstance -Namespace root\\Microsoft\\Windows\\DeviceGuard -ClassName Win32_DeviceGuard).VirtualizationBasedSecurityStatus", 30_000);
+                int vbsStatus = 0;
+                Wmi.TryQuery("SELECT VirtualizationBasedSecurityStatus FROM Win32_DeviceGuard", row =>
+                {
+                    vbsStatus = Wmi.Int(row, "VirtualizationBasedSecurityStatus");
+                }, @"root\Microsoft\Windows\DeviceGuard");
                 if (VbsLocked())
                     throw new IOException("«Целостность памяти» закреплена в UEFI: Windows не даст её выключить отсюда. Выключите её в BIOS или в «Безопасность Windows» → «Безопасность устройства».");
-                if (o.Trim() == "2") Log.Write("    после перезагрузки «Целостность памяти» выключится");
+                if (vbsStatus == 2) Log.Write("    после перезагрузки «Целостность памяти» выключится");
             } },
 
         // ================= ИГРЫ =================
@@ -534,22 +550,17 @@ foreach ($a in @({list})) {{
             Hint="Компьютер останется без защиты от вирусов. Если Windows не даст выключить, Merno откроет нужное окно. Выключите в нём «Защиту от подделки» и нажмите ещё раз.",
             Test = c => c.DefenderDisabled,
             Do = c => {
-                var (_, st) = Sh.PS("$s = Get-MpComputerStatus -ErrorAction Stop; \"$($s.RealTimeProtectionEnabled)|$($s.IsTamperProtected)\"", 30_000);
-                var parts = st.Trim().Split('|');
-                if (parts.Length != 2)
-                {
+                var def = Ctx.QueryDefenderStatus();
+                if (!def.Ok)
                     throw new IOException("Не удалось определить состояние Защитника Windows. Изменения не внесены.");
-                }
-                bool wasOff = parts[0].Equals("False", StringComparison.OrdinalIgnoreCase);
-                bool tamper = parts[1].Equals("True", StringComparison.OrdinalIgnoreCase);
+                bool wasOff = !def.RealTimeEnabled;
+                bool tamper = def.TamperProtected;
                 if (tamper)
                 {
                     c.DefenderDisabled = false;
                     Sh.Open("windowsdefender://threatsettings");
                     throw new IOException("Включена «Защита от подделки», поэтому Windows не даёт выключить Защитник. Выключите её в открывшемся окне и нажмите ещё раз. Пока ничего не изменено.");
                 }
-                if (!bool.TryParse(parts[0], out _) || !bool.TryParse(parts[1], out _))
-                    throw new IOException("Windows вернула неизвестное состояние Защитника. Изменения не внесены.");
                 Backup.RecordDefender();
                 // политики пишем и когда уже выключен — чтобы Защитник не включился сам
                 foreach (var r in new[] {
@@ -561,8 +572,8 @@ foreach ($a in @({list})) {{
                     if (!Reg.Set(r.Hive, r.Path, r.Name, r.Value, r.Kind)) throw new IOException("Не удалось сохранить политику Защитника. Исходное состояние сохранено для отката.");
                 if (wasOff) { c.DefenderDisabled = true; Log.Ok("Защитник Windows уже выключен."); return; }
                 Sh.PS("Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -MAPSReporting 0 -SubmitSamplesConsent 2 -ErrorAction SilentlyContinue", 60_000);
-                var (_, now) = Sh.PS("(Get-MpComputerStatus).RealTimeProtectionEnabled", 30_000);
-                c.DefenderDisabled = now.Trim().Equals("False", StringComparison.OrdinalIgnoreCase);
+                var after = Ctx.QueryDefenderStatus();
+                c.DefenderDisabled = after.Ok && !after.RealTimeEnabled;
                 if (c.DefenderDisabled) Log.Ok("Защитник Windows выключен.");
                 else throw new IOException("Windows не дала выключить Защитник. Исходное состояние сохранено для отката.");
             } },

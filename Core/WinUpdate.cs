@@ -21,23 +21,17 @@ public static class WinUpdate
     /// <summary>Статус активации. Active: true/false, null — не удалось определить.</summary>
     public static (bool? Active, string Text) Activation()
     {
-        var (_, o) = Sh.PS(@"try {
-  $p = @(Get-CimInstance SoftwareLicensingProduct -Filter ""PartialProductKey IS NOT NULL AND ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f'"")
-  if ($p.Count -eq 0) { 'RES:NONE' } else {
-    $ok = @($p | Where-Object { $_.LicenseStatus -eq 1 }).Count
-    if ($ok -gt 0) { 'RES:1' } else { 'RES:' + [int]$p[0].LicenseStatus }
-  }
-} catch { 'ERR:' + $_.Exception.Message }", 60_000);
-        var line = (o ?? "").Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("RES:") || l.StartsWith("ERR:")) ?? "";
-        if (line.Length == 0 || line.StartsWith("ERR:")) return (null, "Не удалось проверить активацию");
-        var v = line[4..];
-        if (v == "1") return (true, "Windows активирована");
-        if (v == "NONE") return (false, "Windows не активирована");
+        var statuses = new List<int>();
+        bool ok = Wmi.TryQuery("SELECT LicenseStatus FROM SoftwareLicensingProduct WHERE PartialProductKey IS NOT NULL AND ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f'",
+            row => statuses.Add(Wmi.Int(row, "LicenseStatus", -1)));
+        if (!ok) return (null, "Не удалось проверить активацию");
+        if (statuses.Count == 0) return (false, "Windows не активирована");
+        if (statuses.Contains(1)) return (true, "Windows активирована");
         // LicenseStatus: 2, 3 и 6 — срок на активацию ещё идёт, 5 — срок истёк
-        return (false, v switch
+        return (false, statuses[0] switch
         {
-            "2" or "3" or "6" => "Windows ещё не активирована",
-            "5" => "Windows не активирована, пробный срок закончился",
+            2 or 3 or 6 => "Windows ещё не активирована",
+            5 => "Windows не активирована, пробный срок закончился",
             _ => "Windows не активирована"
         });
     }
