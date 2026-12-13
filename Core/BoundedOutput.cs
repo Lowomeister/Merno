@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Text;
 
 namespace Merno.Core;
@@ -8,7 +10,7 @@ namespace Merno.Core;
 internal static class BoundedOutput
 {
     internal sealed record Result(string Text, bool Truncated);
-    internal static async Task<Result> ReadAsync(TextReader reader, Action<string> onLine = null, int limit = 2 * 1024 * 1024)
+    internal static async Task<Result> ReadAsync(TextReader reader, Action<string>? onLine = null, int limit = 2 * 1024 * 1024)
     {
         var output = new StringBuilder();
         var line = new StringBuilder();

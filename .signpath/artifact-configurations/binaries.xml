@@ -12,8 +12,5 @@
     <directory path="app">
       <pe-file path="Merno.exe" product-name="Merno" product-version="${version}" company-name="Merno contributors"><authenticode-sign /></pe-file>
     </directory>
-    <directory path="portable">
-      <pe-file path="Merno.exe" product-name="Merno" product-version="${version}" company-name="Merno contributors"><authenticode-sign /></pe-file>
-    </directory>
   </zip-file>
 </artifact-configuration>

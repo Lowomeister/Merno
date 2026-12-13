@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Text.Json;
 
 namespace Merno.Core;
 
 public class TempReading
 {
-    public string Name { get; set; }
+    public string? Name { get; set; }
     /// <summary>Температура в градусах. null — узнать не удалось.</summary>
     public int? C { get; set; }
     /// <summary>Дополнительная строка: загрузка, обороты вентилятора.</summary>
-    public string Extra { get; set; }
+    public string? Extra { get; set; }
     /// <summary>Пояснение, если температуру узнать не получилось.</summary>
-    public string Why { get; set; }
+    public string? Why { get; set; }
     /// <summary>Видеокарта (обновляется часто), иначе диск.</summary>
     public bool Gpu { get; set; }
 }
@@ -35,7 +37,7 @@ public class TempsResult
 /// Поэтому пустой ответ — это нормально, а не ошибка: так и пишем пользователю.</summary>
 public static class Temps
 {
-    static string NvidiaSmi()
+    static string? NvidiaSmi()
     {
         foreach (var p in new[]
         {
@@ -57,7 +59,7 @@ public static class Temps
 
     static void Gpu(TempsResult r)
     {
-        string smi = NvidiaSmi();
+        string? smi = NvidiaSmi();
         if (smi == null) return;
         var (code, o) = Sh.Run(smi,
             "--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total,fan.speed --format=csv,noheader,nounits", 15_000);
@@ -101,14 +103,14 @@ try {
         if (root.TryGetProperty("disks", out var disks) && disks.ValueKind == JsonValueKind.Array)
             foreach (var d in disks.EnumerateArray())
             {
-                string name = d.TryGetProperty("n", out var n) ? n.ToString() : "Диск";
+                string name = d.TryGetProperty("n", out var n) ? n.ToString() ?? "Диск" : "Диск";
                 int? t = d.TryGetProperty("t", out var te) && te.TryGetInt32(out var tv) ? tv : null;
                 r.Items.Add(new TempReading { Name = name, C = t, Why = t == null ? "накопитель не отдаёт температуру" : null });
             }
     }
 
     /// <summary>Цвет и подпись для готового значения: до 70 — норма, до 85 — тепло, выше — горячо.</summary>
-    public static string Level(int? c) =>
+    public static string? Level(int? c) =>
         c == null ? null : c < 70 ? "норма" : c < 85 ? "тепло" : "горячо";
 
     public static string Text(int? c) => c == null ? "нет данных" : $"{c} °C";

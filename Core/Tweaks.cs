@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using Microsoft.Win32;
 
 namespace Merno.Core;
 
 public record RegOp(string Hive, string Path, string Name, object Value, RegistryValueKind Kind = RegistryValueKind.DWord)
 {
-    public Func<SysInfo, bool> Cond { get; init; }
-    public bool Applicable(SysInfo s) => Cond == null || s != null && Cond(s);
-    public Func<SysInfo, object> ValueFor { get; init; }
-    public object ExpectedValue(SysInfo s) => ValueFor == null ? Value : ValueFor(s);
+    public Func<SysInfo, bool>? Cond { get; init; }
+    public bool Applicable(SysInfo? s) => Cond == null || s != null && Cond(s);
+    public Func<SysInfo, object?>? ValueFor { get; init; }
+    public object ExpectedValue(SysInfo? s) => ValueFor == null ? Value : ValueFor(s!) ?? Value;
     public int ClearBits { get; init; }
-    internal static string ClearFlags(object current, int bits)
+    internal static string ClearFlags(object? current, int bits)
     {
         if (!int.TryParse(current?.ToString(), out int flags) || flags < 0) throw new IOException("Не удалось прочитать текущие параметры специальных возможностей.");
         return (flags & ~bits).ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -21,7 +23,7 @@ public record RegOp(string Hive, string Path, string Name, object Value, Registr
 
 public class Ctx
 {
-    public SysInfo S;
+    public SysInfo? S;
     public HashSet<string> Appx = new(StringComparer.OrdinalIgnoreCase);
     public bool AppxKnown;
     public bool DefenderDisabled;
@@ -40,32 +42,34 @@ public class Ctx
 
 public class Tweak
 {
-    public string Id, Cat, Name, Desc, Hint;
+    public string Id = "", Cat = "", Name = "", Desc = "", Hint = "";
     public bool Rec, Game, Min, Reboot;
     /// <summary>false — твик удаляет приложения, автоматически вернуть нельзя.</summary>
     public bool CanRevert = true;
     public int Risk; // 0 — безопасно, 1 — осторожно, 2 — риск
     /// <summary>Отдельное второе подтверждение перед включением (после общего «могут сломать Windows»). null — не нужно.</summary>
-    public string Confirm;
+    public string? Confirm;
     public List<RegOp> Reg = new();
     public List<(string Svc, int Start)> Svc = new();
     public List<string> Tasks = new();
-    public Func<SysInfo, bool> Cond;
-    public Func<Ctx, bool> Test;
-    public Action<Ctx> Do;
+    /// <summary>Сначала Do, потом реестр/службы: vbs_off должен проверить UEFI-lock до записи.</summary>
+    public bool DoFirst;
+    public Func<SysInfo, bool>? Cond;
+    public Func<Ctx, bool>? Test;
+    public Action<Ctx>? Do;
 
-    public bool Applicable(SysInfo s) => Cond == null || (s != null && Cond(s));
+    public bool Applicable(SysInfo? s) => Cond == null || (s != null && Cond(s));
 
-    public bool IsApplied(Ctx c)
+    public bool IsApplied(Ctx? c)
     {
         try
         {
             if (!Applicable(c?.S)) return false;
-            if (Test != null) return Test(c);
+            if (Test != null) return Test(c!);
             if (Reg.Count == 0 && Svc.Count == 0) return false;
             foreach (var r in Reg.Where(r => r.Applicable(c?.S)))
             {
-                object current = Core.Reg.Get(r.Hive, r.Path, r.Name);
+                object? current = Core.Reg.Get(r.Hive, r.Path, r.Name);
                 if (!Core.Reg.Equal(current, r.ClearBits == 0 ? r.ExpectedValue(c?.S) : RegOp.ClearFlags(current, r.ClearBits))) return false;
             }
             foreach (var (svc, start) in Svc)
@@ -80,7 +84,7 @@ public class Tweak
 
     public void Apply(Ctx c)
     {
-        if (!Applicable(c?.S)) throw new InvalidOperationException("Эта настройка не поддерживается текущей Windows.");
+        if (!Applicable(c.S)) throw new InvalidOperationException("Эта настройка не поддерживается текущей Windows.");
         if (IsApplied(c)) { Log.Skip($"Настройка «{Name}» уже применена"); return; }
         using var ownSession = Backup.Current == null ? Backup.Session() : null;
         Backup.CurrentTweak = Id;
@@ -91,6 +95,7 @@ public class Tweak
     void ApplyCore(Ctx c)
     {
         int failed = 0;
+        if (DoFirst) Do?.Invoke(c);
         foreach (var r in Reg.Where(r => r.Applicable(c?.S))) if (!Core.Reg.Set(r.Hive, r.Path, r.Name,
             r.ClearBits == 0 ? r.ExpectedValue(c?.S) : RegOp.ClearFlags(Core.Reg.Get(r.Hive, r.Path, r.Name), r.ClearBits), r.Kind)) failed++;
         foreach (var (svc, start) in Svc) if (!Core.Reg.SetService(svc, start)) failed++;
@@ -105,12 +110,17 @@ public class Tweak
             var (code, _) = Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{t}\" /Disable", 20_000);
             if (code != 0) failed++;
         }
-        Do?.Invoke(c);
+        if (!DoFirst) Do?.Invoke(c!);
         if (failed > 0)
         {
             // частично записанное откатывается как обычно, но применённым твик не считаем
             throw new IOException($"Настройка «{Name}» применена не полностью: не удалось изменить {failed} {SysInfo.Plural(failed, "параметр", "параметра", "параметров")}. Прежние значения сохранены для отката.");
         }
+        // Некоторые Do-твики меняют не реестр, а состояние Windows: проверяем, что оно действительно изменилось.
+        // Кэш списка приложений после удаления устарел — обновляем его до проверки.
+        if (c != null && (Id == "widgets" || Id == "xbox_bar")) c.RefreshAppx();
+        if (!IsApplied(c))
+            throw new IOException($"Настройка «{Name}» не применилась: Windows оставила прежнее состояние. Прежние значения сохранены для отката.");
         var cur = Backup.Current;
         if (cur != null) lock (cur) { if (!cur.Tweaks.Contains(Id)) cur.Tweaks.Add(Id); }
     }
@@ -149,7 +159,10 @@ public static class Catalog
     public static readonly string[] Categories =
         { "Производительность", "Игры", "Конфиденциальность", "Интерфейс", "Удобство", "Проводник", "Службы", "Обновления", "Приложения", "Защита Windows" };
 
-    static string ActiveScheme()
+    /// <summary>Windows закрепила VBS в UEFI: реестр её не выключит.</summary>
+    static bool VbsLocked() => Reg.Get(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard", "Locked") is int locked && locked == 1;
+
+    static string? ActiveScheme()
     {
         var (_, o) = Sh.Run(Sh.Sys32("powercfg.exe"), "/getactivescheme", 10_000);
         var m = System.Text.RegularExpressions.Regex.Match(o, "[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}");
@@ -227,9 +240,13 @@ foreach ($a in @({list})) {{
                     if (!old.HasValue || scheme == null) throw new IOException("Не удалось сохранить исходную настройку питания.");
                     if (old.Value != 0)
                         Backup.AddPowerUndo($"/setacvalueindex {scheme} {sub} {set} {old.Value}");
-                    Sh.Run(Sh.Sys32("powercfg.exe"), $"/setacvalueindex SCHEME_CURRENT {sub} {set} 0");
+                    var (code, _) = Sh.Run(Sh.Sys32("powercfg.exe"), $"/setacvalueindex SCHEME_CURRENT {sub} {set} 0");
+                    if (code != 0) throw new IOException("Windows не изменила настройку энергосбережения устройств.");
                 }
-                Sh.Run(Sh.Sys32("powercfg.exe"), "/setactive SCHEME_CURRENT");
+                var (active, _) = Sh.Run(Sh.Sys32("powercfg.exe"), "/setactive SCHEME_CURRENT");
+                if (active != 0) throw new IOException("Windows не применила изменённую схему питания.");
+                if (PowerAc(USB_SUB, USB_SET) != 0 || PowerAc(PCIE_SUB, PCIE_SET) != 0)
+                    throw new IOException("Windows оставила энергосбережение USB/PCI Express включённым.");
             } },
         new Tweak { Id="power_throttling", Cat="Производительность", Rec=true, Game=true,
             Name="Не урезать скорость фоновых программ",
@@ -241,11 +258,13 @@ foreach ($a in @({list})) {{
             Desc="Освободит несколько ГБ на диске C.",
             Hint="Компьютер может включаться немного дольше. Обычный спящий режим продолжит работать.",
             Cond = s => !s.Laptop,
-            Test = c => !File.Exists(System.IO.Path.Combine(System.IO.Path.GetPathRoot(Environment.SystemDirectory), "hiberfil.sys")),
+            Test = c => !File.Exists(System.IO.Path.Combine(System.IO.Path.GetPathRoot(Environment.SystemDirectory)!, "hiberfil.sys")),
             Do = c => {
-                if (File.Exists(System.IO.Path.Combine(System.IO.Path.GetPathRoot(Environment.SystemDirectory), "hiberfil.sys")))
+                if (File.Exists(System.IO.Path.Combine(System.IO.Path.GetPathRoot(Environment.SystemDirectory)!, "hiberfil.sys")))
                     Backup.MarkHibernate();
-                Sh.Run(Sh.Sys32("powercfg.exe"), "/hibernate off"); } },
+                var (code, _) = Sh.Run(Sh.Sys32("powercfg.exe"), "/hibernate off");
+                if (code != 0) throw new IOException("Windows не выключила гибернацию. Проверьте журнал и попробуйте ещё раз.");
+            } },
         new Tweak { Id="mmcss", Cat="Производительность", Risk=1,
             Name="Приоритет для игр и мультимедиа",
             Desc="Играм и видео достаётся больше времени процессора.",
@@ -269,18 +288,21 @@ foreach ($a in @({list})) {{
             Name="Отключить индексацию поиска",
             Desc="Поиск в Пуске и Проводнике станет медленнее.",
             Svc = { ("WSearch", 4) } },
-        new Tweak { Id="vbs_off", Cat="Производительность", Risk=2, Reboot=true,
+        new Tweak { Id="vbs_off", Cat="Производительность", Risk=2, Reboot=true, DoFirst=true,
             Name="Отключить «Целостность памяти»",
             Desc="Снижает защиту системы. Некоторые античиты могут перестать работать.",
+            Confirm="Снижает защиту системы. Некоторые античиты могут перестать работать. Некоторые игры и программы — тоже.\n\nПродолжить только если точно знаете, зачем это нужно.",
+            Test = c => !VbsLocked() &&
+                        Reg.Equal(Reg.Get(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity", "Enabled"), 0) &&
+                        Reg.Equal(Reg.Get(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard", "EnableVirtualizationBasedSecurity"), 0),
             Reg = { D(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity", "Enabled", 0),
                     D(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard", "EnableVirtualizationBasedSecurity", 0) },
             Do = c => {
                 // если защита закреплена в UEFI (часто на ноутбуках и рабочих ПК), реестр её не выключит — говорим честно
                 var (_, o) = Sh.PS("(Get-CimInstance -Namespace root\\Microsoft\\Windows\\DeviceGuard -ClassName Win32_DeviceGuard).VirtualizationBasedSecurityStatus", 30_000);
-                var locked = Reg.Get(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard", "Locked");
-                if (locked != null && Reg.Equal(locked, 1))
-                    Log.Warn("«Целостность памяти» закреплена в UEFI. Merno не сможет её выключить. Выключите её в BIOS или в «Безопасность Windows» → «Безопасность устройства».");
-                else if (o.Trim() == "2") Log.Write("    после перезагрузки «Целостность памяти» выключится");
+                if (VbsLocked())
+                    throw new IOException("«Целостность памяти» закреплена в UEFI: Windows не даст её выключить отсюда. Выключите её в BIOS или в «Безопасность Windows» → «Безопасность устройства».");
+                if (o.Trim() == "2") Log.Write("    после перезагрузки «Целостность памяти» выключится");
             } },
 
         // ================= ИГРЫ =================
@@ -574,7 +596,10 @@ foreach ($a in @({list})) {{
                 string head = $"$pf86 = {Q(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86))}; " +
                               $"$pf = {Q(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))}; " +
                               $"$sr = {Q(Environment.GetFolderPath(Environment.SpecialFolder.Windows))}; " +
-                              $"$pd = {Q(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData))}\n";
+                              $"$pd = {Q(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData))}; " +
+                              $"$publicDesktop = {Q(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory))}; " +
+                              $"$userDesktop = {Q(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory))}; " +
+                              $"$appdata = {Q(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData))}\n";
                 var (code, o) = Sh.PS(head + @"$ErrorActionPreference='SilentlyContinue'
 Get-Process msedge,MicrosoftEdgeUpdate,widgets | Stop-Process -Force
 New-Item 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate' -Force | Out-Null
@@ -590,8 +615,8 @@ foreach ($root in ""$pf86\Microsoft\Edge\Application"", ""$pf\Microsoft\Edge\App
 }
 if ($madeStub) { Remove-Item ""$stub\MicrosoftEdge.exe"" -Force }
 Get-AppxPackage -AllUsers *MicrosoftEdge* | Where-Object { $_.Name -notlike '*WebView*' -and $_.NonRemovable -eq $false } | Remove-AppxPackage -AllUsers
-Remove-Item ""$env:PUBLIC\Desktop\Microsoft Edge.lnk"", ""$pd\Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk"", ""$env:USERPROFILE\Desktop\Microsoft Edge.lnk"" -Force
-Remove-Item ""$env:APPDATA\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Microsoft Edge.lnk"" -Force
+Remove-Item ""$publicDesktop\Microsoft Edge.lnk"", ""$pd\Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk"", ""$userDesktop\Microsoft Edge.lnk"" -Force
+Remove-Item ""$appdata\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Microsoft Edge.lnk"" -Force
 if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path ""$pf\Microsoft\Edge\Application\msedge.exe"")) { 'FAIL' } else { 'OK' }", 600_000);
                 if (code != 0 || !o.TrimEnd().EndsWith("OK", StringComparison.Ordinal) || o.Contains("FAIL")) throw new IOException("Удаление Edge не подтверждено. Проверьте журнал и повторите после перезагрузки.");
                 else Log.Ok("Edge удалён.");
@@ -702,10 +727,10 @@ if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path "
     /// null — нельзя: у настройки есть службы, задачи или своё действие, либо значение по умолчанию неизвестно.
     /// Политики (…\Policies\…) по умолчанию не заданы — их значение просто удаляется.
     /// </summary>
-    public static List<(RegOp Op, object Value)> DefaultsPlan(Tweak t, SysInfo s)
+    public static List<(RegOp Op, object? Value)>? DefaultsPlan(Tweak t, SysInfo? s)
     {
         if (t == null || !t.CanRevert || t.Do != null || t.Svc.Count > 0 || t.Tasks.Count > 0) return null;
-        var plan = new List<(RegOp, object)>();
+        var plan = new List<(RegOp, object?)>();
         foreach (var op in t.Reg.Where(o => o.Applicable(s)))
         {
             if (op.ClearBits != 0) return null;

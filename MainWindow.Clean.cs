@@ -304,6 +304,14 @@ public partial class MainWindow
         if (sel.Any(c => c.Recycle) && !Ask("Удалённое из корзины не вернуть. Очистить?", "Корзина", MessageBoxImage.Warning, "Очистить")) return;
         if (sel.Any(c => c.Leftovers) && !Ask("Папки остатков могут содержать настройки и сохранения, в том числе от переносных программ. Удалённые папки нельзя вернуть через откат. Продолжить?",
             "Остатки программ", MessageBoxImage.Warning, "Удалить остатки")) return;
+        if (!App.IsAdmin)
+        {
+            var r = await RunElevatedJobAsync(new ElevatedJob { Clean = sel.Select(c => c.Id).ToList() }, "Чищу с правами администратора…");
+            if (r == null) return;
+            SetStatus($"Очистка завершена. Освобождено: {Sh.Size(r.Freed)}");
+            BuildCleanList();
+            return;
+        }
         // подсчёт размера больше не нужен — строки сейчас изменятся
         _cleanMeasureGen++; _cleanMeasuring = false;
         foreach (var c in _clean) if (c.Size == -2) SetCleanSize(c);

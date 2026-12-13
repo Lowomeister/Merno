@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 namespace Merno.Core;
 
 internal static class DownloadTransfer
 {
     internal static async Task<long> CopyAsync(Stream source, Stream destination, long maximum,
-        TimeSpan idleTimeout, CancellationToken token, Func<long, Task> progress = null)
+        TimeSpan idleTimeout, CancellationToken token, Func<long, Task>? progress = null)
     {
         byte[] buffer = new byte[81920];
         long received = 0;

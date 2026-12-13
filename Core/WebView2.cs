@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
@@ -26,7 +28,7 @@ public static class WebView2
     /// Запись «зависла»: pv — правильная версия (не 0.0.0.0), а msedgewebview2.exe этой версии нет.
     /// exeExists получает только уже проверенную версию. Всё непонятное — «не зависла», ничего не делаем.
     /// </summary>
-    internal static bool IsStale(string pv, Func<string, bool> exeExists)
+    internal static bool IsStale(string? pv, Func<string, bool>? exeExists)
     {
         if (pv == null || exeExists == null || !VersionShape.IsMatch(pv)) return false;
         if (!Version.TryParse(pv, out var v)) return false;   // числа слишком большие
@@ -39,12 +41,12 @@ public static class WebView2
     /// <summary>Где искать запись и файлы: для всех пользователей и для текущего.</summary>
     sealed class Scope
     {
-        public string Tag;          // machine / user — в имени файла копии
+        public required string Tag;          // machine / user — в имени файла копии
         public RegistryHive Hive;
         public RegistryView View;
-        public string Clients;      // путь к Clients внутри куста
-        public string RegPath;      // тот же ключ для reg.exe
-        public string[] AppDirs;    // папки, где лежат версии WebView2
+        public required string Clients;      // путь к Clients внутри куста
+        public required string RegPath;      // тот же ключ для reg.exe
+        public required string[] AppDirs;    // папки, где лежат версии WebView2
         public RegistryKey Open() => RegistryKey.OpenBaseKey(Hive, View);
         public bool ExeExists(string pv) => AppDirs.Any(d => File.Exists(ExePath(d, pv)));
     }
@@ -80,7 +82,7 @@ public static class WebView2
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToArray();
 
-    static string ReadPv(Scope s)
+    static string? ReadPv(Scope s)
     {
         using var root = s.Open();
         using var key = root.OpenSubKey(s.Clients + "\\" + ClientId);
@@ -104,7 +106,7 @@ public static class WebView2
     static void Repair(Scope s)
     {
         if (s.AppDirs.Length == 0) return;   // не знаем, где искать файлы, — значит, и судить не можем
-        string pv = ReadPv(s);
+        string? pv = ReadPv(s);
         if (!IsStale(pv, s.ExeExists)) return;
 
         string backup = BackupPath(s.Tag);
@@ -116,7 +118,7 @@ public static class WebView2
         }
 
         // пока сохраняли копию, EdgeUpdate мог сам всё исправить
-        string again = ReadPv(s);
+        string? again = ReadPv(s);
         if (again != pv || !IsStale(again, s.ExeExists))
         {
             Log.Skip("WebView2: запись в реестре изменилась сама, не трогаю её.");

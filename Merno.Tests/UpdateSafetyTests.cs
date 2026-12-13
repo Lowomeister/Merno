@@ -14,7 +14,7 @@ public class UpdateSafetyTests
     [InlineData(@"C:\Users\Example\Desktop\Merno.exe")]
     [InlineData(@"D:\Merno.exe")]
     [InlineData(null)]
-    public void PortableCopyCannotSelfReplaceOrRunElevatedUpdate(string path) => Assert.False(Updater.CanSelfUpdate(path));
+    public void UninstalledCopyCannotSelfReplaceOrRunElevatedUpdate(string path) => Assert.False(Updater.CanSelfUpdate(path));
 
     [Theory]
     [InlineData("1.0.1", "1.0.0", true)]

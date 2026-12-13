@@ -1,6 +1,6 @@
 ﻿# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright © 2026 Merno contributors
-# Сборка: установщик, портативная версия и комплект обновления в dist\. Ничего не выпускает и не подписывает.
+# Сборка: установщик и комплект обновления в dist\. Ничего не выпускает и не подписывает.
 # Нужны .NET 10 SDK (версия — в global.json), Python 3.9 или новее, Inno Setup 6 и интернет (Zig и пакеты NuGet).
 param([switch]$NoPause)
 $ErrorActionPreference = 'Stop'
@@ -21,5 +21,5 @@ if ($LASTEXITCODE -ne 0) { Die 'не удалось подготовить ко�
 if ($LASTEXITCODE -ne 0) { Die 'сборка не удалась, причина — выше' }
 & python tools/native/smoke.py
 if ($LASTEXITCODE -ne 0) { Die 'собранные файлы не прошли проверку, причина — выше' }
-Write-Host 'Готово: dist\Merno-Setup.exe (установщик), dist\Merno-Portable.zip (портативная), dist\Merno-Setup.zip (для обновления по воздуху).'
+Write-Host 'Готово: dist\Merno-Setup.exe (установщик), dist\Merno-Setup.zip (для обновления по воздуху).'
 if (-not $NoPause) { Read-Host 'Нажмите Enter, чтобы закрыть' }

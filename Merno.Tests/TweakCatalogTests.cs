@@ -28,6 +28,7 @@ public class TweakCatalogTests
     [InlineData("uac_quiet")]
     [InlineData("defender_off")]
     [InlineData("smartscreen_off")]
+    [InlineData("vbs_off")]
     public void Отключение_защиты_спрашивает_дважды_и_не_входит_в_режимы(string id)
     {
         var all = Catalog.All();
@@ -43,5 +44,12 @@ public class TweakCatalogTests
     {
         var dup = Catalog.All().GroupBy(t => t.Id).Where(g => g.Count() > 1).Select(g => g.Key);
         Assert.Empty(dup);
+    }
+
+    [Fact]
+    public void Каждая_обратимая_настройка_риска_2_спрашивает_подтверждение()
+    {
+        var missing = Catalog.All().Where(t => t.Risk == 2 && t.CanRevert && string.IsNullOrWhiteSpace(t.Confirm)).Select(t => t.Id);
+        Assert.Empty(missing);
     }
 }

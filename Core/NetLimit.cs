@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -23,6 +25,27 @@ public static class NetLimit
     public static volatile int Mbps;
 
     const string DoKey = @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization";
+    static readonly string[] Names = { "DOMaxForegroundDownloadBandwidth", "DOMaxBackgroundDownloadBandwidth", "DOMaxDownloadBandwidth" };
+
+    /// <summary>Прежнее значение политики «Оптимизации доставки»: его вернём, когда лимит снимут.</summary>
+    public sealed class SavedValue
+    {
+        public string? Name { get; set; }
+        public bool Exists { get; set; }
+        public string? Kind { get; set; }
+        public long N { get; set; }
+        public string? S { get; set; }
+        public string? B64 { get; set; }
+    }
+
+    /// <summary>Чьи значения сейчас в политике: true — их поставил Merno, а в Values лежат прежние.</summary>
+    public sealed class State
+    {
+        public bool ByMerno { get; set; }
+        public List<SavedValue> Values { get; set; } = new();
+    }
+
+    public sealed record Result(bool Ok, bool WingetByMerno, bool DoByMerno);
 
     /// <summary>Пауза после очередной порции, чтобы средняя скорость не превышала лимит. total — скачано байт с начала.</summary>
     public static void Pace(long total, Stopwatch sw)
@@ -46,50 +69,201 @@ public static class NetLimit
         return ms > 5 ? (int)Math.Min(ms, 2000) : 0;
     }
 
-    /// <summary>Копировать поток с учётом лимита (для синхронных скачиваний).</summary>
-    public static void Copy(Stream src, Stream dst, Action<long> progress = null)
+    static string StatePath => Path.Combine(Log.DataDir, "netlimit.json");
+
+    internal static State LoadState(string path)
     {
-        var buf = new byte[1 << 16];
-        var sw = Stopwatch.StartNew();
-        long got = 0; int n;
-        while ((n = src.Read(buf, 0, buf.Length)) > 0)
+        try
         {
-            dst.Write(buf, 0, n); got += n;
-            progress?.Invoke(got);
-            Pace(got, sw);
+            if (!File.Exists(path)) return new State();
+            return JsonSerializer.Deserialize<State>(File.ReadAllText(path)) ?? new State();
         }
+        catch (Exception ex)
+        {
+            Log.Warn("Прежние настройки ограничения скорости не прочитались: " + ex.Message);
+            return new State();
+        }
+    }
+
+    internal static bool SaveState(string path, State state)
+    {
+        try { AtomicFile.Write(path, JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true })); return true; }
+        catch (Exception ex) { Log.Warn("Настройки ограничения скорости не сохранены: " + ex.Message); return false; }
+    }
+
+    /// <summary>
+    /// Записать/снять лимит в политике, не теряя чужие значения: перед первой записью сохраняем текущие,
+    /// при снятии возвращаем их. mbps = 0 и чужая политика — не трогаем ничего.
+    /// </summary>
+    internal static bool ApplyValues(int mbps, State state, Func<string, SavedValue?> read, Action<SavedValue> write,
+        Action<string> delete, Action save, out string? error)
+    {
+        error = null;
+        state.Values ??= new();
+        if (mbps > 0)
+        {
+            int kbps = mbps * 125;   // КБ/с
+            bool captured = false;
+            if (!state.ByMerno)
+            {
+                state.Values = Names.Select(read).Where(v => v != null).Select(v => v!).ToList();
+                state.ByMerno = true;
+                captured = true;
+                try { save(); }
+                catch (Exception ex)
+                {
+                    state.ByMerno = false; state.Values.Clear();
+                    error = "не удалось сохранить прежние значения: " + ex.Message;
+                    return false;
+                }
+            }
+            try
+            {
+                foreach (var name in Names)
+                    write(new SavedValue { Name = name, Exists = true, Kind = RegistryValueKind.DWord.ToString(), N = kbps });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                // частичная запись: возвращаем то, что было до неё
+                if (!RestoreValues(state, write, delete, out string? rollback))
+                    Log.Warn("Ограничение скорости: не удалось вернуть прежние значения: " + rollback);
+                if (captured) { state.ByMerno = false; state.Values.Clear(); try { save(); } catch { } }
+                error = ex.Message;
+                return false;
+            }
+        }
+        if (!state.ByMerno) return true;   // чужие значения не трогаем
+        if (!RestoreValues(state, write, delete, out error)) return false;
+        state.ByMerno = false; state.Values.Clear();
+        try { save(); } catch (Exception ex) { Log.Warn("Состояние ограничения скорости не сохранено: " + ex.Message); }
+        return true;
+    }
+
+    internal static bool RestoreValues(State state, Action<SavedValue> write, Action<string> delete, out string? error)
+    {
+        error = null;
+        int failed = 0;
+        foreach (var name in Names)
+        {
+            try
+            {
+                var saved = state.Values?.FirstOrDefault(v => string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (saved != null && saved.Exists) write(saved);
+                else delete(name);
+            }
+            catch (Exception ex) { failed++; error = ex.Message; }
+        }
+        if (failed > 0)
+        {
+            error = $"не удалось вернуть {failed} {SysInfo.Plural(failed, "значение", "значения", "значений")}: {error}";
+            return false;
+        }
+        return true;
     }
 
     /// <summary>
     /// Применить лимит к Windows и winget. wingetByMerno — ставил ли Merno раньше "do" в настройки winget
-    /// (тогда при снятии лимита убираем; свою настройку пользователя не трогаем). Возвращает новое значение этого флага.
+    /// (тогда при снятии лимита убираем; свою настройку пользователя не трогаем). doByMerno — стоят ли в политике
+    /// значения Merno. Ok = false — политику изменить не удалось; тогда UI не должен показывать «Готово».
     /// </summary>
-    public static bool ApplySystem(int mbps, bool wingetByMerno)
+    public static Result ApplySystem(int mbps, bool wingetByMerno, bool doByMerno)
     {
         Mbps = mbps;
+        using var ownSession = Backup.Current == null ? Backup.Session() : null;
+        bool hadState = File.Exists(StatePath);
+        var state = LoadState(StatePath);
+        // настройки старой версии: файла состояния ещё нет, но лимит могла ставить Merno
+        if (doByMerno && !state.ByMerno && !hadState) state.ByMerno = true;
+        bool wasByMerno = state.ByMerno;
+        bool ok; string? error = null;
         try
         {
-            if (mbps > 0)
+            RegistryKey? key = null;
+            try
             {
-                int kbps = mbps * 125;   // КБ/с
-                using var k = Registry.LocalMachine.CreateSubKey(DoKey, true);
-                k.SetValue("DOMaxForegroundDownloadBandwidth", kbps, RegistryValueKind.DWord);
-                k.SetValue("DOMaxBackgroundDownloadBandwidth", kbps, RegistryValueKind.DWord);
-                k.SetValue("DOMaxDownloadBandwidth", kbps, RegistryValueKind.DWord);   // то же для старых Windows 10 (до 2004)
-                Log.Ok($"Скорость скачивания ограничена: {mbps} Мбит/с (обновления Windows, Microsoft Store, программы)");
+                if (mbps > 0)
+                {
+                    key = Registry.LocalMachine.CreateSubKey(DoKey, true);
+                    if (key == null) throw new UnauthorizedAccessException("Нет доступа к политике «Оптимизации доставки».");
+                    // старая версия (до netlimit.json) писала ровно mbps*125 во все три значения. Если они совпадают,
+                    // это наши значения: чужих не сохраняем, при снятии лимита их можно удалить.
+                    if (!state.ByMerno && !hadState && LooksLikeMernoValues(mbps, name => ReadValue(key, name)))
+                    {
+                        state.ByMerno = true;
+                        if (!SaveState(StatePath, state)) throw new IOException("не удалось сохранить файл состояния.");
+                    }
+                    // прежние политики — в общий «Откат изменений» (как и netlimit.json для снятия лимита)
+                    if (!state.ByMerno)
+                        foreach (var name in Names) Backup.Record("HKLM", DoKey, name, key);
+                }
+                else if (state.ByMerno)
+                    key = Registry.LocalMachine.OpenSubKey(DoKey, true);   // снимаем только то, что ставили; пустой ключ не создаём
+                ok = ApplyValues(mbps, state,
+                    name => ReadValue(key, name),
+                    value => WriteValue(key, value),
+                    name => key?.DeleteValue(name, false),
+                    () => { if (!SaveState(StatePath, state)) throw new IOException("не удалось сохранить файл состояния."); },
+                    out error);
             }
-            else
-            {
-                using var k = Registry.LocalMachine.OpenSubKey(DoKey, true);
-                if (k != null)
-                    foreach (var v in new[] { "DOMaxForegroundDownloadBandwidth", "DOMaxBackgroundDownloadBandwidth", "DOMaxDownloadBandwidth" })
-                        k.DeleteValue(v, false);
-                Log.Ok("Ограничение скорости скачивания снято");
-            }
+            finally { key?.Dispose(); }
         }
-        catch (Exception ex) { Log.Warn("Ограничение скорости для Windows: " + ex.Message); }
-        try { return SetWingetDownloader(mbps > 0, wingetByMerno); }
-        catch (Exception ex) { Log.Skip("Ограничение скорости для winget: " + ex.Message); return wingetByMerno; }
+        catch (Exception ex) { ok = false; error = ex.Message; }
+        if (ok)
+        {
+            if (mbps > 0)
+                Log.Ok($"Скорость скачивания ограничена: {mbps} Мбит/с (обновления Windows, Microsoft Store, программы)");
+            else if (wasByMerno)
+                Log.Ok("Ограничение скорости скачивания снято, прежние значения политики возвращены");
+        }
+        else Log.Warn("Ограничение скорости для Windows: " + (error ?? "не удалось изменить политику"));
+        bool doNow = ok ? mbps > 0 : state.ByMerno;
+        if (mbps <= 0 && !wingetByMerno) return new Result(ok, false, doNow);   // менять в winget нечего
+        try { return new Result(ok, SetWingetDownloader(mbps > 0, wingetByMerno), doNow); }
+        catch (Exception ex) { Log.Skip("Ограничение скорости для winget: " + ex.Message); return new Result(ok, wingetByMerno, doNow); }
+    }
+
+    internal static bool LooksLikeMernoValues(int mbps, Func<string, SavedValue?> read)
+    {
+        long kbps = mbps * 125L;
+        return Names.All(name =>
+        {
+            var v = read(name);
+            return v != null && v.Exists && v.N == kbps;
+        });
+    }
+
+    static SavedValue? ReadValue(RegistryKey? key, string name)
+    {
+        object? v;
+        try { v = key?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames); }
+        catch { return null; }
+        if (v == null) return null;
+        var e = new SavedValue { Name = name, Exists = true, Kind = key!.GetValueKind(name).ToString() };
+        switch (v)
+        {
+            case byte[] b: e.B64 = Convert.ToBase64String(b); break;
+            case string[] m: e.S = string.Join("\n", m); break;
+            case int i: e.N = (uint)i; break;
+            case long l: e.N = l; break;
+            default: e.S = v.ToString(); break;
+        }
+        return e;
+    }
+
+    static void WriteValue(RegistryKey? key, SavedValue e)
+    {
+        if (key == null) throw new UnauthorizedAccessException("Нет доступа к политике «Оптимизации доставки».");
+        var kind = Enum.TryParse<RegistryValueKind>(e.Kind, out var parsed) ? parsed : RegistryValueKind.DWord;
+        object v = kind switch
+        {
+            RegistryValueKind.Binary => Convert.FromBase64String(e.B64 ?? ""),
+            RegistryValueKind.MultiString => (e.S ?? "").Split('\n'),
+            RegistryValueKind.DWord => unchecked((int)(uint)e.N),
+            RegistryValueKind.QWord => e.N,
+            _ => e.S ?? ""
+        };
+        key.SetValue(e.Name ?? "", v, kind);
     }
 
     static string WingetSettingsPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -101,9 +275,10 @@ public static class NetLimit
     static bool SetWingetDownloaderCore(bool on, bool byMerno)
     {
         string path = WingetSettingsPath;
-        if (!Directory.Exists(Path.GetDirectoryName(path))) return false;   // winget не установлен
+        string? dir = Path.GetDirectoryName(path);
+        if (dir == null || !Directory.Exists(dir)) return false;   // winget не установлен
         var opts = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
-        JsonObject root = null;
+        JsonObject? root = null;
         if (File.Exists(path))
         {
             try { root = JsonNode.Parse(File.ReadAllText(path), null, opts) as JsonObject; }
@@ -111,7 +286,7 @@ public static class NetLimit
         }
         root ??= new JsonObject { ["$schema"] = "https://aka.ms/winget-settings.schema.json" };
         var net = root["network"] as JsonObject;
-        string cur = net?["downloader"]?.GetValue<string>();
+        string? cur = net?["downloader"]?.GetValue<string>();
         if (on)
         {
             if (cur == "do") return byMerno;        // уже так (сами или пользователь)
@@ -122,8 +297,8 @@ public static class NetLimit
             return true;
         }
         if (!byMerno || cur != "do") return false;  // ставил не Merno — оставляем как есть
-        net.Remove("downloader");
-        if (net.Count == 0) root.Remove("network");
+        net?.Remove("downloader");
+        if (net != null && net.Count == 0) root.Remove("network");
         Write(path, root);
         return false;
     }

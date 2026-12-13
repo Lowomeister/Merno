@@ -344,9 +344,47 @@ public partial class MainWindow
         bool muteGpu = FrOn(_frSteps[4]) && _frSound?.IsChecked == true;
         if (tweaks.Count + apps.Count + clean.Count == 0 && !drivers && !muteGpu) { SetStatus("Ничего не выбрано"); return; }
         // точка восстановления — только перед рискованным: настройки «Осторожно» или установка драйверов
-        rp = rp && (tweaks.Any(t => t.Risk >= 1) || drivers);
+        rp = rp && (tweaks.Any(t => t.Risk >= 1 || !t.CanRevert) || drivers);
         if (!Ask("Начать? Это займёт от нескольких минут до получаса, в зависимости от программ и драйверов.\n\nСохранённые настройки можно вернуть: «Настройки» → «Откат изменений». Очистку файлов и удаление приложений отменить нельзя.",
                  "Первый запуск", MessageBoxImage.Question, "Начать")) return;
+
+        if (!App.IsAdmin)
+        {
+            _frNav.IsEnabled = false;
+            var job = new ElevatedJob
+            {
+                Apply = tweaks.Select(t => t.Id).Distinct().ToList(),
+                InstallApps = apps.Select(a => a.name).ToList(),
+                InstallDriverUpdates = drivers,
+                MuteGpuSound = muteGpu,
+                Clean = clean.Select(c => c.Id).Distinct().ToList(),
+                RestorePoint = rp
+            };
+            var jr = await RunElevatedJobAsync(job, "Настраиваю компьютер с правами администратора…");
+            _frNav.IsEnabled = true;
+            if (jr == null) return;
+            var jobLines = new List<string> { "Готово." };
+            if (jr.Applied > 0) jobLines.Add($"Применено настроек: {jr.Applied}.");
+            if (apps.Count > 0) jobLines.Add($"Установлено программ: {jr.AppsInstalled} из {apps.Count}.");
+            if (drivers) jobLines.Add(jr.DriversInstalled > 0 ? $"Установлено драйверов: {jr.DriversInstalled}." : "Новых драйверов от Windows нет.");
+            if (clean.Count > 0) jobLines.Add($"Освобождено: {Sh.Size(jr.Freed)}.");
+            if (!string.IsNullOrEmpty(jr.Message)) jobLines.Add("Не всё получилось: " + jr.Message);
+            if (jr.Reboot || jr.Applied > 0) jobLines.Add("Перезагрузите компьютер, чтобы всё заработало.");
+            _frResult.Text = string.Join("\n", jobLines);
+            _frResult.Visibility = Visibility.Visible;
+            SetStatus("Готово");
+            _settings.FirstRunDone = true;
+            _settings.Save();
+            _appsBuilt = false;
+            await BuildTweaksAsync();
+            BuildCleanList();
+            await RefreshCleanupAdviceAsync();
+            UpdatePlan();
+            _frBuilt = false;
+            await BuildFirstRunAsync();
+            _frResult.Visibility = Visibility.Visible;
+            return;
+        }
 
         int total = (rp ? 1 : 0) + tweaks.Count + apps.Count + clean.Count + (drivers ? 1 : 0), step = 0;
         void Step(string text) => Dispatcher.Invoke(() => { _frProgress.Text = $"{Math.Min(step + 1, total)} из {total}: {text}"; SetStatus(text); });
@@ -377,12 +415,12 @@ public partial class MainWindow
                 {
                     Step(t.Name);
                     try { if (!t.IsApplied(_ctx)) t.Apply(_ctx); tOk++; }
-                    catch (Exception ex) { tFail.Add(t.Name); Log.Warn($"{t.Name}: {ex.Message}"); }
+                    catch (Exception ex) { tFail.Add($"{t.Name}: {ForPerson(ex, "не получилось")}"); Log.Warn($"{t.Name}: {ex.Message}"); }
                     step++;
                 }
                 Backup.Save();
                 _ctx.RefreshAppx();
-                QueueSet(qTw, tFail.Count == 0 ? QState.Done : QState.Fail, tFail.Count > 0 ? "Не включились: " + string.Join(", ", tFail) : null);
+                QueueSet(qTw, tFail.Count == 0 ? QState.Done : QState.Fail, tFail.Count > 0 ? "Не включились: " + string.Join("; ", tFail) : null);
             }
             if (apps.Count > 0)
             {

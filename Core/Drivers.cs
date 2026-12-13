@@ -1,13 +1,15 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Text.Json;
 
 namespace Merno.Core;
 
-public class DeviceProblem { public string Name, Class, Problem, HwId, Maker; public int Code; }
-public class DriverInfo { public string Device, DeviceId, Class, Version, Date, Provider, Inf; }
-public class DriverUpdate { public string Id, Title, Class, Date, Size, Raw; }
+public class DeviceProblem { public string Name = "", Class = "", Problem = "", HwId = "", Maker = ""; public int Code; }
+public class DriverInfo { public string Device = "", DeviceId = "", Class = "", Version = "", Date = "", Provider = "", Inf = ""; }
+public class DriverUpdate { public string Id = "", Title = "", Class = "", Date = "", Size = "", Raw = ""; }
 
 /// <summary>Драйверы: проблемные устройства, установленные драйверы и обновления через Центр обновления Windows.</summary>
 public static class Drivers
@@ -97,7 +99,7 @@ public static class Drivers
         return v.Length > 0 ? $"{label} ({v})" : label;
     }
 
-    static string UpdateKind(string cls) => (cls ?? "").Trim().ToLowerInvariant() switch
+    static string? UpdateKind(string? cls) => (cls ?? "").Trim().ToLowerInvariant() switch
     {
         "media" or "audioendpoint" => "драйвер звука",
         "net" => "драйвер сети",
@@ -122,8 +124,8 @@ public static class Drivers
         // версия в конце: «10.0.22621.1», «v1.2.3»
         if (parts.Count > 1 && System.Text.RegularExpressions.Regex.IsMatch(parts[^1], @"^v?\d+(\.\d+){1,}\S*$")) parts.RemoveAt(parts.Count - 1);
         string vendor = parts.Count > 0 ? NiceVendor(parts[0]) : "";
-        string kind = UpdateKind(cls);
-        string mid = parts.Count > 1 ? parts[1] : null;
+        string? kind = UpdateKind(cls);
+        string? mid = parts.Count > 1 ? parts[1] : null;
         // середина — не класс, а название изделия («Intel(R) Wi-Fi 6 AX201») — тогда оставляем его
         if (mid != null && UpdateKind(mid) == null && !TechRx.IsMatch(mid) && !System.Text.RegularExpressions.Regex.IsMatch(mid, @"^(HIDClass|SCSIAdapter|Ports|Sensor|Printer|PrintQueue|Net|Media|Display|Bluetooth|Camera|Image|Monitor|System|Extension|Firmware|USB|Processor|SoftwareComponent|HDC|DiskDrive|Keyboard|Mouse|Biometric|WPD|Volume|MEDIA|AudioEndpoint)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             return vendor.Length > 0 && !mid.StartsWith(vendor, StringComparison.OrdinalIgnoreCase) ? $"{vendor}: {mid}" : mid;
@@ -213,7 +215,7 @@ public static class Drivers
 
     /// <summary>null — список получить не удалось (PowerShell не ответил или вернул не JSON). Пустой список — драйверов
     /// не от Microsoft нет: это не ошибка.</summary>
-    public static List<DriverInfo> InstalledOrNull()
+    public static List<DriverInfo>? InstalledOrNull()
     {
         var (code, o) = Sh.PS(@"Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DeviceClass -in 'DISPLAY','NET','MEDIA','BLUETOOTH' -and $_.DeviceName -and $_.DriverProviderName -ne 'Microsoft' } |
             Select-Object DeviceName, DeviceID, DeviceClass, DriverVersion, @{n='Date';e={ if ($_.DriverDate) { $_.DriverDate.ToString('dd.MM.yyyy') } else { '' } }}, DriverProviderName, InfName |
@@ -228,7 +230,7 @@ public static class Drivers
     }
 
     /// <summary>Материнская плата (или модель ноутбука) и ссылка на поиск драйверов на сайте производителя.</summary>
-    public static (string Title, string Url) Board(bool laptop)
+    public static (string? Title, string? Url) Board(bool laptop)
     {
         var (_, o) = Sh.PS(@"$b = Get-CimInstance Win32_BaseBoard | Select-Object -First 1
 $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
@@ -242,8 +244,7 @@ $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
                                || s.Equals("Default string", StringComparison.OrdinalIgnoreCase) || s.Equals("System Product Name", StringComparison.OrdinalIgnoreCase);
         if (junk(model)) { maker = b[0].Trim(); model = b.ElementAtOrDefault(1)?.Trim() ?? ""; }
         if (junk(model)) return (null, null);
-        string m = maker.ToLowerInvariant();
-        string site = m.Contains("asus") ? "asus.com" : m.Contains("micro-star") || m.Contains("msi") ? "msi.com" : m.Contains("gigabyte") ? "gigabyte.com"
+        string m = maker.ToLowerInvariant();        string? site = m.Contains("asus") ? "asus.com" : m.Contains("micro-star") || m.Contains("msi") ? "msi.com" : m.Contains("gigabyte") ? "gigabyte.com"
                     : m.Contains("asrock") ? "asrock.com" : m.Contains("lenovo") ? "lenovo.com" : m.StartsWith("hp") || m.Contains("hewlett") ? "hp.com"
                     : m.Contains("dell") ? "dell.com" : m.Contains("acer") ? "acer.com" : m.Contains("huawei") ? "consumer.huawei.com" : null;
         string nice = (maker.Replace("Micro-Star International Co., Ltd.", "MSI").Replace("ASUSTeK COMPUTER INC.", "ASUS").Replace("Gigabyte Technology Co., Ltd.", "Gigabyte")
@@ -326,10 +327,13 @@ $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
     }
 
     /// <summary>Удалить сторонний драйвер (oemNN.inf) из системы. Устройство откатится на драйвер Windows. null — успех.</summary>
-    public static string Remove(DriverInfo d)
+    public static string? Remove(DriverInfo d)
     {
+        if (d == null) return "Драйвер не найден.";
         if (string.IsNullOrEmpty(d.Inf) || !System.Text.RegularExpressions.Regex.IsMatch(d.Inf, @"^oem\d+\.inf$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             return "Это драйвер Windows, его удалять не нужно.";
+        using var operation = SystemOperation.TryEnter();
+        if (operation == null) return SystemOperation.BusyMessage;
         Log.Write($"Удаляю драйвер: {d.Device} ({d.Inf}, {d.Provider} {d.Version})");
         var (code, o) = Sh.Run(Sh.Sys32("pnputil.exe"), $"/delete-driver {d.Inf} /uninstall /force", 180_000);
         // 3010 — готово, нужна перезагрузка
@@ -339,7 +343,7 @@ $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
     }
 
     /// <summary>Поиск обновлений драйверов в Центре обновления Windows (может занять 1–3 минуты).</summary>
-    public static (List<DriverUpdate> List, string Error) FindUpdates()
+    public static (List<DriverUpdate> List, string? Error) FindUpdates()
     {
         var (code, o) = Sh.PS(@"try {
   $s = New-Object -ComObject Microsoft.Update.Session
@@ -360,7 +364,7 @@ $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
     }
 
     /// <summary>Скачать и установить выбранные обновления драйверов. Возвращает (сколько установлено, нужна ли перезагрузка, ошибка).</summary>
-    public static (int Installed, bool Reboot, string Error) Install(IEnumerable<string> ids)
+    public static (int Installed, bool Reboot, string? Error) Install(IEnumerable<string> ids)
     {
         using var operation = SystemOperation.TryEnter();
         if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
@@ -391,7 +395,7 @@ $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
     }
 
     /// <summary>Сайт драйверов производителя видеокарты.</summary>
-    public static (string Vendor, string Url) GpuVendor(string gpu)
+    public static (string? Vendor, string? Url) GpuVendor(string? gpu)
     {
         gpu ??= "";
         if (gpu.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)) return ("NVIDIA", "https://www.nvidia.com/ru-ru/drivers/");
@@ -421,10 +425,10 @@ $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
     /// 566.36 сюда не входит: он старый, и честно сказать об этом лучше, чем молчать.
     /// Свежие драйверы, которые вернула NVIDIA (RefreshNvidia), тоже считаются проверенными.</summary>
     public static readonly HashSet<string> GoodDrivers = new() { NvNew, NvLegacyLast, "581.80", "591.86" };
-    public static bool IsGood(string nvVersion) => nvVersion != null && (GoodDrivers.Contains(nvVersion) || (_nvLatest?.Any(r => r.Version == nvVersion) ?? false));
+    public static bool IsGood(string? nvVersion) => nvVersion != null && (GoodDrivers.Contains(nvVersion) || (_nvLatest?.Any(r => r.Version == nvVersion) ?? false));
 
     /// <summary>Версии с известными проблемами. Gpus — для каких карт (regex), null — для всех.</summary>
-    public sealed record BadDriver(string Version, string Gpus, string Why);
+    public sealed record BadDriver(string Version, string? Gpus, string Why);
     public static readonly List<BadDriver> Bad = new()
     {
         // чёрный экран и зависания видео на RTX 50 (NVIDIA исправила это в бета-версии 621.12)
@@ -433,13 +437,13 @@ $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
     };
 
     /// <summary>Чем плох этот драйвер для этой видеокарты (null — всё в порядке).</summary>
-    public static string BadFor(string version, string gpu) =>
+    public static string? BadFor(string version, string gpu) =>
         Bad.FirstOrDefault(b => b.Version == version &&
             (b.Gpus == null || System.Text.RegularExpressions.Regex.IsMatch(gpu ?? "", b.Gpus, System.Text.RegularExpressions.RegexOptions.IgnoreCase)))?.Why;
 
     // ---------- свежие драйверы от NVIDIA ----------
     public sealed record NvRelease(string Version, DateTime Date);
-    static List<NvRelease> _nvLatest;
+    static List<NvRelease>? _nvLatest;
     static DateTime _nvAt;
     // Тот же запрос, что делает страница загрузки драйверов NVIDIA (GeForce RTX 40, Windows 10/11 64-bit, WHQL, DCH).
     // Игровые драйверы для RTX 20/30/40/50 и GTX 16 выходят общими — номер версии один.
@@ -480,7 +484,7 @@ $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
         foreach (var it in ids.EnumerateArray())
         {
             if (!it.TryGetProperty("downloadInfo", out var di)) continue;
-            string v = di.TryGetProperty("Version", out var vv) ? vv.GetString() : null;
+            string? v = di.TryGetProperty("Version", out var vv) ? vv.GetString() : null;
             // номер идёт в адрес загрузки — берём только вид «621.01»
             if (v == null || !System.Text.RegularExpressions.Regex.IsMatch(v, @"^\d{3}\.\d{2}$")) continue;
             DateTime.TryParseExact(di.TryGetProperty("ReleaseDateTime", out var dd) ? dd.GetString() : "", "ddd MMM d, yyyy",
@@ -509,7 +513,7 @@ $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
     public sealed record GameDriver(string Version, string Title, string Text, string Url);
 
     /// <summary>Версия драйвера NVIDIA из версии Windows: 32.0.15.6636 → 566.36.</summary>
-    public static string NvidiaVersion(string winVersion)
+    public static string? NvidiaVersion(string? winVersion)
     {
         var p = (winVersion ?? "").Split('.');
         if (p.Length < 4 || p[2].Length == 0 || p[3].Length != 4) return null;
@@ -521,7 +525,7 @@ $p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
         $"https://us.download.nvidia.com/Windows/{v}/{v}-{(laptop ? "notebook" : "desktop")}-win10-win11-64bit-international-dch-whql.exe";
 
     /// <summary>Что сказать тому, у кого стоит старый 566.36 (null — у вас не он).</summary>
-    public static string OldFpsNote(string current, string gpu)
+    public static string? OldFpsNote(string? current, string gpu)
     {
         if (current != NvFps) return null;
         var nw = LatestFor(gpu ?? "");

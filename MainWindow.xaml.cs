@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -25,11 +27,11 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, CheckBox> _cleanChecks = new();
     private readonly Dictionary<string, TextBlock> _cleanSizes = new();
     private List<StartupItem> _startup = new();
-    private string _lastReport;
+    private string? _lastReport;
     private bool _busy, _ready;
-    private System.Windows.Threading.DispatcherTimer _cleanTotalTimer;
+    private System.Windows.Threading.DispatcherTimer? _cleanTotalTimer;
     private readonly List<Button> _actionButtons = new();
-    private Storyboard _spin;
+    private Storyboard? _spin;
     private AppSettings _settings = new();
     private bool _appsBuilt;
     private int _tourStep;
@@ -45,7 +47,7 @@ public partial class MainWindow : Window
         ("Строка внизу", "Что Merno делает сейчас. Во время установки, очистки или обновления появляется полоска с делениями; нажмите на неё, чтобы увидеть список."),
         ("Меню", "Эту кнопку можно нажать, чтобы свернуть меню в значки. Рядом находятся кнопки «Назад» и «Вперёд» для перехода между разделами."),
         ("Вопросы и связь", "В «Частых вопросах» описано, как начать и что делать при проблемах. Если не нашли ответ, напишите через «Связаться с нами»."),
-        ("Откат изменений", "Любое изменение Merno можно вернуть. Журнал находится рядом, в «Настройках»."),
+        ("Откат изменений", "Настройки, записи автозагрузки из реестра и Store, лимит скорости можно вернуть. Ярлыки из папки автозагрузки, очистку файлов и удалённые приложения — нельзя. Контекстное меню возвращается в своём разделе."),
     };
     private Dictionary<string, (bool ok, bool applied)> _state = new();
     private bool _navSync;
@@ -160,6 +162,12 @@ public partial class MainWindow : Window
         AboutText.Text = $"Merno {App.Version}";
         _settings = AppSettings.Load();
         _settingsLoaded = true;
+        if (!App.IsAdmin)
+        {
+            AdminBanner.Visibility = Visibility.Visible;
+            AdminBannerText.Text = "Merno работает без прав администратора: просмотр доступен, изменения Windows — через запрос прав. Настройки интерфейса в этом режиме не сохраняются.";
+            AdminLogin.Click += (_, _) => Elevation.RestartAsAdmin();
+        }
         BuildLook();   // «Внешний вид» — после загрузки настроек, чтобы отметить выбранную тему
         SetSide(true, false);   // при каждом запуске меню развёрнуто; свернуть можно стрелкой на время работы
         InitUiScale(); Loaded += (_, _) => ApplyUiScale(resize: false);
@@ -203,6 +211,16 @@ public partial class MainWindow : Window
             BtnCheck.Margin = new Thickness(0, tight ? 12 : 0, 0, 0);
         };
         BtnGo.Click += (_, _) => Fire(OptimizeAsync, "Оптимизация");
+        BtnPreview.Click += (_, _) =>
+        {
+            if (PlanExpander.Visibility != Visibility.Visible) { SetStatus("Сейчас нечего менять: выбранный режим уже применён."); return; }
+            PlanExpander.IsExpanded = true;
+            PlanExpander.BringIntoView();
+        };
+        void PlanChanged(object _, RoutedEventArgs __) => UpdatePlan();
+        HomeClean.Checked += PlanChanged; HomeClean.Unchecked += PlanChanged;
+        HomeRP.Checked += PlanChanged; HomeRP.Unchecked += PlanChanged;
+        ProfRec.Checked += PlanChanged; ProfGame.Checked += PlanChanged; ProfMin.Checked += PlanChanged;
         // после оптимизации — быстрый путь к откату
         if (BtnOpenReport.Parent is Panel donePanel)
         {
@@ -212,7 +230,11 @@ public partial class MainWindow : Window
             donePanel.Children.Add(undoBtn);
         }
         BtnReboot.Click += (_, _) => AskReboot(true);
-        BtnOpenReport.Click += (_, _) => { if (_lastReport != null) Sh.Open(_lastReport); };
+        BtnOpenReport.Click += (_, _) =>
+        {
+            if (_lastReport != null) Sh.Open(_lastReport);
+            else SetStatus("Отчёт не сохранён. Проверьте, доступен ли рабочий стол и запущен ли Проводник.");
+        };
 
         InitTweaks(); InitClean();   // MainWindow.Tweaks.cs, MainWindow.Clean.cs
 
@@ -348,7 +370,7 @@ public partial class MainWindow : Window
     private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageStartup", "PageApps", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
 
     /// <summary>Имя открытого раздела в том же виде, что в истории («Windows» — «Обновления Windows»).</summary>
-    private string CurrentPageName()
+    private string? CurrentPageName()
     {
         foreach (var n in PageOrder)
             if (FindName(n) is FrameworkElement p && p.Visibility == Visibility.Visible)
@@ -482,7 +504,7 @@ public partial class MainWindow : Window
         });
     }
 
-    private void SetBusy(bool busy, string status = null)
+    private void SetBusy(bool busy, string? status = null)
     {
         _busy = busy;
         _busyText = busy ? status : null;
@@ -516,8 +538,8 @@ public partial class MainWindow : Window
     // Если что-то не так, рядом с кружком написано что. Пока Merno работает — пишет, что делает;
     // после действия итог висит 10 секунд и исчезает. Ошибка висит, пока не начнётся следующее действие или по ней не нажмут.
     private const int StatusHoldSec = 10;
-    private System.Windows.Threading.DispatcherTimer _statusTimer;
-    private string _error;
+    private System.Windows.Threading.DispatcherTimer? _statusTimer;
+    private string? _error;
     private readonly Dictionary<string, (int Sev, string Text)> _health = new();
 
     private static bool IsErrorText(string t) =>
@@ -538,7 +560,7 @@ public partial class MainWindow : Window
         _statusTimer.Tick -= StatusTimerTick; _statusTimer.Tick += StatusTimerTick;
         _statusTimer.Start();
     }
-    private void StatusTimerTick(object sender, EventArgs e) { _statusTimer.Stop(); if (!_busy) ShowIdle(); }
+    private void StatusTimerTick(object? sender, EventArgs e) { _statusTimer?.Stop(); if (!_busy) ShowIdle(); }
 
     /// <summary>Ошибка: красный кружок и текст, пока не начнётся следующее действие.</summary>
     private void SetError(string text)
@@ -588,11 +610,12 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Выполняет работу в фоне, пока окно «занято». false — не запущено: уже идёт другая операция.</summary>
-    private async Task<bool> Busy(string status, Action work)
+    private async Task<bool> Busy(string status, Action work, bool adminRequired = true)
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return false; }
+        if (adminRequired && !App.IsAdmin) { Elevation.Ensure(status.TrimEnd('…', ':')); return false; }
         SetBusy(true, status);
-        Exception error = null;
+        Exception? error = null;
         try { await Task.Run(work); }
         catch (Exception ex) { error = ex; Log.Warn("Ошибка: " + ex.Message); Log.Skip(ex.ToString()); }
         finally { SetBusy(false); }
@@ -656,7 +679,7 @@ public partial class MainWindow : Window
 
     // ---------- полезные программы ----------
     private bool _wingetOk;
-    private StackPanel _searchBox;
+    private StackPanel? _searchBox;
 
 
 
@@ -676,8 +699,8 @@ public partial class MainWindow : Window
 
 
 
-    private System.Windows.Documents.Adorner _hintAdorner;
-    private System.Windows.Threading.DispatcherTimer _hintTimer;
+    private System.Windows.Documents.Adorner? _hintAdorner;
+    private System.Windows.Threading.DispatcherTimer? _hintTimer;
     private bool _hintMouseHooked;
 
     /// <summary>Подсказка не висит вечно: уходит через N секунд или по любому щелчку в окне (кроме самой подсказки).
@@ -700,7 +723,7 @@ public partial class MainWindow : Window
             };
         }
     }
-    private void HintTimerTick(object s, EventArgs e) { _hintTimer?.Stop(); ClearHint(); }
+    private void HintTimerTick(object? s, EventArgs e) { _hintTimer?.Stop(); ClearHint(); }
 
     /// <summary>Убирает рамку и подсказку. Вызывается при переходе в другой раздел, закрытии и Esc.</summary>
     private void ClearHint()
@@ -856,7 +879,7 @@ public partial class MainWindow : Window
     };
 
     // Что открыть на шаге обучения: сначала подсвечиваем кнопку, через пару секунд открываем сам раздел
-    private Action TourOpen() => _tourStep switch
+    private Action? TourOpen() => _tourStep switch
     {
         0 or 1 => () => { if (PageHome.Visibility != Visibility.Visible) { NavHome.IsChecked = true; ShowPage(PageHome); } },
         2 => () => HomeTabPc.IsChecked = true,
@@ -892,7 +915,7 @@ public partial class MainWindow : Window
     // Пока обучение открыто, следим за положением цели и переставляем рамку и карточку.
     private Rect _tourLast;
     private bool _tourMovePending;
-    private void TourFollow(object sender, EventArgs e)
+    private void TourFollow(object? sender, EventArgs e)
     {
         if (Tour.Visibility != Visibility.Visible || _tourMovePending || _tourStep < 0 || _tourStep >= TourSteps.Length) return;
         Rect now;
@@ -946,7 +969,7 @@ public partial class MainWindow : Window
         catch { r = new Rect(W / 2, H / 2, 0, 0); }
         _tourLast = r;
         // группы пунктов меню подсвечиваем вместе
-        FrameworkElement until = t == NavStartup ? NavClean : t == NavApps ? NavRuntime : t == NavDrivers ? NavUpdates : t == NavHelp ? NavContact : null;
+        FrameworkElement? until = t == NavStartup ? NavClean : t == NavApps ? NavRuntime : t == NavDrivers ? NavUpdates : t == NavHelp ? NavContact : null;
         if (until != null)
             try { r.Union(until.TransformToVisual(Tour).TransformBounds(new Rect(0, 0, until.ActualWidth, until.ActualHeight))); } catch { }
         // элементы меню шире видимой полосы (свёрнутое меню обрезает их) — подсвечиваем только видимую часть
@@ -1108,7 +1131,7 @@ public partial class MainWindow : Window
         // плитка: значок, название, пояснение и стрелка; нажимается вся карточка (btn сейчас не показывается)
         // confirm — подробно, что сделает инструмент: перед запуском всегда спрашиваем «Запустить / Отмена»,
         // чтобы случайное нажатие на плитку ничего не начинало
-        void Tool(string glyph, string title, string desc, string btn, Func<Task> act, string confirm = null, bool warn = false)
+        void Tool(string glyph, string title, string desc, string btn, Func<Task> act, string? confirm = null, bool warn = false)
         {
             var g = new Grid();
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1134,27 +1157,27 @@ public partial class MainWindow : Window
             ToolList.Children.Add(tile);
         }
         Tool("", "Проверить и починить Windows", "Помогает при ошибках и вылетах Windows. Займёт от 10 до 30 минут.", "Запустить",
-             () => Busy("Чиню Windows… обычно от 10 до 30 минут", Tools.Repair),
+             () => RunToolAsync("repair", "Чиню Windows… обычно от 10 до 30 минут", () => Busy("Чиню Windows… обычно от 10 до 30 минут", Tools.Repair)),
              "Что сделает Merno:\n" +
              "1. Проверит образ Windows и скачает с серверов Microsoft исправные копии повреждённых файлов. Нужен интернет.\n" +
              "2. Проверит системные файлы и заменит испорченные.\n\n" +
              "Займёт от 10 до 30 минут, компьютером можно пользоваться. Ваши файлы, программы и настройки не трогаются. После окончания лучше перезагрузить компьютер.\n\n" +
              "Когда помогает: Windows выдаёт ошибки, вылетают встроенные программы, не открываются Параметры или Пуск.");
         Tool("", "Оптимизировать диски", "Оптимизирует диски, чтобы файлы читались быстрее. На SSD это безопасно. Несколько минут.", "Запустить",
-             () => Busy("Оптимизирую диски…", Tools.OptimizeDisks),
+             () => RunToolAsync("disks", "Оптимизирую диски…", () => Busy("Оптимизирую диски…", Tools.OptimizeDisks)),
              "Что сделает Merno:\n" +
              "Windows выберет подходящий способ для каждого встроенного диска. На SSD выполнит встроенную оптимизацию Windows. На обычном жёстком диске упорядочит расположение файлов.\n\n" +
              "Флешки и внешние диски не трогаются. Файлы не удаляются и не перемещаются между дисками.\n\n" +
              "Займёт от пары минут (SSD) до часа (большой жёсткий диск). Компьютером можно пользоваться, но игры во время дефрагментации могут подтормаживать.");
         Tool("", "Починить интернет", "Помогает, если интернет есть, а сайты не открываются. Нужна перезагрузка. VPN, возможно, придётся настроить заново.", "Сбросить",
-             () => Busy("Чиню интернет…", Tools.NetReset),
+             () => RunToolAsync("netreset", "Чиню интернет…", () => Busy("Чиню интернет…", Tools.NetReset)),
              "Что сделает Merno:\n" +
              "1. Очистит сохранённые адреса сайтов. Это может помочь, если сайт переехал, а компьютер «помнит» старый адрес.\n" +
              "2. Сбросит сетевые настройки Windows. Это может помочь, если их изменила программа или вирус.\n\n" +
              "После этого нужно перезагрузить компьютер. До перезагрузки интернет может не работать.\n\n" +
              "Учтите: VPN, прокси и вручную прописанные сетевые адреса могут сброситься. Их придётся настроить заново. Пароль от Wi-Fi останется.", warn: true);
         Tool("", "Создать точку восстановления", "Если что-то сломается, вы сможете вернуть Windows к этому моменту.", "Создать",
-             () => Busy("Создаю точку восстановления…", () => Backup.CreateRestorePoint()),
+             () => RunToolAsync("restorepoint", "Создаю точку восстановления…", () => Busy("Создаю точку восстановления…", () => Backup.CreateRestorePoint())),
              "Что сделает Merno:\n" +
              "Попросит Windows запомнить текущее состояние системы: настройки, драйверы и системные файлы.\n\n" +
              "Если потом что-то сломается, Windows можно вернуть к этому моменту («Откат изменений» → «Восстановление системы»). Ваши документы, фото и игры точка не сохраняет и при откате не трогает.\n\n" +
@@ -1163,7 +1186,7 @@ public partial class MainWindow : Window
         Tool("", inSafe ? "Вернуться в обычную Windows" : "Перезагрузить в безопасный режим",
              inSafe ? "Сейчас Windows в безопасном режиме. Merno вернёт обычный запуск и перезагрузит компьютер."
                     : "Windows запустится только с самым нужным. Удобно, чтобы начисто удалить драйвер видеокарты или упрямую программу.", "Перезагрузить",
-             () => Busy("Готовлю перезагрузку…", () => Tools.SafeMode(!inSafe)),
+             () => RunToolAsync(inSafe ? "safemode_off" : "safemode_on", "Готовлю перезагрузку…", () => Busy("Готовлю перезагрузку…", () => Tools.SafeMode(!inSafe))),
              inSafe
                  ? "Что сделает Merno:\n• Уберёт отметку «запускаться в безопасном режиме» и перезагрузит компьютер в обычную Windows.\n\nСохраните открытые файлы. Компьютер перезагрузится."
                  : "Что сделает Merno:\n" +
@@ -1172,7 +1195,12 @@ public partial class MainWindow : Window
                    "Сохраните открытые файлы. В безопасном режиме не будет интернета, звука и обычного разрешения экрана. Это нормально.\n\n" +
                    "Это только на один раз: следующая перезагрузка будет уже в обычную Windows.\n\nЕсли включён BitLocker или шифрование устройства, заранее сохраните ключ восстановления. Windows может запросить его при загрузке.", warn: true);
         Tool("", "Отчёт о компьютере", "Файл со сведениями о компьютере на рабочем столе. Удобно показать тому, кто помогает.", "Сохранить",
-             () => Busy("Сохраняю отчёт…", () => { _lastReport = Report.Write(_ctx.S ?? SysInfo.Collect(), null, 0); Sh.Open(_lastReport); }),
+             () => Busy("Сохраняю отчёт…", () =>
+             {
+                 _lastReport = Report.Write(_ctx.S ?? SysInfo.Collect(), null, 0);
+                 if (_lastReport != null) Sh.Open(_lastReport);
+                 else SetStatus("Отчёт не сохранён. Проверьте, доступен ли рабочий стол и запущен ли Проводник.");
+             }, adminRequired: false),
              "Что сделает Merno:\n" +
              "1. Сохранит на рабочий стол текстовый файл со сведениями о компьютере: процессор, видеокарта, память, диски, версии Windows и драйверов, найденные проблемы.\n" +
              "2. Откроет его, чтобы вы сразу увидели, что внутри.\n\n" +
@@ -1208,7 +1236,7 @@ public partial class MainWindow : Window
             var what = d.Tweaks.Distinct().Select(id => names.TryGetValue(id, out var n) ? n : id).ToList();
             string sum = d.Title != null ? d.Title : what.Count > 0
                 ? $"{what.Count} {Plural(what.Count, "настройка", "настройки", "настроек")}: " + string.Join(", ", what.Take(4)) + (what.Count > 4 ? " и др." : "")
-                : d.Reg.Any(r => r.Path.Contains("StartupApproved")) ? "Изменения автозагрузки" : $"Изменений: {d.Reg.Count}";
+                : d.Reg.Any(r => r.Path?.Contains("StartupApproved") == true) ? "Изменения автозагрузки" : $"Изменений: {d.Reg.Count}";
             var sumTb = new ExpandText(sum) { Margin = new Thickness(0, 3, 0, 0) };
             sumTb.Inner.FontSize = 13.5;
             sp.Children.Add(sumTb);
@@ -1222,6 +1250,15 @@ public partial class MainWindow : Window
         if (_busy) return;
         if (BakList.SelectedItem is not ListBoxItem { Tag: string file }) { SetStatus("Выберите запись в списке"); return; }
         if (!Ask("Вернуть всё, что было изменено в выбранной записи?", "Merno", MessageBoxImage.Question, "Вернуть как было")) return;
+        if (!App.IsAdmin)
+        {
+            if (await RunElevatedJobAsync(new ElevatedJob { RollbackFile = file }, "Возвращаю как было…") == null) return;
+            BuildBackups();
+            await BuildTweaksAsync();
+            BuildStartup();
+            AskReboot();
+            return;
+        }
         if (!await Busy("Возвращаю как было…", () => Backup.Rollback(file))) return;
         BuildBackups();
         await BuildTweaksAsync();
@@ -1260,7 +1297,7 @@ public partial class MainWindow : Window
         }
 
         // Что есть в программе — по пункту меню на строку
-        var secs = new (string Glyph, string Title, string Sub, string Page, string Target)[]
+        var secs = new (string Glyph, string Title, string Sub, string Page, string? Target)[]
         {
             ("", "Главная", "Проверка компьютера и настройка Windows по шагам. Начинайте отсюда.", "PageHome", "HomeSetup"),
             ("", "Программы", "Установить, обновить и удалить программы. Можно отметить несколько сразу.", "PageApps", "AppsList"),
@@ -1282,7 +1319,7 @@ public partial class MainWindow : Window
         }
 
         // Если что-то пошло не так
-        var fix = new (string Glyph, string Title, string Sub, string Page, string Target)[]
+        var fix = new (string Glyph, string Title, string Sub, string Page, string? Target)[]
         {
             ("", "Откат изменений", "Вернуть настройки, которые поменял Merno. Затем перезагрузите компьютер.", "PageRollback", "BakList"),
             ("", "Восстановление системы", "Если Windows работает неправильно, можно вернуться к точке восстановления.", "PageRollback", "BtnSysRestore"),
@@ -1301,7 +1338,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Строка-плашка страницы «Частые вопросы»: значок, название, пояснение и ссылка «Открыть →» справа.</summary>
-    private Border HelpRow(TextBlock glyph, string title, string sub, string link, Action open)
+    private Border HelpRow(TextBlock glyph, string title, string sub, string? link, Action? open)
     {
         var dp = new DockPanel();
         var tile = new Border { Style = (Style)FindResource("IconTile"), Child = glyph };
@@ -1310,7 +1347,7 @@ public partial class MainWindow : Window
         if (link != null)
         {
             var h = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(link + " →")) { Foreground = B("Accent"), TextDecorations = null };
-            h.Click += (_, _) => open();
+            h.Click += (_, _) => open?.Invoke();
             var lt = new TextBlock(h) { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 0, 0), FontSize = 13.5 };
             DockPanel.SetDock(lt, Dock.Right);
             dp.Children.Add(lt);

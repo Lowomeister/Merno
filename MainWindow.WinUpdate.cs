@@ -24,7 +24,7 @@ public partial class MainWindow
     private bool BlockedByWinInstall(string what)
     {
         if (!_winInstalling) return false;
-        Info($"Сейчас Merno ставит обновления Windows или драйверы. {what}, когда они закончатся: иначе их установка оборвётся на середине.", "Подождите");
+        Info($"Сейчас Merno ставит обновления Windows или драйверы. {what} после её окончания: иначе установка оборвётся на середине.", "Подождите");
         return true;
     }
     private List<WinPending> _winPending = new();
@@ -316,7 +316,7 @@ public partial class MainWindow
     private readonly HashSet<string> _winSel = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>only — какие обновления ставить (null — все).</summary>
-    private void StartWinUpdateInstall(Button btn, List<string> only)
+    private async void StartWinUpdateInstall(Button btn, List<string> only)
     {
         if (_winInstalling || _winSearching) { SetStatus("Подождите: обновления уже проверяются или устанавливаются"); return; }
         if (_updInstalling) { SetStatus("Подождите: Merno обновляется и скоро перезапустится"); return; }   // иначе перезапуск оборвёт установку
@@ -325,6 +325,18 @@ public partial class MainWindow
         if (!Ask($"Установить обновления Windows ({count})?\n\nЭто может занять до часа. Компьютер пока работает как обычно, " +
                  "а Merno будет показывать, что происходит сейчас. Перезагружать до конца установки не нужно.",
                  "Обновления Windows", MessageBoxImage.Question, "Установить")) return;
+
+        if (!App.IsAdmin)
+        {
+            var ids = only ?? _winPending.Select(p => p.Id).Where(id => !string.IsNullOrEmpty(id)).ToList();
+            var jr = await RunElevatedJobAsync(new ElevatedJob { WindowsUpdates = true, WindowsUpdateIds = ids.ToList() }, "Устанавливаю обновления Windows с правами администратора…");
+            if (jr == null) return;
+            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
+            else Info($"Установлено обновлений: {jr.Installed}." + (jr.Reboot ? "\n\nПерезагрузите компьютер." : ""));
+            _winBuilt = false;
+            await BuildWinTabAsync();
+            return;
+        }
 
         _winInstalling = true; Cleaner.UpdatesInstalling = true;
         btn.IsEnabled = false;
@@ -335,7 +347,7 @@ public partial class MainWindow
         Log.Head("Обновления Windows");
         _qWinGen = QueueSingle("Обновления Windows", $"Обновления Windows ({count})");
 
-        Task.Run(() =>
+        _ = Task.Run(() =>
         {
             try { Backup.CreateRestorePoint(); } catch (Exception ex) { Log.Skip("Точка восстановления: " + ex.Message); }
             var result = WinUpdate.InstallAll(p => Dispatcher.BeginInvoke(new Action(() => ShowWinProgress(p))), only);
@@ -410,7 +422,7 @@ public partial class MainWindow
     }
 
     // ---------- установка драйверов (тоже без блокировки программы) ----------
-    private void StartDriverInstall(List<string> ids)
+    private async void StartDriverInstall(List<string> ids)
     {
         if (_winInstalling || _winSearching) { SetStatus("Подождите: обновления уже проверяются или устанавливаются"); return; }
         if (_updInstalling) { SetStatus("Подождите: Merno обновляется и скоро перезапустится"); return; }
@@ -420,6 +432,17 @@ public partial class MainWindow
                  "Остальными разделами Merno можно пользоваться.",
                  "Обновления драйверов", MessageBoxImage.Question, "Установить")) return;
 
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(new ElevatedJob { InstallDrivers = ids, RestorePoint = true }, "Устанавливаю драйверы с правами администратора…");
+            if (jr == null) return;
+            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
+            else Info($"Установлено драйверов: {jr.Installed}." + (jr.Reboot ? "\n\nПерезагрузите компьютер." : ""));
+            _winBuilt = false;
+            await BuildWinTabAsync();
+            return;
+        }
+
         _winInstalling = true; Cleaner.UpdatesInstalling = true;
         UpdateDrvSel();
         _winBuilt = false;
@@ -427,7 +450,7 @@ public partial class MainWindow
         _qDrvGen = QueueSingle("Драйверы", $"Драйверы ({ids.Count})");
         SetStatus("Устанавливаю драйверы в фоне. Можно пользоваться Merno", detectError: false);
 
-        Task.Run(() =>
+        _ = Task.Run(() =>
         {
             try { Backup.CreateRestorePoint(); } catch (Exception ex) { Log.Skip("Точка восстановления: " + ex.Message); }
             var result = Drivers.Install(ids);

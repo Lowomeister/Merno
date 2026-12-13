@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -50,10 +52,68 @@ public static class SafeFs
         catch { return false; }
     }
 
+    /// <summary>
+    /// Локальный путь без символьных ссылок в компонентах. Junction (mount point) пропускаем: он ведёт только
+    /// на локальный том. Symbolic link может вести на \\сервер\share, поэтому такой путь отвергаем.
+    /// Проверяются только существующие пути (FindFirstFile).
+    /// </summary>
+    public static bool IsLocalNoLinks(string path)
+    {
+        try
+        {
+            if (!IsLocal(path)) return false;
+            string full = System.IO.Path.GetFullPath(path);
+            string? root = System.IO.Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root) || full.Length <= root.Length) return true;
+            string cur = root.TrimEnd('\\') + "\\";
+            foreach (var part in full[root.Length..].Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part.Length == 0 || part.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0) return false;
+                cur = System.IO.Path.Combine(cur, part);
+                if (!SafeComponent(cur)) return false;
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct FindTime { public uint Low, High; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct WIN32_FIND_DATA
+    {
+        public uint FileAttributes;
+        public FindTime CreationTime, LastAccessTime, LastWriteTime;
+        public uint FileSizeHigh, FileSizeLow, Reserved0, Reserved1;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string FileName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string AlternateFileName;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr FindFirstFileW(string name, out WIN32_FIND_DATA data);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool FindClose(IntPtr h);
+
+    const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400, IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003;
+
+    /// <summary>true — обычный компонент или junction; false — symlink, другая ссылка или нет доступа.</summary>
+    static bool SafeComponent(string path)
+    {
+        IntPtr h = FindFirstFileW(path, out var data);
+        if (h == new IntPtr(-1)) return false;
+        try
+        {
+            if ((data.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) return true;
+            return data.Reserved0 == IO_REPARSE_TAG_MOUNT_POINT;
+        }
+        finally { FindClose(h); }
+    }
+
     static SafeFileHandle Open(string path, uint access) =>
         CreateFileW(path, access, FILE_SHARE_ALL, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
 
-    static string Final(SafeFileHandle h)
+    static string? Final(SafeFileHandle h)
     {
         var sb = new StringBuilder(1024);
         uint n = GetFinalPathNameByHandleW(h, sb, (uint)sb.Capacity, 0);
@@ -63,7 +123,7 @@ public static class SafeFs
     }
 
     /// <summary>Настоящий путь папки-корня очистки. null — папки нет, к ней нет доступа или она сама — ссылка (такую не чистим).</summary>
-    public static string RootFinal(string dir)
+    public static string? RootFinal(string dir)
     {
         try
         {

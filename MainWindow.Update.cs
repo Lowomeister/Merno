@@ -108,6 +108,7 @@ public partial class MainWindow
         if (!Updater.CanSelfUpdate(Environment.ProcessPath)) { Warn(Updater.ManualUpdateMessage); return; }
         if (_busy) { SetStatus("Merno ещё занят. Подождите и нажмите «Обновить» снова"); return; }
         if (BlockedByWinInstall("Обновите Merno")) return;   // установка Merno закрывает программу без вопроса
+        if (!Elevation.Ensure("Обновить Merno")) return;
         string mb = (info.Size / 1048576.0).ToString("0.#");
         if (!Ask($"Скачать версию {info.Version} ({mb} МБ) и перезапустить Merno?",
                  "Обновление Merno", MessageBoxImage.Question, "Обновить", "Не сейчас")) return;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -16,6 +18,8 @@ public static class Unelevated
 {
     public static T AsUser<T>(Func<T> action)
     {
+        // UI без прав уже работает токеном пользователя — токен Проводника не нужен.
+        if (!Environment.IsPrivilegedProcess) return action();
         IntPtr process = IntPtr.Zero, token = IntPtr.Zero;
         try
         {
@@ -64,25 +68,84 @@ public static class Unelevated
     [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out IntPtr environment, IntPtr token, bool inherit);
     [DllImport("userenv.dll")] static extern bool DestroyEnvironmentBlock(IntPtr environment);
 
-    public static bool Open(string target, string args = null)
+    public static bool Open(string target, string? args = null)
     {
         if (string.IsNullOrWhiteSpace(target) || target.Contains('"') || target.Contains('\r') || target.Contains('\n')) return false;
-        if (File.Exists(target) && Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+        if (!Environment.IsPrivilegedProcess) return ShellOpen(target, args);
+        bool isExe = File.Exists(target) && Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase);
+        if (isExe)
         {
             // программы Windows, которым нужны права администратора (netplwiz, regedit, rstrui…), с обычными правами
             // не стартуют (ошибка 740) — их Merno запускает сам, только из System32/папки Windows (Core/SystemTools.cs)
             if (SystemTools.NeedsAdmin(target)) return SystemTools.StartElevated(target, args);
-            return RunAndWait(target, args, 0, out _);
+            if (RunAndWait(target, args, 0, out int exeError)) return true;
+            // при выключенном UAC (EnableLUA=0) токен Проводника повышен: чужой exe так не запускаем,
+            // системный — можно открыть текущим (административным) токеном
+            if (ShouldFallbackForOpen(true, TrustedExecutable(target), exeError) && ShellOpen(target, args)) return true;
+            if (exeError == ErrorElevationRequired)
+                Log.Warn("UAC выключен: Проводник работает от администратора. Чужую программу Merno с этими правами не запускает: " + target);
+            else
+                Log.Warn("Не удалось открыть программу: " + target);
+            return false;
         }
         if (!string.IsNullOrWhiteSpace(args)) return false;
         string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-        return RunAndWait(explorer, "\"" + target + "\"", 0, out _);
+        if (RunAndWait(explorer, "\"" + target + "\"", 0, out int error)) return true;
+        if (ShouldFallbackForOpen(false, false, error))
+        {
+            // UAC выключен: обычного токена нет, но ссылку, файл или папку можно открыть от администратора
+            if (ShellOpen(target, null)) return true;
+            Log.Warn("Не удалось открыть от администратора: " + target);
+            return false;
+        }
+        Log.Warn(error == -1 ? "Проводник недоступен, открыть не удалось: " + target : "Не удалось открыть: " + target);
+        return false;
+    }
+
+    /// <summary>При повышенном токене Проводника (UAC выключен) открывать текущим токеном можно всё, кроме чужого exe.</summary>
+    internal static bool ShouldFallbackForOpen(bool isExe, bool trustedExe, int error) =>
+        error == ErrorElevationRequired && (!isExe || trustedExe);
+
+    /// <summary>Программа из защищённой системной папки: её безопасно запустить администратором, если UAC выключен.</summary>
+    static bool TrustedExecutable(string path)
+    {
+        foreach (var anchor in new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+        })
+            if (!string.IsNullOrEmpty(anchor) && ProtectedCode.IsTrustedFile(path, anchor)) return true;
+        return false;
+    }
+
+    /// <summary>Открыть ссылку/файл/папку текущим токеном (ShellExecute). Только когда обычного токена нет.</summary>
+    static bool ShellOpen(string target, string? args)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = true };
+            if (!string.IsNullOrWhiteSpace(args)) psi.Arguments = args;
+            return System.Diagnostics.Process.Start(psi) != null;
+        }
+        catch (Exception ex) { Log.Warn("Открытие: " + ex.Message); return false; }
     }
 
     /// <summary>Запустить и дождаться завершения (не дольше timeoutMs). false — не запустилось, error — код ошибки Windows.</summary>
-    public static bool RunAndWait(string exe, string args, int timeoutMs, out int error)
+    public static bool RunAndWait(string exe, string? args, int timeoutMs, out int error)
     {
         error = 0;
+        if (!Environment.IsPrivilegedProcess)
+        {
+            try
+            {
+                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe, args ?? "") { UseShellExecute = false });
+                if (p == null) { error = -1; return false; }
+                if (timeoutMs > 0) p.WaitForExit(timeoutMs);
+                return true;
+            }
+            catch (Exception ex) { error = -1; Log.Warn("Запуск без прав: " + ex.Message); return false; }
+        }
         IntPtr proc = IntPtr.Zero, tok = IntPtr.Zero, dup = IntPtr.Zero, environment = IntPtr.Zero;
         try
         {
@@ -97,7 +160,7 @@ public static class Unelevated
             if (!CreateEnvironmentBlock(out environment, dup, false)) { error = Marshal.GetLastWin32Error(); return false; }
             var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>() };
             var cmd = new StringBuilder("\"" + exe + "\"" + (string.IsNullOrWhiteSpace(args) ? "" : " " + args));
-            string cwd = Path.GetDirectoryName(exe);
+            string? cwd = Path.GetDirectoryName(exe);
             if (string.IsNullOrEmpty(cwd) || !Directory.Exists(cwd)) cwd = Environment.SystemDirectory;
             if (!CreateProcessWithTokenW(dup, 0, exe, cmd, 0x400, environment, cwd, ref si, out var pi)) { error = Marshal.GetLastWin32Error(); return false; }
             CloseHandle(pi.hThread);

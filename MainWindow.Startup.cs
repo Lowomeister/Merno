@@ -168,23 +168,38 @@ public partial class MainWindow
                                    string.Join("\n", prot.Select(x => "• " + (x.Title ?? x.Name))) + "\n\nВсё равно выключить?",
                                    "Лучше не выключать", MessageBoxImage.Warning, "Выключить")) return;
         using var backupSession = Backup.Session();
-        var failed = new List<string>();
+        var failed = new List<StartupItem>();
         // задачи планировщика переключаются через schtasks — это пара секунд на каждую
         bool ran = await QueueRun("Автозагрузка", $"Применяю изменения ({todo.Count})…", todo,
             it => (it.Enabled ? "Выключить: " : "Включить: ") + (it.Title ?? it.Name), it =>
             {
                 bool on = !it.Enabled;
-                try { Startup.SetEnabled(it, on); it.Enabled = on; Log.Ok($"{it.Name}: {(on ? "будет запускаться" : "больше не запускается")} вместе с Windows"); return (true, null); }
-                catch (Exception ex) { lock (failed) failed.Add(it.Title ?? it.Name); Log.Warn($"{it.Name}: {ex.Message}"); return (false, ForPerson(ex, "Не получилось изменить")); }
+                try
+                {
+                    if (!Startup.SetEnabled(it, on))
+                    {
+                        lock (failed) failed.Add(it);
+                        return (false, $"Windows не подтвердила изменение: {it.Title ?? it.Name}");
+                    }
+                    Log.Ok($"{it.Name}: {(on ? "будет запускаться" : "больше не запускается")} вместе с Windows");
+                    return (true, null);
+                }
+                catch (Exception ex)
+                {
+                    lock (failed) failed.Add(it);
+                    Log.Warn($"{it.Name}: {ex.Message}");
+                    return (false, ForPerson(ex, "Не получилось изменить"));
+                }
             });
         try { Backup.Save(); } catch (Exception ex) { Log.Warn("Автозагрузка, копия: " + ex.Message); }
         if (!ran) return;
-        _startSel.Clear();
+        // неудачные строки оставляем отмеченными: человек видит, что изменение не применилось, и может повторить
+        foreach (var it in todo.Except(failed)) _startSel.Remove(it);
         _adviceStartup = _startup;
         RenderCheckAdvice();
         RenderStartup();
         SetStatus(failed.Count == 0 ? "Готово. Сработает при следующем включении компьютера"
-                                    : "Не получилось: " + string.Join(", ", failed));
+                                    : "Не получилось: " + string.Join(", ", failed.Select(x => x.Title ?? x.Name)));
     }
 
     /// <summary>Открывает папку программы в Проводнике и выделяет файл.</summary>
@@ -200,9 +215,50 @@ public partial class MainWindow
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
         string name = it.Title ?? it.Name;
-        if (!Ask($"Убрать «{name}» из автозагрузки?\n\nСама программа останется на компьютере. Вернуть её сюда можно кнопкой «Добавить свою программу».",
+        string undo = it.Kind == StartKind.Folder
+            ? "\n\nЯрлык из папки автозагрузки в «Откате изменений» не сохраняется: программу можно добавить заново."
+            : "\n\nЗапись сохранится в «Откате изменений».";
+        if (!Ask($"Убрать «{name}» из автозагрузки?\n\nСама программа останется на компьютере." + undo,
                  "Убрать из автозагрузки", MessageBoxImage.Question, "Убрать")) return;
-        try { await Task.Run(() => Startup.Remove(it)); }
+        if (!App.IsAdmin)
+        {
+            var job = new ElevatedJob
+            {
+                RemoveStartup = new()
+                {
+                    new StartupRemoveCommand
+                    {
+                        Kind = it.Kind.ToString(), Hive = it.Hive, RunKey = it.RunKey,
+                        Name = it.Name, Command = it.Command, TaskPath = it.TaskPath
+                    }
+                }
+            };
+            var jr = await RunElevatedJobAsync(job, "Убираю из автозагрузки с правами администратора…");
+            if (jr == null) return;
+            if (jr.StartupRemoved == 0)
+            {
+                if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
+                return;
+            }
+            _startup.Remove(it); _startSel.Remove(it);
+            _adviceStartup = _startup;
+            RenderCheckAdvice();
+            RenderStartup();
+            SetStatus($"«{name}» больше не в автозагрузке");
+            return;
+        }
+        try
+        {
+            using var backupSession = Backup.Session();
+            bool removed = await Task.Run(() => Startup.Remove(it));
+            if (!removed)
+            {
+                Log.Warn($"Автозагрузка, удаление {it.Name}: Windows не подтвердила удаление");
+                Warn("Не получилось убрать программу из автозагрузки: Windows не подтвердила удаление. Строка оставлена в списке.");
+                return;
+            }
+            try { Backup.Save(); } catch (Exception ex) { Log.Warn("Автозагрузка, копия: " + ex.Message); }
+        }
         catch (Exception ex) { Log.Warn($"Автозагрузка, удаление {it.Name}: {ex.Message}"); Warn("Не получилось убрать программу из автозагрузки."); return; }
         _startup.Remove(it); _startSel.Remove(it);
         _adviceStartup = _startup;

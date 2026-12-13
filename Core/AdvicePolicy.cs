@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -25,7 +27,7 @@ internal static class AdvicePolicy
         settings.StartupAdviceIgnored?.Contains(StartupKey(item), StringComparer.OrdinalIgnoreCase) == true;
     internal static int StartupCandidates(AppSettings settings, IEnumerable<StartupItem> entries) =>
         entries.Count(item => item.Enabled && !item.Protected && !StartupIgnored(settings, item));
-    internal static bool DriverKept(AppSettings settings, string deviceId, string version) =>
+    internal static bool DriverKept(AppSettings settings, string? deviceId, string? version) =>
         !string.IsNullOrWhiteSpace(deviceId) && !string.IsNullOrWhiteSpace(version) && settings.KeptDriverVersions != null &&
         settings.KeptDriverVersions.Any(pair => string.Equals(pair.Key, deviceId, StringComparison.OrdinalIgnoreCase) && pair.Value == version);
     internal static IEnumerable<Issue> VisibleIssues(AppSettings settings, IEnumerable<Issue> issues) =>
@@ -36,6 +38,6 @@ internal static class AdvicePolicy
     /// </summary>
     internal static bool TweaksChosen(IEnumerable<BackupData> backups) =>
         backups.Any(b => b?.Tweaks != null && b.Tweaks.Count > 0);
-    internal static IEnumerable<CleanTarget> CleanupSelection(IEnumerable<CleanTarget> targets, CleanTarget only, Func<CleanTarget, bool> selected) =>
+    internal static IEnumerable<CleanTarget> CleanupSelection(IEnumerable<CleanTarget> targets, CleanTarget? only, Func<CleanTarget, bool> selected) =>
         targets.Where(target => only != null ? ReferenceEquals(target, only) : selected(target));
 }

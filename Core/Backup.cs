@@ -1,5 +1,7 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
+
+#nullable enable
 
 using System.Text.Json;
 using Microsoft.Win32;
@@ -8,26 +10,26 @@ namespace Merno.Core;
 
 public class RegEntry
 {
-    public string Hive { get; set; }
-    public string Path { get; set; }
-    public string Name { get; set; }
+    public string? Hive { get; set; }
+    public string? Path { get; set; }
+    public string? Name { get; set; }
     public bool Exists { get; set; }
     public bool KeyExisted { get; set; } = true;
-    public string Kind { get; set; }
-    public string S { get; set; }
+    public string? Kind { get; set; }
+    public string? S { get; set; }
     public long N { get; set; }
-    public string B64 { get; set; }
-    public string[] M { get; set; }
+    public string? B64 { get; set; }
+    public string[]? M { get; set; }
     /// <summary>Id твика, из-за которого сделана запись (null — старые бэкапы).</summary>
-    public string Tweak { get; set; }
+    public string? Tweak { get; set; }
 }
 
 /// <summary>Нереестровое изменение твика: kind = task | powerundo | powerscheme | hibernate.</summary>
 public class TweakExtra
 {
-    public string Tweak { get; set; }
-    public string Kind { get; set; }
-    public string Value { get; set; }
+    public string? Tweak { get; set; }
+    public string? Kind { get; set; }
+    public string? Value { get; set; }
 }
 
 public class BackupData
@@ -38,14 +40,14 @@ public class BackupData
     public List<RegEntry> Reg { get; set; } = new();
     public List<string> Tasks { get; set; } = new();
     public List<string> Tweaks { get; set; } = new();
-    public string PowerScheme { get; set; }
+    public string? PowerScheme { get; set; }
     public bool HibernateWasOn { get; set; }
     /// <summary>Аргументы powercfg для отката (выполняются в обратном порядке).</summary>
     public List<string> PowerUndo { get; set; } = new();
     /// <summary>Те же задачи/powercfg/гибернация, но с привязкой к твику (для отката одного твика).</summary>
     public List<TweakExtra> Extras { get; set; } = new();
     /// <summary>Подпись для «Отката» и «Последних действий», если это не настройки (например, очистка остатков программ).</summary>
-    public string Title { get; set; }
+    public string? Title { get; set; }
     public bool IsEmpty => Reg.Count == 0 && Tasks.Count == 0 && PowerScheme == null && !HibernateWasOn && Tweaks.Count == 0 && PowerUndo.Count == 0 && Extras.Count == 0;
 }
 
@@ -59,7 +61,7 @@ public static class Reg
         _ => throw new ArgumentException("Недопустимая ветвь реестра.", nameof(hive))
     }, RegistryView.Registry64);
 
-    public static object Get(string hive, string path, string name)
+    public static object? Get(string hive, string path, string name)
     {
         try
         {
@@ -86,7 +88,7 @@ public static class Reg
         catch { return false; }
     }
 
-    public static bool Equal(object cur, object want)
+    public static bool Equal(object? cur, object? want)
     {
         if (cur == null) return false;
         if (cur is byte[] a && want is byte[] b) return a.SequenceEqual(b);
@@ -96,14 +98,14 @@ public static class Reg
         return string.Equals(cur.ToString(), want?.ToString(), StringComparison.OrdinalIgnoreCase);
     }
 
-    public static bool Set(string hive, string path, string name, object value, RegistryValueKind kind = RegistryValueKind.DWord)
+    public static bool Set(string hive, string path, string name, object? value, RegistryValueKind kind = RegistryValueKind.DWord)
         => SetCore(hive, path, name, value, kind, true);
 
     /// <summary>Запись без попадания в общий бэкап (у вызывающего свой способ отката).</summary>
-    public static bool SetNoBackup(string hive, string path, string name, object value, RegistryValueKind kind = RegistryValueKind.DWord)
+    public static bool SetNoBackup(string hive, string path, string name, object? value, RegistryValueKind kind = RegistryValueKind.DWord)
         => SetCore(hive, path, name, value, kind, false);
 
-    static bool SetCore(string hive, string path, string name, object value, RegistryValueKind kind, bool backup)
+    static bool SetCore(string hive, string path, string name, object? value, RegistryValueKind kind, bool backup)
     {
         try
         {
@@ -119,7 +121,7 @@ public static class Reg
             {
                 RegistryValueKind.DWord => unchecked((int)Convert.ToInt64(value)),
                 RegistryValueKind.QWord => Convert.ToInt64(value),
-                _ => value
+                _ => value!
             };
             k.SetValue(name, v, kind);
             return true;
@@ -158,14 +160,14 @@ public static class Backup
     private sealed class Recording
     {
         internal BackupData Data = new();
-        internal string File, Tweak;
+        internal string? File, Tweak;
         internal HashSet<string> Seen = new();
     }
-    private static readonly AsyncLocal<Recording> Active = new();
-    public static BackupData Current => Active.Value?.Data;
-    public static string CurrentTweak { get => Active.Value?.Tweak; set { if (Active.Value != null) Active.Value.Tweak = value; } }
-    private static string _file => Active.Value?.File;
-    private static HashSet<string> _seen => Active.Value.Seen;
+    private static readonly AsyncLocal<Recording?> Active = new();
+    public static BackupData? Current => Active.Value?.Data;
+    public static string? CurrentTweak { get => Active.Value?.Tweak; set { if (Active.Value != null) Active.Value.Tweak = value; } }
+    private static string? _file => Active.Value?.File;
+    private static HashSet<string> _seen => Active.Value!.Seen;
 
     public static void Begin() => BeginAt(System.IO.Path.Combine(Log.DataDir, $"backup-{DateTime.Now:yyyyMMdd-HHmmss-fff}-{Guid.NewGuid():N}.json"));
     private static void BeginAt(string file)
@@ -178,7 +180,7 @@ public static class Backup
     private sealed class RecordingScope : IDisposable
     {
         private readonly Recording recording;
-        internal RecordingScope(string file) { if (file == null) Begin(); else BeginAt(file); recording = Active.Value; }
+        internal RecordingScope(string? file) { if (file == null) Begin(); else BeginAt(file); recording = Active.Value!; }
         public void Dispose()
         {
             if (!ReferenceEquals(Active.Value, recording)) return;
@@ -186,9 +188,9 @@ public static class Backup
         }
     }
 
-    static string SeenId(string hive, string path, string name) => $"{hive}\\{path}\\{name}".ToLowerInvariant();
+    static string SeenId(string? hive, string? path, string? name) => $"{hive}\\{path}\\{name}".ToLowerInvariant();
 
-    public static void Record(string hive, string path, string name, RegistryKey k)
+    public static void Record(string hive, string path, string name, RegistryKey? k)
     {
         if (Current == null) throw new InvalidOperationException("Для изменения требуется запись отката.");
         var e = new RegEntry { Hive = hive, Path = path, Name = name, Tweak = CurrentTweak, KeyExisted = k != null };
@@ -196,7 +198,7 @@ public static class Backup
         if (v != null) // GetValue регистронезависим, в отличие от GetValueNames().Contains
         {
             e.Exists = true;
-            var kind = k.GetValueKind(name);
+            var kind = k!.GetValueKind(name);
             e.Kind = kind.ToString();
             switch (v)
             {
@@ -229,7 +231,7 @@ public static class Backup
         if (cur == null) return;
         lock (cur)
         {
-            if (!cur.IsEmpty) WriteData(_file, cur);
+            if (!cur.IsEmpty && _file is string file) WriteData(file, cur);
         }
     }
     internal static void WriteData(string file, BackupData data) =>
@@ -267,13 +269,15 @@ public static class Backup
         lock (Current) Current.Tasks.Add(task);
         AddExtra("task", task);
     }
+    /// <summary>Задачу включили: для отката её нужно снова выключить (в Tasks такие не попадают).</summary>
+    public static void AddTaskOff(string task) => AddExtra("taskoff", task);
     public static void AddPowerUndo(string args)
     {
         if (Current == null) return;
         lock (Current) Current.PowerUndo.Add(args);
         AddExtra("powerundo", args);
     }
-    public static void SetPowerScheme(string scheme)
+    public static void SetPowerScheme(string? scheme)
     {
         if (Current == null || scheme == null) throw new IOException("Не удалось сохранить текущую схему питания.");
         if (Current.PowerScheme != null) { Persist(); return; }
@@ -289,15 +293,15 @@ public static class Backup
 
     // Значения из файла копии идут в командную строку schtasks/powercfg/sc — пропускаем только то, что Merno сам туда пишет:
     // имя задачи без кавычек, «/setacvalueindex схема раздел параметр число», схема/служба — буквы, цифры, {}-._
-    static bool TaskOk(string t) => !string.IsNullOrWhiteSpace(t) && t.Length < 260 && t.IndexOfAny(new[] { '"', '\r', '\n' }) < 0;
-    static bool PowerUndoOk(string a) => a != null && System.Text.RegularExpressions.Regex.IsMatch(a, @"^/setacvalueindex [\w{}\-]+ [\w{}\-]+ [\w{}\-]+ \d+$");
-    static bool NameOk(string s) => s != null && System.Text.RegularExpressions.Regex.IsMatch(s, @"^[\w{}.\-]{1,80}$");
+    static bool TaskOk(string? t) => !string.IsNullOrWhiteSpace(t) && t.Length < 260 && t.IndexOfAny(new[] { '"', '\r', '\n' }) < 0;
+    static bool PowerUndoOk(string? a) => a != null && System.Text.RegularExpressions.Regex.IsMatch(a, @"^/setacvalueindex [\w{}\-]+ [\w{}\-]+ [\w{}\-]+ \d+$");
+    static bool NameOk(string? s) => s != null && System.Text.RegularExpressions.Regex.IsMatch(s, @"^[\w{}.\-]{1,80}$");
 
     internal static bool EntryAllowed(RegEntry e)
     {
         if (e == null || e.Hive is not ("HKLM" or "HKCU") || e.Path == null || e.Name == null ||
             e.Path.Split('\\').Any(part => part is "" or "." or "..") || e.Path.Contains('/') || e.Path.Any(char.IsControl)) return false;
-        bool Eq(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+        bool Eq(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
         foreach (var tweak in Catalog.All())
         {
             if (tweak.Reg.Any(r => r.Hive == e.Hive && Eq(r.Path, e.Path) && Eq(r.Name, e.Name))) return true;
@@ -310,6 +314,18 @@ public static class Backup
             Eq(e.Path, @"SOFTWARE\Policies\Microsoft\Windows Defender\Spynet") && new[] { "SpynetReporting", "SubmitSamplesConsent" }.Contains(e.Name, StringComparer.OrdinalIgnoreCase))) return true;
         const string approved = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
         if (new[] { "Run", "Run32", "StartupFolder" }.Any(end => Eq(e.Path, approved + end))) return true;
+        // «Убрать из автозагрузки»: запись Run возвращается при откате
+        const string runCU = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        const string run32 = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
+        if (Eq(e.Hive, "HKCU") && Eq(e.Path, runCU)) return true;
+        if (e.Hive == "HKLM" && (Eq(e.Path, runCU) || Eq(e.Path, run32))) return true;
+        // состояние приложения Store: Merno включает/выключает его в автозагрузке
+        if (e.Hive == "HKCU" && Eq(e.Name, "State") &&
+            e.Path.StartsWith(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\", StringComparison.OrdinalIgnoreCase)) return true;
+        // лимит скорости: прежние политики «Оптимизации доставки» возвращаются при откате
+        if (e.Hive == "HKLM" && Eq(e.Path, @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization") &&
+            new[] { "DOMaxForegroundDownloadBandwidth", "DOMaxBackgroundDownloadBandwidth", "DOMaxDownloadBandwidth" }
+                .Contains(e.Name, StringComparer.OrdinalIgnoreCase)) return true;
         foreach (var uninstall in new[] { @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\", @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\" })
             if (e.Path.StartsWith(uninstall, StringComparison.OrdinalIgnoreCase) && !e.Path[uninstall.Length..].Contains('\\') && e.Path.Length > uninstall.Length) return true;
         return false;
@@ -322,20 +338,20 @@ public static class Backup
         try
         {
             if (!EntryAllowed(e)) return false;
-            using var root = Reg.Root(e.Hive);
+            using var root = Reg.Root(e.Hive!);
             if (!e.Exists)
             {
                 bool empty;
-                using (var previous = root.OpenSubKey(e.Path, true))
+                using (var previous = root.OpenSubKey(e.Path!, true))
                 {
-                    previous?.DeleteValue(e.Name, false);
+                    previous?.DeleteValue(e.Name ?? "", false);
                     empty = previous != null && previous.ValueCount == 0 && previous.SubKeyCount == 0;
                 }
-                if (!e.KeyExisted && empty) root.DeleteSubKey(e.Path, false);
+                if (!e.KeyExisted && empty) root.DeleteSubKey(e.Path!, false);
                 return true;
             }
-            using var k = root.CreateSubKey(e.Path, true);
-            var kind = Enum.Parse<RegistryValueKind>(e.Kind);
+            using var k = root.CreateSubKey(e.Path!, true);
+            var kind = Enum.Parse<RegistryValueKind>(e.Kind ?? "");
             object v = kind switch
             {
                 RegistryValueKind.Binary => Convert.FromBase64String(e.B64 ?? ""),
@@ -344,7 +360,7 @@ public static class Backup
                 RegistryValueKind.QWord => e.N,
                 _ => e.S ?? ""
             };
-            k.SetValue(e.Name, v, kind);
+            k.SetValue(e.Name ?? "", v, kind);
             return true;
         }
         catch { Log.Warn($"Не удалось вернуть настройку: {e.Name}"
@@ -364,8 +380,8 @@ public static class Backup
             {
                 switch (x.Kind)
                 {
-                    case "task": d.Tasks.Remove(x.Value); break;
-                    case "powerundo": d.PowerUndo.Remove(x.Value); break;
+                    case "task": d.Tasks.Remove(x.Value!); break;
+                    case "powerundo": d.PowerUndo.Remove(x.Value!); break;
                     case "powerscheme": if (d.PowerScheme == x.Value) d.PowerScheme = null; break;
                     case "hibernate": d.HibernateWasOn = false; break;
                 }
@@ -393,7 +409,7 @@ public static class Backup
             {
                 StripTweak(data, t.Id);
                 if (data.IsEmpty) File.Delete(file); else WriteData(file, data);
-                if (file == _file) StripTweak(Current, t.Id);
+                if (file == _file) StripTweak(Current!, t.Id);
             }
             Log.Ok($"Откат: «{t.Name}» возвращён к исходному состоянию");
             return (true, "Настройка возвращена.");
@@ -448,19 +464,19 @@ public static class Backup
         Log.Ok("Настройки возвращены. Перезагрузите компьютер. Удалённые приложения автоматически не восстанавливаются.");
     }
 
-    internal static void ReplayFile(string file, Func<RegEntry, bool> registry, Func<TweakExtra, bool> extra, Func<string, bool> withoutSnapshot = null)
+    internal static void ReplayFile(string file, Func<RegEntry, bool> registry, Func<TweakExtra, bool> extra, Func<string, bool>? withoutSnapshot = null)
     {
         var data = ReadData(file);
         int failed = Replay(data, registry, extra, withoutSnapshot);
         if (failed != 0) throw new IOException($"Не всё удалось вернуть ({failed}). Копия сохранена; повторите откат.");
-        string archived = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(file),
+        string archived = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(file)!,
             System.IO.Path.GetFileName(file).Replace("backup-", "rolledback-", StringComparison.Ordinal));
         File.Move(file, archived);
     }
 
     /// <param name="withoutSnapshot">Что делать с настройкой, для которой в копии нет исходного состояния:
     /// true — обработано (нечего возвращать или вернули прежним способом). null — это ошибка (так в тестах).</param>
-    internal static int Replay(BackupData data, Func<RegEntry, bool> registry, Func<TweakExtra, bool> extra, Func<string, bool> withoutSnapshot = null)
+    internal static int Replay(BackupData data, Func<RegEntry, bool> registry, Func<TweakExtra, bool> extra, Func<string, bool>? withoutSnapshot = null)
     {
         Normalize(data);
         int failed = 0;
@@ -474,7 +490,7 @@ public static class Backup
     }
 
     internal static int ReplayTweak(IEnumerable<BackupData> sources, string id, Func<RegEntry, bool> restoreRegistry, Func<TweakExtra, bool> restoreExtra,
-        Func<string, bool> withoutSnapshot = null)
+        Func<string, bool>? withoutSnapshot = null)
     {
         var registry = new HashSet<string>();
         var extras = new HashSet<string>();
@@ -503,7 +519,7 @@ public static class Backup
         return failed;
     }
 
-    private static bool Handled(Func<string, bool> withoutSnapshot, string id)
+    private static bool Handled(Func<string, bool>? withoutSnapshot, string id)
     {
         if (withoutSnapshot == null) return false;
         try { return withoutSnapshot(id); } catch { return false; }
@@ -543,9 +559,9 @@ public static class Backup
     {
         if (!RestoreEntry(entry)) return false;
         if (entry.Exists && entry.Name == "Start" && entry.N == 2 && entry.Hive == "HKLM" &&
-            entry.Path.StartsWith(@"SYSTEM\CurrentControlSet\Services\", StringComparison.OrdinalIgnoreCase))
+            entry.Path is string path && path.StartsWith(@"SYSTEM\CurrentControlSet\Services\", StringComparison.OrdinalIgnoreCase))
         {
-            string service = entry.Path.Split('\\').Last();
+            string service = path.Split('\\').Last();
             if (!NameOk(service)) return false;
             var result = Sh.Run(Sh.Sys32("sc.exe"), $"start {service}", 15_000);
             return result.Code is 0 or 1056;
@@ -556,11 +572,12 @@ public static class Backup
     private static bool RestoreExtra(TweakExtra item) => item.Kind switch
     {
         "task" => TaskOk(item.Value) && Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{item.Value}\" /Enable", 20_000).Code == 0,
+        "taskoff" => TaskOk(item.Value) && Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{item.Value}\" /Disable", 20_000).Code == 0,
         "powerundo" => PowerUndoOk(item.Value) && Sh.Run(Sh.Sys32("powercfg.exe"), item.Value).Code == 0 &&
             Sh.Run(Sh.Sys32("powercfg.exe"), "/setactive SCHEME_CURRENT").Code == 0,
         "powerscheme" => NameOk(item.Value) && Sh.Run(Sh.Sys32("powercfg.exe"), $"/setactive {item.Value}").Code == 0,
         "hibernate" => item.Value == "on" && Sh.Run(Sh.Sys32("powercfg.exe"), "/hibernate on").Code == 0,
-        "defender" => DefenderSnapshot.Restore(item.Value),
+        "defender" => DefenderSnapshot.Restore(item.Value!),
         _ => false
     };
 

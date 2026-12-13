@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -11,14 +13,14 @@ public class InstalledApp
 {
     public string Name = "", Publisher = "", Version = "", Size = "", UninstallCmd = "", Source = "";
     /// <summary>Полное имя пакета для приложений Windows; null — обычная программа.</summary>
-    public string AppxName;
-    public string RegistryPath;
+    public string? AppxName;
+    public string? RegistryPath;
     public RegistryHive RegistryHive;
     public RegistryView RegistryView;
     /// <summary>Откуда брать значок: exe/ico с номером или png-логотип пакета.</summary>
-    public string Icon;
+    public string? Icon;
     /// <summary>Имя пакета без версии (Microsoft.BingNews) — только для приложений Windows.</summary>
-    public string Pkg;
+    public string? Pkg;
     /// <summary>Дата установки из реестра (InstallDate, yyyyMMdd); у приложений Windows — нет.</summary>
     public DateTime? InstallDate;
     public long Bytes;
@@ -26,18 +28,18 @@ public class InstalledApp
     /// <summary>Запись из HKCU: её может написать любая программа пользователя — программу удаления запускаем без прав администратора.</summary>
     public bool PerUser;
     /// <summary>Папка программы (InstallLocation или папка её файла удаления/значка) — по ней считаем настоящий размер.</summary>
-    public string Dir;
+    public string? Dir;
 }
 
 /// <summary>Встроенное приложение Windows, которое можно удалить.</summary>
 public class BuiltinApp
 {
     public string[] Pkgs = Array.Empty<string>();
-    public string Name, Desc;
+    public string Name = "", Desc = "";
     /// <summary>Удаляется готовой настройкой из Tweaks.cs (Edge, OneDrive) — только в расширенном режиме.</summary>
-    public string TweakId;
+    public string? TweakId;
     /// <summary>Сильное предупреждение (красным) перед удалением.</summary>
-    public string Danger;
+    public string? Danger;
 }
 
 /// <summary>Список установленных программ и их удаление.</summary>
@@ -69,22 +71,22 @@ public static class Uninstall
     // iRacing — «2 ГБ» при 50+ ГБ, Unity — без докачанных модулей. Поэтому считаем саму папку программы.
 
     /// <summary>Папка программы: InstallLocation, иначе папка значка или файла удаления. null — не нашли или она общая (опасно считать).</summary>
-    static string AppDir(string loc, string icon, string uninstall)
+    static string? AppDir(string? loc, string? icon, string? uninstall)
     {
         foreach (var raw in new[] { loc, ExeDir(icon), ExeDir(uninstall) })
         {
             try
             {
                 if (string.IsNullOrWhiteSpace(raw)) continue;
-                var d = Path.GetFullPath(Environment.ExpandEnvironmentVariables(raw.Trim().Trim('"'))).TrimEnd('\\');
-                if (SafeFs.IsLocal(d) && Directory.Exists(d) && !SharedDir(d)) return d;   // путь из реестра: по сети не считаем
+                var d = TrustedPaths.FromUser(raw.Trim().Trim('"'))?.TrimEnd('\\');
+                if (d != null && Directory.Exists(d) && !SharedDir(d)) return d;   // путь из реестра: по сети и symlink не считаем
             }
             catch { }
         }
         return null;
     }
 
-    static string ExeDir(string cmd)
+    static string? ExeDir(string? cmd)
     {
         if (string.IsNullOrWhiteSpace(cmd) || cmd.Contains("msiexec", StringComparison.OrdinalIgnoreCase)) return null;
         var s = cmd.Trim();
@@ -277,17 +279,17 @@ public static class Uninstall
                              && b.Pkgs.Any(p => a.Pkg.Equals(p, StringComparison.OrdinalIgnoreCase))).ToList();
 
     /// <summary>Удаляет встроенное приложение для текущего пользователя (все его пакеты).</summary>
-    public static (bool Ok, string Error) RemoveBuiltin(BuiltinApp b, IEnumerable<InstalledApp> installed)
+    public static (bool Ok, string? Error) RemoveBuiltin(BuiltinApp b, IEnumerable<InstalledApp> installed)
     {
         var pk = PackagesOf(b, installed);
         if (pk.Count == 0) return (false, "Приложение уже удалено.");
-        string err = null;
+        string? err = null;
         foreach (var a in pk) { var r = Remove(a); if (!r.Ok) err ??= r.Error; }
         return err == null ? (true, null) : (false, err);
     }
 
     /// <summary>Запущенные процессы, которые мешают удалить программу. Пусто — программа не запущена.</summary>
-    public static List<Process> RunningFor(string name, string id = null, string match = null)
+    public static List<Process> RunningFor(string name, string? id = null, string? match = null)
     {
         var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Add(string s)
@@ -399,10 +401,10 @@ public static class Uninstall
         ProcessAliases.ToDictionary(kv => Norm(kv.Key), kv => kv.Value, StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Запущенные процессы программы из каталога Merno.</summary>
-    public static List<Process> RunningFor(AppItem a) => a == null ? new() : RunningFor(a.name, a.winget, a.match);
+    public static List<Process> RunningFor(AppItem? a) => a == null ? new() : RunningFor(a.name, a.winget, a.match);
 
     /// <summary>Запущенные процессы установленной программы.</summary>
-    public static List<Process> RunningFor(InstalledApp a) => a == null ? new() : RunningFor(a.Name, a.Pkg, null);
+    public static List<Process> RunningFor(InstalledApp? a) => a == null ? new() : RunningFor(a.Name, a.Pkg, null);
 
     /// <summary>Идёт ли ещё программа удаления, запущенная после started: копии Inno (unins*), NSIS (Au_, Un_*), InstallShield (_iu14D2N).</summary>
     static bool UninstallerRunning(DateTime started)
@@ -428,10 +430,10 @@ public static class Uninstall
     /// короткое имя «winget» может не находиться), потом добиваем сами: процессы из её папки, ярлыки в WinGet\Links,
     /// саму папку пакета и запись в «Программах»: winget может ответить «готово», а программа останется.
     /// </summary>
-    static (bool Ok, string Error) RemovePortable(string name, string productCode, bool perUser)
+    static (bool Ok, string? Error) RemovePortable(string name, string? productCode, bool perUser)
     {
         // «.» или «..» вместо кода вывели бы удаление на папку выше (вся WinGet\Packages или WinGet)
-        if (!System.Text.RegularExpressions.Regex.IsMatch(productCode ?? "", @"^[A-Za-z0-9][\w.\-]*$") || productCode.Contains(".."))
+        if (!System.Text.RegularExpressions.Regex.IsMatch(productCode ?? "", @"^[A-Za-z0-9][\w.\-]*$") || productCode!.Contains(".."))
             return (false, $"Не удалось удалить {name}: странная запись в списке программ. Удалите её через «Параметры» → «Приложения».");
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string packages = Path.Combine(local, @"Microsoft\WinGet\Packages");
@@ -455,11 +457,11 @@ public static class Uninstall
                     finally { pr.Dispose(); }
                 }
                 // папки в профиле доступны пользователю — удаляем через SafeFs (защита от подмены ссылкой)
-                string linksRoot = Directory.Exists(links) ? SafeFs.RootFinal(links) : null;
+                string? linksRoot = Directory.Exists(links) ? SafeFs.RootFinal(links) : null;
                 if (linksRoot != null)
                     foreach (var l in new DirectoryInfo(links).EnumerateFiles())
                         try { if (l.LinkTarget?.StartsWith(pkg + "\\", StringComparison.OrdinalIgnoreCase) == true) SafeFs.DeleteUnder(l.FullName, linksRoot); } catch { }
-                string pkgRoot = SafeFs.RootFinal(packages);
+                string? pkgRoot = SafeFs.RootFinal(packages);
                 if (pkgRoot != null) SafeFs.DeleteTree(pkg, pkgRoot, true);
             }
             using (var k = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", true))
@@ -487,9 +489,29 @@ public static class Uninstall
         catch { return true; }
     }
 
+    /// <summary>Строка удаления начинается с msiexec (в кавычках или без): «/I{GUID}» нужно заменить на «/X».</summary>
+    internal static bool IsMsiExec(string cmd) => System.Text.RegularExpressions.Regex.IsMatch(cmd ?? "",
+        @"^\s*(?:""[^""]*msiexec(?:\.exe)?""|msiexec(?:\.exe)?)\s", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    /// <summary>Удалятор из защищённой папки (Program Files, Windows, ProgramData): только такой можно запускать
+    /// от администратора. Файл из папки пользователя — через Unelevated, иначе запись HKLM дала бы произвольный exe
+    /// права администратора.</summary>
+    internal static bool TrustedUninstaller(string exe)
+    {
+        foreach (var anchor in new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
+        })
+            if (!string.IsNullOrEmpty(anchor) && ProtectedCode.IsTrustedFile(exe, anchor)) return true;
+        return false;
+    }
+
     /// <summary>Итог удаления по тому, осталась ли программа: present — true (осталась), false (удалена), null (проверить не удалось).
     /// Успехом считается только «удалена».</summary>
-    internal static (bool Ok, string Error) ConfirmRemoval(bool? present) => present == false ? (true, null) :
+    internal static (bool Ok, string? Error) ConfirmRemoval(bool? present) => present == false ? (true, null) :
         (false, present == true ? "Программа осталась установленной. Удаление отменено или не завершилось." : "Не удалось подтвердить удаление. Проверьте список приложений Windows.");
     private static bool? StillInstalled(InstalledApp app)
     {
@@ -509,9 +531,11 @@ public static class Uninstall
     }
 
     /// <summary>Запускает удаление. Для обычных программ откроется их собственная программа удаления.</summary>
-    public static (bool Ok, string Error) Remove(InstalledApp a)
+    public static (bool Ok, string? Error) Remove(InstalledApp a)
     {
         if (a.System) return (false, "Эта программа нужна Windows, играм или Merno. Удалять её нельзя.");
+        using var operation = SystemOperation.Enter();
+        if (operation == null) return (false, SystemOperation.BusyMessage);
         Log.Write($"Удаляю: {a.Name}");
         try
         {
@@ -527,21 +551,28 @@ public static class Uninstall
                 return ConfirmRemoval(StillInstalled(a));
             }
             string rawCommand = (a.UninstallCmd ?? "").Trim();
-            var cmd = a.PerUser ? Environment.ExpandEnvironmentVariables(rawCommand) : SystemVariables.Expand(rawCommand);
-            if (cmd.Length == 0) return (false, "У программы нет команды удаления. Удалите её через «Параметры» → «Приложения».");
+            var cmd = a.PerUser ? TrustedPaths.ExpandUserText(rawCommand) : SystemVariables.Expand(rawCommand);
+            if (string.IsNullOrEmpty(cmd)) return (false, "У программы нет команды удаления. Удалите её через «Параметры» → «Приложения».");
             // «портативные» программы winget (например, OCCT): вместо программы удаления — команда winget
             var pc = System.Text.RegularExpressions.Regex.Match(cmd, @"^winget(\.exe)?\s+uninstall\s+--product-code\s+""?([\w.\-]+)""?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             if (pc.Success) return RemovePortable(a.Name, pc.Groups[2].Value, a.PerUser);
-            // MSI: «/I{GUID}» в строке удаления означает «изменить» — меняем на удаление
-            if (cmd.StartsWith("MsiExec", StringComparison.OrdinalIgnoreCase))
+            // MSI: «/I{GUID}» в строке удаления означает «изменить» — меняем на удаление.
+            // MsiExec может быть и в кавычках: "C:\Windows\System32\msiexec.exe" /I{...}
+            if (IsMsiExec(cmd))
                 cmd = System.Text.RegularExpressions.Regex.Replace(cmd, @"/I(\{)", "/X$1", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            string exe, args;
+            string? exe; string args;
             if (cmd.StartsWith("\"")) { int e = cmd.IndexOf('"', 1); exe = cmd[1..e]; args = cmd[(e + 1)..].Trim(); }
             else
             {
                 int i = cmd.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
                 if (i > 0) { exe = cmd[..(i + 4)]; args = cmd[(i + 4)..].Trim(); }
                 else { var sp = cmd.IndexOf(' '); exe = sp > 0 ? cmd[..sp] : cmd; args = sp > 0 ? cmd[(sp + 1)..] : ""; }
+            }
+            // до File.Exists/запуска: полный путь из HKCU/HKLM не должен вести в сеть (иначе повышенный процесс идёт по SMB)
+            if (System.IO.Path.IsPathFullyQualified(exe) && !SafeFs.IsLocal(exe))
+            {
+                Log.Warn($"{a.Name}: файл удаления указан в сетевой папке ({CrashReport.Sanitize(exe, 200)})");
+                return (false, "Файл удаления программы находится в сетевой папке. Merno такие программы не запускает. Удалите программу через «Параметры» → «Приложения».");
             }
             exe = Sh.Resolve(exe);   // «MsiExec.exe» без пути → System32, а не файл с таким именем рядом с Merno
             // файла удаления нет на месте (программу уже стёрли вручную) или путь относительный: Sh.Resolve даёт null
@@ -550,14 +581,27 @@ public static class Uninstall
                 Log.Warn($"{a.Name}: файл удаления не найден ({CrashReport.Sanitize(cmd, 200)})");
                 return (false, "Не найден файл удаления программы. Удалите её через «Параметры» → «Приложения».");
             }
-            var started = DateTime.Now;
-            if (a.PerUser)
+            if (!SafeFs.IsLocal(exe))
             {
-                // запись из HKCU — запускаем с обычными правами пользователя (как это сделал бы Windows), не от администратора
+                Log.Warn($"{a.Name}: файл удаления не на локальном диске ({CrashReport.Sanitize(exe, 200)})");
+                return (false, "Файл удаления программы находится в сетевой папке. Merno такие программы не запускает.");
+            }
+            if (!SafeFs.IsLocalNoLinks(exe))
+            {
+                Log.Warn($"{a.Name}: файл удаления за символической ссылкой ({CrashReport.Sanitize(exe, 200)})");
+                return (false, "Файл удаления программы ведёт через символическую ссылку. Merno такие программы не запускает.");
+            }
+            var started = DateTime.Now;
+            // HKCU-удалятор — всегда без повышения. Для HKLM: файл из защищённой папки (Program Files, Windows,
+            // ProgramData) запускаем как раньше, а файл из папки пользователя — тоже без повышения: иначе запись из
+            // реестра могла бы запустить произвольный exe от администратора.
+            bool unelevated = a.PerUser || !TrustedUninstaller(exe);
+            if (unelevated)
+            {
                 if (!Unelevated.RunAndWait(exe, args, 30 * 60_000, out int err))
                 {
                     Log.Warn($"{a.Name}: запуск без повышения не удался ({err}).");
-                    return (false, "Не удалось запустить удаление. Удалите программу через «Параметры» → «Приложения».");
+                    return (false, "Не удалось запустить удаление без прав администратора. Удалите программу через «Параметры» → «Приложения».");
                 }
             }
             else

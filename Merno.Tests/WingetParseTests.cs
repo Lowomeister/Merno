@@ -178,3 +178,18 @@ public class WingetParseTests
         Assert.Equal(id, list[0].Id);
     }
 }
+
+/// <summary>ID пакета из поиска не должен попадать в --id, если содержит что-то кроме имени пакета.</summary>
+public class WingetIdTests
+{
+    [Theory]
+    [InlineData("Microsoft.PowerToys", true)]
+    [InlineData("Microsoft.VCRedist.2015+.x64", true)]
+    [InlineData("9NBLGGH4NNS1", true)]
+    [InlineData("Google.Chrome --source evil", false)]
+    [InlineData("Google.Chrome;calc", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void OnlyPlainPackageIdsAreAccepted(string id, bool expected) =>
+        Assert.Equal(expected, Apps.IsWingetId(id));
+}

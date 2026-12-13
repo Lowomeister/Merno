@@ -140,6 +140,58 @@ public partial class MainWindow
                 try { UnregisterName("DrvCardGpu"); } catch { }
                 try { RegisterName("DrvCardGpu", card); } catch { }
             }
+            // Установленные сторонние драйверы (oemNN.inf): удаление — только в «Опытном» режиме,
+            // с подтверждением и обязательной точкой восстановления. Обычному пользователю этот список не нужен.
+            if (_settings.Advanced)
+            {
+                var third = installed.Where(d => System.Text.RegularExpressions.Regex.IsMatch(d.Inf ?? "", @"^oem\d+\.inf$",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
+                if (third.Count > 0)
+                {
+                    var (card, body) = DrvCard("Установленные драйверы", Glyph.Chip,
+                        "Сторонние драйверы из пакетов. Удаляйте только если драйвер мешает: Windows вернётся к своему.");
+                    foreach (var d in third)
+                    {
+                        var del = new Button { Content = "Удалить", ToolTip = $"Удалить пакет {d.Inf}" };
+                        var drv = d;
+                        del.Click += (_, _) => Fire(async () =>
+                        {
+                            if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+                            if (BlockedByWinInstall("Удалите драйвер")) return;
+                            if (!MernoDialog($"Удалить драйвер «{drv.Device}» ({drv.Provider} {drv.Version})?\n\n" +
+                                             "Устройство вернётся к драйверу Windows и может работать хуже, пока вы не поставите драйвер производителя заново.\n\n" +
+                                             "Merno сначала создаст точку восстановления.",
+                                             "Удалить драйвер?", "Удалить", "Отмена", true, B("Bad"))) return;
+                            if (!App.IsAdmin)
+                            {
+                                var jr = await RunElevatedJobAsync(new ElevatedJob { RemoveDrivers = new() { drv.Inf }, RestorePoint = true }, "Удаляю драйвер…");
+                                if (jr == null) return;
+                                if (jr.Removed > 0)
+                                {
+                                    _drvBuilt = false;
+                                    await BuildDriversAsync();
+                                    SetStatus($"Драйвер «{drv.Device}» удалён. Перезагрузите компьютер.");
+                                }
+                                else Warn(string.IsNullOrEmpty(jr.Message) ? "Не удалось удалить драйвер." : jr.Message);
+                                return;
+                            }
+                            string error = null;
+                            bool started = await Busy("Удаляю драйвер…", () =>
+                            {
+                                if (!Backup.CreateRestorePoint()) { error = "Точка восстановления не создана. Удаление драйвера остановлено; проверьте защиту системы."; return; }
+                                error = Drivers.Remove(drv);
+                            });
+                            if (!started) return;
+                            if (error != null) { Warn(error); return; }
+                            _drvBuilt = false;
+                            await BuildDriversAsync();
+                            SetStatus($"Драйвер «{drv.Device}» удалён. Перезагрузите компьютер.");
+                        }, "Удаление драйвера");
+                        body.Children.Add(DrvRow(drv.Device, $"{drv.Class} · {drv.Provider} {drv.Version} · {drv.Inf}", del));
+                    }
+                    DrvMain.Children.Add(card);
+                }
+            }
             // Звук — сразу под видеокартой: пропавший звук обычно последствие её драйвера (MainWindow.Sound.cs)
             await AddSoundBlockAsync(DrvMain);
             // Материнская плата / ноутбук и фирменный софт для мыши, клавиатуры, наушников

@@ -18,13 +18,12 @@ PAYLOAD = OUT / "payload"
 ZIG = next((ROOT / "obj" / "native-tools").glob("zig-*-windows-0.15.2/zig.exe"), None)
 VERSION = re.search(r'const string Version = "([\d.]+)"', (ROOT / "App.xaml.cs").read_text(encoding="utf-8-sig")).group(1)
 # Этапы (для подписи SignPath между ними, см. .github/workflows/build.yml):
-#   binaries  — программа (obj/installed-kit/payload), запускатель (obj/installed-kit/Merno.exe), портативный exe (obj/portable)
-#   installer — установщик Inno, комплект обновления и архив портативной из уже (подписанных) файлов
+#   binaries  — программа (obj/installed-kit/payload) и запускатель (obj/installed-kit/Merno.exe)
+#   installer — установщик Inno и комплект обновления из уже (подписанных) файлов
 #   без аргумента — оба подряд (локальная сборка)
 STAGE = sys.argv[1] if len(sys.argv) > 1 else "all"
 if STAGE not in ("all", "binaries", "installer"):
     raise SystemExit("Этап: binaries, installer или без аргумента")
-PORTABLE = ROOT / "obj" / "portable"
 licenses = PAYLOAD / "licenses"
 if STAGE in ("all", "binaries"):
     if not ZIG:
@@ -148,13 +147,6 @@ if STAGE in ("all", "binaries"):
         '\n};\n#define PAYLOAD_COUNT (sizeof payload_files/sizeof payload_files[0])\n', encoding="ascii")
     # проверочная сборка для smoke.py: сверяет файлы комплекта с хешами (в выпуск не входит)
     compile_native(OUT / "Merno.Setup.Test.exe", "-DPACKAGE_CHECK")
-    # портативная версия: один exe, без установки (без автозапуска и обновления по воздуху)
-    shutil.rmtree(PORTABLE, ignore_errors=True)
-    subprocess.run(["dotnet", "publish", str(ROOT / "Merno.csproj"), "-c", "Release", "--no-restore", "-o", str(PORTABLE),
-                    "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:EnableCompressionInSingleFile=true",
-                    # у портативной нет запускателя: права администратора просит сам exe (у установленной — asInvoker, просит запускатель)
-                    "-p:ApplicationManifest=" + str(ROOT / "tools" / "installer" / "portable.manifest"),
-                    "-p:UseSharedCompilation=false"], check=True)
 if STAGE in ("all", "installer"):
     # Полноценный установщик — Inno Setup (tools/installer/Merno.iss). Имя Merno.Setup.exe внутри комплекта
     # обновления не менять: Core/Updater.cs (ExtractKit) ищет именно его и запускает с --wait-pid.
@@ -169,15 +161,11 @@ if STAGE in ("all", "installer"):
                     str(ROOT / "tools" / "installer" / "Merno.iss")], check=True)
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
+    # портативной сборки больше нет: старый архив из прошлых сборок не должен попасть в выпуск
+    (dist / "Merno-Portable.zip").unlink(missing_ok=True)
     shutil.copyfile(OUT / "Merno.Setup.exe", dist / "Merno-Setup.exe")
     # комплект для обновления по воздуху: подписывается tools/release.ps1
     distribution = dist / "Merno-Setup.zip"
     with zipfile.ZipFile(distribution, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.write(OUT / "Merno.Setup.exe", "Merno.Setup.exe")
-    # с уведомлениями о лицензиях, как и в установщике
-    with zipfile.ZipFile(dist / "Merno-Portable.zip", "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.write(PORTABLE / "Merno.exe", "Merno/Merno.exe")
-        for file in licenses.rglob("*"):
-            if file.is_file():
-                archive.write(file, "Merno/licenses/" + file.relative_to(licenses).as_posix())
-    print("Installer:", dist / "Merno-Setup.exe", "portable:", dist / "Merno-Portable.zip", "update kit:", distribution, "version:", VERSION)
+    print("Installer:", dist / "Merno-Setup.exe", "update kit:", distribution, "version:", VERSION)

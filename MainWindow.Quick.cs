@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -147,7 +147,7 @@ public partial class MainWindow
         var t = (target ?? "").Trim().Trim('"');
         if (t.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || t.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || t.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) return "web";
         if (t.Contains(':') && !t.Contains('\\') && !t.Contains('/')) return "uri";   // ms-settings:…, steam:… и подобное
-        try { if (Directory.Exists(Environment.ExpandEnvironmentVariables(t))) return "dir"; } catch { }
+        try { if (Directory.Exists(TrustedPaths.ExpandUserText(t))) return "dir"; } catch { }
         return "file";
     }
 
@@ -181,7 +181,7 @@ public partial class MainWindow
                     Sh.Open(Sh.Resolve("powershell.exe"));
                 return;
             }
-            var f = Environment.ExpandEnvironmentVariables(file.Trim().Trim('"'));
+            var f = TrustedPaths.ExpandUserText(file.Trim().Trim('"'));
             if (f.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) f = "https://" + f;
             var target = QuickKind(f) is "web" or "uri" or "dir" ? f : Sh.Resolve(f);
             if (!Unelevated.Open(target, args)) throw new IOException("Windows не разрешила запуск с обычными правами пользователя.");
@@ -213,6 +213,13 @@ public partial class MainWindow
             {
                 if (guard) return;
                 if (_busy) { guard = true; sw.IsChecked = !on; guard = false; SetStatus("Подождите, Merno ещё занят"); return; }
+                if (!App.IsAdmin)
+                {
+                    var jr = await RunElevatedJobAsync(new ElevatedJob { ClassicMenu = on }, on ? "Включаю меню Windows 10 с правами администратора…" : "Включаю меню Windows 11 с правами администратора…");
+                    if (jr == null || !string.IsNullOrEmpty(jr.Message)) { guard = true; sw.IsChecked = !on; guard = false; if (!string.IsNullOrEmpty(jr?.Message)) SetStatus(jr.Message); return; }
+                    SetStatus(on ? "Меню правой кнопки как в Windows 10 включено" : "Меню Windows 11 включено");
+                    return;
+                }
                 try
                 {
                     if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }))
@@ -306,7 +313,7 @@ public partial class MainWindow
         {
             var item = c;
             var kind = QuickKind(c.Target);
-            string path = Environment.ExpandEnvironmentVariables(c.Target.Trim().Trim('"'));
+            string path = TrustedPaths.ExpandUserText(c.Target.Trim().Trim('"'));
             var glyph = kind switch { "web" => "", "dir" => "", "uri" => "", _ => "" };
             ImageSource img = kind == "file" ? FileIcons.Get(path) : null;
             var menu = new List<(string, Action, string)>();
@@ -438,7 +445,7 @@ public partial class MainWindow
         string err = null;
         if (t.Length > 0)
         {
-            var path = Environment.ExpandEnvironmentVariables(t);
+            var path = TrustedPaths.ExpandUserText(t);
             if (QuickAddWeb.IsChecked == true)
             {
                 if (!Uri.TryCreate(t, UriKind.Absolute, out var u) || (u.Scheme != "http" && u.Scheme != "https") || !u.Host.Contains('.')) err = "Похоже, это не адрес сайта";

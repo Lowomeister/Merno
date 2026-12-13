@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
@@ -20,12 +22,12 @@ internal static class SystemTools
     private static readonly ConcurrentDictionary<string, bool> Cache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Файл лежит прямо в System32 или в папке Windows (не во вложенной папке).</summary>
-    internal static bool InSystemFolder(string path, string system, string windows)
+    internal static bool InSystemFolder(string path, string? system, string? windows)
     {
         try
         {
             if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return false;
-            string dir = Path.GetDirectoryName(Path.GetFullPath(path))?.TrimEnd('\\');
+            string? dir = Path.GetDirectoryName(Path.GetFullPath(path))?.TrimEnd('\\');
             return dir != null && (dir.Equals(system?.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ||
                                    dir.Equals(windows?.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
         }
@@ -33,12 +35,12 @@ internal static class SystemTools
     }
 
     /// <summary>В тексте манифеста запрошены права администратора.</summary>
-    internal static bool ManifestNeedsAdmin(string text) =>
+    internal static bool ManifestNeedsAdmin(string? text) =>
         !string.IsNullOrEmpty(text) &&
         Regex.IsMatch(text, @"requestedExecutionLevel[^>]*level\s*=\s*[""'](requireAdministrator|highestAvailable)[""']", RegexOptions.IgnoreCase);
 
     /// <summary>Программа Windows из системной папки, которой нужны права администратора.</summary>
-    public static bool NeedsAdmin(string exe)
+    public static bool NeedsAdmin(string? exe)
     {
         if (string.IsNullOrWhiteSpace(exe) || !exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return false;
         if (!InSystemFolder(exe, Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows))) return false;
@@ -52,12 +54,12 @@ internal static class SystemTools
     }
 
     /// <summary>Запустить с правами Merno: полный путь, рабочая папка System32, очищенное окружение (как Sh.Run).</summary>
-    public static bool StartElevated(string exe, string args)
+    public static bool StartElevated(string? exe, string? args)
     {
         if (!NeedsAdmin(exe)) return false;
         try
         {
-            var psi = new ProcessStartInfo(exe, args ?? "") { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
+            var psi = new ProcessStartInfo(exe!, args ?? "") { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory };
             ProcessEnvironment.Configure(psi);
             using var p = Process.Start(psi);
             return p != null;

@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Text.Json;
 
 namespace Merno.Core;
@@ -8,8 +10,8 @@ namespace Merno.Core;
 /// <summary>Своя панель в «Быстром доступе»: название и что открыть (программа, файл, папка или адрес ms-settings:).</summary>
 public class QuickCustom
 {
-    public string Name { get; set; }
-    public string Target { get; set; }
+    public string? Name { get; set; }
+    public string? Target { get; set; }
 }
 
 /// <summary>Настройки самой программы (не компьютера).</summary>
@@ -26,9 +28,9 @@ public class AppSettings
     public bool AutoUpdateCheck { get; set; } = true;
     public DateTime LastUpdateCheck { get; set; }
     /// <summary>Итог последней проверки — для строки в Настройках.</summary>
-    public string LastUpdateResult { get; set; }
+    public string? LastUpdateResult { get; set; }
     /// <summary>Случайный номер установки из прежних версий. Не создаётся и не используется; оставлено, чтобы старый settings.json читался.</summary>
-    public string InstallId { get; set; }
+    public string? InstallId { get; set; }
     /// <summary>Прежняя галочка «Отправлять отчёты об ошибках». Не используется: Merno сам ничего не отправляет, отчёт о сбое
     /// предлагается скопировать и написать в Telegram (Core/CrashReport.cs). Оставлено, чтобы старый settings.json читался.</summary>
     public bool CrashReports { get; set; }
@@ -41,7 +43,7 @@ public class AppSettings
     /// <summary>Запуск вместе с Windows (задание «Merno» в Планировщике).</summary>
     public bool Autostart { get; set; }
     /// <summary>«Быстрый доступ»: какие панели показывать (id из каталога). null — набор по умолчанию.</summary>
-    public List<string> QuickPanels { get; set; }
+    public List<string>? QuickPanels { get; set; }
     /// <summary>«Быстрый доступ»: свои панели пользователя.</summary>
     public List<QuickCustom> QuickCustom { get; set; } = new();
     /// <summary>Тема оформления (id из Theme.All).</summary>
@@ -63,6 +65,8 @@ public class AppSettings
     public int DownloadLimitMbps { get; set; }
     /// <summary>Способ скачивания winget «do» поставил Merno (для лимита) — при снятии лимита убрать.</summary>
     public bool WingetDoByMerno { get; set; }
+    /// <summary>Политику «Оптимизации доставки» поставил Merno; прежние значения хранятся в netlimit.json.</summary>
+    public bool NetLimitByMerno { get; set; }
 
     private static string FilePath => Path.Combine(Log.DataDir, "settings.json");
 
@@ -70,7 +74,7 @@ public class AppSettings
     public static AppSettings Load() => LoadFrom(FilePath, Log.Warn, Log.Skip);
     /// <param name="warning">понятное сообщение (видно в строке состояния)</param>
     /// <param name="detail">подробности ошибки — только для журнала</param>
-    internal static AppSettings LoadFrom(string path, Action<string> warning, Action<string> detail = null)
+    internal static AppSettings LoadFrom(string path, Action<string>? warning, Action<string>? detail = null)
     {
         if (!File.Exists(path)) return new AppSettings();
         try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path)) ?? throw new InvalidDataException("Пустые настройки."); }

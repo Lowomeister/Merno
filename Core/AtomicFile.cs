@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Text;
 
 namespace Merno.Core;
 
 internal static class AtomicFile
 {
-    internal static void Write(string path, string text, Action<string, string> replace = null)
+    internal static void Write(string path, string text, Action<string, string>? replace = null)
     {
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

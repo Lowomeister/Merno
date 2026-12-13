@@ -1,5 +1,7 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
+
+#nullable enable
 
 using System.Text.Json;
 
@@ -8,9 +10,9 @@ namespace Merno.Core;
 /// <summary>Устройство, которое отвечает за звук: колонки Realtek, звук видеокарты через HDMI и т. п.</summary>
 public class SoundDevice
 {
-    public string Name { get; set; }
+    public string? Name { get; set; }
     /// <summary>InstanceId — по нему устройство выключается и включается обратно.</summary>
-    public string Instance { get; set; }
+    public string? Instance { get; set; }
     /// <summary>Состояние из Диспетчера устройств: OK, Error, Disabled, Unknown.</summary>
     public string Status { get; set; } = "OK";
     /// <summary>Выключено: в Диспетчере устройств (PnpDisabled) или все его входы/выходы отключены в окне «Звук».
@@ -35,7 +37,7 @@ public static class Sound
 {
     // Звук видеокарты надёжнее искать по коду производителя в InstanceId: он не зависит от языка Windows.
     // VEN_10DE — NVIDIA, VEN_1002 — AMD (их HDMI-звук). Встроенный звук платы — обычно VEN_10EC (Realtek).
-    static bool VideoById(string instance) =>
+    static bool VideoById(string? instance) =>
         instance != null && (instance.Contains("VEN_10DE", StringComparison.OrdinalIgnoreCase)
                           || instance.Contains("VEN_1002", StringComparison.OrdinalIgnoreCase));
 
@@ -87,7 +89,7 @@ public static class Sound
                         Str(e, "Name").Contains("Display Audio", StringComparison.OrdinalIgnoreCase)
             };
         }).Where(d =>
-            d.Name.Length > 0 && d.Instance.Length > 0
+            !string.IsNullOrEmpty(d.Name) && !string.IsNullOrEmpty(d.Instance)
             // SW\{…} — программные заглушки DirectShow, а не звуковые карты
             && !d.Instance.StartsWith(@"SW\", StringComparison.OrdinalIgnoreCase)
             && !d.Name.StartsWith("Microsoft Streaming", StringComparison.OrdinalIgnoreCase))
@@ -99,8 +101,8 @@ public static class Sound
         foreach (var d in list)
         {
             d.PnpDisabled = d.Disabled;
-            d.Endpoints = eps.Where(e => e.Instance.Length > 0 ? e.Instance.Equals(d.Instance, StringComparison.OrdinalIgnoreCase)
-                                                             : e.Adapter.Equals(d.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+            d.Endpoints = eps.Where(e => e.Instance is string ei && ei.Length > 0 ? ei.Equals(d.Instance, StringComparison.OrdinalIgnoreCase)
+                                                              : string.Equals(e.Adapter, d.Name, StringComparison.OrdinalIgnoreCase)).ToList();
             var live = d.Endpoints.Where(e => e.State != 4).ToList();   // 4 — старые записи об устройстве, которого нет
             if (!d.PnpDisabled && live.Count > 0 && live.All(e => e.Off)) { d.Disabled = true; d.Error = false; }
         }
@@ -111,9 +113,9 @@ public static class Sound
 
     public static List<SoundDevice> VideoDevices(List<SoundDevice> all) => all.Where(d => d.Video).ToList();
 
-    public static SoundDevice Nvidia(List<SoundDevice> all) =>
+    public static SoundDevice? Nvidia(List<SoundDevice> all) =>
         all.FirstOrDefault(d => d.Video && (d.Instance?.Contains("VEN_10DE", StringComparison.OrdinalIgnoreCase) == true
-                                            || d.Name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)));
+                                            || d.Name?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true));
 
     /// <summary>Сколько звуковых устройств сейчас работает. Ноль — значит звука в системе нет.</summary>
     public static int EnabledCount(List<SoundDevice> all) => all.Count(d => !d.Disabled && d.Present);
@@ -122,7 +124,7 @@ public static class Sound
     /// Выключаем, как кнопка «Отключить» в окне «Звук»: входы и выходы устройства. Оно остаётся видно в окне «Звук»
     /// как «Отключено», вернуть можно и там, и в Merno. Целиком (Диспетчер устройств) выключаем, только если
     /// у устройства нет входов и выходов. Включаем и то и другое: устройство, выключенное раньше целиком, тоже вернётся.</summary>
-    public static (bool Ok, bool Reboot, string Error) SetEnabled(SoundDevice d, bool enable)
+    public static (bool Ok, bool Reboot, string? Error) SetEnabled(SoundDevice d, bool enable)
     {
         if (d == null || string.IsNullOrEmpty(d.Instance)) return (false, false, "Устройство не найдено.");
         if (!d.Present) return (false, false, "Устройство не подключено к компьютеру.");
@@ -136,13 +138,13 @@ public static class Sound
                 var (ok, rb, err) = SetPnp(d, true);
                 if (!ok || rb) return (ok, rb, err);   // SetPnp уже перечитал устройство: появились входы и выходы
             }
-            foreach (var e in d.Endpoints.Where(e => e.Off)) AudioEndpoints.SetVisible(e.Id, true);
+            foreach (var e in d.Endpoints.Where(e => e.Off)) AudioEndpoints.SetVisible(e.Id!, true);
         }
         else
         {
             var live = d.Endpoints.Where(e => e.State != 4 && !e.Off).ToList();
             if (live.Count == 0) return SetPnp(d, false);
-            foreach (var e in live) AudioEndpoints.SetVisible(e.Id, false);
+            foreach (var e in live) AudioEndpoints.SetVisible(e.Id!, false);
         }
         var now = List().FirstOrDefault(x => x.Instance == d.Instance);
         if (now != null) Refresh(orig, now);
@@ -163,7 +165,7 @@ public static class Sound
     public static string PartName(AudioEndpoint e)
     {
         string n = e.Name ?? "";
-        if (e.Adapter.Length > 0 && n.EndsWith($"({e.Adapter})", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrEmpty(e.Adapter) && n.EndsWith($"({e.Adapter})", StringComparison.OrdinalIgnoreCase))
             n = n[..^(e.Adapter.Length + 2)].Trim();
         return n.Length > 0 ? n : e.Capture ? "Запись" : "Воспроизведение";
     }
@@ -173,11 +175,11 @@ public static class Sound
         all.Where(d => d.Present && !d.PnpDisabled).SelectMany(d => d.Endpoints).Count(e => !e.Capture && e.State != 4 && !e.Off);
 
     /// <summary>Включить или отключить один вход/выход (например, только микрофон гарнитуры), как в окне «Звук».</summary>
-    public static (bool Ok, string Error) SetPart(SoundDevice d, AudioEndpoint e, bool enable)
+    public static (bool Ok, string? Error) SetPart(SoundDevice d, AudioEndpoint e, bool enable)
     {
         string name = $"{PartName(e)} ({d.Name})";
         Log.Write($"{(enable ? "Включаю" : "Отключаю")}: {name}…");
-        AudioEndpoints.SetVisible(e.Id, enable);
+        AudioEndpoints.SetVisible(e.Id!, enable);
         var now = List().FirstOrDefault(x => x.Instance == d.Instance);
         if (now != null) Refresh(d, now);
         var fresh = d.Endpoints.FirstOrDefault(x => x.Id == e.Id);
@@ -200,7 +202,7 @@ public static class Sound
 
     /// <summary>Устройство целиком (как в Диспетчере устройств). pnputil (Windows 10 2004+) честно отвечает
     /// «нужна перезагрузка» (код 3010), а Disable-PnpDevice в этом случае пишет «Общий сбой».</summary>
-    static (bool Ok, bool Reboot, string Error) SetPnp(SoundDevice d, bool enable)
+    static (bool Ok, bool Reboot, string? Error) SetPnp(SoundDevice d, bool enable)
     {
         bool reboot = false;
         var (code, _) = Sh.Run(Sh.Sys32("pnputil.exe"), $"/{(enable ? "enable" : "disable")}-device \"{d.Instance}\"", 90_000);

@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Reflection;
 using System.Net.Http;
 using System.Text.Json;
@@ -10,29 +12,29 @@ namespace Merno.Core;
 
 public class AppItem
 {
-    public string name { get; set; }
-    public string category { get; set; }
-    public string winget { get; set; }
-    public string url { get; set; }
-    public string desc { get; set; }
-    public string author { get; set; }
+    public string name { get; set; } = "";
+    public string? category { get; set; }
+    public string? winget { get; set; }
+    public string? url { get; set; }
+    public string? desc { get; set; }
+    public string? author { get; set; }
     /// <summary>Начало DisplayName в списке установленных программ Windows.</summary>
-    public string match { get; set; }
-    public string detectVersion { get; set; }
+    public string? match { get; set; }
+    public string? detectVersion { get; set; }
     /// <summary>"runtime" — вкладка «Компоненты»; пусто — «Программы».</summary>
-    public string tab { get; set; }
+    public string? tab { get; set; }
     /// <summary>Входит в «Установить всё нужное».</summary>
     public bool rec { get; set; }
     /// <summary>Источник winget: по умолчанию winget, для приложений Microsoft Store — msstore.</summary>
-    public string source { get; set; }
+    public string? source { get; set; }
     /// <summary>Для результатов поиска: версия из winget.</summary>
-    public string version { get; set; }
+    public string? version { get; set; }
     /// <summary>Проверено Merno — помечается звёздочкой в поиске.</summary>
     public bool trusted { get; set; }
     /// <summary>Показывать только с такой видеокартой: nvidia, amd, intel, igpu. Несколько — через «|».</summary>
-    public string forGpu { get; set; }
+    public string? forGpu { get; set; }
     /// <summary>Показывать только с таким процессором: amd, intel.</summary>
-    public string forCpu { get; set; }
+    public string? forCpu { get; set; }
     /// <summary>Минимум оперативной памяти, ГБ. 0 — без ограничения.</summary>
     public int minRam { get; set; }
     /// <summary>Скрывать на ноутбуках.</summary>
@@ -40,17 +42,17 @@ public class AppItem
     /// <summary>Инструмент для проверки или разгона, а не обязательная программа: показывается отдельно.</summary>
     public bool tuning { get; set; }
     /// <summary>Только для одной версии Windows: "10" или "11". Пусто — для обеих.</summary>
-    public string forOs { get; set; }
+    public string? forOs { get; set; }
     /// <summary>Особый способ установки вместо winget. "spotify" — установщик LoaderSpot.</summary>
-    public string loader { get; set; }
+    public string? loader { get; set; }
 }
 
 /// <summary>Каталог полезных программ и установка через winget.</summary>
 public static class Apps
 {
     // winget — App Execution Alias; из повышенного процесса может не находиться по PATH.
-    public static string Exe => _exe ??= ResolveWinget();
-    private static string _exe;
+    public static string? Exe => _exe ??= ResolveWinget();
+    private static string? _exe;
     /// <summary>Пересчитать путь к winget (после того как Merno поставил его сам).</summary>
     public static void ResetWinget() => _exe = null;
 
@@ -63,7 +65,7 @@ public static class Apps
         return m.Success && System.Version.TryParse(m.Groups[1].Value, out var v) ? v : new System.Version(0, 0);
     }
 
-    private static string ResolveWinget()
+    private static string? ResolveWinget()
     {
         // Сначала сам пакет «Установщик приложений» в Program Files\WindowsApps — туда пишет только система.
         // Ярлык в профиле (%LOCALAPPDATA%\Microsoft\WindowsApps) может заменить любая программа пользователя,
@@ -76,7 +78,7 @@ public static class Apps
                 .OrderByDescending(PackageVersion).Select(d => Path.Combine(d, "winget.exe")))
                 if (ProtectedCode.IsTrustedFile(file, apps)) return file;
         }
-        catch { }
+        catch (Exception ex) { Log.Skip("Не удалось перечислить папку winget в WindowsApps: " + ex.Message); }
         // Get-AppxPackage не требует перечислять защищённый корень WindowsApps.
         // Ответ команды сам по себе не даёт доверия: проверяем точный файл и ACL всех родителей.
         try
@@ -105,6 +107,7 @@ public static class Apps
         try
         {
             using var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("apps.json");
+            if (st == null) return new();
             using var rd = new StreamReader(st);
             return JsonSerializer.Deserialize<List<AppItem>>(rd.ReadToEnd()) ?? new();
         }
@@ -114,14 +117,14 @@ public static class Apps
     /// <summary>winget есть и достаточно свежий (старый не понимает команды Merno — для него предлагаем обновить).</summary>
     public static bool WingetAvailable() => WingetSetup.Check() == WingetSetup.State.Ok;
 
-    static bool Has(string text, string what) => text != null && text.Contains(what, StringComparison.OrdinalIgnoreCase);
+    static bool Has(string? text, string what) => text != null && text.Contains(what, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Процессор AMD (Ryzen, Athlon, Threadripper, EPYC).</summary>
-    public static bool AmdCpu(SysInfo s) =>
+    public static bool AmdCpu(SysInfo? s) =>
         Has(s?.Cpu, "AMD") || Has(s?.Cpu, "Ryzen") || Has(s?.Cpu, "Threadripper") || Has(s?.Cpu, "Athlon");
 
     /// <summary>Какая видеокарта стоит: nvidia, amd, intel, igpu. Пусто — не определить.</summary>
-    public static string GpuKind(SysInfo s)
+    public static string? GpuKind(SysInfo? s)
     {
         if (s == null) return null;
         if (s.IsNvidia) return "nvidia";
@@ -144,7 +147,7 @@ public static class Apps
         }
         if (!string.IsNullOrEmpty(a.forGpu))
         {
-            string kind = GpuKind(s);
+            string? kind = GpuKind(s);
             if (kind != null)
             {
                 bool ok = a.forGpu.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -169,10 +172,10 @@ public static class Apps
     /// (winget list обрезает длинные Id и не видит программы, поставленные не через winget).</summary>
     /// <param name="onDisk">ещё искать на дисках и в ярлыках (программа осталась на D: после переустановки Windows и в «Программах» её нет).
     /// После удаления не включать: от программы могла остаться папка.</param>
-    public static HashSet<string> Installed(IEnumerable<AppItem> apps, bool onDisk = true, Action onAppxFailed = null)
+    public static HashSet<string> Installed(IEnumerable<AppItem> apps, bool onDisk = true, Action? onAppxFailed = null)
     {
         var names = new List<string>();
-        var versions = new List<(string Name, string Version)>();
+        var versions = new List<(string Name, string? Version)>();
         foreach (var hive in new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser })
         foreach (var view in new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 })
         {
@@ -194,7 +197,7 @@ public static class Apps
         }
         var res = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // приложения Магазина не видны в реестре — проверяем через Get-AppxPackage (один вызов)
-        HashSet<string> appx = null;
+        HashSet<string>? appx = null;
         if (apps.Any(a => a.match?.StartsWith("appx:") == true))
         {
             // явный маркер успеха: ошибка, таймаут или пустой ответ — это «не удалось узнать», а не «приложений нет»
@@ -209,7 +212,7 @@ public static class Apps
         }
         foreach (var a in apps)
             if (a.match?.StartsWith("appx:") == true)
-            { if (a.match[5..].Split('|').Any(n => appx.Contains(n))) res.Add(a.name); }
+            { if (a.match[5..].Split('|').Any(n => appx?.Contains(n) == true)) res.Add(a.name); }
             else if (a.match?.StartsWith("file:") == true)   // компонент без записи в «Программах» — проверяем по файлу
             {
                 // только системные переменные: %SystemRoot% из HKCU\Environment может подменить пользователь
@@ -226,7 +229,7 @@ public static class Apps
 
     /// <summary>Строже, чем NameMatches: папка или ярлык называется ровно как программа или «программа …»
     /// (иначе папка «GitHub Desktop» засчиталась бы как Git).</summary>
-    internal static bool DiskNameMatches(IEnumerable<string> names, string match)
+    internal static bool DiskNameMatches(IEnumerable<string>? names, string? match)
     {
         if (names == null || string.IsNullOrEmpty(match)) return false;
         return match.Split('|', StringSplitOptions.RemoveEmptyEntries)
@@ -252,7 +255,7 @@ public static class Apps
                 {
                     var d = Environment.GetFolderPath(f);
                     if (Directory.Exists(d))
-                        found.AddRange(Directory.EnumerateFiles(d, "*.lnk", SearchOption.AllDirectories).Select(Path.GetFileNameWithoutExtension));
+                        found.AddRange(Directory.EnumerateFiles(d, "*.lnk", SearchOption.AllDirectories).Select(f => Path.GetFileNameWithoutExtension(f) ?? ""));
                 }
                 catch { }
             }
@@ -291,7 +294,7 @@ public static class Apps
     /// <summary>Совпадает ли запись «Программ и компонентов» с match из каталога.
     /// match может содержать несколько вариантов через «|». Короткий кусок (до 12 символов) считается только
     /// началом названия — иначе «PhysX» находился бы в любом упоминании; длинный может стоять в любом месте.</summary>
-    internal static bool NameMatches(IEnumerable<string> names, string match)
+    internal static bool NameMatches(IEnumerable<string>? names, string? match)
     {
         if (names == null || string.IsNullOrEmpty(match)) return false;
         return match.Split('|', StringSplitOptions.RemoveEmptyEntries)
@@ -299,7 +302,7 @@ public static class Apps
                 (n.Equals(m, StringComparison.OrdinalIgnoreCase) || n.StartsWith(m + " ", StringComparison.OrdinalIgnoreCase) ||
                  n.StartsWith(m + "-", StringComparison.OrdinalIgnoreCase) || (m.Length > 12 && n.Contains(m, StringComparison.OrdinalIgnoreCase)))));
     }
-    internal static bool VersionMatches(string actual, string expected) =>
+    internal static bool VersionMatches(string? actual, string? expected) =>
         Version.TryParse(actual, out var a) && Version.TryParse(expected, out var e) &&
         a.Major == e.Major && a.Minor == e.Minor && a.Build == e.Build &&
         (e.Revision < 0 || a.Revision == e.Revision);
@@ -335,7 +338,7 @@ public static class Apps
     private static readonly System.Text.RegularExpressions.Regex JavaPick = new(@"^EclipseAdoptium\.Temurin\.(\d+)\.", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>Номер версии Java из Id пакета Temurin: EclipseAdoptium.Temurin.17.JRE → 17; 0 — не Temurin.</summary>
-    internal static int JavaMajorFromWinget(string winget)
+    internal static int JavaMajorFromWinget(string? winget)
     {
         var m = JavaPick.Match(winget ?? "");
         return m.Success && int.TryParse(m.Groups[1].Value, out var major) && major >= 5 && major <= 40 ? major : 0;
@@ -442,23 +445,33 @@ public static class Apps
     /// <summary>0x8A150011 — хеш установщика не совпал с каталогом winget.</summary>
     const int HashMismatch = -1978335215;
 
-    public static (bool Ok, string Message) Install(AppItem a)
+    /// <summary>ID пакета winget: буквы, цифры, точка, дефис, подчёркивание, плюс. Всё остальное в командную строку не попадает.</summary>
+    internal static bool IsWingetId(string? id) =>
+        !string.IsNullOrWhiteSpace(id) && id.Length <= 200 && Regex.IsMatch(id, @"^[\w.\-+]+$");
+
+    public static (bool Ok, string? Message) Install(AppItem? a)
     {
+        using var operation = SystemOperation.Enter();
+        if (operation == null) return (false, SystemOperation.BusyMessage);
+        if (a == null) return (false, "Программа не найдена.");
         // Spotify из России через winget не ставится — берём установщик LoaderSpot
-        if (a?.loader == "spotify")
+        if (a.loader == "spotify")
         {
             var sp = InstallSpotify(a);
             if (sp.Ok) return sp;
             Log.Warn("Spotify через LoaderSpot: " + sp.Message + ". Пробую winget.");
         }
-        if (string.IsNullOrEmpty(a.winget)) return (false, "Эту программу скачайте с сайта, нажав «Сайт».");
+        string? winget = a.winget;
+        if (string.IsNullOrEmpty(winget)) return (false, "Эту программу скачайте с сайта, нажав «Сайт».");
         Log.Write($"Устанавливаю {a.name}…");
         // WebView2 «уже установлен», а файлов нет: в реестре осталась старая запись. Убираем её (с копией), иначе установщик ничего не поставит.
-        if (a.winget.Contains("Microsoft.EdgeWebView2Runtime", StringComparison.OrdinalIgnoreCase)) WebView2.RepairStaleRegistration();
+        if (winget.Contains("Microsoft.EdgeWebView2Runtime", StringComparison.OrdinalIgnoreCase)) WebView2.RepairStaleRegistration();
         // в одной строке может быть несколько пакетов через «;» (например, x64 и x86)
-        foreach (var id in a.winget.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        foreach (var id in winget.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            string args = $"install --id {id} --exact --source {a.source ?? "winget"} --silent --accept-source-agreements --accept-package-agreements --disable-interactivity";
+            if (!IsWingetId(id)) { Log.Warn($"{a.name}: некорректный ID пакета winget"); return (false, $"Не удалось установить {a.name}: в каталоге неверный ID пакета."); }
+            string source = string.Equals(a.source, "msstore", StringComparison.OrdinalIgnoreCase) ? "msstore" : "winget";
+            string args = $"install --id {id} --exact --source {source} --silent --accept-source-agreements --accept-package-agreements --disable-interactivity";
             var (code, outp) = WingetLive(a.name, args, 7_200_000);
             if (code == HashMismatch)
             {
@@ -511,9 +524,9 @@ public static class Apps
     /// Ставит Spotify установщиком LoaderSpot: берём самый свежий x64-выпуск из versions.json,
     /// качаем во временную папку и запускаем без окон.
     /// </summary>
-    private static (bool Ok, string Message) InstallSpotify(AppItem a)
+    private static (bool Ok, string? Message) InstallSpotify(AppItem a)
     {
-        string file = null;
+        string? file = null;
         try
         {
             Log.Write("Ищу свежий Spotify в LoaderSpot…");
@@ -522,7 +535,7 @@ public static class Apps
             string arch = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture ==
                           System.Runtime.InteropServices.Architecture.Arm64 ? "arm64"
                         : Environment.Is64BitOperatingSystem ? "x64" : "x86";
-            string bestUrl = null, bestVer = null, bestDate = null;
+            string? bestUrl = null, bestVer = null, bestDate = null;
             DateTime bestWhen = DateTime.MinValue;
             foreach (var prop in doc.RootElement.EnumerateObject())
             {
@@ -532,9 +545,9 @@ public static class Apps
                 else foreach (var alt in new[] { "x64", "x86", "arm64" })
                     if (win.TryGetProperty(alt, out var any)) { pick = any; break; }
                 if (pick is not JsonElement e || !e.TryGetProperty("url", out var u)) continue;
-                string url = u.GetString();
+                string? url = u.GetString();
                 if (string.IsNullOrWhiteSpace(url)) continue;
-                string date = e.TryGetProperty("date", out var d) ? d.GetString() : null;
+                string? date = e.TryGetProperty("date", out var d) ? d.GetString() : null;
                 DateTime when = DateTime.MinValue;
                 if (DateTime.TryParseExact(date, "dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture,
                         System.Globalization.DateTimeStyles.None, out var parsed)) when = parsed;
@@ -566,8 +579,8 @@ public static class Apps
             // ссылка берётся из чужого списка, а запускаем мы с правами администратора — ставим только файл, подписанный самим Spotify
             // у X509CertificateLoader нет замены для чтения подписи из файла; саму подпись проверяет VerifyTrust ниже
 #pragma warning disable SYSLIB0057
-            using var certificate = new System.Security.Cryptography.X509Certificates.X509Certificate2(
-                System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(file));
+            using var rawCertificate = System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(file);
+            using var certificate = new System.Security.Cryptography.X509Certificates.X509Certificate2(rawCertificate);
 #pragma warning restore SYSLIB0057
             if (!BundleGuard.VerifyTrust(file) || !IsSpotifySigner(certificate.Subject))
             {
@@ -619,7 +632,7 @@ public static class Apps
     // ---------- ход установки ----------
     /// <summary>Что сейчас делает winget: «Discord: скачиваю — 23 МБ · 0:41». Приходит из фонового потока.
     /// winget при перенаправленном выводе не печатает проценты — поэтому этап, скачанные мегабайты и время.</summary>
-    public static event Action<string> Progress;
+    public static event Action<string>? Progress;
 
     /// <summary>winget с отчётом о ходе работы (событие Progress раз в секунду).</summary>
     static (int Code, string Output) WingetLive(string name, string args, int timeoutMs)
@@ -640,7 +653,7 @@ public static class Apps
                     // самый свежий файл в папке загрузок winget — его размер растёт по ходу скачивания
                     long bytes = new DirectoryInfo(tmp).Exists
                         ? new DirectoryInfo(tmp).EnumerateFiles("*", SearchOption.AllDirectories)
-                            .Where(f => f.LastWriteTime >= started && !f.DirectoryName.Contains(@"\cache", StringComparison.OrdinalIgnoreCase))
+                            .Where(f => f.LastWriteTime >= started && f.DirectoryName?.Contains(@"\cache", StringComparison.OrdinalIgnoreCase) != true)
                             .Select(f => f.Length).DefaultIfEmpty(0).Max()
                         : 0;
                     if (bytes > 0) size = $" ({bytes / 1048576.0:0.#} МБ)";
@@ -673,7 +686,7 @@ public static class Apps
 
     /// <summary>Что можно обновить: таблица «winget upgrade» (один вызов, ~5 с).
     /// Пустой список — обновлений нет; null — проверить не получилось (winget не ответил).</summary>
-    public static List<WingetUpdate> Updates()
+    public static List<WingetUpdate>? Updates()
     {
         for (int attempt = 0; attempt < 2; attempt++)
         {
@@ -725,7 +738,9 @@ public static class Apps
     /// <summary>Обновить одну программу через winget (тихо).</summary>
     public static bool Upgrade(WingetUpdate u)
     {
-        if (!Regex.IsMatch(u.Id ?? "", @"^[\w.\-+]+$")) return false;
+        using var operation = SystemOperation.Enter();
+        if (operation == null) { Log.Skip(SystemOperation.BusyMessage); return false; }
+        if (!IsWingetId(u.Id)) return false;
         Log.Write($"Обновляю {u.Name}: {u.From} → {u.To}…");
         var (code, _) = WingetLive(u.Name, $"upgrade --id {u.Id} --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity", 7_200_000);
         bool ok = code == 0 || code == -1978335189;   // 0x8A15002B — уже последняя версия
@@ -741,12 +756,15 @@ public static class Apps
     }
 
     /// <summary>Установить или удалить — для пакетных действий.</summary>
-    public static (bool Ok, string Message) InstallOrUninstall(AppItem a, bool install) =>
+    public static (bool Ok, string? Message) InstallOrUninstall(AppItem? a, bool install) =>
         install ? Install(a) : Uninstall(a);
 
     /// <summary>Удаляет компонент: через winget по Id, иначе — командой удаления из реестра.</summary>
-    public static (bool Ok, string Message) Uninstall(AppItem a)
+    public static (bool Ok, string? Message) Uninstall(AppItem? a)
     {
+        using var operation = SystemOperation.Enter();
+        if (operation == null) return (false, SystemOperation.BusyMessage);
+        if (a == null) return (false, "Программа не найдена.");
         Log.Write($"Удаляю {a.name}…");
         // приложения Windows (из Магазина) удаляем как пакет — так же, как «Встроенные приложения»
         if (a.match?.StartsWith("appx:") == true)
@@ -764,6 +782,7 @@ public static class Apps
             int removed = 0;
             foreach (var id in a.winget.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
+                if (!IsWingetId(id)) { Log.Warn($"{a.name}: некорректный ID пакета winget"); break; }
                 var (code, outp) = Sh.Run(Exe,
                     $"uninstall --id {id} --exact --silent --accept-source-agreements --disable-interactivity", 7_200_000);
                 if (code == 0) { removed++; continue; }
@@ -909,7 +928,7 @@ public static class Apps
     }
 
     /// <summary>Если запрос — тип программы («браузер»), вернуть подборку Merno.</summary>
-    public static (string Title, List<AppItem> Apps) Topic(string q)
+    public static (string? Title, List<AppItem>? Apps) Topic(string? q)
     {
         var low = (q ?? "").Trim().ToLowerInvariant();
         foreach (var t in Topics)
@@ -956,24 +975,25 @@ public static class Apps
         var junk = new Regex(@"experimental|nightly|unstable|canary|\.dev\b|insider|alpha", RegexOptions.IgnoreCase);
         int Score(AppItem a)
         {
-            string n = N(a.name), idName = N(a.winget.Contains('.') ? a.winget[(a.winget.IndexOf('.') + 1)..] : a.winget), id = N(a.winget);
+            string n = N(a.name), idName = N(a.winget!.Contains('.') ? a.winget[(a.winget.IndexOf('.') + 1)..] : a.winget), id = N(a.winget);
             if (n == nq || idName == nq) return 0;                       // точное совпадение имени
             if (n.StartsWith(nq) || idName.StartsWith(nq)) return 1;
             if (n.Contains(nq) || id.Contains(nq)) return 2;
             return 99;                                                    // совпало только по тегу/описанию — выкидываем
         }
         return all
-            .Where(a => !a.name.EnumerateRunes().Any(r => IsWide(r.Value)) && !junk.IsMatch(a.winget) && !junk.IsMatch(a.name))
+            .Where(a => !a.name.EnumerateRunes().Any(r => IsWide(r.Value)) && !junk.IsMatch(a.winget ?? "") && !junk.IsMatch(a.name))
             .Select(a => (a, sc: Score(a))).Where(x => x.sc < 99)
-            .OrderBy(x => x.sc).ThenBy(x => x.a.winget.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ? 0 : 1).ThenBy(x => x.a.name.Length)
+            .OrderBy(x => x.sc).ThenBy(x => x.a.winget?.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) == true ? 0 : 1).ThenBy(x => x.a.name.Length)
             .Select(x => x.a).Take(15).ToList();
     }
 
     /// <summary>Домашняя страница пакета из «winget show» — для значка и кнопки «Сайт».</summary>
-    public static string Homepage(string id)
+    public static string? Homepage(string? id)
     {
+        if (!IsWingetId(id)) return null;
         var (_, outp) = Sh.Run(Exe, $"show --id {id} --exact --source winget --accept-source-agreements --disable-interactivity", 30_000);
-        string best = null;
+        string? best = null;
         foreach (var raw in outp.Replace("\r\n", "\n").Split('\n'))
         {
             var m = Regex.Match(raw, @"^\s*([^:]+):\s*(https?://\S+)");
@@ -1009,9 +1029,9 @@ public static class Apps
         { Timeout = TimeSpan.FromSeconds(6), MaxResponseContentBufferSize = 2 * 1024 * 1024 };
     // установщик Spotify весит больше 150 МБ — короткий таймаут значков здесь не подходит
     private static readonly HttpClient SpotHttp = new() { Timeout = TimeSpan.FromMinutes(20) };
-    public static async Task<string> IconAsync(AppItem a)
+    public static async Task<string?> IconAsync(AppItem? a)
     {
-        if (string.IsNullOrEmpty(a.url)) return null;
+        if (a == null || string.IsNullOrEmpty(a.url)) return null;
         // встроенных значков программ нет: берём из Microsoft Store или с сайта программы
         // и кладём в кэш C:\ProgramData\Merno\icons
         if (a.url.StartsWith("ms-windows-store:")) return await StoreIconAsync(a);
@@ -1020,9 +1040,9 @@ public static class Apps
         {
             var dir = Path.Combine(Log.DataDir, "icons"); Directory.CreateDirectory(dir);
             bool fromSearch = a.url.Contains("winstall.app");
-            var file = Path.Combine(dir, Regex.Replace(fromSearch ? a.winget : a.name, @"[^\w]+", "_") + ".png");
+            var file = Path.Combine(dir, Regex.Replace(fromSearch ? a.winget ?? a.name : a.name, @"[^\w]+", "_") + ".png");
             if (File.Exists(file) && new FileInfo(file).Length > 100) return file;
-            string site = a.url;
+            string? site = a.url;
             if (fromSearch)
             {
                 // для найденных программ узнаём сайт через winget show (не больше 3 одновременно)
@@ -1038,16 +1058,17 @@ public static class Apps
         catch { return null; }
     }
     /// <summary>Значок приложения из каталога Microsoft Store (тот же, что показывает сам Store).</summary>
-    private static async Task<string> StoreIconAsync(AppItem a)
+    private static async Task<string?> StoreIconAsync(AppItem? a)
     {
         try
         {
+            if (a == null) return null;
             var dir = Path.Combine(Log.DataDir, "icons"); Directory.CreateDirectory(dir);
             var file = Path.Combine(dir, "store_" + Regex.Replace(a.winget ?? a.name, @"[^\w]+", "_") + ".png");
             if (File.Exists(file) && new FileInfo(file).Length > 100) return file;
             var json = await Http.GetStringAsync($"https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={a.winget}&market=US&languages=en-us");
             using var doc = JsonDocument.Parse(json);
-            string uri = null;
+            string? uri = null;
             foreach (var img in doc.RootElement.GetProperty("Products")[0].GetProperty("LocalizedProperties")[0].GetProperty("Images").EnumerateArray())
             {
                 var purpose = img.GetProperty("ImagePurpose").GetString();

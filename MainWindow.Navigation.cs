@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media.Animation;
@@ -44,7 +46,7 @@ public partial class MainWindow
         if (FindName(n) is not FrameworkElement page) { Log.Warn("Нет раздела " + name); return; }
         // разделы «для опытных» видны только в расширенном режиме
         if ((page == PageTweaks || page == PageMenu) && !_settings.Advanced) { SetStatus("Сначала включите «Расширенный режим» в настройках"); page = PageSettings; }
-        RadioButton nav =
+        RadioButton? nav =
             page == PageHome || page == PageSystem || page == PageFirstRun ? NavHome :
             page == PageApps || page == PageUninstall || page == PageStore ? NavApps :
             page == PageSettings && SetTabContact.IsChecked == true ? NavContact :
@@ -58,7 +60,7 @@ public partial class MainWindow
 
     /// <summary>Прокручивает к элементу, обводит его бирюзовой рамкой и показывает подсказку,
     /// которая висит, пока её не закроют или не уйдут в другой раздел.</summary>
-    public void Highlight(FrameworkElement el, string text = null)
+    public void Highlight(FrameworkElement el, string? text = null)
     {
         if (el == null) return;
         Dispatcher.BeginInvoke(new Action(() =>

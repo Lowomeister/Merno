@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.IO.Compression;
 using System.Net.Http;
 using System.Text.Json;
@@ -29,7 +31,7 @@ public static class WingetSetup
     public static int Build => Environment.OSVersion.Version.Build;
 
     /// <summary>Версия из вывода winget: «v1.29.380» → 1.29.380; null — версии в тексте нет.</summary>
-    public static System.Version ParseVersion(string output)
+    public static System.Version? ParseVersion(string? output)
     {
         var m = System.Text.RegularExpressions.Regex.Match(output ?? "", @"v?(\d+\.\d+(\.\d+)?)");
         return m.Success && System.Version.TryParse(m.Groups[1].Value, out var v) ? v : null;
@@ -37,10 +39,10 @@ public static class WingetSetup
 
     /// <summary>Достаточно ли свежий winget для команд Merno. Сравнение — System.Version, не текстом:
     /// иначе «1.9» окажется новее «1.29».</summary>
-    public static bool IsSupported(System.Version v) => v != null && v >= MinVersion;
+    public static bool IsSupported(System.Version? v) => v != null && v >= MinVersion;
 
     /// <summary>Версия winget («v1.29.380» → 1.29.380); null — не запускается.</summary>
-    public static System.Version Version()
+    public static System.Version? Version()
     {
         try
         {
@@ -60,35 +62,35 @@ public static class WingetSetup
     }
 
     /// <summary>Скачать и поставить свежий winget. progress — текст для строки состояния.</summary>
-    public static (bool Ok, string Error) Install(Action<string> progress)
+    public static (bool Ok, string? Error) Install(Action<string>? progress)
     {
         if (Build < MinBuild) return (false, "На этой версии Windows 10 установка программ не работает. Нужна Windows 10 версии 1809 или новее.");
         Apps.ResetWinget();
         // не %TEMP%: туда любая программа пользователя могла бы подложить файлы, которые мы ставим с правами администратора
-        string dir = null;
+        string? dir = null;
         try
         {
             dir = Log.NewWorkDir("winget");
             progress?.Invoke("Узнаю свежую версию…");
             var json = Http.GetStringAsync("https://api.github.com/repos/microsoft/winget-cli/releases/latest").GetAwaiter().GetResult();
-            string bundleUrl = null, depsUrl = null, tag = "";
+            string? bundleUrl = null, depsUrl = null, tag = "";
             using (var doc = JsonDocument.Parse(json))
             {
                 tag = doc.RootElement.TryGetProperty("tag_name", out var t) ? t.GetString() : "";
                 foreach (var a in doc.RootElement.GetProperty("assets").EnumerateArray())
                 {
-                    string n = a.GetProperty("name").GetString() ?? "", u = a.GetProperty("browser_download_url").GetString();
+                    string? n = a.GetProperty("name").GetString() ?? "", u = a.GetProperty("browser_download_url").GetString();
                     if (n.EndsWith(".msixbundle", StringComparison.OrdinalIgnoreCase) && n.StartsWith("Microsoft.DesktopAppInstaller")) bundleUrl = u;
                     else if (n.Equals("DesktopAppInstaller_Dependencies.zip", StringComparison.OrdinalIgnoreCase)) depsUrl = u;
                 }
             }
             // только с GitHub — ссылки из ответа не должны уводить на чужие сайты
-            bool Gh(string u) => u != null && Uri.TryCreate(u, UriKind.Absolute, out var x) && x.Scheme == "https" && x.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase);
+            bool Gh(string? u) => u != null && Uri.TryCreate(u, UriKind.Absolute, out var x) && x.Scheme == "https" && x.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase);
             if (!Gh(bundleUrl) || !Gh(depsUrl)) return (false, "Установщик winget на GitHub не найден. Попробуйте позже.");
 
             string bundle = Path.Combine(dir, "AppInstaller.msixbundle"), deps = Path.Combine(dir, "deps.zip");
-            Download(depsUrl, deps, "Скачиваю библиотеки", progress);
-            Download(bundleUrl, bundle, $"Скачиваю winget {tag}", progress);
+            Download(depsUrl!, deps, "Скачиваю библиотеки", progress);
+            Download(bundleUrl!, bundle, $"Скачиваю winget {tag}", progress);
 
             progress?.Invoke("Распаковываю…");
             string depsDir = Path.Combine(dir, "deps");
@@ -112,7 +114,8 @@ public static class WingetSetup
                 if (!BundleGuard.VerifyTrust(package)) throw new InvalidDataException("Подпись пакета winget не прошла проверку Windows.");
                 // у X509CertificateLoader нет замены для чтения подписи из файла; сама подпись проверена VerifyTrust выше
 #pragma warning disable SYSLIB0057
-                using var certificate = new System.Security.Cryptography.X509Certificates.X509Certificate2(System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(package));
+                using var rawCertificate = System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(package);
+                using var certificate = new System.Security.Cryptography.X509Certificates.X509Certificate2(rawCertificate);
 #pragma warning restore SYSLIB0057
                 if (!certificate.SubjectName.EnumerateRelativeDistinguishedNames().Any(r => !r.HasMultipleElements && r.GetSingleElementType().Value == "2.5.4.10" && r.GetSingleElementValue() == "Microsoft Corporation"))
                     throw new InvalidDataException("Пакет winget подписан не Microsoft.");
@@ -162,7 +165,7 @@ try {{
         }
     }
 
-    static void Download(string url, string file, string what, Action<string> progress)
+    static void Download(string url, string file, string what, Action<string>? progress)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(30));
         using var resp = Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token).GetAwaiter().GetResult();

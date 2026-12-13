@@ -214,7 +214,7 @@ public partial class MainWindow
     }
 
     // ---------- ход установки (Apps.Progress) ----------
-    private string _busyText;
+    private string _busyText = "";
 
     /// <summary>winget сообщил, что делает (фон-поток): показываем в строке состояния и в карточке обновлений.</summary>
     private void OnAppProgress(string p)
@@ -233,8 +233,8 @@ public partial class MainWindow
     private bool _appUpdChecking, _updRunning;
     private readonly HashSet<string> _updSel = new(StringComparer.OrdinalIgnoreCase);   // Id отмеченных; новые — отмечены
     private readonly HashSet<string> _updSeen = new(StringComparer.OrdinalIgnoreCase);
-    private ProgressBar _updProgBar;
-    private TextBlock _updProgText;
+    private ProgressBar _updProgBar = null!;
+    private TextBlock _updProgText = null!;
     private string _updStep = "";
 
     /// <summary>Карточка «Обновления программ»: что можно обновить (winget upgrade), галочки, «Обновить» по одной
@@ -330,7 +330,7 @@ public partial class MainWindow
         finally { _appUpdChecking = false; }
     }
 
-    private List<Apps.WingetUpdate> _updLast;   // последний ответ winget (null — не ответил)
+    private List<Apps.WingetUpdate> _updLast = null!;   // последний ответ winget (null — не ответил)
 
     /// <summary>Блок «winget не может обновить»: программа после «обновления» осталась той же версии.</summary>
     private void AddStuck(List<Apps.WingetUpdate> stuck)
@@ -382,6 +382,7 @@ public partial class MainWindow
     private async Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (BlockedByWinInstall("Обновите программы")) return;
         if (list.Count == 0) return;
         if (list.Count > 1 && !Ask($"Обновить программы ({list.Count})?\n\nЗапущенные программы лучше закрыть. Займёт несколько минут.", "Merno", MessageBoxImage.Question, "Обновить")) return;
         // сам winget (App Installer) — последним: после его обновления winget какое-то время не отвечает
@@ -477,6 +478,22 @@ public partial class MainWindow
             inst.Click += async (_, _) =>
             {
                 if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+                if (BlockedByWinInstall("Установите программу")) return;
+                if (!App.IsAdmin)
+                {
+                    inst.IsEnabled = false; inst.Content = "Устанавливаю…";
+                    var jr = await RunElevatedJobAsync(new ElevatedJob { InstallApps = new() { a.name } }, $"Устанавливаю {a.name}…");
+                    if (jr == null) { inst.IsEnabled = true; inst.Content = installLabel; return; }
+                    if (jr.Installed > 0)
+                    {
+                        (a.tab == "runtime" ? _runtimeInstalled : _appsInstalled).Add(a.name);
+                        UpdateSelBars();
+                        if (showUninstall || removable) { track?.RemoveAll(x => x.App == a); SwapRow(row, AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register)); }
+                        else { state.Text = "Установлено"; inst.Visibility = Visibility.Collapsed; track?.RemoveAll(x => x.App == a); }
+                    }
+                    else { inst.IsEnabled = true; inst.Content = installLabel; Info(string.IsNullOrEmpty(jr.Message) ? "Не получилось установить программу." : jr.Message); }
+                    return;
+                }
                 try {
                 inst.IsEnabled = false; inst.Content = "Устанавливаю…";
                 (bool Ok, string Message) r = (false, "");
@@ -515,8 +532,26 @@ public partial class MainWindow
             del.Click += async (_, _) =>
             {
                 if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+                if (BlockedByWinInstall("Удалите программу")) return;
                 if (!Ask($"Удалить «{a.name}» с компьютера?\n\nЕсли откроется окно удаления программы, следуйте его шагам.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
                 if (!await ConfirmCloseRunningAsync(a)) return;
+                if (!App.IsAdmin)
+                {
+                    del.IsEnabled = false; del.Content = "Удаляю…";
+                    var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { a.name } }, $"Удаляю {a.name}…");
+                    if (jr == null) { del.IsEnabled = true; del.Content = "Удалить"; return; }
+                    bool gone = jr.Removed > 0;
+                    if (!gone) Warn(string.IsNullOrEmpty(jr.Message) ? $"Не получилось удалить {a.name}." : jr.Message);
+                    else
+                    {
+                        _appsInstalled.Remove(a.name);
+                        _runtimeInstalled.Remove(a.name);
+                        UpdateSelBars();
+                        SetStatus($"Удалено: {a.name}");
+                    }
+                    SwapRow(row, AppRow(a, !gone, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register));
+                    return;
+                }
                 (bool Ok, string Message) r = (false, null);
                 bool still = true;
                 del.IsEnabled = false; del.Content = "Удаляю…";

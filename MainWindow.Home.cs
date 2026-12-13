@@ -106,7 +106,7 @@ public partial class MainWindow
             gameTodo = _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && t.Applicable(s) && !t.IsApplied(_ctx)).Select(t => t.Id).ToList();
             if (chosen) { todo.Clear(); gameTodo.Clear(); }   // уже выбирал сам — остальное не навязываем
             try { startup = Startup.List(); } catch (Exception ex) { Log.Warn("Автозагрузка: " + ex.Message); }
-        })) return;
+        }, adminRequired: false)) return;
         if (s == null) { Warn("Не получилось проверить компьютер. Попробуйте ещё раз."); return; }
         _ctx.S = s;
         HomeSys.Text = s.OneLine() + "  •  " + s.OS;
@@ -181,10 +181,40 @@ public partial class MainWindow
         bool doClean = HomeClean.IsChecked == true,
              doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && list.Any(t => t.Risk >= 1 && !t.IsApplied(_ctx));
         var cleanList = doClean ? _clean.Where(c => c.Default).ToList() : new();
+        var preview = ChangePreview.Build(list, cleanList, _ctx.S, doRp);
+        if (preview.Count == 0) { SetStatus("Всё уже настроено"); return; }
 
-        if (!Ask($"Будет применено: {list.Count} {Plural(list.Count, "настройка", "настройки", "настроек")}{(doClean ? ", а также очистка" : "")}.\n\n" +
+        if (!Ask($"Перед применением проверьте, что изменится:\n\n{PreviewText(preview)}\n\n" +
                  "Сохранённые настройки можно вернуть в «Откате изменений». Очистку файлов и удаление приложений отменить нельзя.\nСохраните документы и закройте игры.\n\nОптимизировать?",
-                 "Merno", MessageBoxImage.Question, "Оптимизировать")) return;
+                 "Что изменится", MessageBoxImage.Question, "Оптимизировать")) return;
+
+        if (!App.IsAdmin)
+        {
+            var job = new ElevatedJob
+            {
+                Apply = list.Select(t => t.Id).ToList(),
+                Clean = cleanList.Select(c => c.Id).ToList(),
+                RestorePoint = doRp,
+                Report = true
+            };
+            GoDone.Visibility = Visibility.Collapsed;
+            GoProgress.Visibility = Visibility.Visible;
+            var r = await RunElevatedJobAsync(job, "Оптимизирую с правами администратора…");
+            GoProgress.Visibility = Visibility.Collapsed;
+            if (r == null) return;
+            _lastReport = r.Report;
+            GoDone.Visibility = Visibility.Visible; BuildHomeRecent();
+            GoDoneTitle.Text = r.Applied > 0 || r.Freed > 0 ? "Готово" : "Всё уже было настроено";
+            GoDoneText.Text = $"Применено настроек: {r.Applied}." + (doClean ? $" Освобождено места: {Sh.Size(r.Freed)}." : "") +
+                              (r.Report != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось.") +
+                              " Перезагрузите компьютер, чтобы всё заработало.";
+            SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
+            try { await BuildTweaksAsync(); } catch (Exception ex) { Log.Warn("Обновление настроек: " + ex.Message); }
+            BuildCleanList();
+            UpdatePlan();
+            if (_ready) BuildStartup();
+            return;
+        }
 
         GoDone.Visibility = Visibility.Collapsed;
         GoProgress.Visibility = Visibility.Visible;
@@ -223,7 +253,8 @@ public partial class MainWindow
         GoDoneText.Text = $"Применено настроек: {applied.Count}." + (doClean ? $" Освобождено места: {Sh.Size(freed)}." : "") +
                           (doRp && !rpOk ? " Точку восстановления создать не получилось, но «Откат изменений» работает." : "") +
                           (doRp && rpOk ? rpLine : "") +
-                          "\nОтчёт сохранён на рабочем столе. Перезагрузите компьютер, чтобы всё заработало.";
+                          (_lastReport != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось, но сделанные изменения в силе.") +
+                          " Перезагрузите компьютер, чтобы всё заработало.";
         SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
         await BuildTweaksAsync();
         if (_health.ContainsKey("tweaks"))
@@ -244,6 +275,14 @@ public partial class MainWindow
     {
         var (found, name, when) = Backup.LastRestorePoint();
         return found ? $"\nТочка восстановления создана в {when:HH:mm}." : "";
+    }
+
+    /// <summary>Первые несколько пунктов dry-run для диалога; полный список — в «Что будет изменено».</summary>
+    private static string PreviewText(List<ChangePreviewItem> preview, int max = 12)
+    {
+        var lines = preview.Take(max).Select(p => "• " + p.Name + (string.IsNullOrEmpty(p.Detail) ? "" : " — " + p.Detail)).ToList();
+        if (preview.Count > max) lines.Add($"… и ещё {preview.Count - max}");
+        return string.Join("\n", lines);
     }
 
     /// <summary>Состояние шага: 0 — впереди, 1 — текущий, 2 — выполнен.</summary>
@@ -372,25 +411,44 @@ public partial class MainWindow
             HomeRecent.Children.Add(new TextBlock { Text = "Пока ничего не менялось.\nПосле оптимизации здесь появится запись. Сохранённые настройки можно будет вернуть.", Style = (Style)FindResource("SubText"), TextWrapping = TextWrapping.Wrap });
     }
 
-    /// <summary>Прозрачность: заранее показать, что именно поменяет выбранный режим.</summary>
+    /// <summary>Прозрачность: заранее показать, что именно поменяет выбранный режим. Ничего не меняет.</summary>
     private void UpdatePlan()
     {
         if (_ctx.S == null || PlanList == null) return;
         string profile = ProfGame.IsChecked == true ? "gaming" : ProfMin.IsChecked == true ? "minimal" : "recommended";
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         var list = _tweaks.Where(t => ids.Contains(t.Id) && t.Risk < 2 && t.CanRevert && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied).ToList();
+        bool doClean = HomeClean.IsChecked == true;
+        var cleanList = doClean ? _clean.Where(c => c.Default).ToList() : new List<CleanTarget>();
+        // точка восстановления — только если будут включены настройки «Осторожно»: обычные Merno откатывает сам
+        bool doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && list.Any(t => t.Risk >= 1 && !t.IsApplied(_ctx));
+        var preview = ChangePreview.Build(list, cleanList, _ctx.S, doRp);
         // всё из режима уже включено — раскрывать нечего, пункт не показываем
-        PlanExpander.Visibility = list.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        PlanExpander.Visibility = preview.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         // переключатель точки восстановления — только когда среди изменений есть «Осторожно»
         HomeRP.Visibility = list.Any(t => t.Risk >= 1) ? Visibility.Visible : Visibility.Collapsed;
-        if (list.Count == 0) PlanExpander.IsExpanded = false;
-        PlanHeader.Text = $"Что будет изменено: {list.Count} {Plural(list.Count, "настройка", "настройки", "настроек")}";
+        if (preview.Count == 0) PlanExpander.IsExpanded = false;
+        var head = new List<string>();
+        if (list.Count > 0) head.Add($"{list.Count} {Plural(list.Count, "настройка", "настройки", "настроек")}");
+        if (cleanList.Count > 0) head.Add($"очистка ({cleanList.Count})");
+        PlanHeader.Text = head.Count == 0 ? "Что будет изменено" : "Что будет изменено: " + string.Join(" + ", head);
         var est = new List<string>();
         if (list.Count > 0) est.Add($"{list.Count} {Plural(list.Count, "настройка", "настройки", "настроек")}");
-        if (HomeClean.IsChecked == true) est.Add(_homeJunk > 0 ? $"освободится около {Sh.Size(_homeJunk)}" : "очистка мусора");
+        if (doClean) est.Add(_homeJunk > 0 ? $"освободится около {Sh.Size(_homeJunk)}" : "очистка мусора");
+        if (doRp) est.Add("сначала точка восстановления");
         HomeEstimate.Text = (est.Count > 0 ? char.ToUpper(string.Join(", ", est)[0]) + string.Join(", ", est)[1..] + ". " : "") + "Это займёт до 10 минут. Сохраните документы и закройте игры.";
         PlanList.Children.Clear();
-        foreach (var t in list)
-            PlanList.Children.Add(new TextBlock { Text = "• " + t.Name, Foreground = B("Sub"), FontSize = 13, Margin = new Thickness(18, 0, 0, 4), TextWrapping = TextWrapping.Wrap });
+        PlanList.Children.Add(new TextBlock
+        {
+            Text = "Пока ничего не изменено. Это предварительный список.",
+            Foreground = B("Sub"), FontSize = 12.5, Margin = new Thickness(18, 0, 0, 8), TextWrapping = TextWrapping.Wrap
+        });
+        foreach (var p in preview)
+            PlanList.Children.Add(new TextBlock
+            {
+                Text = "• " + p.Name + (string.IsNullOrEmpty(p.Detail) ? "" : " — " + p.Detail),
+                Foreground = p.Warning ? B("Warn") : B("Sub"),
+                FontSize = 13, Margin = new Thickness(18, 0, 0, 4), TextWrapping = TextWrapping.Wrap
+            });
     }
 }
