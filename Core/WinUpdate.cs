@@ -3,11 +3,31 @@
 
 #nullable enable
 
+using System.Globalization;
+using System.Management;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Merno.Core;
 
 public class WinPending { public string? Title, Size, Id; }
+
+/// <summary>Установленное обновление Windows из журнала обновлений (WUA COM / Win32_QuickFixEngineering).</summary>
+public sealed record InstalledWinUpdate(string Kb, string Title, string Description, DateTime? InstalledOn)
+{
+    /// <summary>Дата установки в русском формате (10.12.2026) или пустая строка, если дата неизвестна.</summary>
+    public string DateText => InstalledOn.HasValue
+        ? InstalledOn.Value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)
+        : "";
+
+    /// <summary>Безопасная ссылка на статью Microsoft Support (только цифры после KB), либо null.</summary>
+    public string? SupportUrl => WinUpdate.BuildKbSupportUrl(Kb);
+}
+
+/// <summary>Сырая запись журнала обновлений до нормализации, сортировки и дедупликации.</summary>
+public sealed record RawWinUpdateHistory(string? Kb, string? Title, string? Description, string? InstalledOnRaw, DateTime? InstalledOn = null);
 
 /// <summary>Этап установки обновлений Windows — для подробного хода в интерфейсе.</summary>
 public enum WinStage { Searching, Downloading, Installing, Done }
@@ -186,5 +206,312 @@ public static class WinUpdate
         bool reboot = p.Length > 2 && p[2] == "1";
         Log.Ok($"Установлено обновлений Windows: {n}" + (reboot ? ", нужна перезагрузка" : ""));
         return (n, reboot, null);
+    }
+
+    private static readonly Regex KbExtractRegex = new(@"\bKB\s*(\d{5,9})\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex KbExactRegex = new(@"^KB(\d{5,9})$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex HexFileTimeRegex = new(@"^[0-9a-fA-F]{16}$", RegexOptions.Compiled);
+    private static readonly string[] IsoDateFormats =
+    {
+        "yyyy-MM-dd",
+        "yyyy-MM-ddTHH:mm:ss",
+        "yyyy-MM-ddTHH:mm:ssZ",
+        "yyyy-MM-ddTHH:mm:ss.fffZ",
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyyMMdd"
+    };
+    private static readonly string[] UsDateFormats =
+    {
+        "M/d/yyyy",
+        "MM/dd/yyyy",
+        "M/d/yyyy h:mm:ss tt",
+        "MM/dd/yyyy hh:mm:ss tt",
+        "M/d/yyyy H:mm:ss",
+        "MM/dd/yyyy HH:mm:ss"
+    };
+    private static readonly string[] RuDateFormats =
+    {
+        "dd.MM.yyyy",
+        "d.M.yyyy",
+        "dd.MM.yyyy H:mm:ss",
+        "dd.MM.yyyy HH:mm:ss",
+        "d.M.yyyy H:mm:ss"
+    };
+
+    /// <summary>Извлекает и нормализует идентификатор KB (например, KB5048667) из поля HotFixID или заголовка.</summary>
+    public static string ExtractKb(string? rawKb, string? title = null)
+    {
+        if (!string.IsNullOrWhiteSpace(rawKb))
+        {
+            var m = KbExtractRegex.Match(rawKb);
+            if (m.Success) return "KB" + m.Groups[1].Value;
+        }
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            var m = KbExtractRegex.Match(title);
+            if (m.Success) return "KB" + m.Groups[1].Value;
+        }
+        return "";
+    }
+
+    /// <summary>Строит безопасный URL статьи Microsoft Support только из строго проверенного KB с цифрами.</summary>
+    public static string? BuildKbSupportUrl(string? kb)
+    {
+        if (string.IsNullOrWhiteSpace(kb)) return null;
+        var m = KbExactRegex.Match(kb.Trim());
+        return m.Success ? "https://support.microsoft.com/help/" + m.Groups[1].Value : null;
+    }
+
+    /// <summary>Разбирает дату установки из WMI/US/ISO/русского форматов или 16-символьного hex FILETIME.</summary>
+    public static DateTime? ParseInstalledDate(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string s = raw.Trim();
+
+        // WMI DMTF: 20261210000000.000000+180
+        if (s.Length >= 21 && s[14] == '.')
+        {
+            try
+            {
+                var dmtf = ManagementDateTimeConverter.ToDateTime(s);
+                return IsPlausibleDate(dmtf) ? dmtf : null;
+            }
+            catch { }
+        }
+
+        // Win32_QuickFixEngineering на части сборок Windows отдаёт 64-битный FILETIME в hex
+        if (HexFileTimeRegex.IsMatch(s) && long.TryParse(s, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out long ft) && ft > 0)
+        {
+            try
+            {
+                var dt = DateTime.FromFileTimeUtc(ft).ToLocalTime();
+                return IsPlausibleDate(dt) ? dt : null;
+            }
+            catch { }
+        }
+
+        if (DateTime.TryParseExact(s, IsoDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var iso))
+        {
+            var local = iso.Kind == DateTimeKind.Utc ? iso.ToLocalTime() : iso;
+            return IsPlausibleDate(local) ? local : null;
+        }
+
+        if (s.Contains('/') && DateTime.TryParseExact(s, UsDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var us))
+            return IsPlausibleDate(us) ? us : null;
+
+        if (s.Contains('.') && DateTime.TryParseExact(s, RuDateFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var ru))
+            return IsPlausibleDate(ru) ? ru : null;
+
+        return null;
+    }
+
+    private static bool IsPlausibleDate(DateTime dt) => dt.Year is >= 2000 and <= 2100;
+
+    /// <summary>Переводит категорию обновления в понятную русскую метку.</summary>
+    public static string NormalizeCategory(string? description, string? title = null)
+    {
+        string d = (description ?? "").Trim();
+        string t = (title ?? "").Trim();
+
+        if (d.Contains("security", StringComparison.OrdinalIgnoreCase) || d.Contains("безопасност", StringComparison.OrdinalIgnoreCase))
+            return "Обновление безопасности";
+        if (d.Contains("hotfix", StringComparison.OrdinalIgnoreCase) || d.Contains("исправлен", StringComparison.OrdinalIgnoreCase))
+            return "Исправление";
+
+        if (t.Contains("defender", StringComparison.OrdinalIgnoreCase)
+            || t.Contains("обнаружения угроз", StringComparison.OrdinalIgnoreCase)
+            || t.Contains("security intelligence", StringComparison.OrdinalIgnoreCase)
+            || t.Contains("вредоносных программ", StringComparison.OrdinalIgnoreCase)
+            || t.Contains("malicious software", StringComparison.OrdinalIgnoreCase)
+            || t.Contains("антивредоносн", StringComparison.OrdinalIgnoreCase))
+            return "Защита Windows";
+        if (t.Contains(".net", StringComparison.OrdinalIgnoreCase))
+            return "Обновление .NET";
+        if (t.Contains("security", StringComparison.OrdinalIgnoreCase) || t.Contains("безопасност", StringComparison.OrdinalIgnoreCase))
+            return "Обновление безопасности";
+        if (t.Contains("hotfix", StringComparison.OrdinalIgnoreCase) || t.Contains("исправлен", StringComparison.OrdinalIgnoreCase))
+            return "Исправление";
+
+        if (d.Contains("update", StringComparison.OrdinalIgnoreCase) || d.Contains("обновлен", StringComparison.OrdinalIgnoreCase))
+            return "Обновление системы";
+
+        return "Обновление системы";
+    }
+
+    private static bool IsGenericCategory(string category) =>
+        string.Equals(category, "Обновление системы", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Чистая нормализация сырого журнала обновлений: извлекает KB, переводит категорию, разбирает дату,
+    /// объединяет дубликаты по KB (предпочитая более подробный заголовок и самую свежую дату) и сортирует от новых к старым.
+    /// </summary>
+    public static List<InstalledWinUpdate> ParseHistoryEntries(IEnumerable<RawWinUpdateHistory>? rawEntries, int maxCount = 12)
+    {
+        if (rawEntries == null || maxCount <= 0) return new();
+
+        var byKb = new Dictionary<string, (InstalledWinUpdate Item, bool SpecificTitle)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in rawEntries)
+        {
+            if (raw == null) continue;
+            string kb = ExtractKb(raw.Kb, raw.Title);
+            if (kb.Length == 0) continue;
+
+            DateTime? installedOn = raw.InstalledOn is { } dt && IsPlausibleDate(dt)
+                ? dt
+                : ParseInstalledDate(raw.InstalledOnRaw);
+
+            string category = NormalizeCategory(raw.Description, raw.Title);
+            string rawTitle = (raw.Title ?? "").Trim();
+            string cleanedTitle = rawTitle.Length > 0 ? Drivers.CleanWinTitle(rawTitle) : "";
+            bool specificTitle = cleanedTitle.Length > 0 && !KbExactRegex.IsMatch(cleanedTitle);
+            if (!specificTitle)
+                cleanedTitle = category;
+
+            var candidate = new InstalledWinUpdate(kb, cleanedTitle, category, installedOn);
+            if (!byKb.TryGetValue(kb, out var existing))
+            {
+                byKb[kb] = (candidate, specificTitle);
+                continue;
+            }
+
+            DateTime? bestDate = (existing.Item.InstalledOn, candidate.InstalledOn) switch
+            {
+                (null, var b) => b,
+                (var a, null) => a,
+                (var a, var b) => b > a ? b : a
+            };
+
+            bool pickCandidateTitle = (!existing.SpecificTitle && specificTitle)
+                || (existing.SpecificTitle == specificTitle
+                    && candidate.InstalledOn.HasValue
+                    && (!existing.Item.InstalledOn.HasValue || candidate.InstalledOn > existing.Item.InstalledOn));
+
+            string bestTitle = pickCandidateTitle ? candidate.Title : existing.Item.Title;
+            bool bestSpecific = existing.SpecificTitle || specificTitle;
+            string bestDesc = IsGenericCategory(existing.Item.Description) && !IsGenericCategory(candidate.Description)
+                ? candidate.Description
+                : existing.Item.Description;
+
+            byKb[kb] = (new InstalledWinUpdate(kb, bestTitle, bestDesc, bestDate), bestSpecific);
+        }
+
+        return byKb.Values
+            .Select(v => v.Item)
+            .OrderByDescending(x => x.InstalledOn.HasValue)
+            .ThenByDescending(x => x.InstalledOn ?? DateTime.MinValue)
+            .ThenByDescending(x => x.Kb, StringComparer.OrdinalIgnoreCase)
+            .Take(maxCount)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Быстро и без прав администратора читает реальный журнал установленных обновлений Windows:
+    /// сначала локальный COM Microsoft.Update.Session (подробные названия), с дополнением/резервом через WMI Win32_QuickFixEngineering.
+    /// Без запуска PowerShell и без сетевых обращений; при любой ошибке возвращает пустой список.
+    /// </summary>
+    public static List<InstalledWinUpdate> InstalledHistory(int maxCount = 12)
+    {
+        if (maxCount <= 0) return new();
+        try
+        {
+            var raw = new List<RawWinUpdateHistory>();
+            ReadComHistory(raw, maxCount);
+
+            // Если WUA COM недоступен или вернул меньше maxCount уникальных KB, дополняем через прямой WMI Win32_QuickFixEngineering
+            int distinctFromCom = raw
+                .Select(r => ExtractKb(r.Kb, r.Title))
+                .Where(k => k.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count();
+
+            if (distinctFromCom < maxCount)
+                ReadWmiHistory(raw);
+
+            return ParseHistoryEntries(raw, maxCount);
+        }
+        catch (Exception ex)
+        {
+            Log.Skip("Журнал обновлений Windows: " + ex.Message);
+            return new();
+        }
+    }
+
+    private static void ReadComHistory(List<RawWinUpdateHistory> target, int maxCount)
+    {
+        object? session = null;
+        object? searcher = null;
+        object? history = null;
+        try
+        {
+            var sessionType = Type.GetTypeFromProgID("Microsoft.Update.Session");
+            if (sessionType == null) return;
+            session = Activator.CreateInstance(sessionType);
+            if (session == null) return;
+
+            searcher = sessionType.InvokeMember("CreateUpdateSearcher", BindingFlags.InvokeMethod, null, session, null);
+            if (searcher == null) return;
+
+            var searcherType = searcher.GetType();
+            int total = Convert.ToInt32(searcherType.InvokeMember("GetTotalHistoryCount", BindingFlags.InvokeMethod, null, searcher, null), CultureInfo.InvariantCulture);
+            if (total <= 0) return;
+
+            int fetch = Math.Min(total, Math.Clamp(maxCount * 15, 120, 250));
+            history = searcherType.InvokeMember("QueryHistory", BindingFlags.InvokeMethod, null, searcher, new object[] { 0, fetch });
+            if (history == null) return;
+
+            var historyType = history.GetType();
+            int count = Convert.ToInt32(historyType.InvokeMember("Count", BindingFlags.GetProperty, null, history, null), CultureInfo.InvariantCulture);
+            for (int i = 0; i < count; i++)
+            {
+                object? entry = null;
+                try
+                {
+                    entry = historyType.InvokeMember("Item", BindingFlags.GetProperty, null, history, new object[] { i });
+                    if (entry == null) continue;
+                    var entryType = entry.GetType();
+
+                    int operation = Convert.ToInt32(entryType.InvokeMember("Operation", BindingFlags.GetProperty, null, entry, null), CultureInfo.InvariantCulture);
+                    int resultCode = Convert.ToInt32(entryType.InvokeMember("ResultCode", BindingFlags.GetProperty, null, entry, null), CultureInfo.InvariantCulture);
+                    // Operation 1 = Installation; ResultCode 2 = Succeeded, 3 = SucceededWithErrors
+                    if (operation != 1 || resultCode is not (2 or 3)) continue;
+
+                    string title = entryType.InvokeMember("Title", BindingFlags.GetProperty, null, entry, null)?.ToString()?.Trim() ?? "";
+                    if (title.Length == 0) continue;
+
+                    DateTime? installedOn = null;
+                    if (entryType.InvokeMember("Date", BindingFlags.GetProperty, null, entry, null) is DateTime utcDate && IsPlausibleDate(utcDate))
+                        installedOn = DateTime.SpecifyKind(utcDate, DateTimeKind.Utc).ToLocalTime();
+
+                    target.Add(new RawWinUpdateHistory(null, title, null, null, installedOn));
+                }
+                catch { }
+                finally
+                {
+                    if (entry != null && Marshal.IsComObject(entry)) Marshal.ReleaseComObject(entry);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Skip("WUA COM история обновлений: " + ex.Message);
+        }
+        finally
+        {
+            if (history != null && Marshal.IsComObject(history)) Marshal.ReleaseComObject(history);
+            if (searcher != null && Marshal.IsComObject(searcher)) Marshal.ReleaseComObject(searcher);
+            if (session != null && Marshal.IsComObject(session)) Marshal.ReleaseComObject(session);
+        }
+    }
+
+    private static void ReadWmiHistory(List<RawWinUpdateHistory> target)
+    {
+        Wmi.TryQuery("SELECT HotFixID, Description, InstalledOn FROM Win32_QuickFixEngineering", row =>
+        {
+            string kb = Wmi.Str(row, "HotFixID");
+            string desc = Wmi.Str(row, "Description");
+            string installedOnRaw = Wmi.Str(row, "InstalledOn");
+            if (kb.Length > 0)
+                target.Add(new RawWinUpdateHistory(kb, null, desc, installedOnRaw));
+        });
     }
 }
