@@ -2,6 +2,7 @@
 // Copyright © 2026 Merno contributors
 
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -10,26 +11,27 @@ using Merno.Core;
 
 namespace Merno;
 
-// «Очистка»: верхняя сводка с быстрыми наборами, пункты с галочками в двух группах,
-// встроенный анализатор тяжёлых папок и плоский правый инспектор (сводка + все диски + безопасность).
+// «Диск»: полноширинный рабочий стол без правого инспектора —
+// верхняя многосегментная шкала занятости с выбором диска + 50/50 Split Workbench
+// (слева умная очистка в 1 колонку, справа анализатор тяжёлых папок).
 public partial class MainWindow
 {
-    /// <summary>Подписи в интерфейсе: короткое имя, метка и пояснение. Имя из Core остаётся для журнала.</summary>
+    /// <summary>Подписи в интерфейсе: короткое имя, метка и пояснение (показывается в ToolTip). Имя из Core остаётся для журнала.</summary>
     private static readonly Dictionary<string, (string Name, string? Chip, string? ChipBrush, string? Hint)> CleanUi = new()
     {
         ["tmp_user"] = ("Временные файлы программ", null, null, "Мусор, который программы забыли за собой убрать."),
         ["tmp_win"] = ("Временные файлы Windows", null, null, "Windows создаёт их на время и забывает удалить."),
-        ["wu"] = ("Скачанные обновления Windows", null, null, null),
+        ["wu"] = ("Скачанные обновления Windows", null, null, "Установочные пакеты обновлений Windows из SoftwareDistribution."),
         ["do"] = ("Запасные файлы обновлений", null, null, "Копии обновлений для других компьютеров в сети."),
         ["dumps"] = ("Отчёты о сбоях программ", null, null, "Только старше 7 дней. Могут понадобиться для поиска причин сбоев."),
         ["thumbs"] = ("Миниатюры картинок", null, null, "Создадутся заново сами."),
         ["leftovers"] = ("Остатки удалённых программ", null, null, "Могут содержать настройки и сохранения. Удалённые папки нельзя вернуть через откат."),
         ["logs"] = ("Старые журналы Windows", null, null, "Только старше 7 дней. Могут понадобиться для диагностики Windows."),
-        ["shader"] = ("Временные файлы видеокарты", null, null, null),
+        ["shader"] = ("Временные файлы видеокарты", null, null, "Кэш шейдеров DirectX и видеодрайвера — пересоберётся автоматически."),
         ["browser_cache"] = ("Кэш браузеров", null, null, "Только кэш Chrome, Edge, Brave, Opera и Яндекс.Браузера. Пароли, вкладки и входы не трогаются."),
         ["app_cache"] = ("Кэш Discord и Steam", null, null, "Кэш картинок и страниц. Вход в аккаунты, игры и настройки сохраняются."),
         ["recycle"] = ("Корзина", "Навсегда", "Warn", "Файлы, которые вы уже удалили."),
-        ["winsxs"] = ("Остатки старых обновлений Windows", "До получаса", "Sub", null),
+        ["winsxs"] = ("Остатки старых обновлений Windows", "До получаса", "Sub", "Очистка устаревших компонентов WinSxS средствами Windows (DISM)."),
     };
 
     private static readonly HashSet<string> CachePresetExtraIds = new(StringComparer.OrdinalIgnoreCase)
@@ -39,95 +41,132 @@ public partial class MainWindow
         "shader",
     };
 
+    private static readonly FontFamily MonoFont = new("Consolas, Segoe UI");
+
     private readonly ConcurrentDictionary<string, DateTime> _cleanMeasuredAt = new();
     private readonly Dictionary<string, Panel> _cleanSizeBox = new();
-    private readonly Dictionary<string, RadioButton> _diskDrivePills = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, RadioButton> _diskDriveTabs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<DiskFolderInfo>> _diskAnalyzeCache = new(StringComparer.OrdinalIgnoreCase);
-    private bool _cleanMeasuring, _cleanDone, _cleaning, _diskAnalyzing, _suppressCleanCheck, _suppressDrivePill;
-    private bool? _cleanHeroStacked, _cleanHeroCompact, _diskHeaderStacked;
+    private List<DriveInfo> _fixedDrives = new();
+    private bool _cleanMeasuring, _cleanDone, _cleaning, _diskAnalyzing, _suppressCleanCheck, _suppressDriveTab;
+    private bool? _diskWorkbenchStacked, _diskStorageTopStacked, _cleanHeaderStacked;
     private int _cleanMeasureGen;
+    private long _cleanFoundTotalBytes;
+    private bool _cleanAnyMeasured;
+    private long _windowsFolderBytes;
+    private bool _windowsMeasureStarted;
     private string _selectedAnalyzeDrive = "";
     private CancellationTokenSource? _diskAnalyzeCts;
 
     private void InitClean()
     {
-        _selectedAnalyzeDrive = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+        PageClean.SideHidden = true;
+        _selectedAnalyzeDrive = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
+
         BtnScan.Click += (_, _) => Fire(ScanAsync, "Очистка");
         BtnClean.Click += (_, _) => Fire(CleanAsync, "Очистка");
         CleanLogLink.Click += (_, _) => NavLog.IsChecked = true;
         BtnDiskAnalyze.Click += (_, _) => Fire(() => AnalyzeDiskAsync(_selectedAnalyzeDrive), "Анализ диска");
+        BtnDiskAnalyzeEmpty.Click += (_, _) => Fire(() => AnalyzeDiskAsync(_selectedAnalyzeDrive), "Анализ диска");
         BtnPresetSafe.Click += (_, _) => ApplyCleanPreset(c => c.Default);
         BtnPresetCaches.Click += (_, _) => ApplyCleanPreset(c => c.Default || CachePresetExtraIds.Contains(c.Id));
         BtnPresetNone.Click += (_, _) => ApplyCleanPreset(_ => false);
-        CleanHeroBar.SizeChanged += (_, e) => ApplyCleanHeroLayout(e.NewSize.Width);
-        DiskAnalyzeHeader.SizeChanged += (_, e) => ApplyDiskAnalyzeHeaderLayout(e.NewSize.Width);
+
+        DiskWorkbenchGrid.SizeChanged += (_, e) => ApplyDiskWorkbenchLayout(e.NewSize.Width);
+        PageClean.ModeChanged += _ => ApplyDiskWorkbenchLayout(DiskWorkbenchGrid.ActualWidth);
+        DiskStorageTopGrid.SizeChanged += (_, e) => ApplyDiskStorageTopLayout(e.NewSize.Width);
+        CleanPaneHeaderGrid.SizeChanged += (_, e) => ApplyCleanPaneHeaderLayout(e.NewSize.Width);
+
         UpdateCleanDisk();
+        UpdateDiskAnalyzeHeader();
     }
 
-    private void ApplyCleanHeroLayout(double width)
+    private void ApplyDiskWorkbenchLayout(double width)
     {
         if (width <= 0) return;
-        bool stacked = width < 720;
-        bool compact = width < 520;
-        if (_cleanHeroStacked != stacked)
+        bool stacked = width < 820;
+        if (_diskWorkbenchStacked != stacked)
         {
-            _cleanHeroStacked = stacked;
+            _diskWorkbenchStacked = stacked;
             if (stacked)
             {
-                Grid.SetRow(CleanHeroPresets, 1);
-                Grid.SetColumn(CleanHeroPresets, 0);
-                Grid.SetColumnSpan(CleanHeroPresets, 2);
-                CleanHeroPresets.HorizontalAlignment = HorizontalAlignment.Left;
-                CleanHeroPresets.Margin = new Thickness(0, 12, 0, 0);
+                DiskSplitColLeft.Width = new GridLength(1, GridUnitType.Star);
+                DiskSplitColGap.Width = new GridLength(0);
+                DiskSplitColRight.Width = new GridLength(0);
+                DiskSplitRowTop.Height = GridLength.Auto;
+                DiskSplitRowGap.Height = new GridLength(16);
+                DiskSplitRowBottom.Height = GridLength.Auto;
+                Grid.SetRow(DiskAnalyzeCard, 2);
+                Grid.SetColumn(DiskAnalyzeCard, 0);
+                CleanListScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+                DiskAnalyzeScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
             }
             else
             {
-                Grid.SetRow(CleanHeroPresets, 0);
-                Grid.SetColumn(CleanHeroPresets, 1);
-                Grid.SetColumnSpan(CleanHeroPresets, 1);
-                CleanHeroPresets.HorizontalAlignment = HorizontalAlignment.Right;
-                CleanHeroPresets.Margin = new Thickness(16, 0, 0, 0);
+                DiskSplitColLeft.Width = new GridLength(1, GridUnitType.Star);
+                DiskSplitColGap.Width = new GridLength(20);
+                DiskSplitColRight.Width = new GridLength(1, GridUnitType.Star);
+                DiskSplitRowTop.Height = new GridLength(1, GridUnitType.Star);
+                DiskSplitRowGap.Height = new GridLength(0);
+                DiskSplitRowBottom.Height = new GridLength(0);
+                Grid.SetRow(DiskAnalyzeCard, 0);
+                Grid.SetColumn(DiskAnalyzeCard, 2);
+                CleanListScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+                DiskAnalyzeScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             }
         }
-        if (_cleanHeroCompact != compact)
-        {
-            _cleanHeroCompact = compact;
-            var colLen = compact ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-            CleanMetricCol1.Width = colLen;
-            CleanMetricCol2.Width = colLen;
-            CleanMetricCol3.Width = colLen;
-            var divMargin = compact ? new Thickness(10, 2, 10, 2) : new Thickness(20, 2, 20, 2);
-            CleanHeroDiv1.Margin = divMargin;
-            CleanHeroDiv2.Margin = divMargin;
-            double valSize = compact ? 17.5 : 20;
-            CleanHeroSelected.FontSize = valSize;
-            CleanHeroFound.FontSize = valSize;
-            CleanHeroDisk.FontSize = valSize;
-            CleanHeroBar.Padding = compact ? new Thickness(14, 12, 14, 12) : new Thickness(18, 14, 18, 14);
-        }
+
+        // В режиме стека прокручиваем всю рабочую зону (если сам PageShell не включил полную прокрутку в узком окне).
+        DiskWorkbenchScroll.VerticalScrollBarVisibility = stacked && PageClean.Mode != ShellMode.Narrow
+            ? ScrollBarVisibility.Auto
+            : ScrollBarVisibility.Disabled;
     }
 
-    private void ApplyDiskAnalyzeHeaderLayout(double width)
+    private void ApplyDiskStorageTopLayout(double width)
     {
         if (width <= 0) return;
-        bool stacked = width < 480;
-        if (_diskHeaderStacked == stacked) return;
-        _diskHeaderStacked = stacked;
+        bool stacked = width < 680;
+        if (_diskStorageTopStacked == stacked) return;
+        _diskStorageTopStacked = stacked;
         if (stacked)
         {
-            Grid.SetRow(DiskAnalyzeControls, 1);
-            Grid.SetColumn(DiskAnalyzeControls, 0);
-            Grid.SetColumnSpan(DiskAnalyzeControls, 2);
-            DiskAnalyzeControls.HorizontalAlignment = HorizontalAlignment.Left;
-            DiskAnalyzeControls.Margin = new Thickness(0, 8, 0, 0);
+            Grid.SetRow(DiskFreeSummary, 1);
+            Grid.SetColumn(DiskFreeSummary, 0);
+            Grid.SetColumnSpan(DiskFreeSummary, 2);
+            DiskFreeSummary.HorizontalAlignment = HorizontalAlignment.Left;
+            DiskFreeSummary.Margin = new Thickness(2, 10, 0, 0);
         }
         else
         {
-            Grid.SetRow(DiskAnalyzeControls, 0);
-            Grid.SetColumn(DiskAnalyzeControls, 1);
-            Grid.SetColumnSpan(DiskAnalyzeControls, 1);
-            DiskAnalyzeControls.HorizontalAlignment = HorizontalAlignment.Right;
-            DiskAnalyzeControls.Margin = new Thickness(0);
+            Grid.SetRow(DiskFreeSummary, 0);
+            Grid.SetColumn(DiskFreeSummary, 1);
+            Grid.SetColumnSpan(DiskFreeSummary, 1);
+            DiskFreeSummary.HorizontalAlignment = HorizontalAlignment.Right;
+            DiskFreeSummary.Margin = new Thickness(16, 0, 0, 0);
+        }
+    }
+
+    private void ApplyCleanPaneHeaderLayout(double width)
+    {
+        if (width <= 0) return;
+        bool stacked = width < 440;
+        if (_cleanHeaderStacked == stacked) return;
+        _cleanHeaderStacked = stacked;
+        if (stacked)
+        {
+            Grid.SetRow(CleanPanePresets, 1);
+            Grid.SetColumn(CleanPanePresets, 0);
+            Grid.SetColumnSpan(CleanPanePresets, 2);
+            CleanPanePresets.HorizontalAlignment = HorizontalAlignment.Left;
+            CleanPanePresets.Margin = new Thickness(0, 8, 0, 0);
+        }
+        else
+        {
+            Grid.SetRow(CleanPanePresets, 0);
+            Grid.SetColumn(CleanPanePresets, 1);
+            Grid.SetColumnSpan(CleanPanePresets, 1);
+            CleanPanePresets.HorizontalAlignment = HorizontalAlignment.Right;
+            CleanPanePresets.Margin = new Thickness(10, 0, 0, 0);
         }
     }
 
@@ -156,12 +195,11 @@ public partial class MainWindow
     {
         string root = NormalizeDriveRoot(driveRoot);
         if (string.IsNullOrEmpty(root))
-            root = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+            root = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
         _selectedAnalyzeDrive = root;
-        SelectDrivePill(root);
-
-        if (PageClean.IsVisible)
-            _ = Dispatcher.BeginInvoke(() => DiskAnalyzeSection.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+        SelectDriveTab(root);
+        UpdateDiskAnalyzeHeader();
+        UpdateStorageBar();
 
         _diskAnalyzeCts?.Cancel();
         var cts = new CancellationTokenSource();
@@ -171,11 +209,12 @@ public partial class MainWindow
         string letter = root.TrimEnd('\\');
         BtnDiskAnalyze.IsEnabled = false;
         BtnDiskAnalyze.Content = "Сканирую…";
+        BtnDiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
         DiskAnalyzeStatus.Text = $"Сканирую диск {letter} — ищу самые крупные папки…";
-        DiskAnalyzeStatus.Visibility = Visibility.Visible;
+        DiskAnalyzeEmpty.Visibility = Visibility.Visible;
         DiskAnalyzeProgress.Visibility = Visibility.Visible;
         DiskAnalyzeList.Children.Clear();
-        DiskAnalyzeList.Visibility = Visibility.Collapsed;
+        DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
 
         try
         {
@@ -195,7 +234,9 @@ public partial class MainWindow
             if (_diskAnalyzeCts != cts) return;
             Log.Warn("Анализ диска: " + ex.Message);
             DiskAnalyzeStatus.Text = $"Не удалось просканировать диск {letter}.";
-            DiskAnalyzeList.Visibility = Visibility.Collapsed;
+            BtnDiskAnalyzeEmpty.Visibility = Visibility.Visible;
+            DiskAnalyzeEmpty.Visibility = Visibility.Visible;
+            DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
         }
         finally
         {
@@ -203,84 +244,105 @@ public partial class MainWindow
             {
                 _diskAnalyzing = false;
                 BtnDiskAnalyze.IsEnabled = true;
-                BtnDiskAnalyze.Content = "Просканировать";
+                BtnDiskAnalyze.Content = _diskAnalyzeCache.ContainsKey(_selectedAnalyzeDrive) ? "Пересканировать ↻" : "Просканировать";
                 DiskAnalyzeProgress.Visibility = Visibility.Collapsed;
             }
         }
     }
 
-    private void SelectDrivePill(string root)
+    private void SelectDriveTab(string root)
     {
-        _suppressDrivePill = true;
+        _suppressDriveTab = true;
         try
         {
-            foreach (var (k, rb) in _diskDrivePills)
+            foreach (var (k, rb) in _diskDriveTabs)
                 rb.IsChecked = string.Equals(k, root, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
-            _suppressDrivePill = false;
+            _suppressDriveTab = false;
         }
     }
 
-    private void OnDrivePillSelected(string root)
+    private void OnDriveTabSelected(string root)
     {
-        if (_suppressDrivePill) return;
+        if (_suppressDriveTab) return;
         _selectedAnalyzeDrive = root;
+        UpdateDiskAnalyzeHeader();
+        UpdateStorageBar();
+
         if (_diskAnalyzing)
         {
             _diskAnalyzeCts?.Cancel();
             _diskAnalyzing = false;
             BtnDiskAnalyze.IsEnabled = true;
-            BtnDiskAnalyze.Content = "Просканировать";
             DiskAnalyzeProgress.Visibility = Visibility.Collapsed;
         }
+
         if (_diskAnalyzeCache.TryGetValue(root, out var cached))
         {
+            BtnDiskAnalyze.Content = "Пересканировать ↻";
             RenderDiskAnalyzeResults(root, cached);
         }
         else
         {
             string letter = root.TrimEnd('\\');
-            DiskAnalyzeStatus.Text = $"Нажмите «Просканировать», чтобы увидеть самые крупные папки на диске {letter} (нажмите на папку, чтобы открыть в Проводнике).";
-            DiskAnalyzeStatus.Visibility = Visibility.Visible;
+            BtnDiskAnalyze.Content = "Просканировать";
+            DiskAnalyzeStatus.Text = $"Нажмите «Просканировать», чтобы увидеть самые крупные папки на диске {letter}.";
+            BtnDiskAnalyzeEmpty.Visibility = Visibility.Visible;
+            DiskAnalyzeEmpty.Visibility = Visibility.Visible;
             DiskAnalyzeList.Children.Clear();
-            DiskAnalyzeList.Visibility = Visibility.Collapsed;
+            DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
+            DiskAnalyzeFooterRight.Text = "Топ 10";
         }
+    }
+
+    private void UpdateDiskAnalyzeHeader()
+    {
+        string letter = string.IsNullOrEmpty(_selectedAnalyzeDrive) ? "C:" : _selectedAnalyzeDrive.TrimEnd('\\');
+        DiskAnalyzeTitle.Text = $"ТЯЖЁЛЫЕ ПАПКИ НА {letter}";
     }
 
     private void RenderDiskAnalyzeResults(string root, List<DiskFolderInfo> items)
     {
         string letter = root.TrimEnd('\\');
         DiskAnalyzeList.Children.Clear();
-        DiskAnalyzeStatus.Visibility = Visibility.Visible;
 
         if (items.Count == 0)
         {
             DiskAnalyzeStatus.Text = $"На диске {letter} крупных папок не найдено.";
-            DiskAnalyzeList.Visibility = Visibility.Collapsed;
+            BtnDiskAnalyzeEmpty.Visibility = Visibility.Visible;
+            DiskAnalyzeEmpty.Visibility = Visibility.Visible;
+            DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
+            DiskAnalyzeFooterRight.Text = "Топ 10";
             return;
         }
 
         long maxBytes = Math.Max(1, items[0].Bytes);
         long shownSum = items.Sum(x => x.Bytes);
-        DiskAnalyzeStatus.Text = $"Топ-{items.Count} папок на диске {letter} ({Sh.Size(shownSum)}) · нажмите на папку, чтобы открыть в Проводнике";
-        DiskAnalyzeList.Visibility = Visibility.Visible;
+        DiskAnalyzeStatus.Text = $"Топ-{items.Count} папок на диске {letter} ({Sh.Size(shownSum)})";
+        DiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
+        DiskAnalyzeScroll.Visibility = Visibility.Visible;
+        DiskAnalyzeFooterRight.Text = $"Топ {items.Count} · {Sh.Size(shownSum)}";
+        BtnDiskAnalyze.Content = "Пересканировать ↻";
 
         for (int i = 0; i < items.Count; i++)
         {
             var f = items[i];
             string targetPath = f.Path;
             string relPath = FormatRelativePath(targetPath, root, f.Label);
+            string displayPath = string.IsNullOrEmpty(relPath) ? f.Label : relPath;
             double ratio = Math.Clamp(f.Bytes / (double)maxBytes, 0.015, 1.0);
 
             var row = new Border
             {
                 Background = Brushes.Transparent,
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(8, 8, 8, 8),
+                BorderBrush = B("Line"),
+                BorderThickness = new Thickness(0, 0, 0, i == items.Count - 1 ? 0 : 1),
+                Padding = new Thickness(16, 11, 16, 11),
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = targetPath
+                ToolTip = targetPath,
+                SnapsToDevicePixels = true
             };
             row.MouseEnter += (_, _) => row.Background = B("CardHover");
             row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
@@ -288,71 +350,46 @@ public partial class MainWindow
 
             var body = new StackPanel();
             var top = new Grid();
-            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var icon = new TextBlock
-            {
-                Text = "\uE8B7",
-                FontFamily = (FontFamily)FindResource("Icons"),
-                FontSize = 13.5,
-                Foreground = i == 0 ? B("Accent") : B("Sub"),
-                Width = 22,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(icon, 0);
-
             var nameTb = new TextBlock
             {
-                Text = f.Label,
-                FontSize = 13.5,
+                Text = displayPath,
+                FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            Grid.SetColumn(nameTb, 1);
+            Grid.SetColumn(nameTb, 0);
 
             var sizeTb = new TextBlock
             {
                 Text = Sh.Size(f.Bytes),
-                FontFamily = (FontFamily)FindResource("Display"),
-                FontSize = 13.5,
+                FontFamily = MonoFont,
+                FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = i == 0 ? B("Accent") : B("Text"),
                 Margin = new Thickness(12, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
             };
-            Grid.SetColumn(sizeTb, 2);
+            Grid.SetColumn(sizeTb, 1);
 
-            top.Children.Add(icon);
             top.Children.Add(nameTb);
             top.Children.Add(sizeTb);
             body.Children.Add(top);
 
-            if (!string.IsNullOrEmpty(relPath))
-            {
-                body.Children.Add(new TextBlock
-                {
-                    Text = relPath,
-                    FontSize = 11.5,
-                    Foreground = B("Sub"),
-                    Margin = new Thickness(22, 1, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
-            }
-
-            var barGrid = new Grid { Height = 4, Margin = new Thickness(22, 6, 0, 0) };
+            var barGrid = new Grid { Height = 5, Margin = new Thickness(0, 7, 0, 0) };
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 1.0 - ratio), GridUnitType.Star) });
-            var track = new Border { Background = B("Surface2"), CornerRadius = new CornerRadius(2) };
+            var track = new Border { Background = B("Bg"), CornerRadius = new CornerRadius(2.5) };
             Grid.SetColumnSpan(track, 2);
             var fill = new Border
             {
                 Background = B("Accent"),
                 Opacity = i < 3 ? 1.0 : 0.72,
-                CornerRadius = new CornerRadius(2)
+                CornerRadius = new CornerRadius(2.5)
             };
             barGrid.Children.Add(track);
             barGrid.Children.Add(fill);
@@ -360,16 +397,6 @@ public partial class MainWindow
 
             row.Child = body;
             DiskAnalyzeList.Children.Add(row);
-
-            if (i < items.Count - 1)
-            {
-                DiskAnalyzeList.Children.Add(new Border
-                {
-                    Height = 1,
-                    Background = B("Line"),
-                    Margin = new Thickness(8, 2, 8, 2)
-                });
-            }
         }
     }
 
@@ -388,24 +415,45 @@ public partial class MainWindow
         string rel = fullPath.StartsWith(driveRoot, StringComparison.OrdinalIgnoreCase)
             ? fullPath[driveRoot.Length..]
             : fullPath;
-        return string.Equals(rel, label, StringComparison.OrdinalIgnoreCase) ? fullPath : rel;
+        return string.IsNullOrWhiteSpace(rel) ? label : rel;
     }
 
-    private static string FormatDiskHero(long free, long total)
+    private static string FormatDriveCapacity(long bytes)
     {
-        const long Gb = 1L << 30;
-        string f = free < 10 * Gb
-            ? (Math.Floor(free / (double)Gb * 10) / 10).ToString("0.0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))
-            : (free >> 30).ToString();
-        return $"{f} / {total >> 30} ГБ";
+        const double Tb = 1024.0 * 1024 * 1024 * 1024;
+        const double Gb = 1024.0 * 1024 * 1024;
+        if (bytes >= Tb)
+            return $"{(bytes / Tb).ToString("0.#", CultureInfo.GetCultureInfo("ru-RU"))} ТБ";
+        return $"{Math.Round(bytes / Gb):0} ГБ";
     }
 
-    /// <summary>Страницу открыли: пересортировать (пока ничего не считается) и досчитать устаревшие размеры.</summary>
+    /// <summary>Страницу открыли: обновить диски, досчитать размеры очистки и один раз измерить папку Windows.</summary>
     private void OnCleanShown()
     {
         if (!_cleanMeasuring && !_cleaning && !_busy && _cleanChecks.Count > 0) BuildCleanList(keepChecks: true);
         UpdateCleanDisk();
         Fire(() => MeasureCleanAsync(false), "Очистка: размер");
+        if (!_windowsMeasureStarted)
+        {
+            _windowsMeasureStarted = true;
+            Fire(MeasureWindowsFolderAsync, "Очистка: Windows");
+        }
+    }
+
+    private async Task MeasureWindowsFolderAsync()
+    {
+        string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (string.IsNullOrWhiteSpace(winDir)) return;
+        long bytes = await Task.Run(() =>
+        {
+            try { return DiskAnalyzer.MeasureFolder(winDir, CancellationToken.None); }
+            catch { return 0L; }
+        });
+        if (bytes > 0)
+        {
+            _windowsFolderBytes = bytes;
+            UpdateStorageBar();
+        }
     }
 
     private void BuildCleanList(bool keepChecks = false)
@@ -413,18 +461,55 @@ public partial class MainWindow
         var was = keepChecks ? _cleanChecks.ToDictionary(kv => kv.Key, kv => kv.Value.IsChecked == true) : new Dictionary<string, bool>();
         foreach (var box in _cleanSizeBox.Values) StopSpinners(box);
         CleanList.Children.Clear(); _cleanChecks.Clear(); _cleanSizes.Clear(); _cleanSizeBox.Clear();
-        // порядок постоянный: строки не прыгают, когда досчитался размер
-        var ordered = _clean;
-        bool first = true;
-        // рискованное и «по ситуации» (корзина, файлы видеокарты) — отдельной группой, без лишних слов
-        foreach (var (def, title) in new[] { (true, "Можно смело удалить"), (false, "По желанию") })
+
+        CleanPaneTitle.Text = $"УМНАЯ ОЧИСТКА · {_clean.Count} {Plural(_clean.Count, "КАТЕГОРИЯ", "КАТЕГОРИИ", "КАТЕГОРИЙ").ToUpperInvariant()}";
+
+        var groups = new[] { (true, "МОЖНО СМЕЛО УДАЛИТЬ"), (false, "ПО ЖЕЛАНИЮ") };
+        bool firstGroup = true;
+        for (int gIdx = 0; gIdx < groups.Length; gIdx++)
         {
-            var items = ordered.Where(c => c.Default == def).ToList();
+            var (def, title) = groups[gIdx];
+            var items = _clean.Where(c => c.Default == def).ToList();
             if (items.Count == 0) continue;
-            var (head, cnt) = ListHeader(title, first); first = false;
-            cnt.Text = $"{items.Count}";
-            CleanList.Children.Add(head);
-            foreach (var c in items) CleanList.Children.Add(CleanRow(c, was.TryGetValue(c.Id, out var on) ? on : c.Default));
+
+            var groupHeader = new Border
+            {
+                Background = B("Side"),
+                BorderBrush = B("Line"),
+                BorderThickness = new Thickness(0, firstGroup ? 0 : 1, 0, 1),
+                Padding = new Thickness(14, 6, 14, 6),
+                SnapsToDevicePixels = true
+            };
+            var headDock = new DockPanel();
+            var cntTb = new TextBlock
+            {
+                Text = items.Count.ToString(),
+                FontFamily = MonoFont,
+                FontSize = 10.5,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(cntTb, Dock.Right);
+            var titleTb = new TextBlock
+            {
+                Text = title,
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            headDock.Children.Add(cntTb);
+            headDock.Children.Add(titleTb);
+            groupHeader.Child = headDock;
+            CleanList.Children.Add(groupHeader);
+            firstGroup = false;
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                var c = items[i];
+                bool isLastInGroup = i == items.Count - 1;
+                CleanList.Children.Add(CleanRow(c, was.TryGetValue(c.Id, out var on) ? on : c.Default, showBottomBorder: !isLastInGroup));
+            }
         }
         HighlightBiggestClean();
         UpdateCleanSummary();
@@ -432,40 +517,75 @@ public partial class MainWindow
 
     private static string CleanName(CleanTarget c) => CleanUi.TryGetValue(c.Id, out var ui) && ui.Name != null ? ui.Name : c.Name;
 
-    /// <summary>Строка: галочка · название и метка · пояснение в одну строку · размер справа.</summary>
-    private Border CleanRow(CleanTarget c, bool isChecked)
+    /// <summary>Компактная строка в 1 колонку: галочка · название и метка · моноширинный размер справа. Полное описание — в ToolTip.</summary>
+    private Border CleanRow(CleanTarget c, bool isChecked, bool showBottomBorder)
     {
         CleanUi.TryGetValue(c.Id, out var ui);
         string hint = ui.Hint ?? c.Hint ?? "";
-        var row = new Border { Style = (Style)FindResource("Row"), Cursor = System.Windows.Input.Cursors.Hand };
+
+        var row = new Border
+        {
+            Background = Brushes.Transparent,
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(0, 0, 0, showBottomBorder ? 1 : 0),
+            Padding = new Thickness(14, 9, 14, 9),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            SnapsToDevicePixels = true
+        };
+        if (hint.Length > 0) row.ToolTip = Typo.Nbsp(hint) ?? hint;
+        row.MouseEnter += (_, _) => row.Background = B("CardHover");
+        row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
         var cb = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center };
         cb.Checked += (_, _) => { if (!_suppressCleanCheck) UpdateCleanSummary(); };
         cb.Unchecked += (_, _) => { if (!_suppressCleanCheck) UpdateCleanSummary(); };
-        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 12, 0) };
-        Grid.SetColumn(sp, 1);
-        var title = new TextBlock { Text = CleanName(c), FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
-        // метка («Навсегда», «До 10 минут») не сжимается: раньше неё ужимается название
-        sp.Children.Add(ui.Chip != null && ui.ChipBrush != null ? new TitleLine(title, TagChip(ui.Chip, ui.ChipBrush)) : new TitleLine(title));
-        if (hint.Length > 0)
-            sp.Children.Add(new ExpandText(Typo.Nbsp(hint) ?? "") { Margin = new Thickness(0, 3, 0, 0) });
+
+        var title = new TextBlock
+        {
+            Text = CleanName(c),
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Text"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var titleWrap = ui.Chip != null && ui.ChipBrush != null
+            ? new TitleLine(title, TagChip(ui.Chip, ui.ChipBrush))
+            : new TitleLine(title);
+        titleWrap.VerticalAlignment = VerticalAlignment.Center;
+        titleWrap.Margin = new Thickness(2, 0, 10, 0);
+        Grid.SetColumn(titleWrap, 1);
+
         var box = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
         Grid.SetColumn(box, 2);
-        var size = new TextBlock { FontFamily = (FontFamily)FindResource("Display"), FontSize = 14, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center,
-                                   TextAlignment = TextAlignment.Right, MinWidth = 88 };
+        var size = new TextBlock
+        {
+            FontFamily = MonoFont,
+            FontSize = 13,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Right,
+            MinWidth = 82
+        };
         box.Children.Add(size);
-        g.Children.Add(cb); g.Children.Add(sp); g.Children.Add(box);
+
+        g.Children.Add(cb);
+        g.Children.Add(titleWrap);
+        g.Children.Add(box);
         row.Child = g;
         row.MouseLeftButtonUp += (_, e) => { if (!(e.OriginalSource is FrameworkElement fe && IsInside(fe, cb))) cb.IsChecked = cb.IsChecked != true; };
+
         _cleanChecks[c.Id] = cb; _cleanSizes[c.Id] = size; _cleanSizeBox[c.Id] = box;
         SetCleanSize(c);
         return row;
     }
 
-    /// <summary>Размер в строке: «…» (считаем), «—» (заранее не узнать), «Пусто» или число.</summary>
+    /// <summary>Размер в строке: «…» (считаем), «неизвестно», «Пусто» или число.</summary>
     private void SetCleanSize(CleanTarget c)
     {
         if (!_cleanSizeBox.TryGetValue(c.Id, out var box) || !_cleanSizes.TryGetValue(c.Id, out var tb)) return;
@@ -478,7 +598,6 @@ public partial class MainWindow
             if (_cleanMeasuring) box.Children.Insert(0, Spinner());
         }
         else if (c.Size == -1) { tb.Text = "неизвестно"; tb.ToolTip = "Размер заранее не узнать"; }
-        // записи в списке программ места почти не занимают — показываем, сколько их
         else if (c.Size == 0 && c.Count > 0) { tb.Text = $"{c.Count} {Plural(c.Count, "запись", "записи", "записей")}"; tb.ToolTip = "Программы, которых уже нет, но Windows их показывает"; }
         else if (c.Size == 0) tb.Text = "Пусто";
         else tb.Text = Sh.Size(c.Size);
@@ -488,9 +607,12 @@ public partial class MainWindow
     private TextBlock Spinner()
     {
         var rt = new RotateTransform();
-        var t = new TextBlock { Text = "\uE895", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12, Foreground = B("Sub"), Width = 16, Height = 16,
-                                TextAlignment = TextAlignment.Center, LineHeight = 16, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-                                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = rt };
+        var t = new TextBlock
+        {
+            Text = "\uE895", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12, Foreground = B("Sub"), Width = 16, Height = 16,
+            TextAlignment = TextAlignment.Center, LineHeight = 16, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = rt
+        };
         rt.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(1.1)) { RepeatBehavior = RepeatBehavior.Forever });
         return t;
     }
@@ -500,31 +622,30 @@ public partial class MainWindow
             if (x.RenderTransform is RotateTransform rt) rt.BeginAnimation(RotateTransform.AngleProperty, null);
     }
 
-    /// <summary>Три самых больших пункта (от 100 МБ) — размер акцентным цветом и жирным.</summary>
+    /// <summary>Крупные категории (от 100 МБ) выделяем Warn + SemiBold, остальные — спокойный Sub.</summary>
     private void HighlightBiggestClean()
     {
-        var big = _clean.Where(c => c.Size >= 100L << 20).OrderByDescending(c => c.Size).Take(3).Select(c => c.Id).ToHashSet();
+        var sizes = _clean.ToDictionary(c => c.Id, c => c.Size);
         foreach (var (id, tb) in _cleanSizes)
         {
-            if (tb.Text.StartsWith("✓")) continue;   // уже почищено — зелёная отметка остаётся
-            bool on = big.Contains(id);
-            tb.Foreground = B(on ? "Accent" : "Sub");
-            tb.FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
+            if (tb.Text.StartsWith("✓")) continue;
+            bool big = sizes.TryGetValue(id, out var sz) && sz >= 100L << 20;
+            tb.Foreground = B(big ? "Warn" : "Sub");
+            tb.FontWeight = big ? FontWeights.SemiBold : FontWeights.Normal;
         }
     }
 
-    /// <summary>Живая сводка: верхняя панель метрик + правый инспектор + подсветка активного пресета.</summary>
+    /// <summary>Живая сводка: футер левой панели, подсветка активного пресета и сегмент «Можно очистить» в верхней шкале.</summary>
     private void UpdateCleanSummary()
     {
         int sel = 0;
         long sum = 0, foundSum = 0;
-        bool anySel = false, anyFound = false, selPending = false, anyPending = false;
+        bool anySel = false, anyFound = false, selPending = false;
         bool matchesSafe = _cleanChecks.Count > 0, matchesCaches = _cleanChecks.Count > 0;
 
         foreach (var c in _clean)
         {
             if (c.Size >= 0) { anyFound = true; foundSum += c.Size; }
-            else if (c.Size == -2) anyPending = true;
 
             bool isChecked = _cleanChecks.TryGetValue(c.Id, out var cb) && cb.IsChecked == true;
             if (isChecked != c.Default) matchesSafe = false;
@@ -536,19 +657,14 @@ public partial class MainWindow
             else if (c.Size == -2) selPending = true;
         }
 
+        _cleanFoundTotalBytes = foundSum;
+        _cleanAnyMeasured = anyFound;
+
         string selText = sel == 0
             ? "0 КБ"
             : anySel && (sum > 0 || !(_cleanMeasuring && selPending))
                 ? Sh.Size(sum)
                 : (_cleanMeasuring || selPending ? "Считаю…" : "неизвестно");
-
-        string foundText = anyFound && (foundSum > 0 || !(_cleanMeasuring && anyPending))
-            ? Sh.Size(foundSum)
-            : (_cleanMeasuring || anyPending ? "Считаю…" : "0 КБ");
-
-        CleanHeroSelected.Text = selText;
-        CleanHeroSelected.Foreground = anySel && sum > 0 ? B("Accent") : B("Text");
-        CleanHeroFound.Text = foundText;
 
         BtnPresetSafe.Style = (Style)FindResource(matchesSafe ? "Outline" : "Ghost");
         BtnPresetCaches.Style = (Style)FindResource(matchesCaches ? "Outline" : "Ghost");
@@ -558,175 +674,203 @@ public partial class MainWindow
 
         if (!_cleanDone)
         {
-            CleanTotalLabel.Text = "Можно освободить";
-            CleanTotal.Foreground = B("Text");
+            CleanTotal.Foreground = anySel && sum > 0 ? B("Text") : B("Sub");
             CleanTotal.Text = selText;
             CleanDoneBox.Visibility = Visibility.Collapsed;
             CleanLogLink.Visibility = Visibility.Collapsed;
         }
-        CleanCount.Text = sel == 0 ? "Отметьте, что удалить" : $"Отмечено {sel} из {_cleanChecks.Count}";
-        if (!_cleaning) BtnClean.Content = anySel && sum > 0 ? $"Очистить ({Sh.Size(sum)})" : "Очистить отмеченное";
+        CleanCount.Text = sel == 0 ? "НИЧЕГО НЕ ВЫБРАНО" : $"ВЫБРАНО {sel} ИЗ {_cleanChecks.Count}";
+        if (!_cleaning) BtnClean.Content = anySel && sum > 0 ? $"Очистить {Sh.Size(sum)}" : "Очистить";
         SetOwn(BtnClean, sel > 0);
+
+        UpdateStorageBar();
     }
 
-    /// <summary>Свободное место на всех локальных дисках: правый инспектор, метрика в шапке и выбор диска в анализаторе.</summary>
+    /// <summary>Обновить список локальных дисков, вкладки в верхней карточке и многосегментную шкалу.</summary>
     private void UpdateCleanDisk()
     {
         try
         {
-            string sysRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
-            var drives = DriveInfo.GetDrives()
+            string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
+            _fixedDrives = DriveInfo.GetDrives()
                 .Where(d => d.DriveType == DriveType.Fixed && d.IsReady && d.TotalSize > 0)
                 .ToList();
 
-            var sysDrive = drives.FirstOrDefault(d => string.Equals(d.Name, sysRoot, StringComparison.OrdinalIgnoreCase))
-                ?? drives.FirstOrDefault();
-
-            if (sysDrive != null)
-            {
-                long total = sysDrive.TotalSize, free = sysDrive.AvailableFreeSpace;
-                bool low = total > 0 && free < total / 10;
-                string sysLetter = sysDrive.Name.TrimEnd('\\');
-                CleanHeroDiskLabel.Text = $"ДИСК {sysLetter} СВОБОДНО";
-                CleanHeroDisk.Text = FormatDiskHero(free, total);
-                CleanHeroDisk.Foreground = low ? B("Warn") : B("Text");
-            }
-
-            // Плоский список всех локальных накопителей в правом инспекторе (в стиле PageHome)
-            CleanDrivesList.Children.Clear();
-            var shown = drives.Take(6).ToList();
-            for (int idx = 0; idx < shown.Count; idx++)
-            {
-                var d = shown[idx];
-                string root = NormalizeDriveRoot(d.Name);
-                bool isSys = string.Equals(d.Name, sysRoot, StringComparison.OrdinalIgnoreCase);
-                string letter = d.Name.TrimEnd('\\');
-                string label = isSys
-                    ? $"Диск {letter} (Система)"
-                    : string.IsNullOrWhiteSpace(d.VolumeLabel) ? $"Диск {letter}" : $"Диск {letter} ({d.VolumeLabel})";
-                long total = d.TotalSize, free = d.AvailableFreeSpace, used = Math.Max(0, total - free);
-                bool low = total > 0 && free < total / 10;
-                double usedRatio = Math.Clamp(used / (double)total, 0.02, 1.0);
-
-                var box = new StackPanel
-                {
-                    Margin = new Thickness(0, 0, 0, idx == shown.Count - 1 ? 0 : 14),
-                    Cursor = System.Windows.Input.Cursors.Hand,
-                    ToolTip = $"Просканировать тяжёлые папки на диске {letter}"
-                };
-
-                var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-                var freeTb = new TextBlock
-                {
-                    Text = $"{Sh.Size(free)} свободно",
-                    FontSize = 12,
-                    FontFamily = new FontFamily("Consolas, Segoe UI"),
-                    Foreground = low ? B("Warn") : B("Text"),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(10, 0, 0, 0)
-                };
-                DockPanel.SetDock(freeTb, Dock.Right);
-                var titleTb = new TextBlock
-                {
-                    Text = label,
-                    FontSize = 13,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = B("Text"),
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                };
-                head.Children.Add(freeTb);
-                head.Children.Add(titleTb);
-                box.Children.Add(head);
-
-                var barGrid = new Grid { Height = 4, Margin = new Thickness(0, 0, 0, 5) };
-                barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(usedRatio, GridUnitType.Star) });
-                barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, 1.0 - usedRatio), GridUnitType.Star) });
-                var track = new Border { Background = B("Line"), CornerRadius = new CornerRadius(2) };
-                Grid.SetColumnSpan(track, 2);
-                var fill = new Border { Background = low ? B("Warn") : B("Accent"), CornerRadius = new CornerRadius(2) };
-                barGrid.Children.Add(track);
-                barGrid.Children.Add(fill);
-                box.Children.Add(barGrid);
-
-                box.Children.Add(new TextBlock
-                {
-                    Text = low ? $"Всего {Sh.Size(total)} · места мало" : $"Занято {Sh.Size(used)} из {Sh.Size(total)}",
-                    FontSize = 11.5,
-                    FontFamily = new FontFamily("Consolas, Segoe UI"),
-                    Foreground = low ? B("Warn") : B("Sub"),
-                    TextTrimming = TextTrimming.CharacterEllipsis
-                });
-
-                box.MouseLeftButtonUp += (_, _) => Fire(() => AnalyzeDiskAsync(root), "Анализ диска");
-                CleanDrivesList.Children.Add(box);
-            }
-
-            // Пилюли выбора диска в анализаторе тяжёлых папок
-            RebuildDiskDrivePills(drives, sysRoot);
+            RebuildDiskDriveTabs(_fixedDrives, sysRoot);
+            UpdateDiskAnalyzeHeader();
+            UpdateStorageBar();
         }
         catch (Exception ex) { Log.Skip("Диск: " + ex.Message); }
     }
 
-    private void RebuildDiskDrivePills(List<DriveInfo> drives, string sysRoot)
+    private void RebuildDiskDriveTabs(List<DriveInfo> drives, string sysRoot)
     {
         if (drives.Count == 0)
         {
-            DiskDrivePillsBox.Visibility = Visibility.Collapsed;
+            DiskDriveTabsBox.Visibility = Visibility.Collapsed;
             return;
         }
 
         string current = NormalizeDriveRoot(_selectedAnalyzeDrive);
         if (!drives.Any(d => string.Equals(NormalizeDriveRoot(d.Name), current, StringComparison.OrdinalIgnoreCase)))
         {
-            var fallback = drives.FirstOrDefault(d => string.Equals(d.Name, sysRoot, StringComparison.OrdinalIgnoreCase)) ?? drives[0];
+            var fallback = drives.FirstOrDefault(d => string.Equals(NormalizeDriveRoot(d.Name), sysRoot, StringComparison.OrdinalIgnoreCase)) ?? drives[0];
             current = NormalizeDriveRoot(fallback.Name);
             _selectedAnalyzeDrive = current;
         }
 
-        // Перестраиваем только если изменился состав дисков
         var newRoots = drives.Select(d => NormalizeDriveRoot(d.Name)).ToList();
-        if (newRoots.Count == _diskDrivePills.Count && newRoots.All(_diskDrivePills.ContainsKey))
+        if (newRoots.Count == _diskDriveTabs.Count && newRoots.All(_diskDriveTabs.ContainsKey))
         {
-            SelectDrivePill(current);
+            SelectDriveTab(current);
             return;
         }
 
-        DiskDrivePills.Children.Clear();
-        _diskDrivePills.Clear();
-        DiskDrivePillsBox.Visibility = Visibility.Visible;
+        DiskDriveTabs.Children.Clear();
+        _diskDriveTabs.Clear();
+        DiskDriveTabsBox.Visibility = Visibility.Visible;
 
-        _suppressDrivePill = true;
+        _suppressDriveTab = true;
         try
         {
             foreach (var d in drives)
             {
                 string root = NormalizeDriveRoot(d.Name);
                 string letter = d.Name.TrimEnd('\\');
+                bool isSys = string.Equals(root, sysRoot, StringComparison.OrdinalIgnoreCase);
+                string cap = FormatDriveCapacity(d.TotalSize);
+                string label = isSys ? $"Диск {letter} (Система · {cap})" : $"Диск {letter} ({cap})";
+
                 var rb = new RadioButton
                 {
                     Style = (Style)FindResource("Seg"),
-                    GroupName = "diskAnalyzeDrive",
-                    Content = letter,
+                    GroupName = "diskWorkbenchDrive",
+                    Content = label,
                     FontSize = 12.5,
-                    Padding = new Thickness(10, 4, 10, 4),
+                    Padding = new Thickness(12, 5, 12, 5),
                     IsChecked = string.Equals(root, current, StringComparison.OrdinalIgnoreCase),
-                    ToolTip = $"Диск {letter}: {Sh.FreeOf(d.AvailableFreeSpace, d.TotalSize)}"
+                    ToolTip = $"Диск {letter}: свободно {Sh.Size(d.AvailableFreeSpace)} из {Sh.Size(d.TotalSize)}"
                 };
-                rb.Checked += (_, _) => OnDrivePillSelected(root);
-                _diskDrivePills[root] = rb;
-                DiskDrivePills.Children.Add(rb);
+                rb.Checked += (_, _) => OnDriveTabSelected(root);
+                _diskDriveTabs[root] = rb;
+                DiskDriveTabs.Children.Add(rb);
             }
         }
         finally
         {
-            _suppressDrivePill = false;
+            _suppressDriveTab = false;
         }
+    }
+
+    private void UpdateStorageBar()
+    {
+        if (_fixedDrives.Count == 0) return;
+        string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
+        string current = NormalizeDriveRoot(_selectedAnalyzeDrive);
+        var drive = _fixedDrives.FirstOrDefault(d => string.Equals(NormalizeDriveRoot(d.Name), current, StringComparison.OrdinalIgnoreCase))
+            ?? _fixedDrives[0];
+
+        long total = Math.Max(1, drive.TotalSize);
+        long free = Math.Clamp(drive.AvailableFreeSpace, 0, total);
+        long used = Math.Max(0, total - free);
+        bool isSys = string.Equals(NormalizeDriveRoot(drive.Name), sysRoot, StringComparison.OrdinalIgnoreCase);
+        bool low = free < total / 10;
+
+        DiskFreeValue.Text = Sh.Size(free);
+        DiskFreeValue.Foreground = low ? B("Warn") : B("Text");
+        DiskTotalValue.Text = $"из {Sh.Size(total)}";
+
+        long cleanable = isSys ? Math.Min(used, _cleanFoundTotalBytes) : 0;
+        long winBytes = isSys && _windowsFolderBytes > 0
+            ? Math.Min(_windowsFolderBytes, Math.Max(0, used - cleanable))
+            : 0;
+        long dataBytes = Math.Max(0, used - winBytes - cleanable);
+
+        double winShare = winBytes / (double)total;
+        double dataShare = dataBytes / (double)total;
+        double cleanShare = cleanable / (double)total;
+        double freeShare = free / (double)total;
+
+        // Если «Можно очистить» > 0, делаем сегмент визуально различимым (минимум 0.9% ширины шкалы) при сохранении точных цифр в легенде.
+        if (cleanable > 0 && cleanShare < 0.009)
+        {
+            double boost = 0.009 - cleanShare;
+            cleanShare = 0.009;
+            if (dataShare > boost + 0.01) dataShare -= boost;
+            else if (freeShare > boost + 0.01) freeShare -= boost;
+        }
+
+        DiskSegWin.Visibility = winShare > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DiskSegData.Visibility = dataShare > 0 ? Visibility.Visible : Visibility.Collapsed;
+        DiskSegClean.Visibility = cleanShare > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        DiskSegWinCol.Width = new GridLength(Math.Max(0, winShare), GridUnitType.Star);
+        DiskSegDataCol.Width = new GridLength(Math.Max(0, dataShare), GridUnitType.Star);
+        DiskSegCleanCol.Width = new GridLength(Math.Max(0, cleanShare), GridUnitType.Star);
+        DiskSegFreeCol.Width = new GridLength(Math.Max(0.0001, freeShare), GridUnitType.Star);
+
+        // Аккуратные скругления крайних видимых сегментов
+        DiskSegWin.CornerRadius = new CornerRadius(4, 0, 0, 4);
+        DiskSegData.CornerRadius = winShare > 0 ? new CornerRadius(0) : new CornerRadius(4, 0, 0, 4);
+        DiskSegClean.CornerRadius = winShare <= 0 && dataShare <= 0 ? new CornerRadius(4, 0, 0, 4) : new CornerRadius(0);
+
+        DiskBarLegend.Children.Clear();
+        if (isSys)
+        {
+            if (winBytes > 0)
+            {
+                DiskBarLegend.Children.Add(LegendItem(B("Sub"), 0.45, false, $"Система / Windows · {Sh.Size(winBytes)}"));
+                DiskBarLegend.Children.Add(LegendItem(B("Accent"), 0.72, false, $"Программы и данные · {Sh.Size(dataBytes)}"));
+            }
+            else
+            {
+                DiskBarLegend.Children.Add(LegendItem(B("Accent"), 0.72, false, $"Занято · {Sh.Size(dataBytes)}"));
+            }
+
+            string cleanText = _cleanAnyMeasured && (_cleanFoundTotalBytes > 0 || !_cleanMeasuring)
+                ? Sh.Size(_cleanFoundTotalBytes)
+                : (_cleanMeasuring ? "считаю…" : "0 КБ");
+            DiskBarLegend.Children.Add(LegendItem(B("Warn"), 1.0, false, $"Можно очистить · {cleanText}"));
+        }
+        else
+        {
+            DiskBarLegend.Children.Add(LegendItem(B("Accent"), 0.72, false, $"Занято · {Sh.Size(used)}"));
+        }
+
+        DiskBarLegend.Children.Add(LegendItem(B("Bg"), 1.0, true, $"Свободно · {Sh.Size(free)}"));
+    }
+
+    private UIElement LegendItem(Brush swatchBrush, double swatchOpacity, bool bordered, string text)
+    {
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 18, 2), VerticalAlignment = VerticalAlignment.Center };
+        var sq = new Border
+        {
+            Width = 9,
+            Height = 9,
+            CornerRadius = new CornerRadius(2),
+            Background = swatchBrush,
+            Opacity = swatchOpacity,
+            BorderBrush = bordered ? B("Line") : null,
+            BorderThickness = bordered ? new Thickness(1) : new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 6, 0),
+            SnapsToDevicePixels = true
+        };
+        var tb = new TextBlock
+        {
+            Text = text,
+            FontSize = 12,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        sp.Children.Add(sq);
+        sp.Children.Add(tb);
+        return sp;
     }
 
     /// <summary>
     /// Подсчёт размера в фоне, без «занятости» программы: строки заполняются по одной, порядок не меняется.
-    /// force — пересчитать всё («Посчитать заново»), иначе только то, что не считали или считали больше 2 минут назад.
-    /// Начало очистки отменяет подсчёт.
+    /// force — пересчитать всё («Пересчитать»), иначе только то, что не считали или считали больше 2 минут назад.
     /// </summary>
     private async Task MeasureCleanAsync(bool force)
     {
@@ -763,7 +907,7 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>«Посчитать заново» — после того как что-то удалили.</summary>
+    /// <summary>«Пересчитать» — после того как что-то удалили.</summary>
     private Task ScanAsync() => _busy ? Task.CompletedTask : MeasureCleanAsync(true);
 
     /// <summary>Итог в сводке («Освобождено …»). hide — через 15 секунд плавно вернуться к живой сводке.</summary>
@@ -773,7 +917,7 @@ public partial class MainWindow
         CleanTotal.BeginAnimation(OpacityProperty, null);
         CleanTotal.Opacity = 1;
         _cleanDone = hide;
-        CleanTotalLabel.Text = label;
+        CleanCount.Text = label.ToUpperInvariant();
         CleanTotal.Text = value;
         CleanTotal.Foreground = hide ? B("Ok") : B("Text");
         CleanDoneText.Text = hide ? $"Очистка завершена: освобождено {value}." : "";
@@ -799,16 +943,16 @@ public partial class MainWindow
         CleanTotal.BeginAnimation(OpacityProperty, fade);
     }
 
-    /// <summary>Строка чистится: вместо размера — полоска и «Чищу…». Высота строки не меняется.</summary>
+    /// <summary>Строка чистится: вместо размера — полоска и «Чищу…».</summary>
     private void CleanRowBusy(CleanTarget c)
     {
         if (!_cleanSizeBox.TryGetValue(c.Id, out var box) || !_cleanSizes.TryGetValue(c.Id, out var tb)) return;
         StopSpinners(box);
         foreach (var x in box.Children.OfType<UIElement>().Where(x => x != tb).ToList()) box.Children.Remove(x);
         tb.Visibility = Visibility.Collapsed;
-        var sp = new StackPanel { Width = 120, VerticalAlignment = VerticalAlignment.Center };
-        sp.Children.Add(new ProgressBar { Height = 4, IsIndeterminate = true, Foreground = B("Accent"), Background = B("Surface2"), BorderThickness = new Thickness(0) });
-        sp.Children.Add(new TextBlock { Text = "Чищу…", FontSize = 12, Foreground = B("Sub"), Margin = new Thickness(0, 4, 0, 0) });
+        var sp = new StackPanel { Width = 104, VerticalAlignment = VerticalAlignment.Center };
+        sp.Children.Add(new ProgressBar { Height = 3, IsIndeterminate = true, Foreground = B("Accent"), Background = B("Surface2"), BorderThickness = new Thickness(0) });
+        sp.Children.Add(new TextBlock { Text = "Чищу…", FontSize = 11.5, Foreground = B("Sub"), Margin = new Thickness(0, 3, 0, 0) });
         box.Children.Add(sp);
     }
 
@@ -839,7 +983,6 @@ public partial class MainWindow
             BuildCleanList();
             return;
         }
-        // подсчёт размера больше не нужен — строки сейчас изменятся
         _cleanMeasureGen++; _cleanMeasuring = false;
         foreach (var c in _clean) if (c.Size == -2) SetCleanSize(c);
         long freed = 0;
@@ -847,7 +990,7 @@ public partial class MainWindow
         _cleaning = true;
         UpdateCleanSummary();
         bool started;
-        QueueStart("Очистка", sel.Select(c => c.Name));   // полоска внизу — как у всех массовых действий
+        QueueStart("Очистка", sel.Select(c => c.Name));
         try
         {
             started = await Busy("Чищу…", () =>
@@ -859,7 +1002,7 @@ public partial class MainWindow
                     var c = sel[i];
                     int k = i;
                     QueueSet(i, QState.Now);
-                    Dispatcher.BeginInvoke(() => { CleanRowBusy(c); BtnClean.Content = $"Чищу… {k + 1} из {sel.Count}"; });
+                    Dispatcher.BeginInvoke(() => { CleanRowBusy(c); BtnClean.Content = $"Чищу… {k + 1}/{sel.Count}"; });
                     string step = $" ({i + 1} из {sel.Count})";
                     void Progress(string msg) => Dispatcher.BeginInvoke(() => SetStatus(msg.EndsWith("…") ? msg[..^1] + step + "…" : msg + step));
                     Progress(c.Recycle ? "Чищу корзину…" : c.Dism ? "Чищу старые файлы Windows (до 10 минут)…" : "Чищу: " + c.Name + "…");
@@ -876,12 +1019,10 @@ public partial class MainWindow
         }
         finally { _cleaning = false; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
         if (!started) { foreach (var c in _clean) SetCleanSize(c); HighlightBiggestClean(); UpdateCleanSummary(); return; }
-        // почищенное посчитаем заново при следующем открытии страницы
         foreach (var c in sel) { c.Size = -2; _cleanMeasuredAt.TryRemove(c.Id, out _); }
         ShowCleanTotal("Освобождено", Sh.Size(freed), hide: true);
         UpdateCleanSummary();
         UpdateCleanDisk();
-        // почищенное пересчитываем через 16 с (когда уйдёт надпись «Освобождено»), иначе в сводке висело «Считаю…»
         await RefreshCleanupAdviceAsync();
         var again = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(16) };
         again.Tick += (_, _) => { again.Stop(); if (PageClean.IsVisible && !_busy) Fire(() => MeasureCleanAsync(false), "Очистка: размер"); };
