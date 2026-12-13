@@ -79,10 +79,18 @@ public partial class MainWindow
 
     private void UpdateUnSelBar()
     {
-        if (_unSelCount == null) return;
-        _unSelCount.Text = _unSel.Count == 0 ? UnSelHint : $"Отмечено: {_unSel.Count}";
-        if (_unSelRemove != null) _unSelRemove.Content = _unSel.Count > 0 ? $"Удалить отмеченные ({_unSel.Count})" : "Удалить отмеченные";
-        ShowSelButtons(_unSelInstall, _unSelRemove, _unSel.Count > 0, false, _unSel.Count > 0);
+        if (_unSelCount != null)
+        {
+            _unSelCount.Text = _unSel.Count == 0 ? UnSelHint : $"Отмечено: {_unSel.Count}";
+            if (_unSelRemove != null) _unSelRemove.Content = _unSel.Count > 0 ? $"Удалить отмеченные ({_unSel.Count})" : "Удалить отмеченные";
+            ShowSelButtons(_unSelInstall, _unSelRemove, _unSel.Count > 0, false, _unSel.Count > 0);
+        }
+        if (UnSelDock != null)
+        {
+            UnSelDock.Visibility = _unSel.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            UnDockCount.Text = $"Отмечено: {_unSel.Count}";
+            BtnUnDockRemove.Content = $"Удалить ({_unSel.Count})";
+        }
     }
 
     private async Task BatchUninstallAsync()
@@ -156,24 +164,82 @@ public partial class MainWindow
     /// <summary>Merno умеет ставить программу сама: через winget или особым установщиком (Spotify).</summary>
     private static bool AutoInstallable(AppItem a) => a != null && (!string.IsNullOrWhiteSpace(a.winget) || a.loader == "spotify");
 
-    /// <summary>Обновляет счётчик отмеченного и доступность кнопок.</summary>
+    /// <summary>Обновляет счётчик отмеченного, доступность кнопок и плавающие доки внизу страниц.</summary>
     private void UpdateSelBars()
     {
+        bool appAnyMissing = _appsAll.Any(a => _appSel.Contains(a.name) && !_appsInstalled.Contains(a.name) && AutoInstallable(a));
+        bool appAnyInstalled = _appsAll.Any(a => _appSel.Contains(a.name) && _appsInstalled.Contains(a.name));
         if (_appsSelCount != null)
         {
             _appsSelCount.Text = _appSel.Count == 0 ? _appsSelHint : $"Отмечено: {_appSel.Count}";
-            bool anyMissing = _appsAll.Any(a => _appSel.Contains(a.name) && !_appsInstalled.Contains(a.name) && AutoInstallable(a));
-            bool anyInstalled = _appsAll.Any(a => _appSel.Contains(a.name) && _appsInstalled.Contains(a.name));
-            ShowSelButtons(_appsSelInstall, _appsSelRemove, _appSel.Count > 0, anyMissing, anyInstalled);
+            ShowSelButtons(_appsSelInstall, _appsSelRemove, _appSel.Count > 0, appAnyMissing, appAnyInstalled);
         }
+        if (AppsSelDock != null)
+        {
+            AppsSelDock.Visibility = _appSel.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            AppsDockCount.Text = $"Отмечено: {_appSel.Count}";
+            int toInstall = _appsAll.Count(a => _appSel.Contains(a.name) && !_appsInstalled.Contains(a.name) && AutoInstallable(a));
+            int toRemove = _appsAll.Count(a => _appSel.Contains(a.name) && _appsInstalled.Contains(a.name));
+            BtnAppsDockInstall.Visibility = toInstall > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BtnAppsDockInstall.Content = $"Установить ({toInstall})";
+            BtnAppsDockRemove.Visibility = toRemove > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BtnAppsDockRemove.Content = $"Удалить ({toRemove})";
+        }
+
+        bool rtAnyMissing = _runtimeAll.Any(a => _runtimeSel.Contains(a.name) && !_runtimeInstalled.Contains(a.name) && AutoInstallable(a));
+        bool rtAnyInstalled = _runtimeAll.Any(a => _runtimeSel.Contains(a.name) && _runtimeInstalled.Contains(a.name));
         if (_runtimeSelCount != null)
         {
             _runtimeSelCount.Text = _runtimeSel.Count == 0 ? _runtimeSelHint : $"Отмечено: {_runtimeSel.Count}";
-            bool anyMissing = _runtimeAll.Any(a => _runtimeSel.Contains(a.name) && !_runtimeInstalled.Contains(a.name) && AutoInstallable(a));
-            bool anyInstalled = _runtimeAll.Any(a => _runtimeSel.Contains(a.name) && _runtimeInstalled.Contains(a.name));
-            ShowSelButtons(_runtimeSelInstall, _runtimeSelRemove, _runtimeSel.Count > 0, anyMissing, anyInstalled);
+            ShowSelButtons(_runtimeSelInstall, _runtimeSelRemove, _runtimeSel.Count > 0, rtAnyMissing, rtAnyInstalled);
+        }
+        if (RuntimeSelDock != null)
+        {
+            RuntimeSelDock.Visibility = _runtimeSel.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            RuntimeDockCount.Text = $"Отмечено: {_runtimeSel.Count}";
+            int toInstall = _runtimeAll.Count(a => _runtimeSel.Contains(a.name) && !_runtimeInstalled.Contains(a.name) && AutoInstallable(a));
+            int toRemove = _runtimeAll.Count(a => _runtimeSel.Contains(a.name) && _runtimeInstalled.Contains(a.name));
+            BtnRuntimeDockInstall.Visibility = toInstall > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BtnRuntimeDockInstall.Content = $"Установить ({toInstall})";
+            BtnRuntimeDockRemove.Visibility = toRemove > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BtnRuntimeDockRemove.Content = $"Удалить ({toRemove})";
         }
     }
+
+    private void OnAppsDockClearClick(object sender, RoutedEventArgs e)
+    {
+        SetAllSelected(_appChecks, _appSel, false);
+        _appSel.Clear();
+        UpdateSelBars();
+    }
+    private void OnAppsDockInstallClick(object sender, RoutedEventArgs e) => Fire(() => BatchAppsAsync(true), "Установка программ");
+    private void OnAppsDockRemoveClick(object sender, RoutedEventArgs e) => Fire(() => BatchAppsAsync(false), "Удаление программ");
+
+    private void OnRuntimeDockClearClick(object sender, RoutedEventArgs e)
+    {
+        SetAllSelected(_runtimeChecks, _runtimeSel, false);
+        _runtimeSel.Clear();
+        UpdateSelBars();
+    }
+    private void OnRuntimeDockInstallClick(object sender, RoutedEventArgs e) => Fire(() => BatchRuntimeAsync(true), "Установка компонентов");
+    private void OnRuntimeDockRemoveClick(object sender, RoutedEventArgs e) => Fire(() => BatchRuntimeAsync(false), "Удаление компонентов");
+
+    private void OnUnDockClearClick(object sender, RoutedEventArgs e)
+    {
+        SetAllSelected(_unChecks, _unSel, false);
+        _unSel.Clear();
+        UpdateUnSelBar();
+    }
+    private void OnUnDockRemoveClick(object sender, RoutedEventArgs e) => Fire(BatchUninstallAsync, "Удаление программ");
+
+    private void OnStoreDockClearClick(object sender, RoutedEventArgs e)
+    {
+        SetAllSelected(_storeGrp.Checks, _storeGrp.Sel, false);
+        _storeGrp.Sel.Clear();
+        UpdateGroupBar(_storeGrp);
+    }
+    private void OnStoreDockInstallClick(object sender, RoutedEventArgs e) => Fire(() => BatchGroupAsync(_storeGrp, true), "Установка приложений");
+    private void OnStoreDockRemoveClick(object sender, RoutedEventArgs e) => Fire(() => BatchGroupAsync(_storeGrp, false), "Удаление приложений");
 
     private void OnSelChanged(string name, HashSet<string> set, bool on)
     {
@@ -335,11 +401,24 @@ public partial class MainWindow
 
     private void UpdateGroupBar(AppSelGroup g)
     {
-        if (g.Count == null) return;
-        g.Count.Text = g.Sel.Count == 0 ? g.Hint : $"Отмечено: {g.Sel.Count}";
         bool anyMissing = g.All.Any(a => g.Sel.Contains(a.name) && !g.Installed.Contains(a.name) && AutoInstallable(a));
         bool anyInstalled = g.All.Any(a => g.Sel.Contains(a.name) && g.Installed.Contains(a.name));
-        ShowSelButtons(g.Inst, g.Rm, g.Sel.Count > 0, anyMissing, anyInstalled);
+        if (g.Count != null)
+        {
+            g.Count.Text = g.Sel.Count == 0 ? g.Hint : $"Отмечено: {g.Sel.Count}";
+            ShowSelButtons(g.Inst, g.Rm, g.Sel.Count > 0, anyMissing, anyInstalled);
+        }
+        if (g == _storeGrp && StoreSelDock != null)
+        {
+            StoreSelDock.Visibility = g.Sel.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            StoreDockCount.Text = $"Отмечено: {g.Sel.Count}";
+            int toInstall = g.All.Count(a => g.Sel.Contains(a.name) && !g.Installed.Contains(a.name) && AutoInstallable(a));
+            int toRemove = g.All.Count(a => g.Sel.Contains(a.name) && g.Installed.Contains(a.name));
+            BtnStoreDockInstall.Visibility = toInstall > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BtnStoreDockInstall.Content = $"Вернуть ({toInstall})";
+            BtnStoreDockRemove.Visibility = toRemove > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BtnStoreDockRemove.Content = $"Удалить ({toRemove})";
+        }
     }
 
     private async Task BatchGroupAsync(AppSelGroup g, bool install)

@@ -15,7 +15,7 @@ public partial class MainWindow
 {
     private List<MenuItemInfo> _menuItems = new();
     private readonly List<(MenuItemInfo It, Border Row)> _menuRows = new();
-    private readonly List<(FrameworkElement Head, TextBlock Count, TextBlock Jump, List<MenuItemInfo> Items)> _menuGroups = new();
+    private readonly List<(FrameworkElement Head, Border Surface, StackPanel Stack, TextBlock Count, TextBlock Jump, List<MenuItemInfo> Items)> _menuGroups = new();
     /// <summary>Изменили пункт-обработчик — Проводник покажет это только после перезапуска.</summary>
     private bool _menuNeedsRestart, _menuClassicGuard, _menuBatchGuard, _menuPreviewShowHidden;
     private readonly HashSet<MenuItemInfo> _menuSel = new();
@@ -146,13 +146,16 @@ public partial class MainWindow
                 var jump = SideJump(jumpTitle, head, out var jr);
                 MenuJump.Children.Add(jump);
                 head.Tag = jump;
-                _menuGroups.Add((head, cnt, jr, g));
+                var surface = MakeGroupedSurface(out var stack);
+                _menuGroups.Add((head, surface, stack, cnt, jr, g));
                 foreach (var it in g)
                 {
                     var r = MenuRow(it);
-                    MenuList.Children.Add(r);
+                    stack.Children.Add(r);
                     _menuRows.Add((it, r));
                 }
+                UpdateGroupDividers(stack);
+                MenuList.Children.Add(surface);
             }
             Group("Пункты Windows", "Пункты Windows", items.Where(i => i.System));
             Group("Пункты ваших программ", "Пункты программ", items.Where(i => !i.System));
@@ -212,13 +215,13 @@ public partial class MainWindow
         SetOwn(BtnMenuJunk, junk > 0);
         var restart = _menuNeedsRestart ? Visibility.Visible : Visibility.Collapsed;
         MenuRestartNote.Visibility = restart; BtnMenuExplorer.Visibility = restart;
-        foreach (var (_, cnt, jr, g) in _menuGroups)
+        foreach (var (_, _, _, cnt, jr, g) in _menuGroups)
         {
             var sg = scope == MenuScope.All ? g : g.Where(i => MenuPreviewBuilder.MatchesScope(i, scope)).ToList();
             int shown = sg.Count(i => !i.Hidden), sel = sg.Count(i => _menuSel.Contains(i));
             cnt.Inlines.Clear();
-            cnt.Inlines.Add(new Run($"включено {shown} из {sg.Count}"));
-            if (sel > 0) cnt.Inlines.Add(new Run($"  ·  отмечено {sel}") { Foreground = B("Accent") });
+            cnt.Inlines.Add(new Run($"{shown} ИЗ {sg.Count}"));
+            if (sel > 0) cnt.Inlines.Add(new Run($"  ·  ОТМЕЧЕНО {sel}") { Foreground = B("Accent") });
             jr.Text = $"{shown}/{sg.Count}";
             jr.Foreground = sel > 0 ? B("Accent") : B("Sub");
         }
@@ -524,10 +527,12 @@ public partial class MainWindow
             row.Visibility = vis ? Visibility.Visible : Visibility.Collapsed;
             if (vis) visibleRows++;
         }
-        foreach (var (head, _, _, g) in _menuGroups)
+        foreach (var (head, surface, stack, _, _, g) in _menuGroups)
         {
             bool any = _menuRows.Any(x => g.Contains(x.It) && x.Row.Visibility == Visibility.Visible);
             head.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+            surface.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+            if (any) UpdateGroupDividers(stack);
             if (head.Tag is FrameworkElement jump) jump.Visibility = head.Visibility;
         }
         if (_menuEmpty != null && _menuItems.Count > 0)
