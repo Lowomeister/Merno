@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Management;
 using System.Text;
 
@@ -8,21 +10,21 @@ namespace Merno.Core;
 
 public class Issue
 {
-    public string Kind { get; set; }
-    public string DeviceId { get; set; }
-    public string DriverVersion { get; set; }
-    public string Text { get; set; }
-    public string Advice { get; set; }
+    public string Kind = "";
+    public string? DeviceId = "";
+    public string? DriverVersion = "";
+    public string Text = "";
+    public string Advice = "";
     public int Severity { get; set; } // 0 — инфо/хорошо, 1 — совет, 2 — важно
     /// <summary>Где это исправить в Merno: раздел (как в ShowPageByName) и элемент, который подсветить. null — исправляется не в Merno.</summary>
-    public string Page { get; set; }
-    public string Target { get; set; }
+    public string? Page { get; set; }
+    public string? Target { get; set; }
 }
 
 /// <summary>Сведения о компьютере (WMI + реестр).</summary>
 public class SysInfo
 {
-    public string Computer, Board, Bios, OS, Edition, DisplayVersion, Cpu, Gpu, GpuDriver, Screens, Disks, Volumes;
+    public string Computer = "", Board = "", Bios = "", OS = "", Edition = "", DisplayVersion = "", Cpu = "", Gpu = "", GpuDriver = "", Screens = "", Disks = "", Volumes = "";
     /// <summary>Сетевые адаптеры: (название, MAC, IPv4). В ToText не попадает — по MAC можно узнать компьютер.</summary>
     public List<(string Name, string Mac, string Ip)> Nics = new();
     /// <summary>Значение SysDisk, когда тип диска определить не удалось.</summary>
@@ -51,7 +53,7 @@ public class SysInfo
     public List<Issue> Issues = new();
 
     // все полученные объекты WMI освобождаются в конце Collect
-    [ThreadStatic] private static List<ManagementObject> _bag;
+    [ThreadStatic] private static List<ManagementObject>? _bag;
 
     private static IEnumerable<ManagementObject> Q(string query, string scope = @"root\cimv2")
     {
@@ -173,7 +175,7 @@ public class SysInfo
             Version = S(g, "DriverVersion"), Date = D(g, "DriverDate") }).ToList();
         s.GpuDriver = string.Join("; ", gpus.Select(g => $"{S(g, "Name")}: {VendorDriver(S(g, "Name"), S(g, "DriverVersion"))} от {D(g, "DriverDate")?.ToString("dd.MM.yyyy") ?? "?"}"));
         s.GpuNvVersions = gpus.Where(g => S(g, "Name").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase))
-                              .Select(g => Drivers.NvidiaVersion(S(g, "DriverVersion"))).Where(v => v != null).ToList();
+                              .Select(g => Drivers.NvidiaVersion(S(g, "DriverVersion"))).Where(v => v != null).Select(v => v!).ToList();
         s.GpuDriverDate = gpus.Select(g => D(g, "DriverDate")).Where(d => d.HasValue).OrderBy(d => d).FirstOrDefault();
         // видеокарта сообщает только один режим, даже если мониторов два, — берём каждый монитор отдельно
         var mons = Display.Monitors();
@@ -276,7 +278,7 @@ public class SysInfo
                 Issues.Add(new Issue { Severity = 2, Text = $"На диске {d.Name.TrimEnd('\\')} свободно меньше 10 % ({d.AvailableFreeSpace >> 30} ГБ)", Page = "PageClean", Target = "CleanList", Advice = "Запустите очистку и удалите ненужные программы и игры." });
         // проверенный драйвер (свежий от NVIDIA, последний для GTX 900/10) — совет не нужен; старый 566.36 — нужен (Drivers.GoodDrivers)
         foreach (var driver in GpuDriverStates.Where(driver => HasDGpu && driver.Date < DateTime.Now.AddMonths(-12) &&
-            !(driver.Name.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) && Drivers.IsGood(Drivers.NvidiaVersion(driver.Version)))))
+            !(driver.Name?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true && Drivers.IsGood(Drivers.NvidiaVersion(driver.Version)))))
             Issues.Add(new Issue { Kind = "gpu_driver_age", DeviceId = driver.DeviceId, DriverVersion = driver.Version, Severity = 1,
                 Text = $"Драйвер видеокарты старше года: {driver.Name}", Page = "PageDrivers", Target = "DrvCardGpu",
                 Advice = "Проверьте доступные версии в разделе «Драйверы». Если оставляете текущую версию, отметьте «Оставить эту версию»." });

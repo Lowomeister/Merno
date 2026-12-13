@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -19,7 +21,7 @@ namespace Merno.Core;
 /// </summary>
 public static class CrashReport
 {
-    internal static string CompactException(string text) => Sanitize(string.Join("\n", (text ?? "").Split('\n')
+    internal static string CompactException(string? text) => Sanitize(string.Join("\n", (text ?? "").Split('\n')
         .Where(line => !line.TrimStart().StartsWith("at System.Windows.", StringComparison.Ordinal) &&
                        !line.TrimStart().StartsWith("at MS.Internal.", StringComparison.Ordinal)).Take(40)), 1500);
     /// <summary>Отчёт вставляется в сообщение Telegram (до 4096 символов) — оставляем запас.</summary>
@@ -149,7 +151,7 @@ public static class CrashReport
     /// задачи), отчёт не пишут: они уже в errors.log, а его собирает «Скопировать сведения». Иначе окно
     /// «В прошлый раз…» появлялось бы почти при каждом запуске.
     /// </summary>
-    public static void Handle(Exception ex, string source, bool fatal = false)
+    public static void Handle(Exception? ex, string source, bool fatal = false)
     {
         try
         {
@@ -242,7 +244,7 @@ public static class CrashReport
     }
 
     /// <summary>Отчёт — на диск до следующего запуска: тогда Merno предложит его скопировать.</summary>
-    private static string WritePending(string signature, string text)
+    private static string? WritePending(string signature, string text)
     {
         try
         {
@@ -295,14 +297,14 @@ public static class CrashReport
     /// Отчёт прошлого запуска, который стоит предложить: самый свежий, кроме уже предложенных за сутки.
     /// Все файлы удаляются, что бы человек ни выбрал. null — предлагать нечего (и в режиме снимков).
     /// </summary>
-    public static string TakePending()
+    public static string? TakePending()
     {
         try
         {
             if (AppSettings.ReadOnly || MainWindow.ShotDir != null) return null;
             string[] files = PendingFiles();
             if (files.Length == 0) return null;
-            string offer = null;
+            string? offer = null;
             // самый свежий первым
             foreach (var f in files.OrderByDescending(File.GetLastWriteTimeUtc))
             {

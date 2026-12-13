@@ -2,7 +2,7 @@
 # Copyright © 2026 Merno contributors
 # Выпуск Merno на GitHub Releases (github.com/Lowomeister/Merno).
 # Берёт dist\Merno-Setup.zip (комплект обновления), подписывает закрытым ключом, пишет dist\version.json
-# и создаёт выпуск с номером версии: Merno-<версия>.bin, version.json, Merno-Setup.exe, Merno-Portable.zip.
+# и создаёт выпуск с номером версии: Merno-<версия>.bin, version.json, Merno-Setup.exe.
 # Нужен gh (winget install GitHub.cli) с входом: gh auth login. Репозиторий должен быть открытым.
 # Метка выпуска ставится на проверенный локальный коммит; если он ещё не на GitHub, скрипт сам делает git push.
 # Описание на странице выпуска — раздел этой версии из CHANGELOG.md; -Notes — короткое описание для version.json.
@@ -49,6 +49,7 @@ if (@(Get-ChildItem -LiteralPath $check -Recurse -Force).Count -ne 1) { Fail 'в
 # установщик для первой установки и установщик в комплекте обновления должны быть одним и тем же файлом
 $standalone = Join-Path $root 'dist\Merno-Setup.exe'
 if (-not (Test-Path -LiteralPath $standalone)) { Fail 'нет dist\Merno-Setup.exe' }
+$setupSha = (Get-FileHash -LiteralPath $standalone -Algorithm SHA256).Hash.ToLowerInvariant()
 if ((Get-FileHash -LiteralPath $standalone -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash) {
     Fail 'dist\Merno-Setup.exe и установщик в dist\Merno-Setup.zip разные: положите файлы из одной сборки'
 }
@@ -100,6 +101,8 @@ if ($Notes.Length -gt 280) { $Notes = $Notes.Substring(0, 277) + '...' }
 $Notes = $Notes.Trim()
 $meta = "v2|$ver|Merno-$ver.bin|$sha|$size|installed-kit-v1|$published|$expires|$Notes"
 $sigMeta = [Convert]::ToBase64String($rsa.SignData([System.Text.Encoding]::UTF8.GetBytes($meta), 'SHA256'))
+$filesMeta = "files-v1|$ver|$setupSha"
+$sigFiles = [Convert]::ToBase64String($rsa.SignData([System.Text.Encoding]::UTF8.GetBytes($filesMeta), 'SHA256'))
 $rsa.Dispose()
 $obj = [ordered]@{
     format = "installed-kit-v1"
@@ -112,11 +115,15 @@ $obj = [ordered]@{
     sig_exe  = $sigExe
     sig_meta = $sigMeta
     notes    = $Notes
+    # контрольные суммы файлов для новых установок; старые версии Merno их не читают
+    setup_sha256    = $setupSha
+    sig_files       = $sigFiles
 }
 $json = $obj | ConvertTo-Json
 $jsonFile = Join-Path $root 'dist\version.json'
 [System.IO.File]::WriteAllText($jsonFile, $json, (New-Object System.Text.UTF8Encoding $false))
 Write-Host "  Размер: $([math]::Round($size / 1MB, 1)) МБ, SHA-256: $sha"
+Write-Host "  Установщик SHA-256: $setupSha"
 Write-Host "  Описание: $Notes"
 Write-Host '  dist\version.json записан и подписан.' -ForegroundColor Green
 
@@ -163,9 +170,7 @@ $bin = Join-Path $assets "Merno-$ver.bin"
 Copy-Item -LiteralPath $exe -Destination $bin -ErrorAction Stop
 $notesFile = Join-Path $assets 'notes.md'
 [System.IO.File]::WriteAllText($notesFile, $pageNotes, (New-Object System.Text.UTF8Encoding $false))
-$portable = Join-Path $root 'dist\Merno-Portable.zip'
-if (-not (Test-Path -LiteralPath $portable)) { Fail 'нет dist\Merno-Portable.zip' }
-$files = @($bin, $jsonFile, $standalone, $portable)
+$files = @($bin, $jsonFile, $standalone)
 
 Write-Host "  Создаю выпуск $ver на GitHub (черновик)..." -ForegroundColor Cyan
 & gh release create $ver @files --repo $Repo --target $head --title "Merno $ver" --notes-file $notesFile --draft 2>&1 | Show

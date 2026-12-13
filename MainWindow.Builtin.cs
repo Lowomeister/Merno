@@ -124,6 +124,7 @@ public partial class MainWindow
     private async Task RemoveBuiltinAsync(List<BuiltinApp> items)
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (BlockedByWinInstall("Удалите приложение")) return;
         if (items == null || items.Count == 0) return;
         var danger = items.Where(b => b.Danger != null).ToList();
         string text = (items.Count == 1 ? $"Удалить «{items[0].Name}»?" : "Удалить: " + string.Join(", ", items.Select(b => "«" + b.Name + "»")) + "?") +
@@ -132,6 +133,22 @@ public partial class MainWindow
             ? MernoDialog(text, "Удаление приложений", "Удалить", "Отмена", true, B("Bad"), string.Join("\n\n", danger.Select(b => $"{b.Name}: {b.Danger}")))
             : Ask(text, "Удаление приложений", MessageBoxImage.Warning, "Удалить");
         if (!ok) return;
+        if (!App.IsAdmin)
+        {
+            bool needPoint = items.Any(b => b.TweakId != null && TweakById(b.TweakId)?.CanRevert == false);
+            var job = new ElevatedJob
+            {
+                RestorePoint = needPoint,
+                Apply = items.Where(b => b.TweakId != null).Select(b => b.TweakId).Distinct().ToList(),
+                UninstallApps = items.Where(b => b.TweakId == null).Select(b => b.Name).ToList()
+            };
+            var jr = await RunElevatedJobAsync(job, "Удаляю приложения с правами администратора…");
+            if (jr == null) return;
+            await BuildUninstallAsync();
+            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
+            else SetStatus(items.Count == 1 ? $"«{items[0].Name}» удалено" : $"Удалено приложений: {items.Count}");
+            return;
+        }
         // Edge и другое, чего не вернуть «Откатом», — сначала точка восстановления (как в «Настройках Windows»)
         if (items.Any(b => b.TweakId != null && TweakById(b.TweakId)?.CanRevert == false))
         {

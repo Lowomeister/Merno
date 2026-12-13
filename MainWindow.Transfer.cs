@@ -37,11 +37,12 @@ public partial class MainWindow
         {
             try { d = Transfer.Collect(_ctx, tweaks); Transfer.Save(dlg.FileName, d); }
             catch (Exception ex) { err = ex.ToString(); }
-        })) return;
+        }, adminRequired: false)) return;
         if (err != null || d == null) { if (err != null) Log.Warn("Перенос, сохранение: " + err); Warn("Не удалось сохранить файл переноса. Выберите другую папку."); return; }
         Log.Ok("Файл переноса сохранён: " + System.IO.Path.GetFileName(dlg.FileName));
         Info($"Сохранено. Настроек: {d.appliedTweaks.Count}, программ: {d.installedCatalogApps.Count}, пунктов меню: {d.hiddenContextMenu.Count}.\n\n" +
-             "Скопируйте файл на новый компьютер и нажмите там «Загрузить из файла».");
+             "Скопируйте файл на новый компьютер и нажмите там «Загрузить из файла».\n\n" +
+             "Не переносятся: оформление (тема и значок), лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа» — их нужно настроить отдельно.");
     }
 
     private async Task ImportTransferAsync()
@@ -69,8 +70,28 @@ public partial class MainWindow
                  (skipped > 0 ? $"• Пропущено рискованных: {skipped}\n" : "") +
                  $"• Программ: {apps.Count} (установленные будут пропущены)\n" +
                  $"• Скрыть пунктов меню: {menu.Count}\n" +
-                 "\nСначала Merno создаст точку восстановления, чтобы всё можно было вернуть. Продолжить?",
+                 "\nОформление, лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа» не переносятся — их нужно настроить отдельно.\n\n" +
+                 "Сначала Merno создаст точку восстановления, чтобы всё можно было вернуть. Продолжить?",
                  "Перенос", MessageBoxImage.Question, "Перенести")) return;
+
+        if (!App.IsAdmin)
+        {
+            var job = new ElevatedJob
+            {
+                Apply = tweaks.Select(t => t.Id).Distinct().ToList(),
+                InstallApps = apps.Select(a => a.name).ToList(),
+                HideMenu = menu.ToList(),
+                RestorePoint = true
+            };
+            var jr = await RunElevatedJobAsync(job, "Переношу настройки с правами администратора…");
+            if (jr == null) return;
+            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message, "Перенос");
+            else Info($"Применено настроек: {jr.Applied}.\nУстановлено программ: {jr.AppsInstalled}.\nСкрыто пунктов меню: {menu.Count}.", "Перенос");
+            _appsBuilt = false;
+            await BuildTweaksAsync();
+            UpdatePlan();
+            return;
+        }
 
         int tOk = 0, hidden = 0; var aOk = new List<string>(); var aFail = new List<string>(); bool noWinget = false;
         int total = 1 + tweaks.Count + apps.Count + (menu.Count > 0 ? 1 : 0), step = 0;

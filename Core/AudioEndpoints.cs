@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Runtime.InteropServices;
 
 namespace Merno.Core;
@@ -8,9 +10,9 @@ namespace Merno.Core;
 /// <summary>Вход или выход звука — то, что видно в окне «Звук» Windows: «Динамики», «Микрофон».</summary>
 public class AudioEndpoint
 {
-    public string Id, Name, Adapter;
+    public string? Id, Name, Adapter;
     /// <summary>InstanceId звукового устройства, к которому относится вход/выход (как в Диспетчере устройств).</summary>
-    public string Instance;
+    public string? Instance;
     /// <summary>1 — работает, 2 — отключено, 4 — устройства нет, 8 — не подключено (штекер вынут, монитор без звука).</summary>
     public int State;
     public bool Capture;
@@ -28,7 +30,7 @@ public static class AudioEndpoints
     public static List<AudioEndpoint> List()
     {
         var res = new List<AudioEndpoint>();
-        IMMDeviceEnumerator en = null;
+        IMMDeviceEnumerator? en = null;
         try
         {
             en = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
@@ -45,7 +47,7 @@ public static class AudioEndpoints
                         {
                             dev.GetId(out string id);
                             dev.GetState(out int state);
-                            string name = null, adapter = null, inst = null;
+                            string? name = null, adapter = null, inst = null;
                             if (dev.OpenPropertyStore(0, out var ps) == 0 && ps != null)
                             {
                                 try { name = Prop(ps, FriendlyName); adapter = Prop(ps, InterfaceName); inst = Prop(ps, DeviceInstance); }
@@ -68,7 +70,7 @@ public static class AudioEndpoints
     /// <summary>Включить или отключить вход/выход, как в окне «Звук».</summary>
     public static bool SetVisible(string id, bool on)
     {
-        object o = null;
+        object? o = null;
         try
         {
             o = new PolicyConfigClient();
@@ -86,9 +88,9 @@ public static class AudioEndpoints
     // «{1}.HDAUDIO\FUNC_01&VEN_10DE…» — код устройства; имя устройства у входа английское и с русским списком не совпадает
     static PROPERTYKEY DeviceInstance = new() { fmtid = new Guid("b3f8fa53-0004-438e-9003-51a46e139bfc"), pid = 2 };
 
-    static string StripPrefix(string s) => s == null ? "" : s.StartsWith("{") && s.IndexOf("}.") is int i and > 0 ? s[(i + 2)..] : s;
+    static string StripPrefix(string? s) => s == null ? "" : s.StartsWith("{") && s.IndexOf("}.") is int i and > 0 ? s[(i + 2)..] : s;
 
-    static string Prop(IPropertyStore ps, PROPERTYKEY key)
+    static string? Prop(IPropertyStore ps, PROPERTYKEY key)
     {
         var pv = new PROPVARIANT();
         try

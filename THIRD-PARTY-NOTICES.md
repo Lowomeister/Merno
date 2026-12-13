@@ -17,7 +17,7 @@ Segoe UI, Segoe Fluent Icons и Segoe MDL2 Assets — системные шри�
 | Запускатель Merno.exe собран Zig 0.15.2 с MinGW-w64 | Zig — MIT, MinGW-w64 — ZPL-2.1 с исключениями из его файла COPYING |
 | Установщик и программа удаления: Inno Setup 6 (Jordan Russell, Martijn Laan) | лицензия Inno Setup, https://jrsoftware.org/files/is/license.txt |
 
-Полные тексты лицензий лежат в папке `licenses`: у установленной Merno — в `Program Files\Merno\versions\<версия>\licenses`, у портативной — в архиве рядом с Merno.exe.
+Полные тексты лицензий лежат в папке `licenses`: у установленной Merno — в `Program Files\Merno\versions\<версия>\licenses`.
 
 ## Значки программ
 

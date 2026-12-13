@@ -24,18 +24,25 @@ public partial class MainWindow
 
     private void InitTray()
     {
+        System.Windows.Forms.NotifyIcon tray = null;
         try
         {
-            _tray = new System.Windows.Forms.NotifyIcon { Text = "Merno", Icon = LoadTrayIcon(), Visible = true };
-            _tray.MouseUp += (_, e) =>
+            tray = new System.Windows.Forms.NotifyIcon { Text = "Merno", Icon = LoadTrayIcon(), Visible = true };
+            tray.MouseUp += (_, e) =>
             {
                 if (e.Button == System.Windows.Forms.MouseButtons.Left) ShowFromTray();
                 else if (e.Button == System.Windows.Forms.MouseButtons.Right) ShowTrayMenu();
             };
-            _tray.DoubleClick += (_, _) => ShowFromTray();
-            _tray.BalloonTipClicked += (_, _) => ShowFromTray();
+            tray.DoubleClick += (_, _) => ShowFromTray();
+            tray.BalloonTipClicked += (_, _) => ShowFromTray();
+            _tray = tray;
         }
-        catch (Exception ex) { Log.Warn("Значок в трее: " + ex.Message); _tray = null; }
+        catch (Exception ex)
+        {
+            tray?.Dispose();
+            _tray = null;
+            Log.Warn("Значок в трее: " + ex.Message);
+        }
 
         // повторный запуск Merno — показать это окно
         if (Program.ShowSignal != null)
@@ -273,6 +280,7 @@ public partial class MainWindow
     private void ToggleAutostart(bool on)
     {
         if (_autostartGuard) return;
+        if (!App.IsAdmin) { _ = ToggleAutostartElevatedAsync(on); return; }
         SetAutostart.IsEnabled = false;
         Task.Run(() => on ? Autostart.Enable() : Autostart.Disable()).ContinueWith(t =>
         {
@@ -285,9 +293,25 @@ public partial class MainWindow
                 else
                 {
                     _autostartGuard = true; SetAutostart.IsChecked = !on; _autostartGuard = false;
-                    SetStatus(on ? "Автозапуск работает только в установленной версии Merno. В портативной версии его нет." : "Не удалось выключить автозапуск. Запустите Merno от администратора.");
+                    SetStatus(on ? "Автозапуск работает только в установленной версии Merno. У копии, запущенной не из установки, его нет." : "Не удалось выключить автозапуск. Запустите Merno от администратора.");
                 }
             }));
         });
+    }
+
+    private async Task ToggleAutostartElevatedAsync(bool on)
+    {
+        SetAutostart.IsEnabled = false;
+        var r = await RunElevatedJobAsync(new ElevatedJob { AutostartOn = on },
+            on ? "Включаю автозапуск с правами администратора…" : "Выключаю автозапуск с правами администратора…");
+        SetAutostart.IsEnabled = true;
+        if (r == null)
+        {
+            _autostartGuard = true; SetAutostart.IsChecked = _settings.Autostart; _autostartGuard = false;
+            return;
+        }
+        _settings.Autostart = on;
+        SetAutostart.IsChecked = on;
+        SetStatus(on ? "Merno будет запускаться вместе с компьютером" : "Автозапуск Merno выключен");
     }
 }

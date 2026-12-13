@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Security.AccessControl;
 using System.Security.Principal;
 
@@ -64,8 +66,9 @@ internal static class TrustedDataDirectory
         return adminsWrite && systemWrite && ownerLimited;
     }
 
-    internal static void RejectReparseAncestors(string path)
+    internal static void RejectReparseAncestors(string? path)
     {
+        if (string.IsNullOrWhiteSpace(path)) return;
         for (var dir = new DirectoryInfo(Path.GetFullPath(path)); dir != null; dir = dir.Parent)
             if (dir.Exists && (dir.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("Путь папки данных содержит ссылку: " + dir.FullName);
@@ -123,7 +126,7 @@ internal static class TrustedDataDirectory
     /// Удаление через SafeFs: внутри бывают папки, куда пишет обычный пользователь.</summary>
     internal static int RemoveStaleWorkDirectories(string root)
     {
-        string rootFinal = SafeFs.RootFinal(root);
+        string? rootFinal = SafeFs.RootFinal(root);
         if (rootFinal == null) return 0;
         string[] keep;
         lock (Created) keep = Created.ToArray();
@@ -143,7 +146,7 @@ internal static class TrustedDataDirectory
         return removed;
     }
 
-    internal static void Prepare(string path, Action<string> notice, Action<string, DirectorySecurity> create = null)
+    internal static void Prepare(string path, Action<string> notice, Action<string, DirectorySecurity>? create = null)
     {
         path = Path.GetFullPath(path);
         // Родитель тоже не должен перенаправлять создание. Саму старую ссылку можно только отложить.

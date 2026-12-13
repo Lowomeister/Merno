@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Diagnostics;
 
 namespace Merno.Core;
@@ -8,15 +10,17 @@ namespace Merno.Core;
 /// <summary>Окружение повышенного процесса и его дочерних программ.</summary>
 internal static class ProcessEnvironment
 {
+    internal static bool Elevated => Environment.IsPrivilegedProcess;
     // Запоминаем до замены TEMP/TMP; очистка пользовательских файлов не должна чистить установщики Merno.
     internal static readonly string UserTemp = Path.GetTempPath();
     private static readonly object Gate = new();
-    private static string _temp;
+    private static string? _temp;
 
     internal static string TempDirectory
     {
         get
         {
+            if (!Elevated) return Path.GetTempPath();
             lock (Gate) return _temp ??= Log.NewWorkDir("process-temp");
         }
     }
@@ -32,7 +36,7 @@ internal static class ProcessEnvironment
         name.StartsWith("COMPLUS_", StringComparison.OrdinalIgnoreCase);
 
     // Отдельный чистый метод: тесты не создают Log и не меняют окружение тестового хоста.
-    internal static void Sanitize(IDictionary<string, string> env, string temp, string modules)
+    internal static void Sanitize(IDictionary<string, string?> env, string temp, string modules)
     {
         foreach (var key in env.Keys.Where(k => IsRuntimeOverride(k) ||
                      k.Equals("TEMP", StringComparison.OrdinalIgnoreCase) ||
@@ -49,8 +53,9 @@ internal static class ProcessEnvironment
     internal static void Initialize()
     {
         _ = UserTemp;
+        if (!Elevated) return;   // UI без прав: окружение пользователя, защищённый TEMP не нужен
         var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
-            .ToDictionary(e => (string)e.Key, e => (string)e.Value, StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(e => (string)e.Key!, e => (string)e.Value!, StringComparer.OrdinalIgnoreCase);
         foreach (var key in env.Keys.Where(IsRuntimeOverride)) Environment.SetEnvironmentVariable(key, null);
         Environment.SetEnvironmentVariable("TEMP", TempDirectory);
         Environment.SetEnvironmentVariable("TMP", TempDirectory);

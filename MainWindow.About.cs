@@ -8,6 +8,8 @@ using Merno.Core;
 namespace Merno;
 
 // «Настройки» → вкладки «Настройки | Внешний вид | Связаться с нами» (Telegram, Core/Feedback.cs)
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable",
+    Justification = "Окно WPF живёт до закрытия; _tray освобождается в DisposeTray из OnClosed.")]
 public partial class MainWindow
 {
     private void InitAbout()

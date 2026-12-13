@@ -29,6 +29,15 @@ public partial class MainWindow
         {
             if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
             if (!Ask("Вернуть все скрытые пункты? Открытые папки закроются.", "Merno", MessageBoxImage.Question, "Вернуть все пункты")) return;
+            if (!App.IsAdmin)
+            {
+                var jr = await RunElevatedJobAsync(new ElevatedJob { RestoreMenu = true }, "Возвращаю пункты меню с правами администратора…");
+                if (jr == null) return;
+                _menuNeedsRestart = false;
+                await BuildMenuAsync();
+                SetStatus(!string.IsNullOrEmpty(jr.Message) ? jr.Message : $"Готово. Возвращено пунктов: {jr.MenuChanged}");
+                return;
+            }
             int n = 0;
             if (!await Busy("Возвращаю пункты меню…", () => { n = ShellMenu.RestoreAll(); ShellMenu.RestartExplorer(); })) return;
             _menuNeedsRestart = false;
@@ -38,6 +47,13 @@ public partial class MainWindow
         BtnMenuExplorer.Click += (_, _) => Fire(async () =>
         {
             if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+            if (!App.IsAdmin)
+            {
+                var jr = await RunElevatedJobAsync(new ElevatedJob { RestartExplorer = true }, "Перезапускаю Проводник с правами администратора…");
+                if (jr == null) return;
+                _menuNeedsRestart = false; UpdateMenuSummary(); SetStatus(string.IsNullOrEmpty(jr.Message) ? "Готово" : jr.Message);
+                return;
+            }
             if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer)) { _menuNeedsRestart = false; UpdateMenuSummary(); SetStatus("Готово"); }
         }, "Проводник");
         MenuSearch.TextChanged += (_, _) => FilterMenu();
@@ -54,6 +70,15 @@ public partial class MainWindow
         if (_menuClassicGuard) return;
         void Revert() { _menuClassicGuard = true; MenuClassic.IsChecked = !on; _menuClassicGuard = false; }
         if (_busy) { Revert(); SetStatus("Подождите, Merno ещё занят"); return; }
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(new ElevatedJob { ClassicMenu = on }, on ? "Включаю меню Windows 10 с правами администратора…" : "Включаю меню Windows 11 с правами администратора…");
+            if (jr == null || !string.IsNullOrEmpty(jr.Message)) { Revert(); if (!string.IsNullOrEmpty(jr?.Message)) SetStatus(jr.Message); return; }
+            _menuNeedsRestart = false;
+            UpdateMenuSummary();
+            SetStatus(on ? "Меню правой кнопки как в Windows 10 включено" : "Меню Windows 11 включено");
+            return;
+        }
         try
         {
             if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }))
@@ -185,6 +210,14 @@ public partial class MainWindow
         if (!Ask($"Скрыть бесполезные пункты меню ({todo.Count})?\n\n" + string.Join("\n", todo.Select(i => "• " + i.Name)) +
                  "\n\nОткрытые папки закроются. Любой пункт можно вернуть.",
                  "Merno", MessageBoxImage.Question, "Скрыть")) return;
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(new ElevatedJob { HideMenuJunk = true }, "Убираю лишние пункты меню с правами администратора…");
+            if (jr == null) return;
+            await BuildMenuAsync();
+            SetStatus(!string.IsNullOrEmpty(jr.Message) ? jr.Message : $"Скрыто пунктов: {jr.MenuChanged}");
+            return;
+        }
         int fail = 0;
         if (!await Busy("Убираю лишние пункты меню…", () =>
         {
@@ -227,6 +260,19 @@ public partial class MainWindow
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
         var todo = _menuSel.ToList();
         if (todo.Count == 0) return;
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(new ElevatedJob
+            {
+                HideMenuItems = todo.Where(i => !i.Hidden).Select(Transfer.MenuKey).ToList(),
+                ShowMenuItems = todo.Where(i => i.Hidden).Select(Transfer.MenuKey).ToList()
+            }, "Применяю изменения меню с правами администратора…");
+            if (jr == null) return;
+            _menuSel.Clear();
+            await BuildMenuAsync();
+            SetStatus(!string.IsNullOrEmpty(jr.Message) ? jr.Message : $"Меню изменено: {jr.MenuChanged}");
+            return;
+        }
         int fail = 0;
         if (!await QueueRun("Контекстное меню", "Применяю изменения меню…", todo, it => (it.Hidden ? "Вернуть: " : "Убрать: ") + it.Name, it =>
         {

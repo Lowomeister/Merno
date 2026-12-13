@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
@@ -9,7 +11,7 @@ namespace Merno.Core;
 /// <summary>Запись в списке «Установленные приложения», от которой не осталось файлов.</summary>
 public class LeftoverEntry
 {
-    public string Hive, Path, Name;
+    public string? Hive, Path, Name;
 }
 
 /// <summary>
@@ -100,8 +102,8 @@ public static class Leftovers
         if (exe == null || !OnFixedDrive(exe) || File.Exists(exe)) return false;
         if (e.GetValue("InstallLocation") is string loc && !string.IsNullOrWhiteSpace(loc))
         {
-            loc = Environment.ExpandEnvironmentVariables(loc.Trim().Trim('"'));
-            if (!OnFixedDrive(loc) || Directory.Exists(loc)) return false;
+            loc = TrustedPaths.ExpandUserText(loc.Trim().Trim('"'));
+            if (string.IsNullOrEmpty(loc) || !SafeFs.IsLocal(loc) || !OnFixedDrive(loc) || Directory.Exists(loc)) return false;
         }
         if (e.GetValue("DisplayIcon") is string icon && !string.IsNullOrWhiteSpace(icon))
         {
@@ -112,15 +114,17 @@ public static class Leftovers
     }
 
     /// <summary>Путь к exe из командной строки: «"C:\…\unins000.exe" /SILENT» или «C:\…\Uninstall.exe --x».</summary>
-    static string ExePath(string cmd)
+    static string? ExePath(string cmd)
     {
         try
         {
-            var s = Environment.ExpandEnvironmentVariables(cmd.Trim());
+            var s = TrustedPaths.ExpandUserText(cmd.Trim());
+            if (string.IsNullOrEmpty(s)) return null;
             string p;
             if (s.StartsWith('"')) { int q = s.IndexOf('"', 1); if (q < 0) return null; p = s[1..q]; }
             else { int x = s.IndexOf(".exe", StringComparison.OrdinalIgnoreCase); if (x < 0) return null; p = s[..(x + 4)]; }
-            return p.Length > 3 && p[1] == ':' && p[2] == '\\' ? p : null;
+            if (p.Length <= 3 || p[1] != ':' || p[2] != '\\') return null;
+            return !File.Exists(p) || SafeFs.IsLocalNoLinks(p) ? p : null;
         }
         catch { return null; }
     }
@@ -166,15 +170,15 @@ public static class Leftovers
             progress?.Invoke("Убираю записи удалённых программ…");
             var names = entries.Select(e => e.Name).Distinct().ToList();
             using var backupSession = Backup.Session();
-            Backup.Current.Title = "Убраны записи удалённых программ: " + string.Join(", ", names.Take(3)) + (names.Count > 3 ? " и др." : "");
+            Backup.Current!.Title = "Убраны записи удалённых программ: " + string.Join(", ", names.Take(3)) + (names.Count > 3 ? " и др." : "");
             foreach (var e in entries)
             {
                 try
                 {
-                    using var b = Reg.Root(e.Hive);
-                    using var k = b.OpenSubKey(e.Path);
+                    using var b = Reg.Root(e.Hive!);
+                    using var k = b.OpenSubKey(e.Path!);
                     if (k == null) throw new IOException("Не удалось прочитать исходную запись программы.");
-                    foreach (var v in k.GetValueNames()) Backup.Record(e.Hive, e.Path, v, k);
+                    foreach (var v in k.GetValueNames()) Backup.Record(e.Hive!, e.Path!, v, k);
                 }
                 catch (Exception ex) { throw new IOException("Не удалось сохранить исходные записи программ; удаление отменено.", ex); }
             }
@@ -185,8 +189,8 @@ public static class Leftovers
             {
                 try
                 {
-                    using var b = Reg.Root(e.Hive);
-                    b.DeleteSubKeyTree(e.Path, false);
+                    using var b = Reg.Root(e.Hive!);
+                    b.DeleteSubKeyTree(e.Path!, false);
                     Log.Ok($"  Убрана запись удалённой программы: {e.Name}");
                 }
                 catch (Exception ex) { Log.Warn($"  {e.Name}: {ex.Message}"); }
@@ -196,7 +200,7 @@ public static class Leftovers
         {
             progress?.Invoke($"Удаляю остатки: {Path.GetFileName(d)}…");
             // папку в ProgramData мог создать любой пользователь — удаляем через открытые файлы, не выходя за саму папку (SafeFs)
-            string root = CleanupPaths.ApprovedRoot(d, new[] { d });
+            string? root = CleanupPaths.ApprovedRoot(d, new[] { d });
             if (root == null) { Log.Skip($"  {d}: пропущено (это ссылка на другую папку или нет доступа)"); continue; }
             SafeFs.DeleteTree(d, root, false);
             if (SafeFs.DeleteRoot(d, root)) Log.Ok($"  Удалена папка с остатками программы: {d}");

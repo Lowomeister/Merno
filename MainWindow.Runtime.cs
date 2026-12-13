@@ -58,6 +58,7 @@ public partial class MainWindow
     private async Task RemoveRuntimeAsync(AppItem a, Border row)
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (BlockedByWinInstall("Удалите компонент")) return;
         if (!MernoDialog("Без этого компонента игры и программы могут перестать запускаться. Удалить?", $"Удалить {a.name}?", "Удалить", "Отмена", true, B("Warn"))) return;
         if (!await ConfirmCloseRunningAsync(a)) return;
         (bool Ok, string Message) r = (false, null);
@@ -84,8 +85,19 @@ public partial class MainWindow
     private async Task InstallRuntimeAllAsync()
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (BlockedByWinInstall("Установите компоненты")) return;
         var todo = _runtimeRows.Where(r => r.App.rec && r.MarkDone != null).ToList();
         if (todo.Count == 0) { UpdateRuntimeAll(0); return; }
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(new ElevatedJob { InstallApps = todo.Select(t => t.App.name).ToList() }, "Устанавливаю компоненты с правами администратора…");
+            if (jr == null) return;
+            _runtimeBuilt = false;
+            await BuildRuntimeAsync();
+            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
+            else SetStatus($"Установлено компонентов: {jr.Installed}");
+            return;
+        }
         SetOwn(BtnRuntimeAll, false);
         var failed = new List<string>();
         int i = 0, okCount = 0;

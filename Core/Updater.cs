@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.IO.Compression;
 using System.Diagnostics;
 using System.Net.Http;
@@ -13,28 +15,28 @@ namespace Merno.Core;
 /// <summary>Сведения о выпуске из version.json.</summary>
 public sealed class UpdateInfo
 {
-    public string Version;
-    public string Url;
-    public string Sha256;
+    public string? Version;
+    public string? Url;
+    public string? Sha256;
     public long Size;
-    public string SigExe;
-    public string SigMeta;
-    public string Notes;
-    public string Format;
+    public string? SigExe;
+    public string? SigMeta;
+    public string? Notes;
+    public string? Format;
     public long Published, Expires;
     /// <summary>version.json пришёл по HTTPS с проверенным сертификатом (GitHub). Ставит Parse, не из JSON.</summary>
     public bool Pinned;
-    public System.Version Parsed;
+    public System.Version? Parsed;
     /// <summary>Полный адрес файла комплекта обновления.</summary>
-    public Uri ExeUri;
+    public Uri? ExeUri;
 }
 
 /// <summary>Результат проверки: Info != null — есть новая версия.</summary>
 public sealed class UpdateCheck
 {
     public bool Ok;
-    public string Message;
-    public UpdateInfo Info;
+    public string? Message;
+    public UpdateInfo? Info;
 }
 
 /// <summary>
@@ -67,7 +69,7 @@ public static class Updater
     /// </summary>
     public static bool IsCertFailure(Exception ex)
     {
-        for (var e = ex; e != null; e = e.InnerException)
+        for (Exception? e = ex; e != null; e = e.InnerException)
         {
             if (e is System.Security.Authentication.AuthenticationException) return true;
             if (e is HttpRequestException h && h.HttpRequestError == HttpRequestError.SecureConnectionError) return true;
@@ -145,13 +147,13 @@ public static class Updater
         catch (Exception ex) { Log.Skip("Обновления: " + ex.Message); return new UpdateCheck { Message = "Не удалось проверить. Попробуйте позже" }; }
     }
 
-    private static UpdateInfo Parse(string text)
+    private static UpdateInfo? Parse(string text)
     {
         try
         {
             using var doc = JsonDocument.Parse(text);
             var r = doc.RootElement;
-            string S(string n) => r.TryGetProperty(n, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+            string? S(string n) => r.TryGetProperty(n, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
             var info = new UpdateInfo
             {
                 Version = S("version"), Url = S("url"), Sha256 = S("sha256")?.Trim().ToLowerInvariant(),
@@ -199,9 +201,9 @@ public static class Updater
     /// Скачивает и проверяет комплект обновления. progress — проценты 0..100, затем -1 («проверяю подпись»).
     /// Возвращает путь к проверенному файлу или null (error — текст для пользователя). Плохой файл удаляется.
     /// </summary>
-    public static async Task<(string path, string error)> DownloadAndVerifyAsync(UpdateInfo info, IProgress<int> progress)
+    public static async Task<(string? path, string? error)> DownloadAndVerifyAsync(UpdateInfo info, IProgress<int>? progress)
     {
-        string file = null;
+        string? file = null;
         using var total = new CancellationTokenSource(TimeSpan.FromMinutes(30));
         try
         {
@@ -222,7 +224,7 @@ public static class Updater
                 }).ConfigureAwait(false);
             }
             progress?.Report(-1);
-            string bad = await Task.Run(() => Verify(file, info)).ConfigureAwait(false);
+            string? bad = await Task.Run(() => Verify(file, info)).ConfigureAwait(false);
             if (bad != null)
             {
                 Log.Warn($"Обновление {info.Version} скачалось с ошибкой и удалено. Попробуйте позже");
@@ -242,7 +244,7 @@ public static class Updater
     }
 
     /// <summary>null — всё верно, иначе причина.</summary>
-    private static string Verify(string file, UpdateInfo info)
+    private static string? Verify(string file, UpdateInfo info)
     {
         try
         {
@@ -253,8 +255,9 @@ public static class Updater
             if (!string.Equals(Convert.ToHexString(hash), info.Sha256, StringComparison.OrdinalIgnoreCase)) return "SHA-256 не совпадает";
             if (!UpdateMetadata.Accept(VerifyMeta(info), info.Pinned)) return "подпись version.json неверна или срок истёк";
             using var rsa = LoadKey();
+            if (info.SigExe is not string sigExe) return "подпись файла неверна";
             // SignData на стороне выпуска = подпись SHA-256 от байтов файла, поэтому проверяем хеш
-            if (!rsa.VerifyHash(hash, Convert.FromBase64String(info.SigExe), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
+            if (!rsa.VerifyHash(hash, Convert.FromBase64String(sigExe), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
                 return "подпись файла неверна";
             return null;
         }
@@ -263,15 +266,15 @@ public static class Updater
 
     /// <summary>
     /// Сам обновляется только установленный Merno: запущенный файл лежит в versions\ папки установки
-    /// и прошёл проверку ProtectedCode. Портативная копия обновляется вручную.
+    /// и прошёл проверку ProtectedCode. Копия, запущенная не из установки, обновляется вручную.
     /// </summary>
-    internal static bool CanSelfUpdate(string file)
+    internal static bool CanSelfUpdate(string? file)
     {
-        string install = Path.GetDirectoryName(Autostart.InstalledExe);
-        return file != null && file.StartsWith(Path.Combine(install, "versions") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+        string? install = Path.GetDirectoryName(Autostart.InstalledExe);
+        return install != null && file != null && file.StartsWith(Path.Combine(install, "versions") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
             ProtectedCode.IsTrustedFile(file, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
     }
-    internal const string ManualUpdateMessage = "Сам обновляется только установленный Merno. Скачайте новую версию на GitHub: Merno-Setup.exe установит её, и дальше обновления будут приходить сами. Портативную версию (Merno-Portable.zip) достаточно скачать и распаковать заново.";
+    internal const string ManualUpdateMessage = "Сам обновляется только установленный Merno. Скачайте Merno-Setup.exe с GitHub: он установит новую версию, и дальше обновления будут приходить сами.";
 
     internal static void ExtractKit(string archive, string destination)
     {
@@ -289,7 +292,7 @@ public static class Updater
     }
 
     /// <summary>Версия выпуска строго новее запущенной. Нет номера или он не разбирается — не новее.</summary>
-    internal static bool IsNewer(string version, System.Version current) =>
+    internal static bool IsNewer(string? version, System.Version current) =>
         System.Version.TryParse(version, out var v) && v > current;
 
     /// <summary>
@@ -297,7 +300,7 @@ public static class Updater
     /// из неё установщик. Установщик дождётся закрытия Merno, поставит новую версию в versions\ и откроет Merno.
     /// null — установщик запущен (вызывающий закрывает программу), "sig" — комплект не прошёл проверку, иначе текст ошибки.
     /// </summary>
-    public static string Apply(string newFile, UpdateInfo info)
+    public static string? Apply(string newFile, UpdateInfo info)
     {
         if (!CanSelfUpdate(Environment.ProcessPath)) return ManualUpdateMessage;
         try
@@ -319,7 +322,7 @@ public static class Updater
             using var process = Process.Start(start);
             if (process == null || process.WaitForExit(1000)) return "Установщик обновления не запустился. Прежняя версия сохранена.";
             // след для следующего запуска (TakeFailedUpdate). Установщик ждёт, пока мы закроемся, так что успеваем
-            try { AtomicFile.Write(PendingFile, info.Version); }
+            try { AtomicFile.Write(PendingFile, info.Version!); }
             catch (Exception ex) { Log.Skip("Не удалось запомнить ставящееся обновление: " + ex.Message); }
             return null;
         }
@@ -334,7 +337,7 @@ public static class Updater
     /// не встало: вернёт текст для строки состояния, иначе null. След удаляется в любом случае.
     /// Причину не называем: здесь её не узнать (Merno не закрылся, отмена, ошибка установщика).
     /// </summary>
-    internal static string TakeFailedUpdate()
+    internal static string? TakeFailedUpdate()
     {
         try
         {
@@ -350,15 +353,15 @@ public static class Updater
         catch (Exception ex) { Log.Skip("Проверка прошлого обновления: " + ex.Message); return null; }
     }
 
-    static System.Version PendingVersion(string text) =>
+    static System.Version? PendingVersion(string? text) =>
         text != null && text.Length <= 40 && System.Text.RegularExpressions.Regex.IsMatch(text, @"\A\d{1,9}(\.\d{1,9}){2}\z") &&
         System.Version.TryParse(text, out var v) ? v : null;
 
     /// <summary>Текст «не установилось», если работает версия старше той, что ставили; иначе null.
     /// Сравнение то же, что в CheckAsync: System.Version по числам.</summary>
-    internal static string FailedUpdate(string pending, System.Version current) =>
+    internal static string? FailedUpdate(string? pending, System.Version current) =>
         PendingVersion(pending?.Trim()) is { } target && current < target
-            ? $"Обновление до версии {pending.Trim()} не установилось. Работает прежняя версия, обновить можно ещё раз."
+            ? $"Обновление до версии {pending!.Trim()} не установилось. Работает прежняя версия, обновить можно ещё раз."
             : null;
 
     /// <summary>При запуске: убрать скачанные комплекты обновления.

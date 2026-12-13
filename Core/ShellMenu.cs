@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
@@ -10,11 +12,11 @@ namespace Merno.Core;
 /// <summary>Пункт контекстного меню Проводника.</summary>
 public class MenuItemInfo
 {
-    public string Name;        // как видно в меню
-    public string Where;       // «Файлы», «Папки», «Картинки»…
-    public string Desc;        // для известных пунктов Windows
+    public string? Name;        // как видно в меню
+    public string? Where;       // «Файлы», «Папки», «Картинки»…
+    public string? Desc;        // для известных пунктов Windows
     public bool System;        // известный пункт Windows (из списка) или найденный пункт программы
-    public string Clsid;       // для обработчиков — скрываем через Shell Extensions\Blocked
+    public string? Clsid;       // для обработчиков — скрываем через Shell Extensions\Blocked
     /// <summary>Команды — пути в HKCR (один пункт часто прописан у нескольких типов файлов), скрываем значением ProgrammaticAccessOnly.</summary>
     public List<string> VerbKeys = new();
     public bool Hidden;
@@ -30,7 +32,7 @@ public static class ShellMenu
     const string HideValue = "ProgrammaticAccessOnly";
 
     // Известные пункты Windows: (название, где, пояснение, CLSID или путь команды)
-    static readonly (string Name, string Where, string Desc, string Clsid, string Verb)[] Known =
+    static readonly (string Name, string Where, string Desc, string? Clsid, string? Verb)[] Known =
     {
         ("Передать на устройство", "Файлы", "Показывает видео или музыку на телевизоре.", "{7AD84985-87B4-4a16-BE58-8B72A5B390F7}", null),
         ("Предоставить доступ к", "Файлы и папки", "Открывает доступ к файлу другим компьютерам в домашней сети.", "{f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}", null),
@@ -76,15 +78,37 @@ public static class ShellMenu
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
     static extern int SHLoadIndirectString(string src, StringBuilder buf, int size, IntPtr reserved);
 
-    static string Resolve(string s)
+    static readonly Dictionary<string, string?> IndirectCache = new(StringComparer.Ordinal);
+
+    static string? Resolve(string? s)
     {
         if (string.IsNullOrWhiteSpace(s)) return null;
         if (s.StartsWith("@"))
         {
-            var sb = new StringBuilder(512);
-            if (SHLoadIndirectString(s, sb, sb.Capacity, IntPtr.Zero) == 0) s = sb.ToString(); else return null;
+            string? resolved;
+            lock (IndirectCache)
+            {
+                if (!IndirectCache.TryGetValue(s, out resolved))
+                {
+                    resolved = Environment.IsPrivilegedProcess && !AppSettings.ReadOnly ? Helper.IndirectString(s) : DirectIndirect(s);
+                    IndirectCache[s] = resolved;
+                }
+            }
+            if (resolved == null) return null;
+            s = resolved;
         }
         return s.Replace("&&", "\u0001").Replace("&", "").Replace("\u0001", "&").Trim();
+    }
+
+    static string? DirectIndirect(string? s)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(s)) return null;
+            var sb = new StringBuilder(512);
+            return SHLoadIndirectString(s, sb, sb.Capacity, IntPtr.Zero) == 0 ? sb.ToString() : null;
+        }
+        catch { return null; }
     }
 
     static bool IsBlocked(string clsid)
@@ -124,7 +148,7 @@ public static class ShellMenu
     {
         var res = new List<(string, string)>(Places);
         var seen = new HashSet<string>(Places.Select(p => p.Key), StringComparer.OrdinalIgnoreCase);
-        void Add(string k, string w) { if (!string.IsNullOrEmpty(k) && seen.Add(k)) res.Add((k, w)); }
+        void Add(string? k, string w) { if (!string.IsNullOrEmpty(k) && seen.Add(k)) res.Add((k, w)); }
         foreach (var (ext, where) in Exts)
         {
             Add(@"SystemFileAssociations\" + ext, where);
@@ -150,9 +174,9 @@ public static class ShellMenu
     public static List<MenuItemInfo> Scan()
     {
         var list = new List<MenuItemInfo>();
-        var knownClsids = new HashSet<string>(Known.Where(k => k.Clsid != null).Select(k => k.Clsid), StringComparer.OrdinalIgnoreCase);
+        var knownClsids = new HashSet<string>(Known.Where(k => k.Clsid != null).Select(k => k.Clsid!), StringComparer.OrdinalIgnoreCase);
         var byName = new Dictionary<string, MenuItemInfo>(StringComparer.OrdinalIgnoreCase);
-        MenuItemInfo KnownItem(string name) => list.FirstOrDefault(i => i.System && i.Name == name);
+        MenuItemInfo? KnownItem(string name) => list.FirstOrDefault(i => i.System && i.Name == name);
 
         foreach (var k in Known)
         {
@@ -182,7 +206,7 @@ public static class ShellMenu
                         var path = place + @"\shell\" + verb;
 
                         // привязываем к известным пунктам Windows, если это они
-                        MenuItemInfo target = null;
+                        MenuItemInfo? target = null;
                         if (verb.Equals("setdesktopwallpaper", StringComparison.OrdinalIgnoreCase)) target = KnownItem("Сделать фоном рабочего стола");
                         else if (verb.Equals("pintohomefile", StringComparison.OrdinalIgnoreCase)) target = KnownItem("Добавить в избранное");
                         else if (image && verb.Equals("print", StringComparison.OrdinalIgnoreCase)) target = KnownItem("Печать (для картинок)");
@@ -201,9 +225,9 @@ public static class ShellMenu
                                 target = new MenuItemInfo { Name = name, Where = where };
                                 byName[name] = target; list.Add(target);
                             }
-                            else if (!target.Where.Split(", ").Contains(where)) target.Where += ", " + where;
+                            else if (!(target!.Where ?? "").Split(", ").Contains(where)) target.Where += ", " + where;
                         }
-                        if (!target.VerbKeys.Contains(path, StringComparer.OrdinalIgnoreCase)) target.VerbKeys.Add(path);
+                        if (!target!.VerbKeys.Contains(path, StringComparer.OrdinalIgnoreCase)) target.VerbKeys.Add(path);
                     }
             using (var hs = Registry.ClassesRoot.OpenSubKey(place + @"\shellex\ContextMenuHandlers"))
                 if (hs != null)
@@ -213,7 +237,7 @@ public static class ShellMenu
                         var clsid = hk?.GetValue("") as string;
                         if (string.IsNullOrEmpty(clsid) || !clsid.StartsWith("{")) clsid = h.StartsWith("{") ? h : null;
                         if (clsid == null || knownClsids.Contains(clsid) || CoreHandlers.Contains(clsid) || !seenH.Add(clsid)) continue;
-                        string name = h.StartsWith("{") ? null : h;
+                        string? name = h.StartsWith("{") ? null : h;
                         using (var cl = Registry.ClassesRoot.OpenSubKey(@"CLSID\" + clsid))
                         {
                             var n = Resolve(cl?.GetValue("") as string);

@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Windows;
 
 namespace Merno;
@@ -9,10 +11,9 @@ namespace Merno;
 public static class Program
 {
     /// <summary>Одна копия Merno: пока держим мьютекс, повторный запуск только показывает окно уже запущенной.</summary>
-    private static Mutex _instance;
+    private static Mutex? _instance;
     /// <summary>Сигнал «покажи окно» от повторного запуска.</summary>
-    internal static EventWaitHandle ShowSignal;
-    private const string MutexName = "Local\\Merno.SingleInstance";
+    internal static EventWaitHandle? ShowSignal;
     private const string ShowName = "Local\\Merno.ShowWindow";
 
     [STAThread]
@@ -20,13 +21,14 @@ public static class Program
     {
         var args = Environment.GetCommandLineArgs();
 
-        // Installed kit: native host sanitizes the environment before loading CLR; no native extraction.
-        // Портативная версия (один exe): .NET распаковывает библиотеки WPF в %TEMP%. До любого WPF проверяем,
-        // что они подписаны Microsoft, и закрываем папку от записи (Core/BundleGuard.cs). У установленной распаковки нет.
-#pragma warning disable IL3000
-        if (string.IsNullOrEmpty(typeof(Program).Assembly.Location)) Merno.Core.BundleGuard.Check();
-#pragma warning restore IL3000
+        // helper-режим: запускается без прав, разбирает только один файл и ничего не меняет
+        if (Merno.Core.Helper.TryRun(args)) return;
 
+        if (Merno.Core.ElevatedJobRunner.TryRun(args)) return;
+
+        // Installed kit: native host sanitizes the environment before loading CLR; no native extraction.
+        // Установленная версия не распаковывает файлы в %TEMP%: управляемые сборки single-file
+        // загружаются из памяти, а нативные — лежат в Program Files и проверяются нативным запускателем.
         bool Has(string a) => args.Any(x => x.Equals(a, StringComparison.OrdinalIgnoreCase));
         bool updated = Has("--updated") || Has("--restart");   // --restart: перезапуск после смены темы — ждём, пока закроется прежняя копия
         App.StartInTray = Has("--tray");
@@ -41,11 +43,9 @@ public static class Program
             return;
         }
         using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-        if (!new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator))
-        {
-            MessageBox.Show("Merno нужно запускать от имени администратора. Откройте его через ярлык или файл Merno.exe в папке установки.", "Merno");
-            return;
-        }
+        App.IsAdmin = new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        // без прав UI работает только на чтение и не сохраняет настройки; изменения — через elevated job/перезапуск
+        Merno.Core.AppSettings.ReadOnly = !App.IsAdmin;
         try
         {
             // До настроек, отчётов, заданий и любых изменений Windows.
@@ -68,7 +68,9 @@ public static class Program
         bool owned = false;
         try
         {
-            _instance = new Mutex(true, MutexName, out bool created);
+            // старый выпуск держит Local-мьютекс; после обновления его нужно дождаться даже при новом имени
+            if (updated) Merno.Core.SingleInstance.WaitForOldProcess(args);
+            _instance = Merno.Core.SingleInstance.Create(out bool created, out _);
             owned = created;
             if (!created)
             {
@@ -87,7 +89,7 @@ public static class Program
                         }
                         catch { /* процесса уже нет */ }
                     }
-                    try { owned = _instance.WaitOne(10_000); } catch (AbandonedMutexException) { owned = true; }
+                    try { owned = _instance!.WaitOne(10_000); } catch (AbandonedMutexException) { owned = true; }
                 }
                 else
                 {

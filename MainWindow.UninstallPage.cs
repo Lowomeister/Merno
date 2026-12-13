@@ -127,11 +127,20 @@ public partial class MainWindow
                     del.Click += (_, _) => Fire(async () =>
                     {
                         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+                        if (BlockedByWinInstall("Удалите программу")) return;
                         // Edge, OneDrive и приложения Windows — своим способом, с тем же предупреждением, что в «Приложениях Windows»
                         if (BuiltinFor(item) is BuiltinApp bi) { await RemoveBuiltinAsync(new List<BuiltinApp> { bi }); return; }
                         if (!Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nСледуйте шагам в открывшемся окне удаления." : "\n\nВернуть его можно в «Программы» → «Приложения Windows»."),
                                  "Merno", MessageBoxImage.Warning, "Удалить")) return;
                         if (!await ConfirmCloseProcessesAsync(Uninstall.RunningFor(item), aName)) return;
+                        if (!App.IsAdmin)
+                        {
+                            var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { aName } }, $"Удаляю {aName} с правами администратора…");
+                            if (jr == null) return;
+                            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
+                            await BuildUninstallAsync();
+                            return;
+                        }
                         (bool Ok, string Error) r = (false, null);
                         if (!await Busy($"Удаляю {aName}…", () => r = Uninstall.Remove(item))) return;
                         if (!r.Ok) { Log.Warn($"Удаление «{aName}»: {r.Error}"); Warn("Не получилось удалить программу. Попробуйте ещё раз."); }

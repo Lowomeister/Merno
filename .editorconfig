@@ -1,0 +1,15 @@
+root = true
+
+# ARCH-04: минимальный набор анализаторов. Включаем только правила, которые ловят
+# реальные ошибки (утечки ресурсов, небезопасную криптографию), а не стиль.
+# Остальные правила .NET-анализаторов остаются на усмотрении SDK.
+
+[*.cs]
+dotnet_diagnostic.CA1001.severity = warning
+dotnet_diagnostic.CA2000.severity = warning
+dotnet_diagnostic.CA2213.severity = warning
+dotnet_diagnostic.CA5350.severity = warning
+dotnet_diagnostic.CA5351.severity = warning
+dotnet_diagnostic.CA5364.severity = warning
+dotnet_diagnostic.CA5394.severity = warning
+dotnet_diagnostic.CA2100.severity = warning

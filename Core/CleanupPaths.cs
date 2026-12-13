@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -16,7 +18,7 @@ internal static class CleanupPaths
 
     [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetUserProfileDirectory(IntPtr token, StringBuilder path, ref uint size);
+    private static extern bool GetUserProfileDirectory(IntPtr token, StringBuilder? path, ref uint size);
 
     private static string ReadProfile()
     {
@@ -43,7 +45,7 @@ internal static class CleanupPaths
         return result;
     }
 
-    internal static string Normalize(string path)
+    internal static string? Normalize(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
         path = path.Replace('/', '\\');
@@ -60,16 +62,16 @@ internal static class CleanupPaths
 
     internal static bool Allowed(string path, IEnumerable<string> allowedRoots)
     {
-        string full = Normalize(path);
+        string? full = Normalize(path);
         return full != null && allowedRoots.Any(p => string.Equals(full, Normalize(p), StringComparison.OrdinalIgnoreCase));
     }
 
-    internal static string ApprovedRoot(string path, IEnumerable<string> allowedRoots)
+    internal static string? ApprovedRoot(string path, IEnumerable<string> allowedRoots)
     {
         if (!Allowed(path, allowedRoots)) return null;
-        string final = SafeFs.RootFinal(path);
+        string? final = SafeFs.RootFinal(path);
         // RootFinal отвергает ссылку в корне. Сравнение с лексическим путём отвергает и junction в родителе.
-        string physical = final?.StartsWith(@"\\?\", StringComparison.Ordinal) == true ? final[4..] : final;
+        string? physical = final?.StartsWith(@"\\?\", StringComparison.Ordinal) == true ? final[4..] : final;
         return string.Equals(Normalize(path), Normalize(physical), StringComparison.OrdinalIgnoreCase) && final != null ? final : null;
     }
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -23,8 +25,8 @@ internal static class UpdateMetadata
         try
         {
             if (info.Format != "installed-kit-v1" || !Regex.IsMatch(info.Url ?? "", @"\AMerno-\d+\.\d+\.\d+\.bin\z") ||
-                info.Notes.Length > 300 || info.Expires <= info.Published || info.Expires - info.Published > MaxLifetime) return MetaCheck.Invalid;
-            if (!key.VerifyData(Payload(info), Convert.FromBase64String(info.SigMeta), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
+                (info.Notes?.Length ?? 0) > 300 || info.Expires <= info.Published || info.Expires - info.Published > MaxLifetime) return MetaCheck.Invalid;
+            if (info.SigMeta is not string sigMeta || !key.VerifyData(Payload(info), Convert.FromBase64String(sigMeta), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
                 return MetaCheck.Invalid;
             if (info.Published > now + 300) return MetaCheck.ClockBehind;
             if (info.Expires <= now) return MetaCheck.Expired;

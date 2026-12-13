@@ -514,9 +514,27 @@ public partial class MainWindow
         // второе подтверждение для самых опасных (отключение запроса UAC): красное окно, по умолчанию — «Отмена»
         foreach (var t in sel.Where(t => t.Confirm != null))
             if (!MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", "Да, включить", "Отмена", true, B("Bad"), t.Confirm)) return;
-        // точка восстановления — только если среди изменений есть «Осторожно»/«Риск»: обычные настройки и так
-        // откатываются из копии Merno, а точка — это минута ожидания и место на диске
-        bool rp = TweakRP.IsChecked == true && sel.Any(t => t.Risk >= 1), rep = TweakReport.IsChecked == true;
+        // точка восстановления — если среди изменений есть «Осторожно»/«Риск» или необратимое действие:
+        // обычные настройки и так откатываются из копии Merno, а точка — это минута ожидания и место на диске
+        bool rp = TweakRP.IsChecked == true && (sel.Any(t => t.Risk >= 1) || sel.Any(t => !t.CanRevert)), rep = TweakReport.IsChecked == true;
+        if (!App.IsAdmin)
+        {
+            var job = new ElevatedJob
+            {
+                Apply = sel.Select(t => t.Id).ToList(),
+                Revert = undo.Select(t => t.Id).ToList(),
+                RestorePoint = rp,
+                Report = rep
+            };
+            var r = await RunElevatedJobAsync(job, "Применяю настройки с правами администратора…");
+            if (r == null) return;
+            foreach (var t in sel.Concat(undo)) _tweakSel.Remove(t.Id);
+            await BuildTweaksAsync();
+            UpdatePlan();
+            if (_ready) BuildStartup();
+            SetStatus(r.Message is { Length: > 0 } ? "Готово, но: " + r.Message : "Готово. Часть изменений заработает после перезагрузки.");
+            return;
+        }
         var applied = new List<Tweak>(); var reverted = new List<string>(); var failed = new List<string>();
         // полоска внизу: сначала то, что выключается, потом то, что включается
         QueueStart("Настройки Windows", undo.Select(t => "Выключить: " + t.Name).Concat(sel.Select(t => t.Name)));

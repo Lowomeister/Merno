@@ -5,6 +5,7 @@ using Merno.Core;
 
 namespace Merno.Tests;
 
+[Collection("System operation")]
 public class OperationTests
 {
     [Fact]
@@ -17,6 +18,39 @@ public class OperationTests
         }
         using var next = SystemOperation.TryEnter();
         Assert.NotNull(next);
+    }
+
+    [Fact]
+    public void NestedCoreOperationsCanEnterButOtherWorkCannot()
+    {
+        using (var outer = SystemOperation.Enter())
+        {
+            Assert.NotNull(outer);
+            using (var inner = SystemOperation.Enter()) Assert.NotNull(inner);
+            Assert.Null(SystemOperation.TryEnter());
+        }
+        using var next = SystemOperation.Enter();
+        Assert.NotNull(next);
+    }
+
+    [Fact]
+    public void ProgramInstallAndRemovalAreRefusedWhileWindowsUpdateRuns()
+    {
+        using var lease = SystemOperation.TryEnter();
+        Assert.NotNull(lease);
+
+        Assert.Equal(SystemOperation.BusyMessage, Apps.Install(null).Message);
+        Assert.Equal(SystemOperation.BusyMessage, Apps.Uninstall(null).Message);
+        Assert.Equal(SystemOperation.BusyMessage, Uninstall.Remove(new InstalledApp { Name = "test" }).Error);
+        Assert.Equal(SystemOperation.BusyMessage, Drivers.Remove(new DriverInfo { Inf = "oem1.inf", Device = "test" }));
+        Assert.False(Apps.Upgrade(null));
+    }
+
+    [Fact]
+    public void WindowsDriverIsNeverRemoved()
+    {
+        Assert.Contains("Windows", Drivers.Remove(new DriverInfo { Inf = "acpi.inf" }));
+        Assert.False(string.IsNullOrWhiteSpace(Drivers.Remove(null)));
     }
 
     [Theory]

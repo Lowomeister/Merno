@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
@@ -10,7 +12,7 @@ namespace Merno.Core;
 // ===================================================== ОЧИСТКА
 public class CleanTarget
 {
-    public string Id, Name, Hint;
+    public string Id = "", Name = "", Hint = "";
     public string[] Paths = Array.Empty<string>();
     public string Filter = "*";
     public bool Default, Recycle, Dism, StopWU, Leftovers;
@@ -62,14 +64,14 @@ public static class Cleaner
 
     [StructLayout(LayoutKind.Sequential)]
     struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBin(string root, ref SHQUERYRBINFO info);
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHEmptyRecycleBin(IntPtr hwnd, string root, uint flags);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHQueryRecycleBin(string? root, ref SHQUERYRBINFO info);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHEmptyRecycleBin(IntPtr hwnd, string? root, uint flags);
 
     internal static bool Safe(string path, IEnumerable<string> allowedRoots) =>
         CleanupPaths.ApprovedRoot(path, allowedRoots) != null;
 
     // По ID заново берём неизменённую политику. Путь/маска/флаги из строки интерфейса не дают расширить очистку.
-    internal static CleanTarget CanonicalTarget(CleanTarget requested, IEnumerable<CleanTarget> catalog) =>
+    internal static CleanTarget? CanonicalTarget(CleanTarget? requested, IEnumerable<CleanTarget> catalog) =>
         requested == null ? null : catalog.FirstOrDefault(t => t.Id == requested.Id);
 
     // ---- состояние служб (номер состояния в выводе sc не зависит от языка: 4 — RUNNING) ----
@@ -85,7 +87,7 @@ public static class Cleaner
     public static volatile bool UpdatesInstalling;
 
     /// <summary>Почему сейчас нельзя чистить кэш обновлений (null — можно). Текст продолжает «пропущено: …».</summary>
-    static string WuBusyReason()
+    static string? WuBusyReason()
     {
         if (UpdatesInstalling) return "Merno сейчас устанавливает обновления, повторите очистку позже";
         if (Reg.KeyExists("HKLM", @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"))
@@ -122,7 +124,7 @@ public static class Cleaner
                 // перебор может упасть на середине (папку удалили, диск занят) — тогда просто заканчиваем, а не роняем очистку
                 string f;
                 try { if (!it.MoveNext()) break; f = it.Current; } catch { break; }
-                FileInfo fi = null;
+                FileInfo? fi = null;
                 try { fi = new FileInfo(f); } catch { }
                 if (fi != null && !Busy(fi, target, DateTime.UtcNow)) yield return fi;
             }
@@ -133,8 +135,9 @@ public static class Cleaner
     {
         var requested = t;
         var catalog = Targets();
-        t = CanonicalTarget(t, catalog);
-        if (t == null) return 0;
+        var ct = CanonicalTarget(t, catalog);
+        if (ct == null) return 0;
+        t = ct;
         if (t.Dism) return -1;
         if (t.Leftovers) { long s = Leftovers.Measure(out var n); requested.Count = n; return s; }
         if (t.Recycle)
@@ -151,7 +154,7 @@ public static class Cleaner
     {
         foreach (var path in target.Paths)
         {
-            string root = CleanupPaths.ApprovedRoot(path, allowedRoots);
+            string? root = CleanupPaths.ApprovedRoot(path, allowedRoots);
             if (root == null) continue;
             foreach (var file in Files(path, target, allowedRoots))
             {
@@ -163,7 +166,7 @@ public static class Cleaner
         }
     }
 
-    static long FreeSpace() => new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)).AvailableFreeSpace;
+    static long FreeSpace() => new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!).AvailableFreeSpace;
 
     /// <summary>Название пункта для строки состояния: «временные файлы Windows» (без пояснения в скобках).</summary>
     static string StepName(CleanTarget t)
@@ -175,11 +178,12 @@ public static class Cleaner
     }
 
     /// <summary>Очищает пункт. progress получает текущий шаг для строки состояния (вызывается из фонового потока).</summary>
-    public static long Clean(CleanTarget t, Action<string> progress = null)
+    public static long Clean(CleanTarget t, Action<string>? progress = null)
     {
         var catalog = Targets();
-        t = CanonicalTarget(t, catalog);
-        if (t == null) return 0;
+        var ct = CanonicalTarget(t, catalog);
+        if (ct == null) return 0;
+        t = ct;
         // С установкой обновлений Windows и драйверов конфликтуют только файлы обновлений и компоненты Windows.
         // Временные файлы, эскизы и т.п. чистятся и во время установки. Занято: пункт пропускается, без ошибки.
         using var operation = t.StopWU || t.Dism ? SystemOperation.TryEnter() : null;
@@ -242,21 +246,21 @@ public enum StartKind { Registry, Folder, Task, Store }
 
 public class StartupItem
 {
-    public string Name, Command, Scope, Hive, ApprovedPath;
+    public string Name = "", Command = "", Scope = "", Hive = "", ApprovedPath = "";
     /// <summary>Понятное имя: русское для известных записей, название приложения Store или описание из exe. null — показываем Name.</summary>
-    public string Title;
+    public string? Title;
     public StartKind Kind;
-    public string TaskPath;
-    public string RunKey;     // для записей реестра — путь ключа Run   // для задач планировщика — полный путь задачи; для приложений Store — путь ключа
+    public string? TaskPath;
+    public string? RunKey;     // для записей реестра — путь ключа Run   // для задач планировщика — полный путь задачи; для приложений Store — путь ключа
     public bool Enabled, Protected;
     /// <summary>Можно убрать из автозагрузки совсем (свои записи пользователя).</summary>
     public bool Removable;
     /// <summary>Настоящий файл программы (exe, lnk, dll) — для значка и «Показать в Проводнике». null — файла нет.</summary>
-    public string FilePath;
+    public string? FilePath;
     /// <summary>Откуда брать значок: файл (exe, ico, png) или «путь,номер». null — рисуем букву.</summary>
-    public string IconPath;
+    public string? IconPath;
     /// <summary>Кто сделал программу (из свойств exe). null — неизвестно.</summary>
-    public string Company;
+    public string? Company;
 }
 
 public static class Startup
@@ -311,7 +315,7 @@ public static class Startup
     /// «GoogleChromeAutoLaunch_27E7…» → «Google Chrome», «OneDrive Reporting Task-S-1-5-21-…» → «OneDrive Reporting».
     /// null — ничего разумного не осталось.
     /// </summary>
-    internal static string NameFromKey(string key)
+    internal static string? NameFromKey(string key)
     {
         if (string.IsNullOrWhiteSpace(key)) return null;
         string s = key.Trim();
@@ -336,7 +340,7 @@ public static class Startup
 
     /// <summary>Известное русское название записи. Файлу оно даётся, только если тот лежит в папке Windows или Program Files:
     /// строку в HKCU Run может записать любая программа, и чужой exe с тем же именем не должен выглядеть системным.</summary>
-    internal static string KnownTitle(StartupItem it)
+    internal static string? KnownTitle(StartupItem it)
     {
         try
         {
@@ -359,7 +363,7 @@ public static class Startup
 
     /// <summary>Название приложения Microsoft Store, как в меню «Пуск» и на языке Windows («MSI Center», «Терминал Windows»).
     /// null — не нашли, тогда остаётся имя из пакета.</summary>
-    static string StoreTitle(string family)
+    static string? StoreTitle(string family)
     {
         try
         {
@@ -407,7 +411,7 @@ public static class Startup
 
     /// <summary>DisplayName пакета: готовый текст или ссылка на строку в его ресурсах («ms-resource:…», «@{пакет?ms-resource:…}»).
     /// Открываем ресурсы только этого же пакета: значение лежит в HKCU, и чужую ссылку (например, «@файл.dll,-1») не читаем.</summary>
-    internal static string PackageText(string full, string name, string s)
+    internal static string? PackageText(string full, string name, string? s)
     {
         s = s?.Trim();
         if (string.IsNullOrEmpty(s)) return null;
@@ -441,20 +445,29 @@ public static class Startup
     static bool IsProtected(string s) => System.Text.RegularExpressions.Regex.IsMatch(s ?? "", Protect, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>Путь к exe из строки запуска: "C:\..\a.exe" --min → C:\..\a.exe</summary>
-    public static string ExeOf(string cmd)
+    public static string? ExeOf(string? cmd)
     {
         if (string.IsNullOrWhiteSpace(cmd)) return null;
-        cmd = Environment.ExpandEnvironmentVariables(cmd.Trim());
-        if (cmd.StartsWith("\"")) { int e = cmd.IndexOf('"', 1); return e > 1 ? cmd[1..e] : null; }
-        int i = cmd.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
-        return i > 0 ? cmd[..(i + 4)] : cmd.Split(' ')[0];
+        cmd = cmd.Trim();
+        string p;
+        if (cmd.StartsWith("\"")) { int e = cmd.IndexOf('"', 1); if (e <= 1) return null; p = cmd[1..e]; }
+        else
+        {
+            int i = cmd.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+            p = i > 0 ? cmd[..(i + 4)] : cmd.Split(' ')[0];
+        }
+        if (!Path.IsPathFullyQualified(p) && !p.Contains('%'))
+            return p.Contains('\\') || p.Contains('/') ? null : p.Trim('"');   // голое имя найдёт Locate
+        var expanded = TrustedPaths.ExpandUserText(p).Trim().Trim('"');
+        return Path.IsPathFullyQualified(expanded) && SafeFs.IsLocal(expanded) ? Path.GetFullPath(expanded) : null;
     }
-    static string Describe(string cmd)
+    static string? Describe(string cmd)
     {
         try
         {
             var exe = ExeOf(cmd);
-            if (exe == null || !SafeFs.IsLocal(exe) || !File.Exists(exe)) return null;
+            if (exe == null || !SafeFs.IsLocalNoLinks(exe) || !File.Exists(exe)) return null;
+            if (!Helper.IsSystemPath(exe) && !AppSettings.ReadOnly) return Helper.Text(exe);   // HKCU-файл разбирает helper без прав
             var d = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe);
             var t = (d.FileDescription ?? "").Trim();
             if (t.Length < 3) t = (d.ProductName ?? "").Trim();
@@ -581,7 +594,7 @@ public static class Startup
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
     /// <summary>Полный путь к файлу по имени без папки: «App Paths», System32, Windows, PATH.</summary>
-    static string Locate(string exe)
+    static string? Locate(string? exe)
     {
         if (string.IsNullOrWhiteSpace(exe)) return null;
         exe = exe.Trim().Trim('"');
@@ -589,9 +602,9 @@ public static class Startup
         {
             if (Path.IsPathRooted(exe))
             {
-                if (!SafeFs.IsLocal(exe)) return null;   // строка из реестра: по сети не ходим
-                if (File.Exists(exe)) return exe;
-                return !Path.HasExtension(exe) && File.Exists(exe + ".exe") ? exe + ".exe" : null;
+                var trusted = TrustedPaths.FromUser(exe) ?? TrustedPaths.FromSystem(exe);
+                if (trusted != null) return trusted;
+                return null;
             }
             var name = Path.HasExtension(exe) ? exe : exe + ".exe";
             foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
@@ -599,15 +612,22 @@ public static class Startup
                 using var k = hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + name);
                 if (k?.GetValue(null) is string ap)
                 {
-                    ap = Environment.ExpandEnvironmentVariables(ap.Trim().Trim('"'));
-                    if (SafeFs.IsLocal(ap) && File.Exists(ap)) return ap;
+                    var trusted = TrustedPaths.FromUser(ap) ?? TrustedPaths.FromSystem(ap);
+                    if (trusted != null) return trusted;
                 }
             }
             var dirs = new List<string> { Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows) };
             dirs.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             foreach (var d in dirs)
             {
-                try { var f = Path.Combine(Environment.ExpandEnvironmentVariables(d.Trim('"')), name); if (SafeFs.IsLocal(f) && File.Exists(f)) return f; } catch { }
+                try
+                {
+                    var dir = TrustedPaths.FromUser(d) ?? TrustedPaths.FromSystem(d);
+                    if (dir == null) continue;
+                    var f = Path.Combine(dir, name);
+                    if (SafeFs.IsLocalNoLinks(f) && File.Exists(f)) return f;
+                }
+                catch { }
             }
         }
         catch { }
@@ -615,17 +635,17 @@ public static class Startup
     }
 
     /// <summary>Настоящий файл из строки запуска. Для rundll32/cmd/powershell — файл из аргументов.</summary>
-    public static string FileOf(string cmd)
+    public static string? FileOf(string? cmd)
     {
         if (string.IsNullOrWhiteSpace(cmd)) return null;
-        var x = Environment.ExpandEnvironmentVariables(cmd.Trim());
+        var x = TrustedPaths.ExpandUserText(cmd.Trim());
         var first = Locate(ExeOf(x));
         if (first != null && !Hosts.Contains(Path.GetFileName(first))) return first;
         foreach (System.Text.RegularExpressions.Match m in PathInArgs.Matches(x))
         {
             var f = m.Groups[1].Value;
             if (first != null && f.Equals(first, StringComparison.OrdinalIgnoreCase)) continue;
-            if (!Hosts.Contains(Path.GetFileName(f)) && SafeFs.IsLocal(f) && File.Exists(f)) return f;
+            if (!Hosts.Contains(Path.GetFileName(f)) && SafeFs.IsLocalNoLinks(f) && File.Exists(f)) return f;
         }
         return first;
     }
@@ -648,10 +668,13 @@ public static class Startup
                     {
                         using var k = un.OpenSubKey(sub);
                         if (k?.GetValue("DisplayIcon") is not string icon || string.IsNullOrWhiteSpace(icon)) continue;
-                        icon = Environment.ExpandEnvironmentVariables(icon.Trim());
-                        var iconFile = icon.Trim('"'); int c = iconFile.LastIndexOf(','); if (c > 2) iconFile = iconFile[..c].Trim().Trim('"');
-                        if (!SafeFs.IsLocal(iconFile) || !File.Exists(iconFile)) continue;
+                        var iconFile = icon.Trim(); int c = iconFile.LastIndexOf(','), iconIndex = 0;
+                        if (c > 2 && int.TryParse(iconFile[(c + 1)..].Trim(), out var parsedIndex)) { iconIndex = parsedIndex; iconFile = iconFile[..c].Trim().Trim('"'); }
+                        iconFile = TrustedPaths.FromUser(iconFile);
+                        if (iconFile == null) continue;
+                        icon = iconIndex != 0 ? iconFile + "," + iconIndex : iconFile;
                         var dir = (k.GetValue("InstallLocation") as string)?.Trim().Trim('"');
+                        dir = dir == null ? null : TrustedPaths.FromUser(dir);
                         if (string.IsNullOrEmpty(dir)) dir = Path.GetDirectoryName(iconFile);
                         if (!string.IsNullOrEmpty(dir)) res.Add((dir.TrimEnd('\\') + "\\", icon));
                     }
@@ -664,7 +687,7 @@ public static class Startup
     }
 
     /// <summary>Логотип приложения Microsoft Store по имени семейства пакета (Name_PublisherId).</summary>
-    static string StoreLogo(string family)
+    static string? StoreLogo(string family)
     {
         try
         {
@@ -678,8 +701,13 @@ public static class Startup
                 if (!full.StartsWith(name + "_", StringComparison.OrdinalIgnoreCase) || !full.EndsWith("_" + pub, StringComparison.OrdinalIgnoreCase)) continue;
                 using var k = repo.OpenSubKey(full);
                 var dir = k?.GetValue("PackageRootFolder") as string;
-                var manifest = dir == null ? null : Path.Combine(dir, "AppxManifest.xml");
-                if (manifest == null || !SafeFs.IsLocal(manifest) || !File.Exists(manifest)) continue;
+                // HKCU пишет любая программа: читаем манифест только из настоящей защищённой папки пакета
+                if (dir == null || !InProtectedPackageRoot(dir, full, family)) continue;
+                var manifest = Path.Combine(dir, "AppxManifest.xml");
+                if (!SafeFs.IsLocal(manifest) || !SafeFs.IsLocalNoLinks(manifest) || !File.Exists(manifest)) continue;
+                long size;
+                try { size = new FileInfo(manifest).Length; } catch { continue; }
+                if (size > 256 * 1024) continue;   // обычный манифест меньше; не разбираем гигантский файл
                 var xml = File.ReadAllText(manifest);
                 // значок из списка приложений (квадратный) лучше, чем логотип магазина
                 foreach (var pat in new[] { @"Square44x44Logo=""([^""]+)""", @"<Logo>([^<]+)</Logo>" })
@@ -698,7 +726,7 @@ public static class Startup
     /// <summary>Находит для каждой записи настоящий файл и значок.</summary>
     static void ResolveFiles(List<StartupItem> items)
     {
-        List<(string Dir, string Icon)> uninstall = null;
+        List<(string Dir, string Icon)>? uninstall = null;
         foreach (var it in items)
         {
             try
@@ -707,7 +735,8 @@ public static class Startup
                 it.FilePath = it.Kind == StartKind.Folder ? (File.Exists(it.Command) ? it.Command : null) : FileOf(it.Command);
                 if (it.FilePath == null) continue;
                 if (it.Title == null && it.FilePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) it.Title = Describe("\"" + it.FilePath + "\"");
-                try { var c = (System.Diagnostics.FileVersionInfo.GetVersionInfo(it.FilePath).CompanyName ?? "").Trim(); if (c.Length >= 2) it.Company = c; } catch { }
+                if (Helper.IsSystemPath(it.FilePath))
+                    try { var c = (System.Diagnostics.FileVersionInfo.GetVersionInfo(it.FilePath).CompanyName ?? "").Trim(); if (c.Length >= 2) it.Company = c; } catch { }
                 it.IconPath = it.FilePath;
                 // у exe/dll нет своей картинки (служебные помощники, обновлялки) — берём значок программы из «Программ и компонентов»
                 var ext = Path.GetExtension(it.FilePath);
@@ -729,30 +758,60 @@ public static class Startup
     /// тестируемость и делало состояние недетерминированным).</summary>
     public static long DisabledRunPlaceholder => (long)1 << 62;
 
-    /// <summary>Включение/отключение как в Диспетчере задач — полностью обратимо.</summary>
-    public static void SetEnabled(StartupItem it, bool enable)
+    /// <summary>Включение/отключение как в Диспетчере задач — полностью обратимо.
+    /// false — Windows не подтвердила изменение; состояние строки в этом случае не меняется.</summary>
+    public static bool SetEnabled(StartupItem it, bool enable)
     {
+        bool ok;
         switch (it.Kind)
         {
             case StartKind.Task:
-                Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{it.TaskPath}\" {(enable ? "/ENABLE" : "/DISABLE")}", 30_000);
+                bool wasEnabled = true;
+                var (qc, xml) = Sh.Run(Sh.Sys32("schtasks.exe"), $"/Query /TN \"{it.TaskPath}\" /XML", 20_000, quiet: true);
+                if (qc == 0) wasEnabled = !xml.Contains("<Enabled>false</Enabled>", StringComparison.OrdinalIgnoreCase);
+                if (qc == 0 && wasEnabled != enable)
+                {
+                    // откат вернёт прежнее состояние: выключенную задачу снова включит, включённую — выключит
+                    if (enable) Backup.AddTaskOff(it.TaskPath!); else Backup.AddTask(it.TaskPath!);
+                }
+                var (code, _) = Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{it.TaskPath}\" {(enable ? "/ENABLE" : "/DISABLE")}", 30_000);
+                ok = code == 0;
                 break;
             case StartKind.Store:
-                using (var k = Registry.CurrentUser.OpenSubKey(it.TaskPath, true)) k?.SetValue("State", enable ? 2 : 1, RegistryValueKind.DWord);
+                ok = false;
+                try
+                {
+                    using var k = Registry.CurrentUser.OpenSubKey(it.TaskPath!, true);
+                    if (k != null)
+                    {
+                        // состояние из HKCU сохраняем для «Отката изменений» до записи
+                        if (Backup.Current != null) Backup.Record("HKCU", it.TaskPath!, "State", k);
+                        int want = enable ? 2 : 1;
+                        k.SetValue("State", want, RegistryValueKind.DWord);
+                        ok = k.GetValue("State") is int state && state == want;
+                    }
+                }
+                catch (Exception ex) { Log.Warn($"Автозагрузка, приложение Store: {ex.Message}"); }
                 break;
             default:
                 byte[] val = enable
                     ? new byte[] { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
                     : new byte[] { 3, 0, 0, 0 }.Concat(BitConverter.GetBytes(DisabledRunPlaceholder)).ToArray();
-                if (!Reg.Set(it.Hive, it.ApprovedPath, it.Name, val, RegistryValueKind.Binary)) throw new IOException("Не удалось сохранить изменение автозагрузки.");
+                ok = Reg.Set(it.Hive, it.ApprovedPath, it.Name, val, RegistryValueKind.Binary) && IsEnabled(it.Hive, it.ApprovedPath, it.Name) == enable;
                 break;
+        }
+        if (!ok)
+        {
+            Log.Warn($"Автозагрузка: «{it.Title ?? it.Name}» — Windows не подтвердила изменение");
+            return false;
         }
         it.Enabled = enable;
         Log.Write($"Автозагрузка: «{it.Title ?? it.Name}»: {(enable ? "включена" : "выключена")}");
+        return true;
     }
 
     /// <summary>Добавить программу в автозагрузку текущего пользователя.</summary>
-    public static string Add(string path, string args = null)
+    public static string? Add(string path, string? args = null)
     {
         var name = Path.GetFileNameWithoutExtension(path);
         if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
@@ -768,26 +827,50 @@ public static class Startup
         return name;
     }
 
-    /// <summary>Убрать запись из автозагрузки совсем (кроме защищённых и приложений Store).</summary>
-    public static void Remove(StartupItem it)
+    /// <summary>Убрать запись из автозагрузки совсем (кроме защищённых и приложений Store).
+    /// false — Windows не подтвердила удаление; строку в интерфейсе оставляем.</summary>
+    public static bool Remove(StartupItem it)
     {
-        if (!it.Removable) return;
+        if (!it.Removable) return false;
+        bool ok = false;
         switch (it.Kind)
         {
             case StartKind.Folder:
                 // папка автозагрузки в профиле доступна пользователю — удаляем только внутри неё, через SafeFs
                 foreach (var dir in new[] { Environment.GetFolderPath(Environment.SpecialFolder.Startup), Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup) })
                 {
-                    string root = !string.IsNullOrEmpty(dir) && Directory.Exists(dir) ? SafeFs.RootFinal(dir) : null;
-                    if (root != null && SafeFs.DeleteUnder(it.Command, root)) break;
+                    string? root = !string.IsNullOrEmpty(dir) && Directory.Exists(dir) ? SafeFs.RootFinal(dir) : null;
+                    if (root != null && SafeFs.DeleteUnder(it.Command, root)) { ok = !File.Exists(it.Command); if (ok) break; }
                 }
                 break;
-            case StartKind.Task: Sh.Run(Sh.Sys32("schtasks.exe"), $"/Delete /TN \"{it.TaskPath}\" /F", 30_000); break;
+            case StartKind.Task:
+                ok = Sh.Run(Sh.Sys32("schtasks.exe"), $"/Delete /TN \"{it.TaskPath}\" /F", 30_000).Code == 0;
+                break;
             case StartKind.Registry:
-                using (var root = Reg.Root(it.Hive)) using (var k = root.OpenSubKey(it.RunKey ?? RunCU, true)) k?.DeleteValue(it.Name, false);
+                try
+                {
+                    using (var root = Reg.Root(it.Hive))
+                    using (var k = root.OpenSubKey(it.RunKey ?? RunCU, true))
+                    {
+                        if (k != null)
+                        {
+                            // запись Run сохраняем до удаления: «Откат изменений» вернёт её
+                            if (Backup.Current != null) Backup.Record(it.Hive, it.RunKey ?? RunCU, it.Name, k);
+                            k.DeleteValue(it.Name, false);
+                        }
+                    }
+                    ok = !Reg.Has(it.Hive, it.RunKey ?? RunCU, it.Name);
+                }
+                catch (Exception ex) { Log.Warn($"Автозагрузка, удаление: {ex.Message}"); }
                 break;
         }
+        if (!ok)
+        {
+            Log.Warn($"Автозагрузка: «{it.Title ?? it.Name}» — Windows не подтвердила удаление");
+            return false;
+        }
         Log.Write($"Убрано из автозагрузки: {it.Title ?? it.Name}");
+        return true;
     }
 }
 
@@ -799,7 +882,7 @@ public static class Tools
     {
         var bcd = Sh.Sys32("bcdedit.exe");
         (int Code, string Output) Run(string command) => Sh.Run(bcd, command, 20_000);
-        string temporary = null;
+        string? temporary = null;
         if (on)
         {
             SafeBoot.CleanupStored();
@@ -849,7 +932,7 @@ Get-Volume | Where-Object { $_.DriveLetter -and $_.FileSystem -eq 'NTFS' -and $_
         foreach (var command in new[] { ("ipconfig.exe", "/flushdns"), ("netsh.exe", "winsock reset"), ("netsh.exe", "int ip reset") })
         {
             var (code, output) = Sh.Run(Sh.Sys32(command.Item1), command.Item2);
-            string skipped = null;
+            string? skipped = null;
             bool ok = command.Item2 == "int ip reset" ? NetIpResetOk(code, output, out skipped) : code == 0;
             if (!ok) throw new IOException("Сброс сети завершился не полностью. Проверьте журнал и настройки VPN/адресов.");
             if (skipped != null) Log.Skip("netsh int ip reset: Windows не дала сбросить один служебный раздел (" + skipped + "). Так бывает всегда, сеть сброшена");
@@ -863,7 +946,7 @@ Get-Volume | Where-Object { $_.DriveLetter -and $_.FileSystem -eq 'NTFS' -and $_
     /// (так на Windows 10 и 11). Успех: код 0, или код 1, когда строк «OK!» не меньше 10,
     /// а неудачная строка с тем же первым словом («Resetting»/«Сброс») не больше одной. skipped — эта строка.
     /// </summary>
-    internal static bool NetIpResetOk(int code, string output, out string skipped)
+    internal static bool NetIpResetOk(int code, string output, out string? skipped)
     {
         skipped = null;
         if (code == 0) return true;
@@ -877,41 +960,34 @@ Get-Volume | Where-Object { $_.DriveLetter -and $_.FileSystem -eq 'NTFS' -and $_
         skipped = failed.Count == 1 ? failed[0] : "без подробностей";
         return true;
     }
-
-    // ---- очистка кэша ожидания ОЗУ ----
-    [StructLayout(LayoutKind.Sequential)] struct LUID { public uint Lo; public int Hi; }
-    [StructLayout(LayoutKind.Sequential)] struct TOKEN_PRIVILEGES { public int Count; public LUID Luid; public int Attr; }
-    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr h, int acc, out IntPtr tok);
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValue(string s, string n, out LUID l);
-    [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr t, bool d, ref TOKEN_PRIVILEGES n, int l, IntPtr p, IntPtr r);
-    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
-    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-    [DllImport("ntdll.dll")] static extern int NtSetSystemInformation(int cls, ref int info, int len);
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-    class MEMORYSTATUSEX { public uint dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>(); public uint dwMemoryLoad; public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual; }
-    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)] static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX m);
-
-    public static ulong AvailMB() { var m = new MEMORYSTATUSEX(); GlobalMemoryStatusEx(m); return m.ullAvailPhys >> 20; }
-
-    public static void PurgeStandby()
-    {
-        ulong before = AvailMB();
-        OpenProcessToken(GetCurrentProcess(), 0x28, out var tok);
-        var tp = new TOKEN_PRIVILEGES { Count = 1, Attr = 2 };
-        LookupPrivilegeValue(null, "SeProfileSingleProcessPrivilege", out tp.Luid);
-        AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
-        CloseHandle(tok);
-        int cmd = 4;
-        int r = NtSetSystemInformation(80, ref cmd, 4);
-        if (r == 0) Log.Ok($"Память освобождена: было свободно {before:N0} МБ, стало {AvailMB():N0} МБ");
-        else Log.Warn($"Не удалось освободить память: Windows не разрешила (код 0x{r:X8})");
-    }
 }
 
 // ===================================================== ОТЧЁТ
 public static class Report
 {
-    public static string Write(SysInfo s, IEnumerable<Tweak> applied, long freed)
+    /// <summary>Сохранить отчёт на рабочий стол. null — сохранить не удалось (это не должно отменять уже сделанные изменения).</summary>
+    public static string? Write(SysInfo s, IEnumerable<Tweak>? applied, long freed) =>
+        WriteTo(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), s, applied, freed);
+
+    internal static string? WriteTo(string desktop, SysInfo s, IEnumerable<Tweak>? applied, long freed)
+    {
+        try
+        {
+            string text = Text(s, applied, freed);
+            if (string.IsNullOrWhiteSpace(desktop)) throw new IOException("Рабочий стол пользователя недоступен.");
+            string file = Path.Combine(desktop, $"Отчёт Merno {DateTime.Now:yyyy-MM-dd HH-mm}.txt");
+            Unelevated.WriteText(file, text);
+            Log.Ok($"Отчёт сохранён на рабочий стол: {Path.GetFileName(file)}");
+            return file;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Отчёт не сохранён: " + ex.Message);
+            return null;
+        }
+    }
+
+    internal static string Text(SysInfo s, IEnumerable<Tweak>? applied, long freed)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Merno {App.Version}: что сделано на компьютере");
@@ -929,11 +1005,8 @@ public static class Report
         sb.AppendLine("КАК ОТМЕНИТЬ ИЗМЕНЕНИЯ");
         sb.AppendLine("  1. Запустите Merno → «Настройки» → «Откат изменений» → выберите запись → «Вернуть как было».");
         sb.AppendLine("  2. Если не помогло: там же нажмите «Восстановление системы» и выберите точку «Merno» с нужной датой (если её удалось создать).");
-        sb.AppendLine("  Merno сохранил прежние настройки, так что вернуть можно всё, кроме удалённых приложений.");
+        sb.AppendLine("  Merno сохранил прежние настройки: вернуть можно настройки, записи автозагрузки из реестра и Store, лимит скорости. Ярлыки из папки автозагрузки, очистку файлов и удалённые приложения — нельзя.");
         sb.AppendLine(new string('=', 64));
-        string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), $"Отчёт Merno {DateTime.Now:yyyy-MM-dd HH-mm}.txt");
-        Unelevated.WriteText(file, sb.ToString());
-        Log.Ok($"Отчёт сохранён на рабочий стол: {Path.GetFileName(file)}");
-        return file;
+        return sb.ToString();
     }
 }

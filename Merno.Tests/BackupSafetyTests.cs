@@ -164,6 +164,28 @@ public class BackupSafetyTests
     }
 
     [Fact]
+    public void RollbackCoversStartupRunStoreAndSpeedLimit()
+    {
+        Assert.True(Backup.EntryAllowed(new RegEntry { Hive = "HKCU", Path = @"Software\Microsoft\Windows\CurrentVersion\Run", Name = "App" }));
+        Assert.True(Backup.EntryAllowed(new RegEntry { Hive = "HKLM", Path = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", Name = "App" }));
+        Assert.True(Backup.EntryAllowed(new RegEntry
+        {
+            Hive = "HKCU",
+            Path = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\Pkg_1\StartupTask",
+            Name = "State"
+        }));
+        Assert.False(Backup.EntryAllowed(new RegEntry
+        {
+            Hive = "HKCU",
+            Path = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\Pkg_1\StartupTask",
+            Name = "Other"
+        }));
+        foreach (var name in new[] { "DOMaxForegroundDownloadBandwidth", "DOMaxBackgroundDownloadBandwidth", "DOMaxDownloadBandwidth" })
+            Assert.True(Backup.EntryAllowed(new RegEntry { Hive = "HKLM", Path = @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", Name = name }));
+        Assert.False(Backup.EntryAllowed(new RegEntry { Hive = "HKLM", Path = @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", Name = "Other" }));
+    }
+
+    [Fact]
     public void DefenderRestoresSavedPreferencesInsteadOfDefaults()
     {
         const string snapshot = "{\"DisableRealtimeMonitoring\":true,\"DisableBehaviorMonitoring\":false,\"DisableIOAVProtection\":true,\"MAPSReporting\":0,\"SubmitSamplesConsent\":2}";

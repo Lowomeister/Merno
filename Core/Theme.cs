@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Markup;
@@ -18,9 +20,9 @@ namespace Merno.Core;
 /// </summary>
 public sealed class Theme
 {
-    public string Id { get; init; }
-    public string Name { get; init; }
-    public string Hint { get; init; }
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public string Hint { get; init; } = "";
     /// <summary>Оттенок нейтральных цветов (0–360) или null — оставить как есть.</summary>
     public double? NeutralHue { get; init; }
     /// <summary>Насыщенность нейтральных цветов, множитель (0 — чистый серый).</summary>
@@ -105,7 +107,7 @@ public sealed class Theme
 
     /// <summary>Значок в цветах темы: каждый пиксель — через Map, как пиксельный баннер (значок нарисован его палитрой);
     /// луна и блики (светлее 80%) остаются белыми.</summary>
-    public BitmapSource Logo(BitmapSource src)
+    public BitmapSource? Logo(BitmapSource? src)
     {
         if (IsBase || src == null) return src;
         var b = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);

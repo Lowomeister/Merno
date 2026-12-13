@@ -1,17 +1,19 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Text.Json;
 
 namespace Merno.Core;
 
-public class WinPending { public string Title, Size, Id; }
+public class WinPending { public string? Title, Size, Id; }
 
 /// <summary>Этап установки обновлений Windows — для подробного хода в интерфейсе.</summary>
 public enum WinStage { Searching, Downloading, Installing, Done }
 
 /// <summary>Один шаг установки: этап, номер обновления, всего обновлений и текущее название.</summary>
-public sealed record WinProgress(WinStage Stage, int Index, int Total, string Title, string Note = null);
+public sealed record WinProgress(WinStage Stage, int Index, int Total, string? Title, string? Note = null);
 
 /// <summary>Состояние активации Windows (только просмотр) и обновления Windows (не драйверы).</summary>
 public static class WinUpdate
@@ -62,7 +64,7 @@ public static class WinUpdate
     }
 
     /// <summary>Поиск ожидающих обновлений Windows (без драйверов). Может занять несколько минут.</summary>
-    public static (List<WinPending> List, string Error) FindPending()
+    public static (List<WinPending> List, string? Error) FindPending()
     {
         var (code, o) = Sh.PS(@"try {
   $s = New-Object -ComObject Microsoft.Update.Session
@@ -91,10 +93,10 @@ public static class WinUpdate
     }
 
     /// <summary>Скачать и установить все ожидающие обновления Windows (без драйверов).</summary>
-    public static (int Installed, bool Reboot, string Error) InstallAll() => InstallAll(null);
+    public static (int Installed, bool Reboot, string? Error) InstallAll() => InstallAll(null);
 
     /// <summary>Метка NOTE из скрипта установки → понятная фраза для строки хода.</summary>
-    static string NoteText(string note) => note?.Trim() switch
+    static string NoteText(string? note) => note?.Trim() switch
     {
         "лицензия" => "Windows не приняла условия лицензии",
         "скачивание" => "обновление не скачалось",
@@ -105,7 +107,7 @@ public static class WinUpdate
     /// Скачать и установить все ожидающие обновления Windows по одному.
     /// report получает поиск, скачивание и установку каждого обновления — интерфейс показывает это как есть.
     /// </summary>
-    public static (int Installed, bool Reboot, string Error) InstallAll(Action<WinProgress> report, ICollection<string> only = null)
+    public static (int Installed, bool Reboot, string? Error) InstallAll(Action<WinProgress>? report, ICollection<string>? only = null)
     {
         using var operation = SystemOperation.TryEnter();
         if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повторите позже.");

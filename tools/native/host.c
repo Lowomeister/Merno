@@ -38,6 +38,7 @@ static __typeof__(&BCryptCloseAlgorithmProvider) hash_close;
 static WCHAR root[MAX_PATH], self[MAX_PATH];
 static PSECURITY_DESCRIPTOR sd;
 static SECURITY_ATTRIBUTES sa;
+static int elevated(void);
 static void fail(const WCHAR *message) { MessageBoxW(NULL,message,L"Merno",MB_OK|MB_ICONERROR); ExitProcess(1); }
 static int trusted_sid(PSID sid) {
     PSID installer=NULL;
@@ -93,12 +94,15 @@ static void clear_overrides(void) {
 }
 static void environment(void) {
     clear_overrides();
-    WCHAR work[MAX_PATH], temp[MAX_PATH], sys[MAX_PATH], modules[2*MAX_PATH];
-    join(work,root,L"work"); directory(work);
-    unsigned char random[16]; if(BCryptGenRandom(NULL,random,sizeof random,BCRYPT_USE_SYSTEM_PREFERRED_RNG)) fail(L"Не удалось подготовить временную папку.");
-    WCHAR name[64]; _snwprintf(name,64,L"native-%lu-%02x%02x%02x%02x%02x%02x%02x%02x",GetCurrentProcessId(),random[0],random[1],random[2],random[3],random[4],random[5],random[6],random[7]);
-    join(temp,work,name); directory(temp);
-    SetEnvironmentVariableW(L"TEMP",temp); SetEnvironmentVariableW(L"TMP",temp);
+    if(elevated()) {
+        WCHAR work[MAX_PATH], temp[MAX_PATH];
+        join(work,root,L"work"); directory(work);
+        unsigned char random[16]; if(BCryptGenRandom(NULL,random,sizeof random,BCRYPT_USE_SYSTEM_PREFERRED_RNG)) fail(L"Не удалось подготовить временную папку.");
+        WCHAR name[64]; _snwprintf(name,64,L"native-%lu-%02x%02x%02x%02x%02x%02x%02x%02x",GetCurrentProcessId(),random[0],random[1],random[2],random[3],random[4],random[5],random[6],random[7]);
+        join(temp,work,name); directory(temp);
+        SetEnvironmentVariableW(L"TEMP",temp); SetEnvironmentVariableW(L"TMP",temp);
+    }
+    WCHAR sys[MAX_PATH], modules[2*MAX_PATH];
     GetSystemDirectoryW(sys,MAX_PATH);
     WCHAR programFiles[MAX_PATH]; SHGetFolderPathW(NULL,CSIDL_PROGRAM_FILES,NULL,SHGFP_TYPE_CURRENT,programFiles);
     _snwprintf(modules,2*MAX_PATH,L"%ls\\WindowsPowerShell\\v1.0\\Modules;%ls\\WindowsPowerShell\\Modules",sys,programFiles);
@@ -180,10 +184,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,LPWSTR unused,int show
     WCHAR programFiles[MAX_PATH];wcscpy(programFiles,root);join(root,programFiles,L"Merno");
     WCHAR expected[MAX_PATH];join(expected,root,L"Merno.exe");
     if(_wcsicmp(self,expected)||!trusted(programFiles)||!trusted(root)||!trusted(self)) fail(L"Запускайте установленный Merno.exe из Program Files\\Merno.");
-    if(!elevated()) {
-        SHELLEXECUTEINFOW info={0};info.cbSize=sizeof info;info.lpVerb=L"runas";info.lpFile=self;info.lpParameters=arguments();info.nShow=SW_SHOW;
-        return ShellExecuteExW(&info)?0:1;
-    }
     if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)(A;OICI;RC;;;OW)",SDDL_REVISION_1,&sd,NULL)) return 1;
     sa.nLength=sizeof sa;sa.lpSecurityDescriptor=sd;sa.bInheritHandle=FALSE;
     // после повышения прав — ещё раз: между проверкой и запуском файлы могли подменить

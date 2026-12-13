@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Security.AccessControl;
 using System.Security.Principal;
 
@@ -30,16 +32,18 @@ internal static class ProtectedCode
     {
         try
         {
-            string file = CleanupPaths.Normalize(path), root = CleanupPaths.Normalize(anchor);
+            string? file = CleanupPaths.Normalize(path), root = CleanupPaths.Normalize(anchor);
             if (file == null || root == null || !file.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) return false;
             if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0 || !TrustedAcl(new FileInfo(file).GetAccessControl())) return false;
-            for (var directory = new DirectoryInfo(Path.GetDirectoryName(file)); directory != null; directory = directory.Parent)
+            string? parent = Path.GetDirectoryName(file);
+            if (parent == null) return false;
+            for (DirectoryInfo? directory = new(parent); directory != null; directory = directory.Parent)
             {
                 if (CleanupPaths.ApprovedRoot(directory.FullName, new[] { directory.FullName }) == null || !TrustedAcl(directory.GetAccessControl())) return false;
                 if (string.Equals(directory.FullName.TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase)) return true;
             }
         }
-        catch { }
+        catch (Exception ex) { Log.Skip("Проверка защищённого файла не удалась: " + ex.Message); }
         return false;
     }
 

@@ -267,6 +267,8 @@
                                 <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,16,0,0" Padding="0,16,0,0">
                                     <DockPanel>
                                         <Button x:Name="BtnGo" DockPanel.Dock="Left" Content="Оптимизировать" Style="{StaticResource Big}" VerticalAlignment="Center"/>
+                                        <Button x:Name="BtnPreview" DockPanel.Dock="Left" Content="Что изменится" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                ToolTip="Показать точный список изменений. Ничего не будет применено."/>
                                         <TextBlock x:Name="HomeEstimate" Style="{StaticResource SubText}" Margin="16,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="520" HorizontalAlignment="Left"
                                                    Text="Займёт до 10 минут. Сохраните документы и закройте игры."/>
                                     </DockPanel>
@@ -1297,6 +1299,15 @@
 
             <!-- Строка состояния (над ней — полоска «Доступно обновление», MainWindow.Update.cs) -->
             <StackPanel Grid.Row="2">
+            <Border x:Name="AdminBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}"
+                    BorderThickness="0,1,0,0" Padding="48,8,48,8">
+                <DockPanel>
+                    <Button x:Name="AdminLogin" DockPanel.Dock="Right" Content="Запустить от администратора" Style="{StaticResource Primary}"
+                            Padding="14,4,14,4" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="AdminBannerText" VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource Text}"
+                               TextWrapping="Wrap"/>
+                </DockPanel>
+            </Border>
             <Border x:Name="UpdBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}"
                     BorderThickness="0,1,0,0" Padding="48,7,48,7">
                 <DockPanel>

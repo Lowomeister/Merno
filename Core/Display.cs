@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Runtime.InteropServices;
 
 namespace Merno.Core;
@@ -8,8 +10,8 @@ namespace Merno.Core;
 /// <summary>Монитор: имя, разрешение, текущая частота и все частоты, которые Windows разрешает при этом разрешении.</summary>
 public sealed class MonitorInfo
 {
-    public string Device;      // \\.\DISPLAY1
-    public string Name;
+    public string? Device;      // \\.\DISPLAY1
+    public string? Name;
     public int Width, Height, Now;
     public bool Primary;       // основной монитор Windows (не обязательно первый по номеру)
     public List<int> Rates = new();
@@ -48,9 +50,9 @@ public static class Display
         public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
     }
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string device, int index, ref DISPLAY_DEVICE dd, int flags);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int mode, ref DEVMODE dm);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsEx(string device, ref DEVMODE dm, IntPtr hwnd, int flags, IntPtr param);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevices(string? device, int index, ref DISPLAY_DEVICE dd, int flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string? device, int mode, ref DEVMODE dm);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsEx(string? device, ref DEVMODE dm, IntPtr hwnd, int flags, IntPtr param);
 
     const int ENUM_CURRENT_SETTINGS = -1, ATTACHED_TO_DESKTOP = 1, PRIMARY_DEVICE = 4;
     const int DM_DISPLAYFREQUENCY = 0x400000, CDS_UPDATEREGISTRY = 1, CDS_TEST = 2, DISP_CHANGE_SUCCESSFUL = 0;
@@ -90,7 +92,7 @@ public static class Display
     }
 
     /// <summary>Ставит частоту. Сначала спрашивает Windows, примет ли она такой режим. null — успех, иначе текст ошибки.</summary>
-    public static string SetRate(string device, int hz)
+    public static string? SetRate(string device, int hz)
     {
         try
         {

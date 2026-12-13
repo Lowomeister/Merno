@@ -95,6 +95,22 @@ public partial class MainWindow : Window
                 return;
             }
             guard = true; cb.IsEnabled = false;
+            if (!App.IsAdmin)
+            {
+                var jr = await RunElevatedJobAsync(new ElevatedJob { SoundDevices = new() { new() { Instance = d.Instance, Enabled = want } } },
+                    want ? "Включаю звук с правами администратора…" : "Выключаю звук с правами администратора…");
+                cb.IsEnabled = d.Present; guard = false;
+                if (jr == null || !string.IsNullOrEmpty(jr.Message))
+                {
+                    guard = true; cb.IsChecked = !d.Disabled; guard = false;
+                    if (!string.IsNullOrEmpty(jr?.Message)) SetStatus(jr.Message);
+                    return;
+                }
+                d.Disabled = !want; d.Error = false; d.Pending = jr.Reboot; d.Status = d.Disabled ? "Disabled" : "OK";
+                state.Text = Sound.State(d); state.Foreground = Paint(d); sub.Text = Sound.Advice(d);
+                SetStatus(jr.Reboot ? $"Устройство {(want ? "включится" : "выключится")} после перезагрузки компьютера" : (want ? "Звук включён" : "Звук выключен"));
+                return;
+            }
             (bool Ok, bool Reboot, string Error) r = (false, false, null);
             await Busy(want ? "Включаю звук…" : "Выключаю звук…", () => r = Sound.SetEnabled(d, want));
             cb.IsEnabled = d.Present; guard = false;
@@ -187,6 +203,18 @@ public partial class MainWindow : Window
                 return;
             }
             cb.IsEnabled = false;
+            if (!App.IsAdmin)
+            {
+                var jr = await RunElevatedJobAsync(new ElevatedJob { SoundParts = new() { new() { Instance = d.Instance, Endpoint = e.Id, Capture = e.Capture, Enabled = want } } },
+                    want ? "Включаю звук с правами администратора…" : "Отключаю звук с правами администратора…");
+                cb.IsEnabled = true;
+                var freshPart = d.Endpoints.FirstOrDefault(x => x.Id == e.Id) ?? e;
+                guard = true; cb.IsChecked = !freshPart.Off; guard = false;
+                Show(freshPart.Off);
+                if (jr == null || !string.IsNullOrEmpty(jr.Message)) { SetStatus(jr?.Message ?? "Не получилось изменить звук."); return; }
+                SetStatus($"{Sound.PartName(e)}: {(want ? "включено" : "отключено")}");
+                return;
+            }
             (bool Ok, string Error) r = (false, null);
             await Busy(want ? "Включаю…" : "Отключаю…", () => r = Sound.SetPart(d, e, want));
             cb.IsEnabled = true;

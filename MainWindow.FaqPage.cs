@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -37,7 +39,7 @@ public partial class MainWindow
 
     // Ссылка в каждом ответе — прямо на нужную функцию (по порядку вопросов в Faq; null — ссылка не нужна).
     // Page — как в ShowPageByName, Target — x:Name элемента, который подсветить. Особые: "tour" — обучение, "uri:…" — открыть адрес.
-    private static readonly (string Text, string Page, string Target)[] FaqLinks =
+    private static readonly (string? Text, string? Page, string? Target)[] FaqLinks =
     {
         ("Открыть «Настройку Windows»", "PageHome", "HomeSetup"),
         ("Открыть «Настройку Windows»", "PageHome", "HomeSetup"),
@@ -60,13 +62,13 @@ public partial class MainWindow
         ("Открыть «Безопасность Windows»", "uri:windowsdefender:", null),
     };
 
-    private void OpenFeature(string page, string target)
+    private void OpenFeature(string page, string? target)
     {
         if (page == "tour") { StartTour(); return; }
         if (page.StartsWith("uri:")) { Sh.Open(page[4..]); return; }
         try { ShowPageByName(page); } catch (Exception ex) { Log.Warn("Переход: " + ex.Message); return; }
         if (string.IsNullOrEmpty(target)) return;
-        string hint = target switch
+        string? hint = target switch
         {
             "HomeSetup" => "Пройдите шаги по порядку и нажмите «Начать». Лишний шаг можно пропустить.",
             "BakList" => "Выберите запись и нажмите «Вернуть как было».",
@@ -125,7 +127,7 @@ public partial class MainWindow
             var answer = new TextBlock { Style = (Style)FindResource("SubText"), Margin = new Thickness(18, 8, 0, 2), LineHeight = 21 };
             answer.Inlines.Add(new System.Windows.Documents.Run(Typo.Nbsp(a)));
             var link = i < FaqLinks.Length ? FaqLinks[i] : default;
-            if (link.Text != null)
+            if (link.Text != null && link.Page != null)
             {
                 var h = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(link.Text + " →")) { Foreground = B("Accent"), Cursor = System.Windows.Input.Cursors.Hand };
                 var (pg, tg) = (link.Page, link.Target);

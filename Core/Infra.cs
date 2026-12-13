@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Diagnostics;
 using System.Text;
 
@@ -13,8 +15,8 @@ public static class Log
 {
     public static readonly string DataDir;
     public static readonly string LogFile;
-    public static string DataWarning { get; private set; }
-    public static event Action<string, LogLevel> Written;
+    public static string? DataWarning { get; private set; }
+    public static event Action<string, LogLevel>? Written;
     private static readonly object _lock = new();
 
     /// <summary>Что заметили при подготовке папки данных (журнала ещё нет) — запишем, как только он появится.</summary>
@@ -24,7 +26,14 @@ public static class Log
     {
         string common = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Merno");
         // Ошибка защиты — ошибка запуска. В профиль пользователя не переходим.
-        TrustedDataDirectory.Prepare(common, n => { DataWarning = n; _startNotes.Add(n); });
+        try { TrustedDataDirectory.Prepare(common, n => { DataWarning = n; _startNotes.Add(n); }); }
+        catch (Exception ex)
+        {
+            // UI без прав может только читать уже созданную папку. Повышенный процесс, как и раньше,
+            // не должен продолжать работу с недоверенной папкой данных.
+            if (Environment.IsPrivilegedProcess) throw;
+            _startNotes.Add("Папка данных недоступна без прав: " + ex.Message);
+        }
         DataDir = common;
         LogDir = System.IO.Path.Combine(DataDir, "logs");
         try { Directory.CreateDirectory(LogDir); } catch { LogDir = DataDir; }
@@ -34,7 +43,7 @@ public static class Log
         if (_tidyNote != null) Write(_tidyNote, LogLevel.Skip);
     }
 
-    static string _tidyNote;
+    static string? _tidyNote;
 
     /// <summary>Журналы — отдельной папкой: ProgramData\Merno\logs (настройки и копии для отката — в корне).</summary>
     public static string LogDir { get; private set; }
@@ -50,7 +59,7 @@ public static class Log
     {
         try
         {
-            string root = SafeFs.RootFinal(DataDir);
+            string? root = SafeFs.RootFinal(DataDir);
             if (root == null) return;
             // журналы прежних версий лежали прямо в корне папки данных — переносим их в папку logs
             var old = Directory.GetFiles(DataDir, "log-*.txt").Concat(LogDir != DataDir ? Directory.GetFiles(LogDir, "log-*.txt") : Array.Empty<string>())
@@ -121,7 +130,7 @@ public static class Sh
     /// <summary>Вывод Run, если программа не уложилась во время и была остановлена (код -1).</summary>
     public const string TimedOut = "Программа не ответила вовремя и была остановлена.";
 
-    private static Encoding _oem;
+    private static Encoding? _oem;
     // Нативные утилиты (powercfg, sc, net, dism…) пишут в OEM-кодировке консоли (cp866 в русской Windows).
     private static Encoding OemEncoding()
     {
@@ -140,13 +149,13 @@ public static class Sh
     /// Иначе Windows сначала ищет программу рядом с Merno и в текущей папке (например, в «Загрузках»),
     /// и подброшенный туда файл запустился бы с правами администратора.
     /// </summary>
-    public static string Resolve(string file)
+    public static string? Resolve(string? file)
     {
         return Resolve(file, new[] { Environment.SystemDirectory, System.IO.Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0"),
                                     Environment.GetFolderPath(Environment.SpecialFolder.Windows) });
     }
 
-    internal static string Resolve(string file, IEnumerable<string> systemDirectories)
+    internal static string? Resolve(string? file, IEnumerable<string> systemDirectories)
     {
         if (string.IsNullOrWhiteSpace(file)) return null;
         if (System.IO.Path.IsPathFullyQualified(file)) return File.Exists(file) ? file : null;
@@ -161,7 +170,7 @@ public static class Sh
     }
 
     /// <param name="quiet">не писать ошибку в журнал — для проверок «есть ли такое», где «нет» — обычный ответ</param>
-    public static (int Code, string Output) Run(string file, string args, int timeoutMs = 600_000, bool quiet = false)
+    public static (int Code, string Output) Run(string? file, string? args, int timeoutMs = 600_000, bool quiet = false)
     {
         file = Resolve(file);
         if (file == null) return (-1, "Программа недоступна или её путь небезопасен.");
@@ -171,7 +180,7 @@ public static class Sh
             // winget при перенаправленном выводе пишет UTF-8, а не OEM-кодировку
             bool isWinget = System.IO.Path.GetFileName(file).StartsWith("winget", StringComparison.OrdinalIgnoreCase);
             var enc = isPs || isWinget ? new UTF8Encoding(false) : OemEncoding();
-            var psi = new ProcessStartInfo(file, args)
+            var psi = new ProcessStartInfo(file, args ?? "")
             {
                 UseShellExecute = false,
                 WorkingDirectory = Environment.SystemDirectory,   // не «Загрузки» — оттуда могли бы подгрузиться чужие файлы
@@ -237,14 +246,14 @@ public static class Sh
 
     /// <summary>Запуск программы с построчным выводом (UTF-8): каждая строка сразу уходит в onLine (фон-поток).
     /// Строки делятся и по «\r» — так затёртые «крутилки» не склеиваются с текстом.</summary>
-    public static (int Code, string Output) RunStream(string file, string args, Action<string> onLine, int timeoutMs = 600_000)
+    public static (int Code, string Output) RunStream(string? file, string? args, Action<string>? onLine, int timeoutMs = 600_000)
     {
         var sb = new StringBuilder();
         file = Resolve(file);
         if (file == null) return (-1, "Программа недоступна или её путь небезопасен.");
         try
         {
-            var psi = new ProcessStartInfo(file, args)
+            var psi = new ProcessStartInfo(file, args ?? "")
             {
                 UseShellExecute = false,
                 WorkingDirectory = Environment.SystemDirectory,   // не «Загрузки» — оттуда могли бы подгрузиться чужие файлы
@@ -306,7 +315,7 @@ public static class Sh
 
     /// <summary>Текст для строки в одинарных кавычках PowerShell. PowerShell считает кавычкой не только ', но и ‘ ’ ‚ ‛ —
     /// их тоже нужно удваивать, иначе имя файла с такой кавычкой выходит из строки и выполняется как код.</summary>
-    public static string Esc(string s)
+    public static string Esc(string? s)
     {
         if (string.IsNullOrEmpty(s)) return s ?? "";
         var sb = new StringBuilder(s.Length + 8);
