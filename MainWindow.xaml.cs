@@ -383,7 +383,7 @@ public partial class MainWindow : Window
     private readonly List<string> _forward = new();
     private bool _goingBack, _goingForward;
 
-    private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageStartup", "PageApps", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
+    private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageStartup", "PageApps", "PageAppUpdates", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
 
     /// <summary>Имя открытого раздела в том же виде, что в истории («Windows» — «Обновления Windows»).</summary>
     private string? CurrentPageName()
@@ -425,7 +425,7 @@ public partial class MainWindow : Window
 
     private void ShowPage(FrameworkElement page)
     {
-        var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageStartup, PageApps, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
+        var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
         int from = Array.FindIndex(pages, p => p.Visibility == Visibility.Visible), to = Array.IndexOf(pages, page);
         // история для «Назад»
         if (from >= 0 && from != to && !_goingBack)
@@ -467,7 +467,7 @@ public partial class MainWindow : Window
         if (page == PageUninstall) { ApDDel.IsChecked = true; Fire(BuildUninstallAsync, "Удаление программ"); }   // список свежий при каждом открытии
         if (page == PageStore) ApWWin.IsChecked = true;
         if (page == PageRollback) BuildBackups();
-        if (page == PageApps && !_appsBuilt) Fire(BuildAppsAsync, "Программы");
+        if ((page == PageApps || page == PageAppUpdates) && !_appsBuilt) Fire(BuildAppsAsync, "Программы");
         if (page == PageRuntime && !_runtimeBuilt) Fire(BuildRuntimeAsync, "Компоненты");
         if (page == PageStore) Fire(BuildStoreAsync, "Приложения Windows");
         if (page == PageMenu) Fire(BuildMenuAsync, "Контекстное меню");
