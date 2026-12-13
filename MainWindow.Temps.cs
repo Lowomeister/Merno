@@ -38,20 +38,30 @@ public partial class MainWindow : Window
         static string Sub(TempReading t) => t.C.HasValue ? (t.Extra ?? "") : (t.Why ?? "нет данных");
 
         // Своя строка датчика: название и подпись слева (одна строка, без переноса — строка не прыгает по высоте),
-        // градусы справа фиксированной ширины. Обновляются только тексты, строка не перестраивается.
+        // градусы справа с автошириной (MinWidth=64), чтобы «нет данных» и градусы никогда не обрезались.
         (Border Row, TextBlock Value, TextBlock Sub) SensorRow(TempReading t)
         {
             var row = new Border { Style = (Style)FindResource("Row"), MinHeight = 0, Padding = new Thickness(12, 8, 12, 8) };
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition());
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 64 });
             var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             left.Children.Add(new TextBlock { Text = t.Name, FontWeight = FontWeights.SemiBold, FontSize = 13.5, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
             var sub = new TextBlock { Text = Sub(t), Style = (Style)FindResource("SubText"), FontSize = 12.5, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 2, 0, 0) };
             sub.Visibility = sub.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             left.Children.Add(sub);
-            var value = new TextBlock { Text = Temps.Text(t.C), FontSize = 15, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Right,
-                                        Foreground = TempPaint(t.C), VerticalAlignment = VerticalAlignment.Center, FontFamily = (FontFamily)FindResource("Display") };
+            var value = new TextBlock
+            {
+                Text = Temps.Text(t.C),
+                FontSize = t.C.HasValue ? 15 : 12.5,
+                FontWeight = t.C.HasValue ? FontWeights.SemiBold : FontWeights.Normal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                TextAlignment = TextAlignment.Right,
+                Margin = new Thickness(10, 0, 0, 0),
+                Foreground = TempPaint(t.C),
+                VerticalAlignment = VerticalAlignment.Center,
+                FontFamily = (FontFamily)FindResource("Display")
+            };
             Grid.SetColumn(value, 1);
             g.Children.Add(left); g.Children.Add(value);
             row.Child = g;
@@ -69,6 +79,8 @@ public partial class MainWindow : Window
                     if (values.TryGetValue(i.ToString(), out var v) && all[i] is var t)
                     {
                         v.Value.Text = Temps.Text(t.C); v.Value.Foreground = TempPaint(t.C);
+                        v.Value.FontSize = t.C.HasValue ? 15 : 12.5;
+                        v.Value.FontWeight = t.C.HasValue ? FontWeights.SemiBold : FontWeights.Normal;
                         v.Sub.Text = Sub(t); v.Sub.Visibility = v.Sub.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
                     }
                 return;

@@ -57,7 +57,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        VerText.Text = "Версия " + App.Version;
+        VerText.Text = App.Version;
         Title = $"Merno {App.Version}";
         Log.Written += OnLog;
         PageLog.IsVisibleChanged += (_, _) => { if (PageLog.IsVisible && _logStale) Dispatcher.BeginInvoke(RefreshLogBox, System.Windows.Threading.DispatcherPriority.Background); };
@@ -963,27 +963,168 @@ public partial class MainWindow : Window
     }
 
     // ================================================================== МОЙ КОМПЬЮТЕР
+    private bool _sysHeroWired;
+    private int _sysHeroCols;
+
+    private void BuildSysHero(SysInfo s)
+    {
+        if (SysHeroCard == null || SysHeroGrid == null) return;
+        if (!_sysHeroWired)
+        {
+            _sysHeroWired = true;
+            SysHeroCard.SizeChanged += (_, _) => LayoutSysHero();
+        }
+
+        string cpu = System.Text.RegularExpressions.Regex.Replace(s.Cpu ?? "", @"\s+\d+-Core Processor|\(R\)|\(TM\)|CPU @.*$", "").Trim();
+        if (string.IsNullOrEmpty(cpu)) cpu = "—";
+        string cpuSub = s.Cores > 0
+            ? $"{s.Cores} {Plural(s.Cores, "ядро", "ядра", "ядер")} · {s.Threads} {Plural(s.Threads, "поток", "потока", "потоков")}"
+            : "";
+
+        string gpu = string.IsNullOrWhiteSpace(s.Gpu) ? "Встроенная графика" : s.Gpu;
+        if (gpu.Contains(" + ", StringComparison.Ordinal))
+        {
+            var gpus = gpu.Split(" + ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            gpu = gpus.FirstOrDefault(g => g.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)
+                                           || g.Contains("Radeon RX", StringComparison.OrdinalIgnoreCase)
+                                           || g.Contains("Arc ", StringComparison.OrdinalIgnoreCase)) ?? gpus[0];
+        }
+        string gpuSub = ShortDriver(s.GpuDriver) ?? (s.HasDGpu ? "дискретная" : "интегрированная");
+
+        string ram = s.RamGB > 0
+            ? $"{s.RamGB} ГБ" + (string.IsNullOrWhiteSpace(s.RamType) ? "" : $" {s.RamType}")
+            : "—";
+        var ramParts = new List<string>();
+        if (s.RamSpeed > 0) ramParts.Add($"{s.RamSpeed} МГц");
+        if (s.RamSticks > 0) ramParts.Add($"{s.RamSticks} {Plural(s.RamSticks, "планка", "планки", "планок")}");
+        string ramSub = string.Join(" · ", ramParts);
+
+        string os = System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim();
+        if (string.IsNullOrEmpty(os)) os = "Windows";
+        var osParts = new List<string>();
+        string diskTag = s.SysDisk != SysInfo.UnknownDisk ? $"{s.SysDisk} {s.SysBus}".Trim() : "";
+        if (!string.IsNullOrEmpty(diskTag)) osParts.Add(diskTag);
+        if (s.Build > 0) osParts.Add($"сборка {s.Build}");
+        string osSub = string.Join(" · ", osParts);
+
+        var pillars = new (string Glyph, string Label, string Value, string Sub, string? Tip)[]
+        {
+            ("\uE950", "ПРОЦЕССОР", cpu, cpuSub, string.IsNullOrWhiteSpace(s.Cpu) ? null : s.Cpu),
+            ("\uE7F4", "ВИДЕОКАРТА", gpu, gpuSub, string.IsNullOrWhiteSpace(s.Gpu) ? null : s.Gpu),
+            ("\uE964", "ПАМЯТЬ", ram, ramSub, string.IsNullOrWhiteSpace(s.RamModels) ? null : s.RamModels),
+            ("\uE770", "СИСТЕМА", os, osSub, string.IsNullOrWhiteSpace(s.OS) ? null : s.OS),
+        };
+
+        SysHeroGrid.Children.Clear();
+        foreach (var (glyph, label, value, sub, tip) in pillars)
+        {
+            var cell = new Border
+            {
+                BorderBrush = B("Line"),
+                Padding = new Thickness(16, 13, 16, 13),
+                SnapsToDevicePixels = true,
+                ToolTip = tip
+            };
+            var st = new StackPanel();
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 5) };
+            head.Children.Add(new TextBlock
+            {
+                Text = glyph,
+                FontFamily = (FontFamily)FindResource("Icons"),
+                FontSize = 11.5,
+                Foreground = B("Accent"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+            head.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            st.Children.Add(head);
+            st.Children.Add(new TextBlock
+            {
+                Text = value,
+                FontFamily = (FontFamily)FindResource("Display"),
+                FontSize = 14.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Text"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap
+            });
+            if (!string.IsNullOrEmpty(sub))
+            {
+                st.Children.Add(new TextBlock
+                {
+                    Text = sub,
+                    FontSize = 12,
+                    Foreground = B("Sub"),
+                    Margin = new Thickness(0, 3, 0, 0),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.NoWrap
+                });
+            }
+            cell.Child = st;
+            SysHeroGrid.Children.Add(cell);
+        }
+
+        SysHeroCard.Visibility = Visibility.Visible;
+        _sysHeroCols = 0;
+        LayoutSysHero();
+    }
+
+    private void LayoutSysHero()
+    {
+        if (SysHeroGrid == null || SysHeroGrid.Children.Count != 4) return;
+        double w = SysHeroCard.ActualWidth;
+        int cols = w > 0 && w < 680 ? 2 : 4;
+        if (_sysHeroCols == cols) return;
+        _sysHeroCols = cols;
+
+        SysHeroGrid.ColumnDefinitions.Clear();
+        SysHeroGrid.RowDefinitions.Clear();
+        for (int c = 0; c < cols; c++)
+            SysHeroGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        int rows = cols == 4 ? 1 : 2;
+        for (int r = 0; r < rows; r++)
+            SysHeroGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        for (int idx = 0; idx < 4; idx++)
+        {
+            if (SysHeroGrid.Children[idx] is not Border cell) continue;
+            int r = idx / cols, c = idx % cols;
+            Grid.SetRow(cell, r);
+            Grid.SetColumn(cell, c);
+            cell.BorderThickness = new Thickness(c > 0 ? 1 : 0, r > 0 ? 1 : 0, 0, 0);
+        }
+    }
+
     private void BuildSystem()
     {
         var s = _ctx.S; if (s == null) return;
+        BuildSysHero(s);
         SysIssues.Children.Clear(); SysColL.Children.Clear(); SysColR.Children.Clear();
         int hL = 0, hR = 0;
         var visibleIssues = AdvicePolicy.VisibleIssues(_settings, s.Issues).ToList();
         foreach (var i in visibleIssues)
         {
+            if (SysIssues.Children.Count > 0)
+                SysIssues.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 10), SnapsToDevicePixels = true });
             var color = i.Severity == 2 ? B("Bad") : i.Severity == 1 ? B("Warn") : B("Ok");
-            var b = new Border { BorderBrush = color, BorderThickness = new Thickness(2, 0, 0, 0), Padding = new Thickness(16, 4, 0, 4), Margin = new Thickness(0, 0, 0, 16) };
             var dp = new DockPanel();
-            var ic = new TextBlock { Text = i.Severity == 0 ? "" : "", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 18, Foreground = color, Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Top };
+            var ic = new TextBlock { Text = i.Severity == 0 ? "\uE73E" : "\uE7BA", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 15, Foreground = color, Width = 22, Margin = new Thickness(0, 2, 10, 0), VerticalAlignment = VerticalAlignment.Top };
             DockPanel.SetDock(ic, Dock.Left);
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = i.Text, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
-            sp.Children.Add(new TextBlock { Text = i.Advice, Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0) });
-            dp.Children.Add(ic); dp.Children.Add(sp); b.Child = dp;
-            SysIssues.Children.Add(b);
+            sp.Children.Add(new TextBlock { Text = i.Text, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
+            if (!string.IsNullOrEmpty(i.Advice))
+                sp.Children.Add(new TextBlock { Text = i.Advice, Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 3, 0, 0) });
+            dp.Children.Add(ic); dp.Children.Add(sp);
+            SysIssues.Children.Add(dp);
         }
         SysIssuesEmpty.Visibility = visibleIssues.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (SysIssues.Children.Count > 0 && SysIssues.Children[^1] is FrameworkElement last) last.Margin = new Thickness(0);
         void Card(string glyph, string title, params (string k, string v)[] rows)
         {
             var b = new Border { Style = (Style)FindResource("CardBorder"), Margin = new Thickness(0, 0, 12, 12) };
