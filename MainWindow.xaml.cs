@@ -183,8 +183,13 @@ public partial class MainWindow : Window
         };
         SetAdvanced.Unchecked += (_, _) => { if (_settings.Advanced) SetAdvancedMode(false); };
         SetSideOpen.Checked += (_, _) => SetSide(true, true); SetSideOpen.Unchecked += (_, _) => SetSide(false, true);
+        // Боковое меню заменено верхней панелью навигации — скрываем устаревшую строку «Показывать названия в меню»
+        if (SetSideOpen.Parent is FrameworkElement sideDp && sideDp.Parent is Border sideRow)
+            sideRow.Visibility = Visibility.Collapsed;
+        else
+            SetSideOpen.Visibility = Visibility.Collapsed;
         // в «Настройках» галочка слева, а щёлкнуть можно по всей строке
-        foreach (var c in new[] { SetAdvanced, SetSideOpen, SetAutostart, SetAutoUpdate })
+        foreach (var c in new[] { SetAdvanced, SetAutostart, SetAutoUpdate })
         {
             var cb = c;
             if (cb.Parent is FrameworkElement dp && dp.Parent is Border row)

@@ -56,6 +56,60 @@ public static class Apps
     /// <summary>Пересчитать путь к winget (после того как Merno поставил его сам).</summary>
     public static void ResetWinget() => _exe = null;
 
+    internal static readonly TimeSpan AppxCacheTtl = TimeSpan.FromSeconds(60);
+    private static readonly object AppxCacheLock = new();
+    private static HashSet<string>? _cachedUserAppx;
+    private static long _cachedUserAppxTick;
+
+    /// <summary>Сбрасывает кэш списка Appx-пакетов текущего пользователя (после установки или удаления).</summary>
+    public static void InvalidateAppxCache()
+    {
+        lock (AppxCacheLock)
+        {
+            _cachedUserAppx = null;
+            _cachedUserAppxTick = 0;
+        }
+    }
+
+    internal static HashSet<string> GetUserAppxPackages(
+        bool force,
+        out bool appxOk,
+        Func<(int Code, string Output)>? queryAppx = null,
+        Func<long>? nowMs = null)
+    {
+        nowMs ??= static () => Environment.TickCount64;
+        if (!force)
+        {
+            lock (AppxCacheLock)
+            {
+                long elapsed = nowMs() - _cachedUserAppxTick;
+                if (_cachedUserAppx != null && elapsed >= 0 && elapsed < (long)AppxCacheTtl.TotalMilliseconds)
+                {
+                    appxOk = true;
+                    return _cachedUserAppx;
+                }
+            }
+        }
+
+        queryAppx ??= static () => Sh.PS("try { Get-AppxPackage | ForEach-Object { $_.Name }; 'MERNO_APPX_OK' } catch { 'MERNO_APPX_FAIL' }", 120_000);
+        var (code, o) = queryAppx();
+        var names = AppxNames(code, o, out appxOk);
+        lock (AppxCacheLock)
+        {
+            if (appxOk)
+            {
+                _cachedUserAppx = names;
+                _cachedUserAppxTick = nowMs();
+            }
+            else if (force)
+            {
+                _cachedUserAppx = null;
+                _cachedUserAppxTick = 0;
+            }
+        }
+        return names;
+    }
+
     /// <summary>Версия пакета «Установщик приложений» из имени папки
     /// (Microsoft.DesktopAppInstaller_1.29.380.0_x64__8wekyb3d8bbwe). Сравнивать только как System.Version:
     /// по тексту «1.9» оказывается «новее» «1.29».</summary>
@@ -194,7 +248,7 @@ public static class Apps
     /// (winget list обрезает длинные Id и не видит программы, поставленные не через winget).</summary>
     /// <param name="onDisk">ещё искать на дисках и в ярлыках (программа осталась на D: после переустановки Windows и в «Программах» её нет).
     /// После удаления не включать: от программы могла остаться папка.</param>
-    public static HashSet<string> Installed(IEnumerable<AppItem> apps, bool onDisk = true, Action? onAppxFailed = null)
+    public static HashSet<string> Installed(IEnumerable<AppItem> apps, bool onDisk = true, Action? onAppxFailed = null, bool forceAppxRefresh = false)
     {
         var names = new List<string>();
         var versions = new List<(string Name, string? Version)>();
@@ -218,14 +272,11 @@ public static class Apps
             catch { }
         }
         var res = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // приложения Магазина не видны в реестре — проверяем через Get-AppxPackage (один вызов)
+        // приложения Магазина не видны в реестре — проверяем через Get-AppxPackage (с кэшем на 60 с)
         HashSet<string>? appx = null;
         if (apps.Any(a => a.match?.StartsWith("appx:") == true))
         {
-            // явный маркер успеха: ошибка, таймаут или пустой ответ — это «не удалось узнать», а не «приложений нет»
-            // без -ErrorAction Stop: сбой одного пакета не должен прятать весь список
-            var (code, o) = Sh.PS("try { Get-AppxPackage | ForEach-Object { $_.Name }; 'MERNO_APPX_OK' } catch { 'MERNO_APPX_FAIL' }", 120_000);
-            appx = AppxNames(code, o, out bool appxOk);
+            appx = GetUserAppxPackages(forceAppxRefresh, out bool appxOk);
             if (!appxOk)
             {
                 Log.Warn("Не удалось получить список приложений Windows");
@@ -515,6 +566,7 @@ public static class Apps
             Log.Warn($"{a.name}: установить не получилось (код {code})");
             return (false, $"Не удалось установить {a.name}. Скачайте её с сайта, нажав «Сайт».");
         }
+        InvalidateAppxCache();
         Log.Ok($"Установлено: {a.name}.");
         return (true, $"{a.name} установлен.");
     }
@@ -773,7 +825,7 @@ public static class Apps
             for (int i = 0; i < 15 && !WingetAvailable(); i++) { Thread.Sleep(2000); ResetWinget(); }
             ok = ok || WingetAvailable();   // процесс мог оборваться при замене пакета, но обновление прошло
         }
-        if (ok) Log.Ok($"Обновлено: {u.Name}"); else Log.Warn($"{u.Name}: обновить не получилось (код {code})");
+        if (ok) { InvalidateAppxCache(); Log.Ok($"Обновлено: {u.Name}"); } else Log.Warn($"{u.Name}: обновить не получилось (код {code})");
         return ok;
     }
 
@@ -796,6 +848,7 @@ public static class Apps
             if (names.Count == 0) return (false, "Удалите это в «Параметры» → «Приложения».");
             var list = string.Join(",", names.Select(n => "'" + n + "'"));
             var (_, o) = Sh.PS($"$ok=$true; foreach ($n in @({list})) {{ Get-AppxPackage -Name $n | ForEach-Object {{ try {{ Remove-AppxPackage -Package $_.PackageFullName -ErrorAction Stop }} catch {{ $ok=$false }} }} }}; if ($ok) {{ 'OK' }} else {{ 'ERR' }}", 300_000);
+            InvalidateAppxCache();
             if (o.Contains("OK")) { Log.Ok($"Удалено: {a.name}."); return (true, null); }
             return (false, $"Не удалось удалить {a.name}. Удалите его в «Параметры» → «Приложения».");
         }
@@ -813,8 +866,9 @@ public static class Apps
                 Log.Warn($"{a.name}: winget не удалил (код {code}). Пробую удалить через «Программы и компоненты»");
                 break;
             }
+            if (removed > 0) InvalidateAppxCache();
             // winget мог ответить «готово», а программа осталась (портативные пакеты, запущенный процесс) — проверяем
-            if (removed > 0 && !Installed(new[] { a }, onDisk: false).Contains(a.name)) { Log.Ok($"Удалено: {a.name}."); return (true, null); }
+            if (removed > 0 && !Installed(new[] { a }, onDisk: false, forceAppxRefresh: true).Contains(a.name)) { Log.Ok($"Удалено: {a.name}."); return (true, null); }
             if (removed > 0) Log.Skip($"{a.name}: winget сообщил об удалении, но программа осталась на компьютере. Удаляю по записи в «Программах»");
         }
         // без winget или winget его не знает — ищем запись в «Программах и компонентах»
@@ -1113,9 +1167,24 @@ public static class Apps
 
     /// <summary>Есть ли на компьютере сам Microsoft Store (без него приложения не вернуть).</summary>
     /// <returns>true — есть, false — точно нет, null — не удалось проверить (ошибка или таймаут PowerShell).</returns>
-    public static bool? StorePresent()
+    public static bool? StorePresent(bool force = false) =>
+        StorePresentCore(
+            force,
+            static () => Sh.PS("try { if (Get-AppxPackage -Name Microsoft.WindowsStore -ErrorAction Stop) { 'MERNO_STORE_YES' } else { 'MERNO_STORE_NO' } } catch { 'MERNO_STORE_FAIL' }", 60_000),
+            static () => Environment.TickCount64);
+
+    internal static bool? StorePresentCore(bool force, Func<(int Code, string Output)> queryStore, Func<long> nowMs)
     {
-        var (code, o) = Sh.PS("try { if (Get-AppxPackage -Name Microsoft.WindowsStore -ErrorAction Stop) { 'MERNO_STORE_YES' } else { 'MERNO_STORE_NO' } } catch { 'MERNO_STORE_FAIL' }", 60_000);
+        if (!force)
+        {
+            lock (AppxCacheLock)
+            {
+                long elapsed = nowMs() - _cachedUserAppxTick;
+                if (_cachedUserAppx != null && elapsed >= 0 && elapsed < (long)AppxCacheTtl.TotalMilliseconds)
+                    return _cachedUserAppx.Contains("Microsoft.WindowsStore");
+            }
+        }
+        var (code, o) = queryStore();
         return StoreAnswer(code, o);
     }
 
@@ -1142,9 +1211,10 @@ public static class Apps
     {
         Log.Write("Устанавливаю Microsoft Store…"
 );
+        InvalidateAppxCache();
         Sh.Run(Sh.Sys32("wsreset.exe"), "-i", 600_000);
         // wsreset -i ставит Store в фоне — ждём до 3 минут
-        for (int i = 0; i < 36; i++) { if (StorePresent() == true) return true; Thread.Sleep(5000); }
+        for (int i = 0; i < 36; i++) { if (StorePresent(force: true) == true) { InvalidateAppxCache(); return true; } Thread.Sleep(5000); }
         return false;
     }
 }

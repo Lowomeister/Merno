@@ -23,6 +23,11 @@ public record RegOp(string Hive, string Path, string Name, object Value, Registr
 
 public class Ctx
 {
+    internal static readonly TimeSpan AppxCacheTtl = TimeSpan.FromSeconds(60);
+    private readonly object _appxLock = new();
+    private long _appxCachedAtTick;
+    private bool _hasAppxCache;
+
     public SysInfo? S;
     public HashSet<string> Appx = new(StringComparer.OrdinalIgnoreCase);
     public bool AppxKnown;
@@ -40,12 +45,59 @@ public class Ctx
         return (false, false, false);
     }
 
-    public void RefreshAppx()
+    public void InvalidateAppxCache()
     {
-        var (appxCode, o) = Sh.PS("Get-AppxPackage -AllUsers -ErrorAction Stop | ForEach-Object { $_.Name }", 120_000);
-        AppxKnown = appxCode == 0;
-        Appx = new HashSet<string>(o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0), StringComparer.OrdinalIgnoreCase);
-        var def = QueryDefenderStatus();
+        lock (_appxLock)
+        {
+            _hasAppxCache = false;
+            _appxCachedAtTick = 0;
+        }
+    }
+
+    public void RefreshAppx(bool force = false) =>
+        RefreshAppxCore(
+            force,
+            static () => Sh.PS("Get-AppxPackage -AllUsers -ErrorAction Stop | ForEach-Object { $_.Name }", 120_000),
+            QueryDefenderStatus,
+            static () => Environment.TickCount64);
+
+    internal void RefreshAppxCore(
+        bool force,
+        Func<(int Code, string Output)> queryAppx,
+        Func<(bool Ok, bool RealTimeEnabled, bool TamperProtected)> queryDefender,
+        Func<long> nowMs)
+    {
+        bool useCache;
+        lock (_appxLock)
+        {
+            long elapsed = nowMs() - _appxCachedAtTick;
+            useCache = !force && _hasAppxCache && AppxKnown && elapsed >= 0 && elapsed < (long)AppxCacheTtl.TotalMilliseconds;
+        }
+
+        if (!useCache)
+        {
+            var (appxCode, o) = queryAppx();
+            var parsed = new HashSet<string>(
+                (o ?? "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0),
+                StringComparer.OrdinalIgnoreCase);
+            lock (_appxLock)
+            {
+                AppxKnown = appxCode == 0;
+                Appx = parsed;
+                if (AppxKnown)
+                {
+                    _hasAppxCache = true;
+                    _appxCachedAtTick = nowMs();
+                }
+                else
+                {
+                    _hasAppxCache = false;
+                    _appxCachedAtTick = 0;
+                }
+            }
+        }
+
+        var def = queryDefender();
         DefenderDisabled = def.Ok && !def.RealTimeEnabled && !def.TamperProtected;
     }
     internal static bool DefenderIsDisabled(string status) => string.Equals(status?.Trim(), "False|False", StringComparison.OrdinalIgnoreCase);
@@ -129,8 +181,8 @@ public class Tweak
             throw new IOException($"Настройка «{Name}» применена не полностью: не удалось изменить {failed} {SysInfo.Plural(failed, "параметр", "параметра", "параметров")}. Прежние значения сохранены для отката.");
         }
         // Некоторые Do-твики меняют не реестр, а состояние Windows: проверяем, что оно действительно изменилось.
-        // Кэш списка приложений после удаления устарел — обновляем его до проверки.
-        if (c != null && (Id == "widgets" || Id == "xbox_bar")) c.RefreshAppx();
+        // Кэш списка приложений после удаления устарел — обновляем его принудительно до проверки.
+        if (c != null && (Id == "widgets" || Id == "xbox_bar")) c.RefreshAppx(force: true);
         if (!IsApplied(c))
             throw new IOException($"Настройка «{Name}» не применилась: Windows оставила прежнее состояние. Прежние значения сохранены для отката.");
         var cur = Backup.Current;
@@ -210,14 +262,21 @@ foreach ($a in @({list})) {{
     $n = $_.Name
     try {{ Remove-AppxPackage -Package $_.PackageFullName -ErrorAction Stop; ""OK $n"" }} catch {{ ""FAIL $n"" }} }}
 }}";
-        var (code, o) = Sh.PS(script.Replace("-ErrorAction SilentlyContinue", "-ErrorAction Stop"), 900_000);
-        foreach (var line in o.Split('\n').Select(l => l.Trim()))
+        try
         {
-            if (line.StartsWith("OK ")) Log.Write("    удалено: " + line[3..]);
-            else if (line.StartsWith("FAIL ")) Log.Warn("    не получилось удалить: " + line[5..]);
+            var (code, o) = Sh.PS(script.Replace("-ErrorAction SilentlyContinue", "-ErrorAction Stop"), 900_000);
+            foreach (var line in o.Split('\n').Select(l => l.Trim()))
+            {
+                if (line.StartsWith("OK ")) Log.Write("    удалено: " + line[3..]);
+                else if (line.StartsWith("FAIL ")) Log.Warn("    не получилось удалить: " + line[5..]);
+            }
+            if (code != 0 || o.Split('\n').Any(line => line.TrimStart().StartsWith("FAIL ")) || UserHasAppx(patterns))
+                throw new IOException("Не все приложения удалось удалить. Подробности записаны в журнал.");
         }
-        if (code != 0 || o.Split('\n').Any(line => line.TrimStart().StartsWith("FAIL ")) || UserHasAppx(patterns))
-            throw new IOException("Не все приложения удалось удалить. Подробности записаны в журнал.");
+        finally
+        {
+            Apps.InvalidateAppxCache();
+        }
     }
 
     public static List<Tweak> All() => new()
@@ -629,8 +688,15 @@ Get-AppxPackage -AllUsers *MicrosoftEdge* | Where-Object { $_.Name -notlike '*We
 Remove-Item ""$publicDesktop\Microsoft Edge.lnk"", ""$pd\Microsoft\Windows\Start Menu\Programs\Microsoft Edge.lnk"", ""$userDesktop\Microsoft Edge.lnk"" -Force
 Remove-Item ""$appdata\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Microsoft Edge.lnk"" -Force
 if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path ""$pf\Microsoft\Edge\Application\msedge.exe"")) { 'FAIL' } else { 'OK' }", 600_000);
-                if (code != 0 || !o.TrimEnd().EndsWith("OK", StringComparison.Ordinal) || o.Contains("FAIL")) throw new IOException("Удаление Edge не подтверждено. Проверьте журнал и повторите после перезагрузки.");
-                else Log.Ok("Edge удалён.");
+                if (code != 0 || !o.TrimEnd().EndsWith("OK", StringComparison.Ordinal) || o.Contains("FAIL"))
+                {
+                    c?.InvalidateAppxCache();
+                    Apps.InvalidateAppxCache();
+                    throw new IOException("Удаление Edge не подтверждено. Проверьте журнал и повторите после перезагрузки.");
+                }
+                c?.InvalidateAppxCache();
+                Apps.InvalidateAppxCache();
+                Log.Ok("Edge удалён.");
             } },
 
         // ================= ПРИЛОЖЕНИЯ =================
@@ -642,18 +708,18 @@ if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path "
                  "Калькулятор, Фотографии, Блокнот и Магазин останутся. Удалённое придётся ставить заново, и не всё есть в Microsoft Store.",
             // удаляем только у текущего пользователя, поэтому и проверяем только его (у -AllUsers пакеты остаются «подготовленными»)
             Test = c => !UserHasAppx(DebloatPackages),
-            Do = c => RemoveAppxUser(DebloatPackages) },
+            Do = c => { try { RemoveAppxUser(DebloatPackages); } finally { c?.InvalidateAppxCache(); } } },
         new Tweak { Id="widgets", Cat="Приложения", Rec=false, Game=true, CanRevert=false,
             Name="Удалить виджеты",
             Desc="Панель новостей и погоды.",
             Cond = s => s.IsWin11,
             Test = c => !c.HasAppx("MicrosoftWindows.Client.WebExperience"),
-            Do = c => RemoveAppx("MicrosoftWindows.Client.WebExperience") },
+            Do = c => { try { RemoveAppx("MicrosoftWindows.Client.WebExperience"); } finally { c?.InvalidateAppxCache(); } } },
         new Tweak { Id="xbox_bar", Cat="Приложения", CanRevert=false,
             Name="Удалить Xbox Game Bar",
             Desc="Панель Win+G. Xbox и Game Pass останутся.",
             Test = c => !c.HasAppx("Microsoft.XboxGamingOverlay"),
-            Do = c => RemoveAppx("Microsoft.XboxGamingOverlay") },
+            Do = c => { try { RemoveAppx("Microsoft.XboxGamingOverlay"); } finally { c?.InvalidateAppxCache(); } } },
         new Tweak { Id="onedrive", Cat="Приложения", Risk=1, CanRevert=false,
             Name="Удалить OneDrive",
             Desc="Файлы только в облаке станут недоступны.",
