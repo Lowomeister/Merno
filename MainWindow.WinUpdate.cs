@@ -69,22 +69,28 @@ public partial class MainWindow
             WinMain.Children.Clear();
             WinSide.Children.Clear();
 
-            // Карточки-заготовки: страница не пустая, пока идёт долгий поиск
-            var (actCard, actBody) = DrvCard("Активация Windows", Glyph.Key);
-            actBody.Children.Add(DrvRow("Проверяю активацию…", ""));
-            WinSide.Children.Add(actCard);
+            // Плоские секции правого инспектора и секции левого полотна: страница не пустая, пока идёт долгий поиск
+            WinSide.Children.Add(RailDivider());
+            WinSide.Children.Add(new TextBlock { Text = "АКТИВАЦИЯ WINDOWS", Style = (Style)FindResource("RailSecTitle") });
+            var actBody = new StackPanel();
+            actBody.Children.Add(new TextBlock { Text = "Проверяю активацию…", Style = (Style)FindResource("SubText") });
+            WinSide.Children.Add(actBody);
 
-            var (updCard, updBody) = DrvCard("Обновления Windows", Glyph.Sync);
+            var (updSec, _, updBody) = DrvSection("Обновления Windows", Glyph.Sync);
             updBody.Children.Add(DrvRow("Ищу обновления Windows…", "Обычно от 1 до 3 минут. Остальными разделами Merno можно пользоваться."));
-            WinMain.Children.Add(updCard);
+            TrimLastDivider(updBody);
+            WinMain.Children.Add(updSec);
 
-            var (drvCard, drvBody) = DrvCard("Обновления драйверов", Glyph.Download,
+            var (drvSec, _, drvBody) = DrvSection("Обновления драйверов", Glyph.Download,
                 "Драйверы из «Обновлений Windows».");
             drvBody.Children.Add(DrvRow("Ищу обновления драйверов…", "Иногда это занимает пару минут."));
-            WinMain.Children.Add(drvCard);
+            TrimLastDivider(drvBody);
+            WinMain.Children.Add(drvSec);
 
-            var (sysCard, sysBody) = DrvCard("Система", Glyph.Info);
-            WinSide.Children.Add(sysCard);
+            WinSide.Children.Add(RailDivider());
+            WinSide.Children.Add(new TextBlock { Text = "СИСТЕМА", Style = (Style)FindResource("RailSecTitle") });
+            var sysBody = new StackPanel();
+            WinSide.Children.Add(sysBody);
             FillWinSystem(sysBody);
 
             // три проверки параллельно: активация быстрая, списки обновлений — нет
@@ -95,13 +101,31 @@ public partial class MainWindow
             (bool? Active, string Text) act = (null, "Не удалось проверить активацию");
             try { act = await actTask; } catch (Exception ex) { Log.Warn("Активация: " + ex.Message); }
             actBody.Children.Clear();
-            if (act.Active == true) actBody.Children.Add(DrvRow(act.Text, "", null, B("Ok"), Glyph.Check));
-            else
+            var actLine = new StackPanel { Orientation = Orientation.Horizontal };
+            actLine.Children.Add(new TextBlock
             {
-                var open = new Button { Content = "Открыть параметры" };
+                Text = act.Active == true ? Glyph.Check : act.Active == false ? Glyph.Warn : Glyph.Info,
+                FontFamily = (FontFamily)FindResource("Icons"),
+                FontSize = 13,
+                Foreground = act.Active == true ? B("Ok") : act.Active == false ? B("Warn") : B("Sub"),
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 3, 9, 0)
+            });
+            actLine.Children.Add(new TextBlock
+            {
+                Text = act.Text,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = act.Active == true ? B("Ok") : act.Active == false ? B("Warn") : B("Text"),
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 260
+            });
+            actBody.Children.Add(actLine);
+            if (act.Active != true)
+            {
+                var open = new Button { Content = "Открыть параметры", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(12, 7, 12, 7) };
                 open.Click += (_, _) => WinUpdate.OpenActivationSettings();
-                actBody.Children.Add(DrvRow(act.Text, "", open,
-                    act.Active == false ? B("Warn") : null, act.Active == false ? Glyph.Warn : Glyph.Info));
+                actBody.Children.Add(open);
             }
 
             List<WinPending>? pending = new(); string? updErr = null;
@@ -133,14 +157,31 @@ public partial class MainWindow
         var s = _ctx.S;
         if (s == null)
         {
-            body.Children.Add(DrvRow("Сведения ещё собираются", "Откройте раздел чуть позже."));
+            body.Children.Add(new TextBlock { Text = "Сведения ещё собираются. Откройте раздел чуть позже.", Style = (Style)FindResource("SubText") });
             return;
         }
         string win = string.Join(" ", new[] { System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim(), s.Edition }.Where(x => !string.IsNullOrWhiteSpace(x)));
-        body.Children.Add(DrvRow(win.Length > 0 ? win : "Windows", ""));
-        body.Children.Add(DrvRow("Разрядность", Environment.Is64BitOperatingSystem ? "64-битная" : "32-битная"));
-        body.Children.Add(DrvRow("Перезагрузка", WinUpdate.RebootPending() ? "Требуется перезагрузка" : "Не требуется",
-            null, WinUpdate.RebootPending() ? B("Warn") : B("Ok"), WinUpdate.RebootPending() ? Glyph.Warn : Glyph.Check));
+        body.Children.Add(new TextBlock { Text = win.Length > 0 ? win : "Windows", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(new TextBlock { Text = Environment.Is64BitOperatingSystem ? "64-битная система" : "32-битная система", Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 3, 0, 10) });
+        bool reboot = WinUpdate.RebootPending();
+        var rb = new StackPanel { Orientation = Orientation.Horizontal };
+        rb.Children.Add(new TextBlock
+        {
+            Text = reboot ? Glyph.Warn : Glyph.Check,
+            FontFamily = (FontFamily)FindResource("Icons"),
+            FontSize = 12.5,
+            Foreground = B(reboot ? "Warn" : "Ok"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 1, 8, 0)
+        });
+        rb.Children.Add(new TextBlock
+        {
+            Text = reboot ? "Требуется перезагрузка" : "Перезагрузка не требуется",
+            FontSize = 12.5,
+            Foreground = B(reboot ? "Warn" : "Ok"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        body.Children.Add(rb);
     }
 
     private void RenderWinUpdates(StackPanel body, List<WinPending> list, string? err)
@@ -153,11 +194,13 @@ public partial class MainWindow
             var retry = new Button { Content = "Повторить" };
             retry.Click += (_, _) => { _winBuilt = false; Fire(BuildWinTabAsync, "Windows"); };
             body.Children.Add(DrvRow("Не удалось проверить обновления Windows", "Проверьте интернет и попробуйте позже.", retry, B("Warn"), Glyph.Warn));
+            TrimLastDivider(body);
             return;
         }
         if (list.Count == 0)
         {
             body.Children.Add(DrvRow("Обновлений нет", "", null, B("Ok"), Glyph.Check));
+            TrimLastDivider(body);
             return;
         }
 
@@ -239,11 +282,13 @@ public partial class MainWindow
             var retry = new Button { Content = "Повторить" };
             retry.Click += (_, _) => { _winBuilt = false; Fire(BuildWinTabAsync, "Windows"); };
             body.Children.Add(DrvRow("Не удалось проверить драйверы", "Проверьте интернет и попробуйте позже.", retry, B("Warn"), Glyph.Warn));
+            TrimLastDivider(body);
             return;
         }
         if (list.Count == 0)
         {
             body.Children.Add(DrvRow("Обновлений драйверов нет", "Всё свежее.", null, B("Ok"), Glyph.Check));
+            TrimLastDivider(body);
             return;
         }
 
@@ -292,6 +337,7 @@ public partial class MainWindow
             body.Children.Add(row);
             _drvUpdChecks[u.Id] = cb;
         }
+        TrimLastDivider(body);
         UpdateDrvSel();
     }
 

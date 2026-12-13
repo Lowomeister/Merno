@@ -22,7 +22,20 @@ public partial class MainWindow
     private void InitStartup()
     {
         BtnStartApply.Click += (_, _) => Fire(ApplyStartAsync, "Автозагрузка");
-        BtnStartSelNone.Click += (_, _) => { foreach (var (it, cb) in _startChecks.ToList()) cb.IsChecked = it.Enabled; _startSel.Clear(); UpdateStartSummary(); };
+        BtnStartSelNone.Click += (_, _) =>
+        {
+            _startSel.Clear();
+            foreach (var (it, cb) in _startChecks.ToList()) cb.IsChecked = it.Enabled;
+            UpdateStartSummary();
+        };
+        StartSearch.TextChanged += (_, _) =>
+        {
+            StartSearchHint.Visibility = string.IsNullOrEmpty(StartSearch.Text) ? Visibility.Visible : Visibility.Collapsed;
+            RenderStartup();
+        };
+        foreach (var rb in new[] { StartFilterAll, StartFilterOn, StartFilterOff })
+            rb.Checked += (_, _) => RenderStartup();
+        NarrowToolbar(StartFilter, searchMin: 210);
         SetOwn(BtnStartApply, false);
     }
 
@@ -49,13 +62,55 @@ public partial class MainWindow
         RenderStartup();
     }
 
-    /// <summary>Рисует уже прочитанный список автозагрузки: по группам, внутри — в выбранном порядке.</summary>
+    /// <summary>Короткая метка источника автозагрузки.</summary>
+    private static string StartKindLabel(StartKind kind) => kind switch
+    {
+        StartKind.Task => "Планировщик",
+        StartKind.Store => "Store",
+        StartKind.Folder => "Папка",
+        _ => "Реестр"
+    };
+
+    /// <summary>Аккуратная метка источника запуска рядом с названием.</summary>
+    private Border StartSourcePill(StartKind kind) => new()
+    {
+        Background = B("Surface2"),
+        BorderBrush = B("Line"),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(5),
+        Padding = new Thickness(6, 1, 6, 2),
+        Margin = new Thickness(8, 0, 0, 0),
+        VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock
+        {
+            Text = StartKindLabel(kind),
+            FontSize = 11,
+            FontWeight = FontWeights.Medium,
+            Foreground = B("Sub")
+        }
+    };
+
+    private bool MatchesStartFilter(StartupItem it, string query)
+    {
+        if (StartFilterOn.IsChecked == true && !it.Enabled) return false;
+        if (StartFilterOff.IsChecked == true && it.Enabled) return false;
+        if (query.Length == 0) return true;
+        return (it.Title != null && it.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
+            || (it.Name != null && it.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            || (it.Company != null && it.Company.Contains(query, StringComparison.OrdinalIgnoreCase))
+            || (it.FilePath != null && it.FilePath.Contains(query, StringComparison.OrdinalIgnoreCase))
+            || (it.Command != null && it.Command.Contains(query, StringComparison.OrdinalIgnoreCase))
+            || StartKindLabel(it.Kind).Contains(query, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Рисует уже прочитанный список автозагрузки: по группам, внутри — в выбранном порядке, с учётом поиска и фильтра.</summary>
     private void RenderStartup()
     {
         if (_startLoading) return;
         StartList.Children.Clear(); _startChecks.Clear();
         UpdateStartSummary();
         if (_startup.Count == 0) { StartList.Children.Add(new TextBlock { Text = "В автозагрузке ничего нет.", Foreground = B("Sub") }); return; }
+        string query = (StartSearch.Text ?? "").Trim();
         var byName = StringComparer.CurrentCultureIgnoreCase;
         IEnumerable<StartupItem> Order(IEnumerable<StartupItem> src) => _settings.SortStartup switch
         {
@@ -64,19 +119,46 @@ public partial class MainWindow
             _ => src.OrderBy(x => x.Title ?? x.Name, byName)
         };
         bool first = true;
+        int shown = 0;
         foreach (var (prot, title) in new[] { (false, "Программы"), (true, "Драйверы и защита") })
         {
-            var items = Order(_startup.Where(x => x.Protected == prot)).ToList();
+            var items = Order(_startup.Where(x => x.Protected == prot && MatchesStartFilter(x, query))).ToList();
             if (items.Count == 0) continue;
+            shown += items.Count;
             var (head, cnt) = ListHeader(title, first); first = false;
             cnt.Inlines.Add(new Run($"{items.Count}"));
             if (prot) cnt.Inlines.Add(new Run("  ·  лучше не выключать") { Foreground = B("Warn") });
             StartList.Children.Add(head);
             foreach (var it in items) StartList.Children.Add(StartRow(it));
         }
+        if (shown == 0)
+        {
+            var empty = new StackPanel { Margin = new Thickness(4, 14, 4, 0) };
+            empty.Children.Add(new TextBlock
+            {
+                Text = query.Length > 0 ? $"По запросу «{query}» ничего не найдено." : "В выбранном фильтре программ нет.",
+                Style = (Style)FindResource("SubText"),
+                FontSize = 13.5
+            });
+            var reset = new Button
+            {
+                Content = "Сбросить поиск и фильтр",
+                Style = (Style)FindResource("Link"),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            reset.Click += (_, _) =>
+            {
+                StartSearch.Text = "";
+                StartFilterAll.IsChecked = true;
+                RenderStartup();
+            };
+            empty.Children.Add(reset);
+            StartList.Children.Add(empty);
+        }
     }
 
-    /// <summary>Сводка справа: отмеченное и сколько записей включено.</summary>
+    /// <summary>Сводка справа: отмеченное, сколько записей включено, соотношение и разбивка по источникам.</summary>
     private void UpdateStartSummary()
     {
         // _startSel — строки, где галочку изменили, но ещё не применили
@@ -86,27 +168,67 @@ public partial class MainWindow
         BtnStartApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
         SetOwn(BtnStartApply, n > 0);
         BtnStartSelNone.Visibility = _startSel.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (_startLoading) { StartCount.Text = "…"; StartCountInfo.Text = "Ищу программы…"; return; }
+        if (_startLoading)
+        {
+            StartFilterAll.Content = "Все";
+            StartFilterOn.Content = "Включены";
+            StartFilterOff.Content = "Выключены";
+            StartCount.Text = "…";
+            StartRatioOn.Width = new GridLength(0, GridUnitType.Star);
+            StartRatioOff.Width = new GridLength(1, GridUnitType.Star);
+            StartBreakdownText.Visibility = Visibility.Collapsed;
+            StartCountInfo.Text = "Ищу программы…";
+            return;
+        }
+        int total = _startup.Count;
         int on = _startup.Count(x => x.Enabled);
-        StartCount.Text = _startup.Count == 0 ? "0" : $"{on} из {_startup.Count}";
-        StartCountInfo.Text = _startup.Count == 0 ? "Вместе с Windows ничего не запускается."
+        int off = total - on;
+        StartFilterAll.Content = $"Все · {total}";
+        StartFilterOn.Content = $"Включены · {on}";
+        StartFilterOff.Content = $"Выключены · {off}";
+        StartCount.Text = total == 0 ? "0" : $"{on} из {total}";
+        StartRatioOn.Width = new GridLength(total == 0 ? 0 : on, GridUnitType.Star);
+        StartRatioOff.Width = new GridLength(total == 0 ? 1 : off, GridUnitType.Star);
+
+        var kinds = new[] { StartKind.Registry, StartKind.Task, StartKind.Store, StartKind.Folder }
+            .Select(k => (Label: StartKindLabel(k), Count: _startup.Count(x => x.Kind == k)))
+            .Where(x => x.Count > 0)
+            .Select(x => $"{x.Label}\u00A0·\u00A0{x.Count}")
+            .ToList();
+        if (kinds.Count > 0)
+        {
+            StartBreakdownText.Text = string.Join("   ", kinds);
+            StartBreakdownText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            StartBreakdownText.Visibility = Visibility.Collapsed;
+        }
+
+        StartCountInfo.Text = total == 0 ? "Вместе с Windows ничего не запускается."
             : on == 0 ? "Всё выключено."
             : AdvicePolicy.StartupCandidates(_settings, _startup) == 0 ? "Включены только защищённые программы и те, которые вы решили оставить."
             : "Нужную программу можно оставить: в её меню «⋯» выберите «Не предлагать отключать».";
     }
 
-    /// <summary>Одна строка пояснения: кто сделал программу и откуда она запускается.</summary>
+    /// <summary>Одна строка пояснения: издатель или имя файла (источник показан меткой рядом с названием).</summary>
     private static string StartWhat(StartupItem it)
     {
         string? who = it.Company;
-        if (string.IsNullOrWhiteSpace(who) && it.FilePath != null && !it.FilePath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) who = Path.GetFileName(it.FilePath);
-        string? how = it.Kind switch { StartKind.Task => "через планировщик", StartKind.Store => "приложение Microsoft Store", StartKind.Folder => "из папки автозагрузки", _ => null };
-        var s = string.Join(" · ", new[] { who, how }.Where(x => !string.IsNullOrWhiteSpace(x)));
-        if (s.Length == 0) return "Запускается вместе с Windows";
-        return char.ToUpper(s[0]) + s[1..];
+        if (string.IsNullOrWhiteSpace(who) && it.FilePath != null && !it.FilePath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+            who = Path.GetFileName(it.FilePath);
+        if (!string.IsNullOrWhiteSpace(who))
+            return char.ToUpper(who[0]) + who[1..];
+        return it.Kind switch
+        {
+            StartKind.Task => "Задача планировщика Windows",
+            StartKind.Store => "Приложение Microsoft Store",
+            StartKind.Folder => "Ярлык в папке автозагрузки",
+            _ => "Запись в реестре Windows"
+        };
     }
 
-    /// <summary>Строка: галочка · значок · название · пояснение · «⋯».</summary>
+    /// <summary>Строка: галочка · значок · название + источник · пояснение · «⋯».</summary>
     private Border StartRow(StartupItem it)
     {
         string name = it.Title ?? it.Name;
@@ -114,6 +236,7 @@ public partial class MainWindow
         var title = new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis,
                                     ToolTip = it.Title != null && it.Title != it.Name ? $"{it.Title}\n{it.Name}" : null };
         var line = new TitleLine(title);
+        line.Children.Add(StartSourcePill(it.Kind));
         if (AdvicePolicy.StartupIgnored(_settings, it)) line.Children.Add(Chip("Нужна", "Sub"));
         // галочка = запускается с Windows; изменение — кнопкой «Применить»
         var cb = new CheckBox { IsChecked = _startSel.Contains(it) ? !it.Enabled : it.Enabled };
