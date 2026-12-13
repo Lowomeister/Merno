@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
@@ -202,7 +203,7 @@ public static class ShellMenu
                         if (v.GetValue("Extended") != null && !VerbHidden(v)) continue;  // и так видно только по Shift
                         var raw = Resolve(v.GetValue("MUIVerb") as string) ?? Resolve(v.GetValue("") as string);
                         if (raw == null && verb.Equals("runas", StringComparison.OrdinalIgnoreCase)) continue;   // «Запуск от имени администратора»
-                        var name = raw ?? (VerbNames.TryGetValue(verb, out var vn) ? vn : verb);
+                        var name = CleanDisplayName(raw ?? (VerbNames.TryGetValue(verb, out var vn) ? vn : verb));
                         var path = place + @"\shell\" + verb;
 
                         // привязываем к известным пунктам Windows, если это они
@@ -237,16 +238,28 @@ public static class ShellMenu
                         var clsid = hk?.GetValue("") as string;
                         if (string.IsNullOrEmpty(clsid) || !clsid.StartsWith("{")) clsid = h.StartsWith("{") ? h : null;
                         if (clsid == null || knownClsids.Contains(clsid) || CoreHandlers.Contains(clsid) || !seenH.Add(clsid)) continue;
-                        string? name = h.StartsWith("{") ? null : h;
-                        using (var cl = Registry.ClassesRoot.OpenSubKey(@"CLSID\" + clsid))
+                        string? clsidDefault = null;
+                        string? clsidMuiVerb = null;
+                        string? dll = null;
+                        try
                         {
-                            var n = Resolve(cl?.GetValue("") as string);
-                            if (!string.IsNullOrEmpty(n)) name = n;
+                            using var cl = Registry.ClassesRoot.OpenSubKey(@"CLSID\" + clsid);
+                            clsidMuiVerb = Resolve(cl?.GetValue("MUIVerb") as string)
+                                ?? Resolve(cl?.GetValue("LocalizedString") as string);
+                            clsidDefault = Resolve(cl?.GetValue("") as string);
                             using var ip = cl?.OpenSubKey("InprocServer32");
-                            var dll = ip?.GetValue("") as string ?? "";
-                            if (name == null && dll.Contains(@"\Windows\", StringComparison.OrdinalIgnoreCase)) continue;
+                            dll = ip?.GetValue("") as string;
                         }
-                        list.Add(new MenuItemInfo { Name = name ?? h, Where = where, Clsid = clsid });
+                        catch { /* read-only lookup; fall back safely */ }
+
+                        bool hasExplicitName = !IsGenericExtensionName(h)
+                            || !IsGenericExtensionName(clsidMuiVerb)
+                            || !IsGenericExtensionName(clsidDefault);
+                        if (!hasExplicitName && !string.IsNullOrEmpty(dll)
+                            && dll.Contains(@"\Windows\", StringComparison.OrdinalIgnoreCase)) continue;
+
+                        string displayName = ResolveHandlerDisplayName(h, clsidDefault, clsidMuiVerb, dll, clsid);
+                        list.Add(new MenuItemInfo { Name = displayName, Where = where, Clsid = clsid });
                     }
         }
 
@@ -257,6 +270,144 @@ public static class ShellMenu
     }
 
     static bool ClsidExists(string clsid) { using var cl = Registry.ClassesRoot.OpenSubKey(@"CLSID\" + clsid); return cl != null; }
+
+    internal const string UnknownExtensionFallback = "Расширение меню";
+
+    static readonly HashSet<string> GenericExtensionNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Shell Extension", "ShellExtension", "ShellEx", "Shell Ext",
+        "Context Menu", "ContextMenu", "Context Menu Handler", "ContextMenuHandler",
+        "Context Menu Extension", "ContextMenuExtension", "ContextMenuExt",
+        "Shell Context Menu", "Shell Context Menu Handler", "Shell Context Menu Extension",
+        "Extension", "Handler", "PSFactoryBuffer", "CLSID", "Menu", "MenuHandler"
+    };
+
+    static readonly HashSet<string> GenericDllNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "shellext", "shellex", "shellextension", "contextmenu", "contextmenuhandler",
+        "contextmenuext", "menuext", "extension", "handler", "shell", "ext", "main", "core", "app"
+    };
+
+    static readonly HashSet<string> GenericDirNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Windows", "System32", "SysWOW64", "Program Files", "Program Files (x86)",
+        "Common Files", "AppData", "Local", "Roaming", "bin", "lib", "x64", "x86", "win64", "win32", "dll"
+    };
+
+    /// <summary>Проверяет, является ли строка «сырым» GUID/CLSID вроде {a2a9545d-a0c2-...}.</summary>
+    internal static bool IsRawGuid(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var s = value.Trim();
+        return s.Length >= 32 && Guid.TryParse(s, out _);
+    }
+
+    /// <summary>Отсеивает пустые строки, сырые GUID и шаблонные заглушки вроде «Shell Extension».</summary>
+    internal static bool IsGenericExtensionName(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        var s = value.Trim();
+        if (IsRawGuid(s)) return true;
+        return GenericExtensionNames.Contains(s);
+    }
+
+    /// <summary>Гарантирует, что сырой {GUID} не попадёт в интерфейс или предпросмотр.</summary>
+    internal static string CleanDisplayName(string? value, string fallback = UnknownExtensionFallback)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return fallback;
+        var trimmed = value.Trim();
+        return IsRawGuid(trimmed) ? fallback : trimmed;
+    }
+
+    /// <summary>Подбирает понятное имя обработчика контекстного меню из реестра и DLL, никогда не возвращая сырой {GUID}.</summary>
+    internal static string ResolveHandlerDisplayName(
+        string? keyName,
+        string? clsidDefault,
+        string? clsidMuiVerb,
+        string? inprocDllPath,
+        string? clsid = null,
+        Func<string, string?>? fileDescriptionLookup = null)
+    {
+        if (!IsGenericExtensionName(clsidMuiVerb)) return clsidMuiVerb!.Trim();
+        if (!IsGenericExtensionName(clsidDefault)) return clsidDefault!.Trim();
+        if (!IsGenericExtensionName(keyName)) return keyName!.Trim();
+
+        var fromDll = CleanDllDisplayName(inprocDllPath, fileDescriptionLookup);
+        if (!IsGenericExtensionName(fromDll)) return fromDll!.Trim();
+
+        _ = clsid;
+        return UnknownExtensionFallback;
+    }
+
+    /// <summary>Извлекает человекочитаемое имя из пути DLL: сначала FileDescription/ProductName, затем чистое имя файла или папки программы.</summary>
+    internal static string? CleanDllDisplayName(string? rawDllPath, Func<string, string?>? fileDescriptionLookup = null)
+    {
+        var path = NormalizeModulePath(rawDllPath);
+        if (string.IsNullOrEmpty(path)) return null;
+
+        try
+        {
+            var desc = fileDescriptionLookup != null ? fileDescriptionLookup(path) : ReadFileDescriptionSafe(path);
+            if (!IsGenericExtensionName(desc)) return desc!.Trim();
+        }
+        catch { /* ignore inaccessible files */ }
+
+        try
+        {
+            var fileName = Path.GetFileNameWithoutExtension(path).Trim();
+            if (!string.IsNullOrEmpty(fileName) && !IsGenericExtensionName(fileName) && !GenericDllNames.Contains(fileName))
+                return fileName;
+
+            var dir = Path.GetDirectoryName(path);
+            while (!string.IsNullOrEmpty(dir))
+            {
+                var folder = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (string.IsNullOrEmpty(folder)) break;
+                if (!GenericDirNames.Contains(folder) && !IsGenericExtensionName(folder))
+                    return folder.Trim();
+                dir = Path.GetDirectoryName(dir);
+            }
+        }
+        catch { /* ignore malformed paths */ }
+
+        return null;
+    }
+
+    static string? NormalizeModulePath(string? rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath)) return null;
+        var s = rawPath.Trim();
+        if (s.StartsWith('"'))
+        {
+            int endQuote = s.IndexOf('"', 1);
+            if (endQuote > 1) s = s[1..endQuote];
+            else s = s.Trim('"');
+        }
+        else
+        {
+            int comma = s.IndexOf(',');
+            if (comma > 0) s = s[..comma];
+        }
+        s = s.Trim();
+        if (s.Length == 0) return null;
+        try { s = Environment.ExpandEnvironmentVariables(s).Trim(); } catch { }
+        return s.Length == 0 ? null : s;
+    }
+
+    static string? ReadFileDescriptionSafe(string path)
+    {
+        // Никогда не ходим по сетевым UNC-путям, чтобы не зависнуть на недоступной шаре
+        if (path.StartsWith(@"\\", StringComparison.Ordinal)) return null;
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var info = FileVersionInfo.GetVersionInfo(path);
+            if (!IsGenericExtensionName(info.FileDescription)) return info.FileDescription!.Trim();
+            if (!IsGenericExtensionName(info.ProductName)) return info.ProductName!.Trim();
+        }
+        catch { /* ignore IO/security errors */ }
+        return null;
+    }
 
     static bool StateHidden(MenuItemInfo i)
     {

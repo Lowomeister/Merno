@@ -90,11 +90,22 @@ public partial class MainWindow
         FilterMenu();
     }
 
+    private bool IsClassicMenuPreview() =>
+        Environment.OSVersion.Version.Build < 22000 || MenuClassic.IsChecked == true;
+
     private async void SetClassic(bool on)
     {
         if (_menuClassicGuard) return;
-        void Revert() { _menuClassicGuard = true; MenuClassic.IsChecked = !on; _menuClassicGuard = false; }
+        void Revert()
+        {
+            _menuClassicGuard = true;
+            MenuClassic.IsChecked = !on;
+            _menuClassicGuard = false;
+            UpdateMenuPreview();
+        }
         if (_busy) { Revert(); SetStatus("Подождите, Merno ещё занят"); return; }
+        // Сразу переключаем предпросмотр между Windows 11 и Windows 10, не дожидаясь перезапуска Проводника
+        UpdateMenuPreview();
         try
         {
             if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }, adminRequired: false))
@@ -217,7 +228,7 @@ public partial class MainWindow
         // «Отмеченные»: кнопки появляются вместе с первой галочкой и только нужные
         // _menuSel — пункты, где галочку изменили, но ещё не применили
         int toShow = _menuSel.Count(i => i.Hidden), toHide = _menuSel.Count(i => !i.Hidden), n = _menuSel.Count;
-        MenuSelCount.Text = n == 0 ? "Галочка означает, что пункт есть в меню. Измените нужное и нажмите «Применить»."
+        MenuSelCount.Text = n == 0 ? "Галочка — пункт в меню. Измените нужное и примените."
             : string.Join(" · ", new[] { toShow > 0 ? $"вернуть: {toShow}" : null, toHide > 0 ? $"убрать: {toHide}" : null }.Where(x => x != null));
         BtnMenuApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
         SetOwn(BtnMenuApply, n > 0);
@@ -226,16 +237,39 @@ public partial class MainWindow
         UpdateMenuPreview();
     }
 
-    /// <summary>Обновляет интерактивный предпросмотр меню Windows в боковой панели.</summary>
+    /// <summary>Обновляет визуальный предпросмотр контекстного меню Windows (сцена + всплывающее меню).</summary>
     private void UpdateMenuPreview()
     {
-        var model = MenuPreviewBuilder.Build(_menuItems, CurrentMenuScope(), _menuSel, _menuPreviewShowHidden);
+        var model = MenuPreviewBuilder.Build(_menuItems, CurrentMenuScope(), _menuSel, _menuPreviewShowHidden, isClassic: IsClassicMenuPreview());
         MenuPreviewSub.Text = MenuPreviewBuilder.FormatSummary(model);
+        MenuPreviewModeText.Text = model.IsClassicMode ? "Win 10" : "Win 11";
+        MenuPreviewModePill.ToolTip = model.IsClassicMode
+            ? "Классическое меню как в Windows 10"
+            : "Современное меню Windows 11";
+
+        // Обновляем мини-сцену Windows за всплывающим меню
+        MenuPreviewBreadcrumb.Text = model.Scene.Breadcrumb;
+        MenuPreviewStageGlyph.Text = model.Scene.StageGlyph;
+        MenuPreviewChromeBtns.Visibility = model.Scene.IsDesktop ? Visibility.Collapsed : Visibility.Visible;
+        MenuPreviewTargetTile.Visibility = model.Scene.IsDesktop ? Visibility.Collapsed : Visibility.Visible;
+        MenuPreviewDesktopIcons.Visibility = model.Scene.IsDesktop ? Visibility.Visible : Visibility.Collapsed;
+        MenuPreviewTargetIcon.Text = model.Scene.TargetGlyph;
+        MenuPreviewTargetName.Text = model.Scene.TargetName;
+        MenuPreviewTargetMeta.Text = model.Scene.TargetMeta;
+        MenuPreviewTargetMeta.Visibility = string.IsNullOrEmpty(model.Scene.TargetMeta) ? Visibility.Collapsed : Visibility.Visible;
+
+        // Переключаем визуальную форму всплывающего меню (Windows 11 ↔ Windows 10 Classic)
+        var corner = new CornerRadius(model.IsClassicMode ? 2 : 8);
+        MenuPreviewPopup.CornerRadius = corner;
+        MenuPreviewPopupShadow.CornerRadius = corner;
+        MenuPreviewWin11Bar.Visibility = model.ShowWin11QuickBar ? Visibility.Visible : Visibility.Collapsed;
+        MenuPreviewWin11Footer.Visibility = model.ShowWin11MoreOptions ? Visibility.Visible : Visibility.Collapsed;
+
         MenuPreviewList.Children.Clear();
 
         bool hasLiveEntries = model.Entries.Any(e => e.Kind == MenuPreviewEntryKind.Item);
         bool insertedEmpty = false;
-        var rowStyle = (Style)PageMenu.FindResource("MenuPreviewRowBtn");
+        var rowStyle = (Style)PageMenu.FindResource(model.IsClassicMode ? "MenuPreviewRowBtnClassic" : "MenuPreviewRowBtn");
 
         foreach (var entry in model.Entries)
         {
@@ -250,8 +284,8 @@ public partial class MainWindow
                         Text = model.TotalMatchingCount == 0 ? "Дополнительных пунктов нет" : "Все пункты скрыты",
                         Foreground = B("Sub"),
                         Opacity = 0.7,
-                        FontSize = 12,
-                        Margin = new Thickness(10, 5, 10, 5)
+                        FontSize = 11.5,
+                        Margin = new Thickness(10, 4, 10, 4)
                     });
                 }
                 MenuPreviewList.Children.Add(PreviewSeparator());
@@ -260,7 +294,7 @@ public partial class MainWindow
 
             if (entry.Kind == MenuPreviewEntryKind.BuiltIn)
             {
-                MenuPreviewList.Children.Add(BuildBuiltInPreviewRow(entry));
+                MenuPreviewList.Children.Add(BuildBuiltInPreviewRow(entry, model.IsClassicMode));
                 continue;
             }
 
@@ -282,49 +316,67 @@ public partial class MainWindow
     }
 
     private Border PreviewSeparator() =>
-        new() { Height = 1, Background = B("Line"), Margin = new Thickness(8, 4, 8, 4) };
+        new() { Height = 1, Background = B("Line"), Margin = new Thickness(6, 3, 6, 3) };
 
-    private Border BuildBuiltInPreviewRow(MenuPreviewEntry entry)
-    {
-        string glyph = entry.Label switch
+    private TextBlock PreviewIconSlot(MenuPreviewIconKind kind, Brush brush, double opacity) =>
+        new()
         {
-            "Открыть" => "\uE8E5",
-            "Обновить" => "\uE72C",
-            "Вид / Сортировка" => "\uE8CB",
-            "Создать" => "\uE710",
-            "Вырезать / Копировать" or "Копировать" => "\uE8C8",
-            _ => "\uE713"
-        };
-        var dp = new DockPanel();
-        var ic = new TextBlock
-        {
-            Text = glyph,
+            Text = MenuPreviewBuilder.IconGlyph(kind),
             FontFamily = (FontFamily)FindResource("Icons"),
-            FontSize = 11.5,
-            Foreground = B("Sub"),
-            Opacity = 0.75,
-            Width = 18,
+            FontSize = 12,
+            Foreground = brush,
+            Opacity = opacity,
+            Width = 16,
+            Height = 16,
             TextAlignment = TextAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 1, 6, 0)
+            Margin = new Thickness(0, 1, 8, 0)
         };
+
+    private TextBlock PreviewSubmenuChevron(double opacity = 0.58) =>
+        new()
+        {
+            Text = "\uE76C",
+            FontFamily = (FontFamily)FindResource("Icons"),
+            FontSize = 8.5,
+            Foreground = B("Sub"),
+            Opacity = opacity,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(6, 1, 0, 0)
+        };
+
+    private Border BuildBuiltInPreviewRow(MenuPreviewEntry entry, bool isClassic)
+    {
+        var dp = new DockPanel();
+        var ic = PreviewIconSlot(
+            entry.Icon,
+            entry.IsDefaultAction ? B("Text") : B("Sub"),
+            entry.IsDefaultAction ? 0.92 : 0.8);
         DockPanel.SetDock(ic, Dock.Left);
         dp.Children.Add(ic);
+
+        if (entry.HasSubmenu)
+        {
+            var chevron = PreviewSubmenuChevron();
+            DockPanel.SetDock(chevron, Dock.Right);
+            dp.Children.Add(chevron);
+        }
+
         dp.Children.Add(new TextBlock
         {
             Text = entry.Label,
-            FontSize = 12.5,
+            FontSize = 12,
             FontWeight = entry.IsDefaultAction ? FontWeights.SemiBold : FontWeights.Normal,
-            Foreground = B("Sub"),
-            Opacity = entry.IsDefaultAction ? 0.92 : 0.78,
+            Foreground = entry.IsDefaultAction ? B("Text") : B("Sub"),
+            Opacity = entry.IsDefaultAction ? 0.96 : 0.86,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         });
         return new Border
         {
             Child = dp,
-            Padding = new Thickness(8, 4, 8, 4),
-            Margin = new Thickness(0, 1, 0, 1),
+            Padding = isClassic ? new Thickness(8, 3.5, 8, 3.5) : new Thickness(8, 4.5, 8, 4.5),
+            Margin = new Thickness(0, isClassic ? 0 : 1, 0, isClassic ? 0 : 1),
             ToolTip = "Встроенный пункт Windows — скрыть нельзя"
         };
     }
@@ -333,35 +385,24 @@ public partial class MainWindow
     {
         var dp = new DockPanel();
 
-        var (glyph, glyphBrush, glyphOpacity) = entry.State switch
+        var (iconBrush, iconOpacity) = entry.State switch
         {
-            MenuPreviewItemState.PendingHide => ("\uE711", B("Bad"), 0.95),
-            MenuPreviewItemState.PendingShow => ("\uE710", B("Ok"), 1.0),
-            MenuPreviewItemState.Hidden => ("\uE711", B("Sub"), 0.55),
-            _ => ("\uE73E", B("Accent"), 0.9)
+            MenuPreviewItemState.PendingHide => (B("Sub"), 0.45),
+            MenuPreviewItemState.PendingShow => (B("Accent"), 1.0),
+            MenuPreviewItemState.Hidden => (B("Sub"), 0.5),
+            _ => (B("Text"), 0.84)
         };
 
-        var ic = new TextBlock
-        {
-            Text = glyph,
-            FontFamily = (FontFamily)FindResource("Icons"),
-            FontSize = 11.5,
-            Foreground = glyphBrush,
-            Opacity = glyphOpacity,
-            Width = 18,
-            TextAlignment = TextAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 1, 6, 0)
-        };
+        var ic = PreviewIconSlot(entry.Icon, iconBrush, iconOpacity);
         DockPanel.SetDock(ic, Dock.Left);
         dp.Children.Add(ic);
 
-        FrameworkElement? badge = entry.State switch
+        FrameworkElement? rightAdornment = entry.State switch
         {
             MenuPreviewItemState.PendingHide => new TextBlock
             {
                 Text = "уберётся",
-                FontSize = 11,
+                FontSize = 10.5,
                 Foreground = B("Bad"),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(6, 0, 0, 0)
@@ -369,7 +410,7 @@ public partial class MainWindow
             MenuPreviewItemState.PendingShow => new TextBlock
             {
                 Text = "вернётся",
-                FontSize = 11,
+                FontSize = 10.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Ok"),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -378,26 +419,27 @@ public partial class MainWindow
             MenuPreviewItemState.Hidden => new TextBlock
             {
                 Text = "скрыт",
-                FontSize = 11,
+                FontSize = 10.5,
                 Foreground = B("Sub"),
-                Opacity = 0.7,
+                Opacity = 0.65,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(6, 0, 0, 0)
             },
             MenuPreviewItemState.Visible when entry.IsJunk => PreviewJunkChip(),
+            MenuPreviewItemState.Visible when entry.HasSubmenu => PreviewSubmenuChevron(),
             _ => null
         };
 
-        if (badge != null)
+        if (rightAdornment != null)
         {
-            DockPanel.SetDock(badge, Dock.Right);
-            dp.Children.Add(badge);
+            DockPanel.SetDock(rightAdornment, Dock.Right);
+            dp.Children.Add(rightAdornment);
         }
 
         var label = new TextBlock
         {
             Text = entry.Label,
-            FontSize = 12.5,
+            FontSize = 12,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -405,7 +447,7 @@ public partial class MainWindow
         {
             case MenuPreviewItemState.PendingHide:
                 label.Foreground = B("Sub");
-                label.Opacity = 0.65;
+                label.Opacity = 0.45;
                 label.TextDecorations = TextDecorations.Strikethrough;
                 break;
             case MenuPreviewItemState.PendingShow:
@@ -414,7 +456,7 @@ public partial class MainWindow
                 break;
             case MenuPreviewItemState.Hidden:
                 label.Foreground = B("Sub");
-                label.Opacity = 0.55;
+                label.Opacity = 0.5;
                 break;
             default:
                 label.Foreground = B("Text");

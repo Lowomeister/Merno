@@ -35,6 +35,44 @@ internal enum MenuPreviewItemState
     Hidden
 }
 
+/// <summary>Категория значка Segoe Fluent Icons для пункта контекстного меню.</summary>
+internal enum MenuPreviewIconKind
+{
+    Open,
+    Print,
+    Shield,
+    Share,
+    Send,
+    Archive,
+    Media,
+    Image,
+    Terminal,
+    Edit,
+    Folder,
+    Pin,
+    History,
+    Search,
+    Copy,
+    Cut,
+    Delete,
+    Refresh,
+    View,
+    New,
+    Properties,
+    Disk,
+    App
+}
+
+/// <summary>Описание визуальной «сцены Windows» за всплывающим контекстным меню.</summary>
+internal sealed record MenuPreviewScene(
+    MenuScope Scope,
+    string Breadcrumb,
+    string StageGlyph,
+    string TargetName,
+    string TargetMeta,
+    string TargetGlyph,
+    bool IsDesktop);
+
 /// <summary>Строка модели предпросмотра контекстного меню Windows.</summary>
 internal sealed record MenuPreviewEntry(
     MenuPreviewEntryKind Kind,
@@ -42,7 +80,9 @@ internal sealed record MenuPreviewEntry(
     MenuPreviewItemState State,
     bool IsJunk = false,
     bool IsDefaultAction = false,
-    MenuItemInfo? Source = null)
+    MenuItemInfo? Source = null,
+    MenuPreviewIconKind Icon = MenuPreviewIconKind.App,
+    bool HasSubmenu = false)
 {
     public static MenuPreviewEntry Separator { get; } =
         new(MenuPreviewEntryKind.Separator, string.Empty, MenuPreviewItemState.BuiltIn);
@@ -52,6 +92,10 @@ internal sealed record MenuPreviewEntry(
 internal sealed record MenuPreviewModel(
     MenuScope Scope,
     string ScopeLabel,
+    bool IsClassicMode,
+    bool ShowWin11QuickBar,
+    bool ShowWin11MoreOptions,
+    MenuPreviewScene Scene,
     IReadOnlyList<MenuPreviewEntry> Entries,
     int TotalMatchingCount,
     int ActiveCount,
@@ -117,17 +161,95 @@ internal static class MenuPreviewBuilder
         return pending ? MenuPreviewItemState.PendingShow : MenuPreviewItemState.Hidden;
     }
 
+    /// <summary>Возвращает описание сцены Windows (заголовок Проводника, выбранный объект и значок) для активной области.</summary>
+    public static MenuPreviewScene GetScene(MenuScope scope) => ResolvePreviewScope(scope) switch
+    {
+        MenuScope.Folders => new(MenuScope.Folders, "Проводник · Папка", "\uE8B7", "Проекты", "Папка", "\uE8B7", IsDesktop: false),
+        MenuScope.Desktop => new(MenuScope.Desktop, "Рабочий стол", "\uE7F4", "Рабочий стол", string.Empty, "\uE7F4", IsDesktop: true),
+        MenuScope.Drives => new(MenuScope.Drives, "Этот компьютер · Диск C:", "\uE7F4", "Диск C:", "NTFS", "\uEDA2", IsDesktop: false),
+        _ => new(MenuScope.Files, "Проводник · Файл", "\uE8B7", "Документ.pdf", "248 КБ", "\uE8A5", IsDesktop: false)
+    };
+
+    /// <summary>Подбирает категорию значка по названию пункта контекстного меню.</summary>
+    public static MenuPreviewIconKind ClassifyIcon(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return MenuPreviewIconKind.App;
+        var s = label.Trim();
+
+        if (ContainsAny(s, "терминал", "terminal", "git", "bash", "powershell", "cmd", "консол")) return MenuPreviewIconKind.Terminal;
+        if (ContainsAny(s, "defender", "антивирус", "проверить с помощью", "encryption", "шифров", "безопасн", "kaspersky", "dr.web", "eset", "malwarebytes", "bitlocker")) return MenuPreviewIconKind.Shield;
+        if (ContainsAny(s, "7-zip", "winrar", "winzip", "peazip", "архив", "archive", "извлеч", "extract", "compress", "сжать", "zip", "rar")) return MenuPreviewIconKind.Archive;
+        if (ContainsAny(s, "печать", "print")) return MenuPreviewIconKind.Print;
+        if (ContainsAny(s, "поделиться", "предоставить доступ", "share")) return MenuPreviewIconKind.Share;
+        if (ContainsAny(s, "отправить", "sendto", "почт", "mail")) return MenuPreviewIconKind.Send;
+        if (ContainsAny(s, "clipchamp", "vlc", "передать на устройство", "воспроизвед", "воспроизвести", "медиаплеер", "плейлист", "видео", "музык", "media", "video", "audio", "play", "cast", "mpc-hc", "potplayer", "aimp", "foobar")) return MenuPreviewIconKind.Media;
+        if (ContainsAny(s, "фотограф", "paint", "designer", "обои", "фоном рабочего стола", "wallpaper", "photos", "картин", "изображен", "image", "photoshop", "gimp")) return MenuPreviewIconKind.Image;
+        if (ContainsAny(s, "bing", "визуальный поиск", "copilot", "поиск", "search")) return MenuPreviewIconKind.Search;
+        if (ContainsAny(s, "прежнюю версию", "previous version", "истори")) return MenuPreviewIconKind.History;
+        if (ContainsAny(s, "закрепить", "избранн", "pin", "taskband", "startallback", "start menu")) return MenuPreviewIconKind.Pin;
+        if (ContainsAny(s, "блокнот", "notepad", "code", "изменить", "редактир", "edit", "sublime")) return MenuPreviewIconKind.Edit;
+        if (ContainsAny(s, "вырезать", "cut")) return MenuPreviewIconKind.Cut;
+        if (ContainsAny(s, "копировать", "copy", "путь")) return MenuPreviewIconKind.Copy;
+        if (ContainsAny(s, "удалить", "delete")) return MenuPreviewIconKind.Delete;
+        if (ContainsAny(s, "обновить", "refresh")) return MenuPreviewIconKind.Refresh;
+        if (ContainsAny(s, "вид", "сортиров", "view", "sort")) return MenuPreviewIconKind.View;
+        if (ContainsAny(s, "создать", "new")) return MenuPreviewIconKind.New;
+        if (ContainsAny(s, "библиотек", "library", "work folders", "рабочие папки", "папк", "folder")) return MenuPreviewIconKind.Folder;
+        if (ContainsAny(s, "диск", "storage", "cd burning", "portable", "drive")) return MenuPreviewIconKind.Disk;
+        if (ContainsAny(s, "свойства", "персонализац", "nvidia", "amd", "intel", "панель управления", "настройк", "properties")) return MenuPreviewIconKind.Properties;
+        if (ContainsAny(s, "открыть", "open")) return MenuPreviewIconKind.Open;
+
+        return MenuPreviewIconKind.App;
+    }
+
+    /// <summary>Возвращает глиф Segoe Fluent Icons / Segoe MDL2 Assets для категории значка.</summary>
+    public static string IconGlyph(MenuPreviewIconKind kind) => kind switch
+    {
+        MenuPreviewIconKind.Open => "\uE8E5",
+        MenuPreviewIconKind.Print => "\uE749",
+        MenuPreviewIconKind.Shield => "\uE83D",
+        MenuPreviewIconKind.Share => "\uE72D",
+        MenuPreviewIconKind.Send => "\uE724",
+        MenuPreviewIconKind.Archive => "\uE7B8",
+        MenuPreviewIconKind.Media => "\uE714",
+        MenuPreviewIconKind.Image => "\uEB9F",
+        MenuPreviewIconKind.Terminal => "\uE756",
+        MenuPreviewIconKind.Edit => "\uE70F",
+        MenuPreviewIconKind.Folder => "\uE8B7",
+        MenuPreviewIconKind.Pin => "\uE718",
+        MenuPreviewIconKind.History => "\uE81C",
+        MenuPreviewIconKind.Search => "\uE721",
+        MenuPreviewIconKind.Copy => "\uE8C8",
+        MenuPreviewIconKind.Cut => "\uE8C6",
+        MenuPreviewIconKind.Delete => "\uE74D",
+        MenuPreviewIconKind.Refresh => "\uE72C",
+        MenuPreviewIconKind.View => "\uE8CB",
+        MenuPreviewIconKind.New => "\uE710",
+        MenuPreviewIconKind.Properties => "\uE713",
+        MenuPreviewIconKind.Disk => "\uEDA2",
+        _ => "\uE71D"
+    };
+
+    /// <summary>Определяет, открывает ли пункт вложенное подменю (показываем стрелку › справа).</summary>
+    public static bool HasSubmenu(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return false;
+        return ContainsAny(label, "отправить", "предоставить доступ", "добавить в библиотеку", "7-zip", "winrar", "peazip", "открыть с помощью");
+    }
+
     /// <summary>Строит правдивую модель предпросмотра контекстного меню Windows для выбранного типа объекта.</summary>
     public static MenuPreviewModel Build(
         IEnumerable<MenuItemInfo>? items,
         MenuScope scope,
         IReadOnlySet<MenuItemInfo>? pendingToggles = null,
-        bool showAlreadyHidden = false)
+        bool showAlreadyHidden = false,
+        bool isClassic = false)
     {
         var previewScope = ResolvePreviewScope(scope);
+        var scene = GetScene(previewScope);
         var matching = FilterByScope(items, previewScope)
             .OrderByDescending(i => i.System)
-            .ThenBy(i => i.Name ?? string.Empty, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(i => ShellMenu.CleanDisplayName(i.Name), StringComparer.CurrentCultureIgnoreCase)
             .ToList();
 
         int activeCount = 0;
@@ -161,12 +283,20 @@ internal static class MenuPreviewBuilder
 
             if (state != MenuPreviewItemState.Hidden || showAlreadyHidden)
             {
-                string label = string.IsNullOrWhiteSpace(item.Name) ? "(без названия)" : item.Name.Trim();
-                liveEntries.Add(new MenuPreviewEntry(MenuPreviewEntryKind.Item, label, state, item.Junk, IsDefaultAction: false, Source: item));
+                string label = ShellMenu.CleanDisplayName(item.Name);
+                liveEntries.Add(new MenuPreviewEntry(
+                    MenuPreviewEntryKind.Item,
+                    label,
+                    state,
+                    item.Junk,
+                    IsDefaultAction: false,
+                    Source: item,
+                    Icon: ClassifyIcon(label),
+                    HasSubmenu: HasSubmenu(label)));
             }
         }
 
-        var (topBuiltIns, bottomBuiltIns) = GetBuiltInEntries(previewScope);
+        var (topBuiltIns, bottomBuiltIns) = GetBuiltInEntries(previewScope, isClassic);
         var entries = new List<MenuPreviewEntry>(topBuiltIns.Length + liveEntries.Count + bottomBuiltIns.Length + 2);
         entries.AddRange(topBuiltIns);
         if (liveEntries.Count > 0)
@@ -177,9 +307,17 @@ internal static class MenuPreviewBuilder
         entries.Add(MenuPreviewEntry.Separator);
         entries.AddRange(bottomBuiltIns);
 
+        int builtInCount = entries.Count(e => e.Kind == MenuPreviewEntryKind.BuiltIn);
+        bool showWin11QuickBar = !isClassic && previewScope != MenuScope.Desktop;
+        bool showWin11MoreOptions = !isClassic;
+
         return new MenuPreviewModel(
             Scope: previewScope,
             ScopeLabel: ScopeLabel(previewScope),
+            IsClassicMode: isClassic,
+            ShowWin11QuickBar: showWin11QuickBar,
+            ShowWin11MoreOptions: showWin11MoreOptions,
+            Scene: scene,
             Entries: entries,
             TotalMatchingCount: matching.Count,
             ActiveCount: activeCount,
@@ -187,7 +325,7 @@ internal static class MenuPreviewBuilder
             PendingHideCount: pendingHideCount,
             PendingShowCount: pendingShowCount,
             ActiveJunkCount: activeJunkCount,
-            BuiltInCount: topBuiltIns.Length + bottomBuiltIns.Length);
+            BuiltInCount: builtInCount);
     }
 
     /// <summary>Краткая правдивая подпись под заголовком предпросмотра (без выдуманных метрик).</summary>
@@ -208,43 +346,58 @@ internal static class MenuPreviewBuilder
         return string.Join(" · ", parts);
     }
 
-    private static (MenuPreviewEntry[] Top, MenuPreviewEntry[] Bottom) GetBuiltInEntries(MenuScope scope) => scope switch
+    private static (MenuPreviewEntry[] Top, MenuPreviewEntry[] Bottom) GetBuiltInEntries(MenuScope scope, bool isClassic) => scope switch
     {
         MenuScope.Desktop => (
             new[]
             {
-                BuiltIn("Вид / Сортировка"),
-                BuiltIn("Обновить")
+                BuiltIn("Вид", MenuPreviewIconKind.View, hasSubmenu: true),
+                BuiltIn("Сортировка", MenuPreviewIconKind.View, hasSubmenu: true),
+                BuiltIn("Обновить", MenuPreviewIconKind.Refresh)
             },
             new[]
             {
-                BuiltIn("Создать"),
-                BuiltIn("Свойства / Персонализация")
+                BuiltIn("Создать", MenuPreviewIconKind.New, hasSubmenu: true),
+                BuiltIn("Персонализация", MenuPreviewIconKind.Properties)
             }),
         MenuScope.Drives => (
             new[]
             {
-                BuiltIn("Открыть", isDefault: true)
+                BuiltIn("Открыть", MenuPreviewIconKind.Open, isDefault: true)
             },
-            new[]
-            {
-                BuiltIn("Копировать"),
-                BuiltIn("Свойства")
-            }),
+            isClassic
+                ? new[]
+                {
+                    BuiltIn("Копировать", MenuPreviewIconKind.Copy),
+                    MenuPreviewEntry.Separator,
+                    BuiltIn("Свойства", MenuPreviewIconKind.Properties)
+                }
+                : new[]
+                {
+                    BuiltIn("Свойства", MenuPreviewIconKind.Properties)
+                }),
         _ => (
             new[]
             {
-                BuiltIn("Открыть", isDefault: true)
+                BuiltIn("Открыть", MenuPreviewIconKind.Open, isDefault: true)
             },
-            new[]
-            {
-                BuiltIn("Вырезать / Копировать"),
-                BuiltIn("Свойства")
-            })
+            isClassic
+                ? new[]
+                {
+                    BuiltIn("Вырезать", MenuPreviewIconKind.Cut),
+                    BuiltIn("Копировать", MenuPreviewIconKind.Copy),
+                    BuiltIn("Удалить", MenuPreviewIconKind.Delete),
+                    MenuPreviewEntry.Separator,
+                    BuiltIn("Свойства", MenuPreviewIconKind.Properties)
+                }
+                : new[]
+                {
+                    BuiltIn("Свойства", MenuPreviewIconKind.Properties)
+                })
     };
 
-    private static MenuPreviewEntry BuiltIn(string label, bool isDefault = false) =>
-        new(MenuPreviewEntryKind.BuiltIn, label, MenuPreviewItemState.BuiltIn, IsJunk: false, IsDefaultAction: isDefault, Source: null);
+    private static MenuPreviewEntry BuiltIn(string label, MenuPreviewIconKind icon, bool isDefault = false, bool hasSubmenu = false) =>
+        new(MenuPreviewEntryKind.BuiltIn, label, MenuPreviewItemState.BuiltIn, IsJunk: false, IsDefaultAction: isDefault, Source: null, Icon: icon, HasSubmenu: hasSubmenu);
 
     private static string[] SplitWhere(string? where)
     {
