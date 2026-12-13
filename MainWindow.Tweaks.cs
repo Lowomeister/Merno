@@ -47,9 +47,9 @@ public partial class MainWindow
     private (StackPanel Head, TextBlock Count) ListHeader(string title, bool first)
     {
         // в узкой колонке счётчик уходит на следующую строку, а не за край (HeaderLine)
-        var sp = new StackPanel { Margin = new Thickness(4, first ? 4 : 24, 0, 8) };
-        var cnt = new TextBlock { FontSize = 12.5, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
-        sp.Children.Add(HeaderLine(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Bottom, TextWrapping = TextWrapping.Wrap }, cnt));
+        var sp = new StackPanel { Margin = new Thickness(2, first ? 2 : 22, 0, 8) };
+        var cnt = new TextBlock { FontSize = 12, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
+        sp.Children.Add(HeaderLine(new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Bottom, TextWrapping = TextWrapping.Wrap }, cnt));
         return (sp, cnt);
     }
 
@@ -111,7 +111,7 @@ public partial class MainWindow
     /// </summary>
     private WrapPanel HeaderLine(TextBlock title, TextBlock cnt)
     {
-        var dot = new TextBlock { Text = "  ·  ", FontSize = 12.5, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
+        var dot = new TextBlock { Text = "  ·  ", FontSize = 12, Foreground = B("Sub"), Opacity = 0.7, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
         var wp = new WrapPanel();
         wp.Children.Add(title); wp.Children.Add(dot); wp.Children.Add(cnt);
         void Sync()
@@ -134,18 +134,19 @@ public partial class MainWindow
         return wp;
     }
 
-    /// <summary>Строка в карточке «Разделы»: название и число справа; щелчок прокручивает список к группе.</summary>
+    /// <summary>Строка в блоке «Разделы»: название и число справа; щелчок прокручивает список к группе.</summary>
     private FrameworkElement SideJump(string title, FrameworkElement target, out TextBlock right)
     {
         var dp = new DockPanel();
-        var n = new TextBlock { Foreground = B("Sub"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+        var n = new TextBlock { Foreground = B("Sub"), Opacity = 0.85, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
         DockPanel.SetDock(n, Dock.Right);
         dp.Children.Add(n);
-        dp.Children.Add(new TextBlock { Text = title, FontSize = 13.5, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
-        var b = new Border { Child = dp, Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(-10, 0, -10, 2), CornerRadius = new CornerRadius(6),
+        var label = new TextBlock { Text = title, FontSize = 13, Foreground = B("Text"), Opacity = 0.9, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        dp.Children.Add(label);
+        var b = new Border { Child = dp, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(-10, 0, -10, 1), CornerRadius = new CornerRadius(6),
                              Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
-        b.MouseEnter += (_, _) => b.Background = B("CardHover");
-        b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
+        b.MouseEnter += (_, _) => { b.Background = B("CardHover"); label.Opacity = 1.0; };
+        b.MouseLeave += (_, _) => { b.Background = Brushes.Transparent; label.Opacity = 0.9; };
         b.MouseLeftButtonUp += (_, _) =>
         {
             if (target.Parent is FrameworkElement list && list.Parent is ScrollViewer sv && target.IsVisible)
