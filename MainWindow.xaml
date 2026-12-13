@@ -861,10 +861,53 @@
 
             <!-- КОНТЕКСТНОЕ МЕНЮ -->
             <local:PageShell x:Name="PageMenu" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
+                <local:PageShell.Resources>
+                    <Style x:Key="MenuPreviewRowBtn" TargetType="Button">
+                        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="BorderThickness" Value="0"/>
+                        <Setter Property="Padding" Value="8,5"/>
+                        <Setter Property="Margin" Value="0,1"/>
+                        <Setter Property="Cursor" Value="Hand"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="b" Property="Background" Value="{StaticResource CardHover}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="b" Property="Background" Value="{StaticResource AccentSoft}"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </local:PageShell.Resources>
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
                     <TextBlock Text="Контекстное меню" Style="{StaticResource H1}"/>
                     <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                Text="Уберите лишние пункты из меню правой кнопки мыши."/>
+                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0">
+                        <WrapPanel x:Name="MenuScopeBar" Orientation="Horizontal">
+                            <RadioButton x:Name="MenuScopeAll" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Все" IsChecked="True"
+                                         ToolTip="Показать пункты меню для всех объектов"/>
+                            <RadioButton x:Name="MenuScopeFiles" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Файлы"
+                                         ToolTip="Пункты меню при правом клике на файлы, картинки, видео и архивы"/>
+                            <RadioButton x:Name="MenuScopeFolders" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Папки"
+                                         ToolTip="Пункты меню при правом клике на папки и фон папки"/>
+                            <RadioButton x:Name="MenuScopeDesktop" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Рабочий стол"
+                                         ToolTip="Пункты меню при правом клике на рабочий стол и фон папки"/>
+                            <RadioButton x:Name="MenuScopeDrives" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Диски" Margin="0"
+                                         ToolTip="Пункты меню при правом клике на диски в Проводнике"/>
+                        </WrapPanel>
+                    </Border>
                 </StackPanel>
                 <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
                     <Border x:Name="MenuFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center" Margin="12,0,0,0">
@@ -891,6 +934,20 @@
                                 <TextBlock x:Name="MenuSelCount" Style="{StaticResource SubText}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                 <Button x:Name="BtnMenuApply" Content="Применить" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,16,0,0" Padding="14,9"/>
                                 <Button x:Name="BtnMenuSelNone" Content="Отменить изменения" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="MenuPreviewCard" Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="Предпросмотр меню Windows" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="MenuPreviewSub" Style="{StaticResource SubText}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="4" Margin="0,10,0,0">
+                                    <ScrollViewer x:Name="MenuPreviewScroll" MaxHeight="280" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                        <StackPanel x:Name="MenuPreviewList"/>
+                                    </ScrollViewer>
+                                </Border>
+                                <TextBlock x:Name="MenuPreviewHint" Style="{StaticResource SubText}" FontSize="11.5" Margin="0,8,0,0"
+                                           Text="Нажмите на пункт, чтобы убрать или вернуть его."/>
+                                <Button x:Name="BtnMenuPreviewHidden" Style="{StaticResource Link}" FontSize="12" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
