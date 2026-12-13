@@ -53,8 +53,8 @@ public partial class MainWindow
         root.Children.Add(body);
         var card = new Border
         {
-            Style = (Style)FindResource("CardBorder"), Padding = new Thickness(0),
-            Margin = new Thickness(0, 0, 0, 14), Child = root
+            Style = (Style)FindResource("CardBorder"), CornerRadius = new CornerRadius(8), Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 0, 12), Child = root
         };
         return (card, body);
     }

@@ -313,7 +313,7 @@
                                Text="Галочка означает, что настройка включена. Измените нужное и нажмите «Применить»."/>
                 </StackPanel>
                 <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
-                    <Border x:Name="TweakFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Border x:Name="TweakFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" Margin="12,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="TweakFilterAll" Style="{StaticResource Seg}" GroupName="tweakFilter" Content="Все" IsChecked="True"/>
                             <RadioButton x:Name="TweakFilterChanged" Style="{StaticResource Seg}" GroupName="tweakFilter" Content="Изменено"/>
@@ -331,10 +331,10 @@
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Изменения" FontWeight="SemiBold" FontSize="15"/>
-                                <TextBlock x:Name="TweakCount" Style="{StaticResource SubText}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                <TextBlock Text="ИЗМЕНЕНИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="TweakCount" Style="{StaticResource SubText}" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="TweakRebootNote" FontSize="13" Foreground="{StaticResource Warn}" Margin="0,8,0,0" Visibility="Collapsed">
                                     <Run Text="&#xE777;" FontFamily="{StaticResource Icons}" FontSize="12"/><Run Text="  Нужна перезагрузка"/>
                                 </TextBlock>
@@ -348,22 +348,22 @@
                             </StackPanel>
                         </Border>
                         <!-- «Наборы» скрыты: наборы — только в мастере на «Главной» -->
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16" Visibility="Collapsed">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Text="Наборы" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                <TextBlock Text="НАБОРЫ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,10" TextWrapping="Wrap"/>
                                 <Button x:Name="PRec" Style="{StaticResource ListBtn}" Margin="0,0,0,6"/>
                                 <Button x:Name="PGame" Style="{StaticResource ListBtn}" Margin="0,0,0,6"/>
                                 <Button x:Name="PMin" Style="{StaticResource ListBtn}"/>
                                 <TextBlock Style="{StaticResource SubText}" FontSize="12" Margin="0,8,0,0" Text="Набор только отмечает настройки. Чтобы применить их, нажмите кнопку выше."/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource CardBorder}" Padding="16,14,16,10" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16,14,16,10" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Разделы" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="РАЗДЕЛЫ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                 <StackPanel x:Name="TweakJump"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Style="{StaticResource SubText}" Margin="4,0,4,0">
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0">
                             <Run Text="Сохранённые настройки можно вернуть в разделе"/>
                             <Hyperlink x:Name="TweakRollbackLink" Foreground="{StaticResource Accent}">«Откат изменений»</Hyperlink><Run Text="."/>
                         </TextBlock>
@@ -385,9 +385,10 @@
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock x:Name="CleanTotalLabel" Text="Можно освободить" Style="{StaticResource SubText}"/>
+                                <TextBlock Text="ОЧИСТКА" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="CleanTotalLabel" Text="Можно освободить" Style="{StaticResource SubText}" FontSize="12"/>
                                 <TextBlock x:Name="CleanTotal" FontFamily="{DynamicResource Display}" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource Text}"
                                            Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                                 <TextBlock x:Name="CleanSelInfo" Style="{StaticResource SubText}" Margin="0,2,0,0"/>
@@ -398,10 +399,11 @@
                                 </StackPanel>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock x:Name="CleanDiskTitle" Text="Диск C:" FontWeight="SemiBold" FontSize="15"/>
-                                <TextBlock x:Name="CleanFreeDisk" Style="{StaticResource SubText}" Margin="0,4,0,10"/>
+                                <TextBlock Text="НАКОПИТЕЛЬ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8"/>
+                                <TextBlock x:Name="CleanDiskTitle" Text="Диск C:" FontWeight="SemiBold" FontSize="14.5" Foreground="{StaticResource Text}"/>
+                                <TextBlock x:Name="CleanFreeDisk" Style="{StaticResource SubText}" Margin="0,3,0,10"/>
                                 <Grid Height="4">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition x:Name="CleanDiskUsed" Width="0*"/>
@@ -415,7 +417,7 @@
                                 <StackPanel x:Name="DiskAnalyzeList" Margin="0,8,0,0" Visibility="Collapsed"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Style="{StaticResource SubText}" Margin="4,0,4,0"
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0"
                                    Text="Программы закрывать не нужно. Корзину и файлы видеокарты чистим, только если вы их отметите."/>
                     </StackPanel>
                 </ScrollViewer>
@@ -434,17 +436,18 @@
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><local:FlowColumns x:Name="StartList" Margin="0,0,0,20" VerticalAlignment="Top"/></ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Изменения" FontWeight="SemiBold" FontSize="15"/>
-                                <TextBlock x:Name="StartSelCount" Style="{StaticResource SubText}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                <TextBlock Text="ИЗМЕНЕНИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="StartSelCount" Style="{StaticResource SubText}" TextWrapping="Wrap"/>
                                 <Button x:Name="BtnStartApply" Content="Применить" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,16,0,0" Padding="14,9"/>
                                 <Button x:Name="BtnStartSelNone" Content="Отменить изменения" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Включено" Style="{StaticResource SubText}"/>
+                                <TextBlock Text="АВТОЗАГРУЗКА" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
+                                <TextBlock Text="Включено" Style="{StaticResource SubText}" FontSize="12"/>
                                 <TextBlock x:Name="StartCount" FontFamily="{DynamicResource Display}" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource Text}"
                                            Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                                 <TextBlock x:Name="StartCountInfo" Style="{StaticResource SubText}" Margin="0,2,0,0" TextWrapping="Wrap"/>
@@ -452,7 +455,7 @@
                                 <Button x:Name="BtnStartRefresh" Content="Обновить список" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Style="{StaticResource SubText}" Margin="4,0,4,0" TextWrapping="Wrap"
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0" TextWrapping="Wrap"
                                    Text="Изменения сработают при следующем включении компьютера."/>
                     </StackPanel>
                 </ScrollViewer>
@@ -462,30 +465,28 @@
             <!-- ПЕРВЫЙ ЗАПУСК: пошаговый мастер (MainWindow.FirstRun.cs) -->
             <ScrollViewer x:Name="PageFirstRun" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <local:PageShell Scrolling="False">
-                    <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                        <DockPanel>
-                            <Border DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton x:Name="FrTabFirst" Visibility="Collapsed" Style="{StaticResource Seg}" GroupName="frTabs" Content="Настройка" ToolTip="Пошаговая настройка Windows: режим, программы, внешний вид, драйверы"/>
-                                    <RadioButton x:Name="FrTabOpt" Style="{StaticResource Seg}" GroupName="frTabs" Content="Оптимизация" ToolTip="Проверка компьютера и настройка Windows по шагам"/>
-                                    <RadioButton x:Name="FrTabPc" Style="{StaticResource Seg}" GroupName="frTabs" Content="Мой компьютер"/>
-                                </StackPanel>
-                            </Border>
-                            <TextBlock Text="Главная" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                        </DockPanel>
+                    <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
+                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="FrTabOpt" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Обзор" ToolTip="Состояние системы, рекомендации и быстрые действия"/>
+                                <RadioButton x:Name="FrTabPc" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Мой компьютер"/>
+                                <RadioButton x:Name="FrTabFirst" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Мастер настройки" Margin="0" ToolTip="Пошаговая настройка Windows: режим, программы, внешний вид, драйверы"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="Мастер настройки" Style="{StaticResource H1}"/>
                         <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                    Text="Настройка Windows по шагам: режим, программы, внешний вид, драйверы. Лишнее можно пропустить."/>
                     </StackPanel>
                     <StackPanel x:Name="FirstRunPanelOld" local:PageShell.Part="Main"/>
                     <StackPanel local:PageShell.Part="Side">
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Как это работает" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="КАК ЭТО РАБОТАЕТ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                 <TextBlock Style="{StaticResource SubText}"
                                            Text="На каждом шаге отметьте нужное. Пока вы не нажали «Начать», ничего не меняется. В конце Merno сделает всё сам."/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Style="{StaticResource SubText}" Margin="4,0,4,0"
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0"
                                    Text="Сохранённые настройки можно вернуть в «Откате изменений». Очистку файлов и удаление приложений отменить нельзя."/>
                     </StackPanel>
                 </local:PageShell>
@@ -493,26 +494,24 @@
 
             <ScrollViewer x:Name="PageSystem" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <local:PageShell Scrolling="False">
-                    <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                        <DockPanel>
-                            <Border DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center">
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton x:Name="SysTabFirst" Visibility="Collapsed" Style="{StaticResource Seg}" GroupName="sysTabs" Content="Настройка" ToolTip="Пошаговая настройка Windows: режим, программы, внешний вид, драйверы"/>
-                                    <RadioButton x:Name="SysTabOpt" Style="{StaticResource Seg}" GroupName="sysTabs" Content="Оптимизация" ToolTip="Проверка компьютера и настройка Windows по шагам"/>
-                                    <RadioButton x:Name="SysTabPc" Style="{StaticResource Seg}" GroupName="sysTabs" Content="Мой компьютер"/>
-                                </StackPanel>
-                            </Border>
-                            <TextBlock Text="Мой компьютер" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                        </DockPanel>
+                    <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
+                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
+                            <StackPanel Orientation="Horizontal">
+                                <RadioButton x:Name="SysTabOpt" Style="{StaticResource SubTab}" GroupName="sysTabs" Content="Обзор" ToolTip="Состояние системы, рекомендации и быстрые действия"/>
+                                <RadioButton x:Name="SysTabPc" Style="{StaticResource SubTab}" GroupName="sysTabs" Content="Мой компьютер"/>
+                                <RadioButton x:Name="SysTabFirst" Style="{StaticResource SubTab}" GroupName="sysTabs" Content="Мастер настройки" Margin="0" ToolTip="Пошаговая настройка Windows: режим, программы, внешний вид, драйверы"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock Text="Мой компьютер" Style="{StaticResource H1}"/>
                         <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                    Text="Что внутри компьютера и что стоит исправить."/>
                     </StackPanel>
                     <StackPanel local:PageShell.Part="Main">
                         <!-- Монитор: частота обновления экрана (MainWindow.Monitor.cs). -->
-                        <Border x:Name="MonCard" Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border x:Name="MonCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Монитор" FontWeight="SemiBold" FontSize="15"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,4,0,10" TextWrapping="Wrap"
+                                <TextBlock Text="МОНИТОР" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
+                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,10" TextWrapping="Wrap"
                                            Text="Чем выше частота, тем плавнее картинка и игры. Если экран погаснет, через 15 секунд всё вернётся само."/>
                                 <StackPanel x:Name="MonList"/>
                             </StackPanel>
@@ -525,18 +524,18 @@
                         </Grid>
                     </StackPanel>
                     <StackPanel local:PageShell.Part="Side">
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Что стоит исправить" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,12" TextWrapping="Wrap"/>
+                                <TextBlock Text="ЧТО СТОИТ ИСПРАВИТЬ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,10" TextWrapping="Wrap"/>
                                 <StackPanel x:Name="SysIssues"/>
                                 <TextBlock x:Name="SysIssuesEmpty" Style="{StaticResource SubText}" Text="Проблем не найдено." Visibility="Collapsed"/>
                             </StackPanel>
                         </Border>
                         <!-- Температура в реальном времени (MainWindow.Temps.cs) -->
                         <StackPanel x:Name="SysTemps"/>
-                        <Border Style="{StaticResource CardBorder}" Padding="16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16">
                             <StackPanel>
-                                <TextBlock Text="Сведения" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="СВЕДЕНИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Скопируйте сведения одним текстом и вставьте их в сообщение в Telegram."/>
                                 <Button x:Name="BtnCopyInfo" Content="Скопировать сведения" HorizontalAlignment="Stretch"/>
                             </StackPanel>
@@ -558,16 +557,18 @@
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Что-то сломалось после Merno?" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="ОТКАТ ИЗМЕНЕНИЙ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6" TextWrapping="Wrap"/>
+                                <TextBlock Text="Что-то сломалось после Merno?" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,6" TextWrapping="Wrap"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Сохранённые настройки можно вернуть. Очистку файлов и удаление приложений отменить нельзя."/>
                                 <Button x:Name="BtnToolsRollback" Content="Откат изменений" HorizontalAlignment="Stretch"/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource CardBorder}" Padding="16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16">
                             <StackPanel>
-                                <TextBlock Text="Нашли ошибку в Merno?" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="ОБРАТНАЯ СВЯЗЬ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6" TextWrapping="Wrap"/>
+                                <TextBlock Text="Нашли ошибку в Merno?" FontWeight="SemiBold" FontSize="14" Margin="0,0,0,6" TextWrapping="Wrap"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" TextWrapping="Wrap" Text="Напишите, что пошло не так. Это поможет нам подготовить исправление."/>
                                 <Button x:Name="BtnToolsContact" Content="Сообщить об ошибке" HorizontalAlignment="Stretch"/>
                             </StackPanel>
@@ -606,9 +607,9 @@
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><local:FlowColumns x:Name="QuickAdvList" Margin="0,0,0,20" VerticalAlignment="Top"/></ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="В списке" Style="{StaticResource SubText}"/>
+                                <TextBlock Text="В СПИСКЕ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,4"/>
                                 <TextBlock x:Name="QuickCount" FontFamily="{DynamicResource Display}" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource Text}"
                                            Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                                 <TextBlock x:Name="QuickCountInfo" Style="{StaticResource SubText}" Margin="0,2,0,0" TextWrapping="Wrap"/>
@@ -616,11 +617,11 @@
                             </StackPanel>
                         </Border>
                         <!-- свои программы, папки и сайты — сразу на виду, а не в окне «Изменить список» (MainWindow.Quick.cs: InitQuickAdd) -->
-                        <Border x:Name="QuickAddCard" Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border x:Name="QuickAddCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Добавить своё" FontWeight="SemiBold" FontSize="15"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,3,0,10" Text="Программу, игру, папку или сайт можно открыть одним нажатием."/>
-                                <Border Background="{StaticResource Bg}" CornerRadius="10" HorizontalAlignment="Left">
+                                <TextBlock Text="ДОБАВИТЬ СВОЁ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
+                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,10" Text="Программу, игру, папку или сайт можно открыть одним нажатием."/>
+                                <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left">
                                     <StackPanel Orientation="Horizontal">
                                         <!-- узкий отступ: в боковой панели 256 px три кнопки иначе не помещаются -->
                                         <RadioButton x:Name="QuickAddExe" Style="{StaticResource Seg}" Padding="8,7" GroupName="quickAdd" Content="Программа" IsChecked="True"/>
@@ -654,17 +655,17 @@
                 <ListBox x:Name="BakList" local:PageShell.Part="Main" Margin="0,0,0,20" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Вернуть как было" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="ВЕРНУТЬ КАК БЫЛО" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,14"
                                            Text="Merno вернёт всё, что изменил в выбранной записи: настройки, службы и автозагрузку. После этого нужна перезагрузка."/>
                                 <Button x:Name="BtnRollback" Content="Вернуть как было" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Padding="14,9"/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource CardBorder}" Padding="16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16">
                             <StackPanel>
-                                <TextBlock Text="Не помогло?" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="ВОССТАНОВЛЕНИЕ WINDOWS" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12"
                                            Text="Вернёт Windows к состоянию на выбранную дату, если точка была создана."/>
                                 <Button x:Name="BtnSysRestore" Content="Восстановление системы" HorizontalAlignment="Stretch"/>
@@ -701,13 +702,13 @@
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" Padding="16,14,16,10" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16,14,16,10" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Разделы" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="РАЗДЕЛЫ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                 <StackPanel x:Name="HelpJump"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Style="{StaticResource SubText}" Margin="4,0,4,0" TextWrapping="Wrap" Text="Не нашли ответ?&#xA;Откройте «Связаться с нами» и напишите нам в Telegram."/>
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0" TextWrapping="Wrap" Text="Не нашли ответ?&#xA;Откройте «Связаться с нами» и напишите нам в Telegram."/>
                     </StackPanel>
                 </ScrollViewer>
             </local:PageShell>
@@ -723,9 +724,9 @@
                 <TextBox x:Name="LogBox" local:PageShell.Part="Main" Margin="0,0,0,20" IsReadOnly="True" FontFamily="Cascadia Mono, Consolas" FontSize="13" Padding="12,10"
                          TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{StaticResource Side}"/>
                 <StackPanel local:PageShell.Part="Side">
-                    <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                    <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                         <StackPanel>
-                            <TextBlock Text="Файлы журнала" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                            <TextBlock Text="ФАЙЛЫ ЖУРНАЛА" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                             <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12"
                                        Text="Что-то пошло не так? Приложите файл журнала к сообщению в Telegram."/>
                             <Button x:Name="BtnOpenLogs" Content="Открыть папку" HorizontalAlignment="Stretch"/>
@@ -736,19 +737,17 @@
 
             <!-- ПРОГРАММЫ -->
             <local:PageShell x:Name="PageApps" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <DockPanel>
-                        <Border DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="ApAInst" Style="{StaticResource Seg}" GroupName="segA" Content="Установить"/>
-                                <RadioButton x:Name="ApADel" Style="{StaticResource Seg}" GroupName="segA" Content="Удалить"/>
-                                <RadioButton x:Name="ApAWin" Style="{StaticResource Seg}" GroupName="segA" Content="Приложения Windows"/>
-                            </StackPanel>
-                        </Border>
-                        <TextBlock Text="Программы" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                    </DockPanel>
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
+                    <TextBlock Text="Программы" Style="{StaticResource H1}"/>
                     <TextBlock x:Name="AppsHint" Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left"
                                Text="Проверенные программы с официальных сайтов без рекламы и лишних галочек." TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="ApAInst" Style="{StaticResource SubTab}" GroupName="segA" Content="Установить"/>
+                            <RadioButton x:Name="ApADel" Style="{StaticResource SubTab}" GroupName="segA" Content="Удалить"/>
+                            <RadioButton x:Name="ApAWin" Style="{StaticResource SubTab}" GroupName="segA" Content="Приложения Windows" Margin="0"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
                 <!-- поиск: значок лупы внутри поля, кнопка той же высоты -->
                 <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
@@ -767,22 +766,22 @@
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <!-- ход установки (вариант А): видна, пока идёт очередь; обновляется, только пока открыт этот раздел — MainWindow.InstallProgress.cs -->
-                        <Border x:Name="InstCard" Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16" Visibility="Collapsed">
+                        <Border x:Name="InstCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
                             <StackPanel x:Name="InstCardBody"/>
                         </Border>
                         <!-- выбор нескольких программ: установить или удалить разом (MainWindow.Batch.cs) -->
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel x:Name="AppsSelBar"/>
                         </Border>
                         <!-- обновления установленных программ (winget upgrade) — MainWindow.Apps.cs, BuildUpdatesCardAsync -->
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel x:Name="AppsUpdBar"/>
                         </Border>
 
                         <!-- категории скрыты -->
-                        <Border Style="{StaticResource CardBorder}" Padding="16,14,16,10" Visibility="Collapsed">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16,14,16,10" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Text="Категории" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="КАТЕГОРИИ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                 <StackPanel x:Name="AppsCats"/>
                             </StackPanel>
                         </Border>
@@ -798,7 +797,7 @@
                                Text="Без них игры сообщают об ошибке вроде «не найден …dll». После переустановки Windows их почти нет." TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
                 </StackPanel>
                 <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
-                    <Border x:Name="RuntimeFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Border x:Name="RuntimeFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" Margin="12,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="RuntimeFilterAll" Style="{StaticResource Seg}" Padding="12,7" GroupName="runtimeFilter" Content="Все" IsChecked="True" Checked="OnRuntimeFilterChanged"/>
                             <RadioButton x:Name="RuntimeFilterInstalled" Style="{StaticResource Seg}" Padding="12,7" GroupName="runtimeFilter" Content="Установленные" Checked="OnRuntimeFilterChanged"/>
@@ -818,24 +817,24 @@
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Всё нужное разом" FontWeight="SemiBold" FontSize="15"/>
-                                <TextBlock x:Name="RuntimeAllNote" Style="{StaticResource SubText}" Margin="0,4,0,12"
+                                <TextBlock Text="ВСЁ НУЖНОЕ РАЗОМ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="RuntimeAllNote" Style="{StaticResource SubText}" Margin="0,0,0,12"
                                            Text="Visual C++ всех версий, .NET 8 и DirectX. Займёт несколько минут."/>
                                 <Button x:Name="BtnRuntimeAll" Content="Установить всё нужное" Style="{StaticResource Primary}" HorizontalAlignment="Stretch"/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Диагностика ошибок игр (DLL)" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,4,0,10"
+                                <TextBlock Text="ДИАГНОСТИКА ОШИБОК (DLL)" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6" TextWrapping="Wrap"/>
+                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,10"
                                            Text="Частые ошибки при запуске игр — перейдите к нужному компоненту или сразу поставьте его."/>
                                 <StackPanel x:Name="RuntimeDllList"/>
                             </StackPanel>
                         </Border>
                         <!-- выбор нескольких компонентов (MainWindow.Batch.cs) -->
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel x:Name="RuntimeSelBar"/>
                         </Border>
                     </StackPanel>
@@ -843,25 +842,27 @@
             </local:PageShell>
             <!-- ВЕРНУТЬ ПРИЛОЖЕНИЯ -->
             <local:PageShell x:Name="PageStore" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <DockPanel>                        <Border DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="ApWInst" Style="{StaticResource Seg}" GroupName="segW" Content="Установить"/>
-                                <RadioButton x:Name="ApWDel" Style="{StaticResource Seg}" GroupName="segW" Content="Удалить"/>
-                                <RadioButton x:Name="ApWWin" Style="{StaticResource Seg}" GroupName="segW" Content="Приложения Windows"/>
-                            </StackPanel>
-                        </Border>                        <TextBlock Text="Программы" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                    </DockPanel>
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
+                    <TextBlock Text="Программы" Style="{StaticResource H1}"/>
                     <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                Text="Встроенные приложения Windows. Если удалили нужное приложение, нажмите «Вернуть»."/>
-                </StackPanel>                <Grid local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
+                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="ApWInst" Style="{StaticResource SubTab}" GroupName="segW" Content="Установить"/>
+                            <RadioButton x:Name="ApWDel" Style="{StaticResource SubTab}" GroupName="segW" Content="Удалить"/>
+                            <RadioButton x:Name="ApWWin" Style="{StaticResource SubTab}" GroupName="segW" Content="Приложения Windows" Margin="0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <Grid local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
                     <TextBox x:Name="StoreFilter" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14"/>
                     <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
                     <TextBlock x:Name="StoreFilterHint" Text="Найти приложение: Фотографии, Калькулятор, Xbox…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,0,0"/>
-                </Grid>                <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><local:FlowColumns x:Name="StoreList" Margin="0,0,0,20"/></ScrollViewer>
+                </Grid>
+                <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><local:FlowColumns x:Name="StoreList" Margin="0,0,0,20"/></ScrollViewer>
                 <StackPanel local:PageShell.Part="Side">
                     <!-- «Отмеченные»: вернуть или удалить несколько приложений разом (MainWindow.Batch.cs, AppSelGroup) -->
-                    <Border Style="{StaticResource CardBorder}" Padding="16">
+                    <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                         <StackPanel x:Name="StoreSelBar"/>
                     </Border>
                 </StackPanel>
@@ -869,32 +870,34 @@
 
             <!-- УДАЛИТЬ ПРОГРАММЫ -->
             <local:PageShell x:Name="PageUninstall" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <DockPanel>                        <Border DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="ApDInst" Style="{StaticResource Seg}" GroupName="segD" Content="Установить"/>
-                                <RadioButton x:Name="ApDDel" Style="{StaticResource Seg}" GroupName="segD" Content="Удалить"/>
-                                <RadioButton x:Name="ApDWin" Style="{StaticResource Seg}" GroupName="segD" Content="Приложения Windows"/>
-                            </StackPanel>
-                        </Border>                        <TextBlock Text="Программы" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                    </DockPanel>
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
+                    <TextBlock Text="Программы" Style="{StaticResource H1}"/>
                     <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                Text="Всё, что установлено на компьютере. Для обычной программы откроется её окно удаления."/>
-                </StackPanel>                <Grid local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
+                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="ApDInst" Style="{StaticResource SubTab}" GroupName="segD" Content="Установить"/>
+                            <RadioButton x:Name="ApDDel" Style="{StaticResource SubTab}" GroupName="segD" Content="Удалить"/>
+                            <RadioButton x:Name="ApDWin" Style="{StaticResource SubTab}" GroupName="segD" Content="Приложения Windows" Margin="0"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+                <Grid local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
                     <TextBox x:Name="UnFilter" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14"/>
                     <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
                     <TextBlock x:Name="UnFilterHint" Text="Найти программу на компьютере…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,0,0"/>
-                </Grid>                <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><local:FlowColumns x:Name="UnList" Margin="0,0,0,20"/></ScrollViewer>
+                </Grid>
+                <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><local:FlowColumns x:Name="UnList" Margin="0,0,0,20"/></ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <!-- выбор нескольких программ: удалить разом (MainWindow.Batch.cs) -->
-                        <Border x:Name="UnSelCard" Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border x:Name="UnSelCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel x:Name="UnSelBar"/>
                         </Border>
-                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Показать" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,10" TextWrapping="Wrap"/>
-                                <Border x:Name="UnViewBar" Background="{StaticResource Bg}" CornerRadius="10" HorizontalAlignment="Stretch" Margin="0,0,0,10">
+                                <TextBlock Text="ПОКАЗАТЬ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                <Border x:Name="UnViewBar" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Stretch" Margin="0,0,0,10">
                                     <StackPanel>
                                         <RadioButton x:Name="UnViewAll" Style="{StaticResource Seg}" GroupName="unView" Content="Все программы" IsChecked="True"/>
                                         <RadioButton x:Name="UnViewBuiltin" Style="{StaticResource Seg}" GroupName="unView" Content="Встроенные приложения" ToolTip="Cortana, Xbox, Новости, Погода и другие предустановленные приложения"/>
@@ -904,7 +907,7 @@
                                 <Button x:Name="BtnUnRefresh" Content="Обновить список" HorizontalAlignment="Stretch"/>
                             </StackPanel>
                         </Border>
-                        <TextBlock Style="{StaticResource SubText}" Margin="4,0,4,0"
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0"
                                    Text="Системные программы и драйверы здесь не удаляются: без них Windows и игры могут перестать работать."/>
                     </StackPanel>
                 </ScrollViewer>
@@ -1232,9 +1235,9 @@
                 <!-- боковая панель: проверка и состояние компьютера (у каждой вкладки своё) -->
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="0,0,0,20">
-                        <Border x:Name="DrvCheckCard" Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                        <Border x:Name="DrvCheckCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Проверка" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="ДРАЙВЕРЫ · ПРОВЕРКА" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
                                 <StackPanel x:Name="DrvNoteBox" Orientation="Horizontal" Margin="0,0,0,12">
                                     <TextBlock x:Name="DrvNoteIcon" Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="12"
                                                Foreground="{StaticResource Sub}" VerticalAlignment="Top" Margin="0,3,9,0"/>
@@ -1248,10 +1251,10 @@
                                 </Button>
                             </StackPanel>
                         </Border>
-                        <Border x:Name="WinCheckCard" Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16" Visibility="Collapsed">
+                        <Border x:Name="WinCheckCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
                             <StackPanel>
-                                <TextBlock Text="Проверка" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <StackPanel x:Name="WinNoteBox" Orientation="Horizontal" Margin="0,8,0,12">
+                                <TextBlock Text="ОБНОВЛЕНИЯ · ПРОВЕРКА" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <StackPanel x:Name="WinNoteBox" Orientation="Horizontal" Margin="0,0,0,12">
                                     <TextBlock x:Name="WinNoteIcon" Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="12"
                                                Foreground="{StaticResource Sub}" VerticalAlignment="Top" Margin="0,3,9,0"/>
                                     <TextBlock x:Name="WinNote" Style="{StaticResource SubText}" VerticalAlignment="Center" MaxWidth="260" Text="Проверяю…"/>
@@ -1274,25 +1277,23 @@
             <ScrollViewer x:Name="PageSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <!-- одна колонка строк + боковая панель (SetSidePanel) на вкладке «Настройки» -->
                 <local:PageShell x:Name="SetShell" Scrolling="False">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <DockPanel>
-                        <Border DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="SetTabMain" Style="{StaticResource Seg}" GroupName="setTabs" Content="Настройки" IsChecked="True"/>
-                                <RadioButton x:Name="SetTabLook" Style="{StaticResource Seg}" GroupName="setTabs" Content="Внешний вид"/>
-                                <RadioButton x:Name="SetTabContact" Style="{StaticResource Seg}" GroupName="setTabs" Content="Связаться с нами"/>
-                            </StackPanel>
-                        </Border>
-                        <TextBlock x:Name="SetTitle" Text="Настройки" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                    </DockPanel>
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
+                    <TextBlock x:Name="SetTitle" Text="Настройки" Style="{StaticResource H1}"/>
                     <TextBlock x:Name="SetSubtitle" Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                Text="Как выглядит и работает Merno."/>
+                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="SetTabMain" Style="{StaticResource SubTab}" GroupName="setTabs" Content="Настройки" IsChecked="True"/>
+                            <RadioButton x:Name="SetTabLook" Style="{StaticResource SubTab}" GroupName="setTabs" Content="Внешний вид"/>
+                            <RadioButton x:Name="SetTabContact" Style="{StaticResource SubTab}" GroupName="setTabs" Content="Связаться с нами" Margin="0"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
                 <!-- справа на вкладке «Настройки»: версия и обновления, перенос (видимость — MainWindow.About.cs) -->
                 <StackPanel x:Name="SetSidePanel" local:PageShell.Part="Side">
-                    <Border x:Name="RowUpdate" Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                    <Border x:Name="RowUpdate" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
                         <StackPanel>
-                            <TextBlock Text="Версия" Style="{StaticResource SubText}"/>
+                            <TextBlock Text="ВЕРСИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,4"/>
                             <TextBlock x:Name="AboutText" FontFamily="{DynamicResource Display}" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource Text}"
                                        Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
                             <TextBlock x:Name="UpdStatusText" Style="{StaticResource SubText}" Margin="0,4,0,0"/>
@@ -1306,13 +1307,13 @@
                         </StackPanel>
                     </Border>
                     <!-- перенос на новую Windows (наполняется в MainWindow.Transfer.cs) -->
-                    <Border x:Name="RowTransfer" Style="{StaticResource CardBorder}" Padding="16"/>
+                    <Border x:Name="RowTransfer" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12"/>
                 </StackPanel>
                 <StackPanel local:PageShell.Part="Main" HorizontalAlignment="Stretch">
                     <!-- «Настройки»: одна колонка строк по разделам (значок · название и пояснение · переключатель/кнопка справа),
                          справа — карточки «Версия» и «Перенос» (SetSide, только на этой вкладке) -->
                     <StackPanel x:Name="SetPanelMain" HorizontalAlignment="Stretch">
-                    <TextBlock Text="Вид и поведение" FontSize="15" FontWeight="SemiBold" Margin="4,4,0,10"/>
+                    <TextBlock Text="ВИД И ПОВЕДЕНИЕ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="2,4,0,10"/>
                     <Border Style="{StaticResource Plate}">
                         <DockPanel>
                             <CheckBox x:Name="SetAdvanced" DockPanel.Dock="Left" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,0,12,0"/>
@@ -1323,7 +1324,7 @@
                             </StackPanel>
                         </DockPanel>
                     </Border>
-                    <Border Style="{StaticResource Plate}">
+                    <Border Style="{StaticResource Plate}" Visibility="Collapsed">
                         <DockPanel>
                             <CheckBox x:Name="SetSideOpen" DockPanel.Dock="Left" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                             <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE700;"/></Border>
@@ -1350,7 +1351,7 @@
                             <StackPanel>
                                 <TextBlock Style="{StaticResource RowTitle}" Text="При закрытии окна"/>
                                 <TextBlock Style="{StaticResource RowSub}" Text="При выборе «В трей» Merno останется значком. Правый щелчок по нему откроет быструю очистку и команду «Выход»."/>
-                                <Border Background="{StaticResource Bg}" CornerRadius="10" HorizontalAlignment="Left" Margin="0,10,0,0">
+                                <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left" Margin="0,10,0,0">
                                     <StackPanel Orientation="Horizontal">
                                         <RadioButton x:Name="SetCloseAsk" Style="{StaticResource Seg}" GroupName="closeAct" Content="Спросить"/>
                                         <RadioButton x:Name="SetCloseTray" Style="{StaticResource Seg}" GroupName="closeAct" Content="В трей"/>
@@ -1377,7 +1378,7 @@
                         </DockPanel>
                     </Border>
 
-                    <TextBlock Text="Скачивание и обновления" FontSize="15" FontWeight="SemiBold" Margin="4,18,0,10"/>
+                    <TextBlock Text="СКАЧИВАНИЕ И ОБНОВЛЕНИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="2,18,0,10"/>
                     <!-- Ограничение скорости скачивания (MainWindow.NetLimit.cs, Core/NetLimit.cs): варианты + «Своё» -->
                     <Border x:Name="RowNetLimit" Style="{StaticResource Plate}">
                         <DockPanel>
@@ -1386,7 +1387,7 @@
                                 <TextBlock Style="{StaticResource RowTitle}" Text="Ограничить скорость скачивания"/>
                                 <TextBlock Style="{StaticResource RowSub}" Text="Чтобы игры, видео и звонки не тормозили, пока качаются обновления Windows, Microsoft Store и программы."/>
                                 <WrapPanel Margin="0,10,0,0">
-                                    <Border Background="{StaticResource Bg}" CornerRadius="10" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center">
                                         <StackPanel x:Name="NetLimitSeg" Orientation="Horizontal"/>
                                     </Border>
                                     <TextBox x:Name="NetLimitCustom" Width="64" Height="32" Margin="10,0,0,0" Padding="8,0" VerticalContentAlignment="Center" FontSize="14"
@@ -1407,7 +1408,7 @@
                         </DockPanel>
                     </Border>
 
-                    <TextBlock Text="Если что-то пошло не так" FontSize="15" FontWeight="SemiBold" Margin="4,18,0,10"/>
+                    <TextBlock Text="ЕСЛИ ЧТО-ТО ПОШЛО НЕ ТАК" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="2,18,0,10"/>
                     <Border Style="{StaticResource Plate}">
                         <DockPanel>
                             <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" Margin="30,0,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE7A7;"/></Border>
@@ -1443,8 +1444,8 @@
                     <!-- ВНЕШНИЙ ВИД: темы оформления (MainWindow.Look.cs) -->
                     <StackPanel x:Name="SetPanelLook" Visibility="Collapsed">
                         <WrapPanel x:Name="LookList"/>
-                        <TextBlock Text="Значок" FontSize="15" FontWeight="SemiBold" Margin="0,16,0,4"/>
-                        <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,10" Text="В окне, на панели задач и в трее. У ярлыка и файла Merno всегда плавный значок."/>
+                        <TextBlock Text="ЗНАЧОК" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="2,18,0,6"/>
+                        <TextBlock Style="{StaticResource SubText}" Margin="2,0,0,10" Text="В окне, на панели задач и в трее. У ярлыка и файла Merno всегда плавный значок."/>
                         <WrapPanel x:Name="LookIcons"/>
                         <DockPanel x:Name="LookRestart" Visibility="Collapsed" Margin="0,10,0,0">
                             <Button x:Name="BtnLookRestart" DockPanel.Dock="Left" Content="Перезапустить сейчас" Style="{StaticResource Primary}"/>
