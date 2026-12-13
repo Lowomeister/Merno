@@ -11,7 +11,7 @@ namespace Merno;
 // Главная: проверка, оптимизация, советы, «О компьютере», последние действия
 public partial class MainWindow
 {
-    private void AddResult(string glyph, Brush color, string title, string text, string page = null, string target = null, Button action = null, Action go = null)
+    private void AddResult(string glyph, Brush color, string title, string text, string? page = null, string? target = null, Button? action = null, Action? go = null)
     {
         var dp = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var ic = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 16, Foreground = color, Margin = new Thickness(0, 1, 12, 0), VerticalAlignment = VerticalAlignment.Top };
@@ -23,7 +23,7 @@ public partial class MainWindow
         {   // где именно это исправить — переход прямо к нужному месту с подсветкой
             var link = new TextBlock { Margin = new Thickness(0, 3, 0, 0), FontSize = 13.5 };
             var h = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("Где исправить →")) { Foreground = B("Accent"), Cursor = System.Windows.Input.Cursors.Hand };
-            h.Click += (_, _) => { if (go != null) go(); else OpenFeature(page, target); };
+            h.Click += (_, _) => { if (go != null) go(); else if (page != null) OpenFeature(page, target); };
             link.Inlines.Add(h);
             sp.Children.Add(link);
         }
@@ -89,7 +89,7 @@ public partial class MainWindow
         long junk = 0, recycle = 0; int recTotal = 0; bool chosen = false;
         List<string> todo = new(), gameTodo = new();
         List<StartupItem> startup = new();
-        SysInfo s = null;
+        SysInfo? s = null;
         if (!await Busy("Проверяю компьютер…", () =>
         {
             s = SysInfo.Collect();
@@ -143,7 +143,7 @@ public partial class MainWindow
             CheckResults.Visibility = Visibility.Collapsed;
             HomeTipsEmpty.Text = "Советов нет.";
             HomeTipsEmpty.Visibility = Visibility.Visible;
-            SetHealth("issues", 0, null); SetHealth("tweaks", 0, null);
+            SetHealth("issues", 0, ""); SetHealth("tweaks", 0, "");
         };
         row.Children.Add(ok);
         CheckResults.Children.Add(row);
@@ -152,7 +152,7 @@ public partial class MainWindow
     /// <summary>Кружок внизу по найденным проблемам: красный — есть важные, жёлтый — есть советы.</summary>
     private void UpdateIssueHealth()
     {
-        if (_settings.CheckDismissed) { SetHealth("issues", 0, null); return; }   // «Понятно» — до следующей проверки
+        if (_settings.CheckDismissed) { SetHealth("issues", 0, ""); return; }   // «Понятно» — до следующей проверки
         var iss = AdvicePolicy.VisibleIssues(_settings, _ctx.S?.Issues ?? new()).ToList();
         var bad = iss.Where(i => i.Severity >= 2).ToList();
         var tips = iss.Count(i => i.Severity == 1);
@@ -303,7 +303,7 @@ public partial class MainWindow
         if (s == null) { HwTags.Children.Add(new TextBlock { Text = "Собираю сведения…", Style = (Style)FindResource("SubText") }); return; }
         string cpu = System.Text.RegularExpressions.Regex.Replace(s.Cpu ?? "", @"\s+\d+-Core Processor|\(R\)|\(TM\)|CPU @.*$", "").Trim();
         string os = System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim();
-        var rows = new List<(string Glyph, string Name, string Value, string Sub)>
+        var rows = new List<(string Glyph, string Name, string? Value, string? Sub)>
         {
             ("", "Windows", os, null),
             ("", "Процессор", cpu, s.Cores > 0 ? $"{s.Cores} {Plural(s.Cores, "ядро", "ядра", "ядер")}, {s.Threads} {Plural(s.Threads, "поток", "потока", "потоков")}" : null),
@@ -336,7 +336,7 @@ public partial class MainWindow
     }
 
     /// <summary>«NVIDIA GeForce RTX 4060: 566.36 (в Windows: 32.0.15.6636) от 03.12.2024» → «драйвер 566.36 от 03.12.2024».</summary>
-    private static string ShortDriver(string d)
+    private static string? ShortDriver(string? d)
     {
         if (string.IsNullOrWhiteSpace(d)) return null;
         var m = System.Text.RegularExpressions.Regex.Match(d, @"(\d{3}\.\d{2})(?!\.\d)");
@@ -346,7 +346,7 @@ public partial class MainWindow
     }
 
     /// <summary>Плата без длинных юридических названий: «Micro-Star International Co., Ltd. PRO B550M-P» → «MSI PRO B550M-P».</summary>
-    private static string ShortBoard(string b)
+    private static string? ShortBoard(string? b)
     {
         if (string.IsNullOrWhiteSpace(b)) return null;
         foreach (var (from, to) in new[] { ("Micro-Star International Co., Ltd.", "MSI"), ("ASUSTeK COMPUTER INC.", "ASUS"), ("Gigabyte Technology Co., Ltd.", "Gigabyte"), ("ASRock", "ASRock") })
@@ -354,11 +354,13 @@ public partial class MainWindow
         return System.Text.RegularExpressions.Regex.Replace(b, @"\s*\(MS-\w+\)", "").Trim();
     }
 
-    private static string FreeOnSystem()
+    private static string? FreeOnSystem()
     {
         try
         {
-            var d = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory));
+            var root = Path.GetPathRoot(Environment.SystemDirectory);
+            if (string.IsNullOrEmpty(root)) return null;
+            var d = new DriveInfo(root);
             return Sh.FreeOf(d.AvailableFreeSpace, d.TotalSize);
         }
         catch { return null; }

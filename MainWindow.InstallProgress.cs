@@ -16,13 +16,13 @@ namespace Merno;
 public partial class MainWindow
 {
     private enum QState { Wait, Now, Done, Fail }
-    private sealed class QItem { public string Name; public QState State; public string Note; }
+    private sealed class QItem { public string Name = ""; public QState State; public string? Note; }
 
-    private List<QItem> _q;
+    private List<QItem>? _q;
     private string _qTitle = "";
     private bool _qRunning, _qStop, _qWired, _qCard;   // _qCard — очередь программ: есть карточка в «Программах»
     private string _qDetail = "";
-    private Func<List<string>, Task> _qRetry;
+    private Func<List<string>, Task>? _qRetry;
     private int _qGen;
 
     private void InitInstallProgress()
@@ -54,7 +54,7 @@ public partial class MainWindow
     /// <summary>Новая очередь (из потока окна) — для любого массового действия: полоска внизу будет всегда.
     /// card — это программы: ещё и карточка в «Программах»; retry — чем повторить для неудавшихся (null — кнопки нет).</summary>
     private readonly System.Threading.AsyncLocal<int?> _queueOperation = new();
-    private void QueueStart(string title, IEnumerable<string> names, Func<List<string>, Task> retry = null, bool card = false)
+    private void QueueStart(string title, IEnumerable<string> names, Func<List<string>, Task>? retry = null, bool card = false)
     {
         _q = names.Select(n => new QItem { Name = n, State = QState.Wait }).ToList();
         if (_q.Count == 0) { _q = null; return; }
@@ -66,7 +66,7 @@ public partial class MainWindow
 
     /// <summary>Массовое действие целиком: очередь внизу, работа в фоне (Busy), пункт за пунктом.
     /// work — для одного пункта, возвращает успех и причину неудачи. false — не запущено (Merno занят).</summary>
-    private async Task<bool> QueueRun<T>(string title, string busyText, IList<T> items, Func<T, string> name, Func<T, (bool Ok, string Note)> work)
+    private async Task<bool> QueueRun<T>(string title, string busyText, IList<T> items, Func<T, string> name, Func<T, (bool Ok, string? Note)> work)
     {
         if (_busy) { SetStatus("Дождитесь завершения текущего действия"); return false; }
         QueueStart(title, items.Select(name));
@@ -89,7 +89,7 @@ public partial class MainWindow
     /// Идёт в фоне, пока можно начать другое — поэтому возвращает номер очереди: если за это время началась новая, её не трогаем.
     private int QueueSingle(string title, string what) { QueueStart(title, new[] { what }); QueueSet(0, QState.Now); return _qGen; }
     private void QueueSingleDetail(int gen, string text) { if (gen == _qGen) QueueDetail(text); }
-    private void QueueSingleDone(int gen, bool ok, string note = null)
+    private void QueueSingleDone(int gen, bool ok, string? note = null)
     {
         if (gen != _qGen) return;
         QueueSet(0, ok ? QState.Done : QState.Fail, note);
@@ -97,7 +97,7 @@ public partial class MainWindow
     }
 
     /// <summary>Состояние пункта. Можно звать из фонового потока.</summary>
-    private void QueueSet(int i, QState st, string note = null)
+    private void QueueSet(int i, QState st, string? note = null)
     {
         int generation = _queueOperation.Value ?? _qGen;
         Dispatcher.BeginInvoke(new Action(() =>
@@ -175,7 +175,7 @@ public partial class MainWindow
     }
 
     // ---------- А: карточка в «Программах» ----------
-    private TextBlock _instNowText;
+    private TextBlock? _instNowText;
 
     private void RenderInstCard()
     {

@@ -16,7 +16,7 @@ namespace Merno;
 public partial class MainWindow
 {
     /// <summary>Подписи в интерфейсе: короткое имя, метка и пояснение. Имя из Core остаётся для журнала.</summary>
-    private static readonly Dictionary<string, (string Name, string Chip, string ChipBrush, string Hint)> CleanUi = new()
+    private static readonly Dictionary<string, (string Name, string? Chip, string? ChipBrush, string? Hint)> CleanUi = new()
     {
         ["tmp_user"] = ("Временные файлы программ", null, null, "Мусор, который программы забыли за собой убрать."),
         ["tmp_win"] = ("Временные файлы Windows", null, null, "Windows создаёт их на время и забывает удалить."),
@@ -93,9 +93,9 @@ public partial class MainWindow
         Grid.SetColumn(sp, 1);
         var title = new TextBlock { Text = CleanName(c), FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
         // метка («Навсегда», «До 10 минут») не сжимается: раньше неё ужимается название
-        sp.Children.Add(new TitleLine(title, ui.Chip != null ? TagChip(ui.Chip, ui.ChipBrush) : null));
+        sp.Children.Add(ui.Chip != null && ui.ChipBrush != null ? new TitleLine(title, TagChip(ui.Chip, ui.ChipBrush)) : new TitleLine(title));
         if (hint.Length > 0)
-            sp.Children.Add(new ExpandText(Typo.Nbsp(hint)) { Margin = new Thickness(0, 3, 0, 0) });
+            sp.Children.Add(new ExpandText(Typo.Nbsp(hint) ?? "") { Margin = new Thickness(0, 3, 0, 0) });
         var box = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
         Grid.SetColumn(box, 2);
         var size = new TextBlock { FontFamily = (FontFamily)FindResource("Display"), FontSize = 14, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center,
@@ -258,9 +258,9 @@ public partial class MainWindow
         _cleanTotalTimer.Tick -= CleanTotalTick; _cleanTotalTimer.Tick += CleanTotalTick;
         _cleanTotalTimer.Start();
     }
-    private void CleanTotalTick(object sender, EventArgs e)
+    private void CleanTotalTick(object? sender, EventArgs e)
     {
-        _cleanTotalTimer.Stop();
+        _cleanTotalTimer?.Stop();
         var shown = CleanTotal.Text;
         var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(600));
         fade.Completed += (_, _) =>
@@ -296,7 +296,7 @@ public partial class MainWindow
     }
 
     private Task CleanAsync() => CleanSelectedAsync(null);
-    private async Task CleanSelectedAsync(CleanTarget only)
+    private async Task CleanSelectedAsync(CleanTarget? only)
     {
         if (_busy) return;
         var sel = AdvicePolicy.CleanupSelection(_clean, only, c => _cleanChecks.TryGetValue(c.Id, out var cb) && cb.IsChecked == true).ToList();

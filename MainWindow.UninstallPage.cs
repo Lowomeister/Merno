@@ -44,17 +44,18 @@ public partial class MainWindow
     private async Task MeasureUninstallAsync(int gen)
     {
         var apps = _unApps.Where(a => a.AppxName == null && a.Dir != null).ToList();
-        var shared = apps.GroupBy(a => a.Dir, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var shared = apps.Select(a => a.Dir).OfType<string>().GroupBy(d => d, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         // папка, внутри которой лежит папка другой программы из списка (Steam → steamapps\common\<игра>,
         // Ubisoft → games\<игра>), тоже не наша: иначе Steam «весит» все игры, которые и так стоят отдельными строками
-        var dirs = apps.Select(a => a.Dir.TrimEnd('\\') + "\\").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var dirs = apps.Select(a => a.Dir).OfType<string>().Select(d => d.TrimEnd('\\') + "\\").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var d in dirs)
             if (dirs.Any(o => o.Length > d.Length && o.StartsWith(d, StringComparison.OrdinalIgnoreCase))) shared.Add(d.TrimEnd('\\'));
         bool changed = false;
-        foreach (var a in apps.Where(a => !shared.Contains(a.Dir)))
+        foreach (var a in apps)
         {
+            if (a.Dir is not string dir || shared.Contains(dir)) continue;
             if (gen != _genUn) return;   // список уже перечитали
-            long real = await Task.Run(() => Uninstall.DirBytes(a.Dir));
+            long real = await Task.Run(() => Uninstall.DirBytes(dir));
             if (gen != _genUn) return;
             if (real > a.Bytes * 1.1 && real > 1L << 20)
             {
@@ -97,7 +98,7 @@ public partial class MainWindow
                 var dp = new DockPanel();
                 var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 DockPanel.SetDock(right, Dock.Right);
-                CheckBox checkBox = null;
+                CheckBox? checkBox = null;
                 // размер: сначала из реестра, потом уточняется подсчётом папки (MeasureUninstallAsync)
                 var sizeTb = new TextBlock { Text = a.Size, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
                 right.Children.Add(sizeTb);
@@ -141,7 +142,7 @@ public partial class MainWindow
                             await BuildUninstallAsync();
                             return;
                         }
-                        (bool Ok, string Error) r = (false, null);
+                        (bool Ok, string? Error) r = (false, null);
                         if (!await Busy($"Удаляю {aName}…", () => r = Uninstall.Remove(item))) return;
                         if (!r.Ok) { Log.Warn($"Удаление «{aName}»: {r.Error}"); Warn("Не получилось удалить программу. Попробуйте ещё раз."); }
                         await BuildUninstallAsync();
@@ -151,10 +152,10 @@ public partial class MainWindow
                 var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 // длинное название ужимается «…», метка «Системное» остаётся видна и не вылезает за строку
                 var nameTb = new TextBlock { Text = aName, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = a.System ? B("Sub") : B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
-                sp.Children.Add(new TitleLine(nameTb, a.System ? Chip("Системное", "Warn") : null));
+                sp.Children.Add(a.System ? new TitleLine(nameTb, Chip("Системное", "Warn")) : new TitleLine(nameTb));
                 var sub = string.Join(" · ", new[] { a.Publisher, !string.IsNullOrEmpty(a.Version) && a.Version.Length <= 8 ? "версия " + a.Version : null, a.InstallDate is DateTime d ? "установлено " + d.ToString("dd.MM.yyyy") : null }.Where(x => !string.IsNullOrWhiteSpace(x)));
                 if (sub.Length > 0) sp.Children.Add(new ExpandText(sub) { Margin = new Thickness(0, 3, 0, 0) });
-                var ico = FileIconBox(aName, a.Icon);
+                var ico = FileIconBox(aName, a.Icon ?? "");
                 DockPanel.SetDock(ico, Dock.Left);
                 dp.Children.Add(right);
                 if (checkBox != null) { DockPanel.SetDock(checkBox, Dock.Left); dp.Children.Add(checkBox); }

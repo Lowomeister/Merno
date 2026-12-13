@@ -17,7 +17,7 @@ public partial class MainWindow
     private bool _netLimitSyncing;
     private bool _netLimitApplying;
     private readonly List<(int Value, RadioButton Rb)> _netLimitChoices = new();
-    private RadioButton _netLimitOwn;
+    private RadioButton? _netLimitOwn;
 
     private void InitNetLimit()
     {

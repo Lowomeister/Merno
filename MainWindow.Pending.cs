@@ -18,7 +18,7 @@ public partial class MainWindow
     private bool _pendingLoading;
     /// <summary>Баннер «осталось доделать» показывается, пока его не закроют.</summary>
     private bool _pendingReminder;
-    private string _pendingLead;
+    private string? _pendingLead;
     private List<string> _pendingWhat = new();
 
     private async Task RefreshPendingAsync()
@@ -46,7 +46,7 @@ public partial class MainWindow
         finally { _pendingLoading = false; }
     }
 
-    private void RenderPending(bool reboot, List<MonitorInfo> monitors, List<WinPending> updates)
+    private void RenderPending(bool reboot, List<MonitorInfo> monitors, List<WinPending>? updates)
     {
         PendingBox.Children.Clear();
         var cards = new List<FrameworkElement>();
@@ -108,7 +108,7 @@ public partial class MainWindow
     /// Заметное напоминание после установки: что ещё осталось сделать. Уходит само через 15 секунд или по щелчку
     /// в окне (StartHintTimer) — список целиком всегда есть на «Главной» в «Осталось доделать».
     /// </summary>
-    private void ShowPendingHint(string lead)
+    private void ShowPendingHint(string? lead)
     {
         if (_pendingWhat == null || _pendingWhat.Count == 0) return;
         _pendingLead = lead;

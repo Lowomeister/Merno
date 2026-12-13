@@ -15,7 +15,7 @@ public partial class MainWindow
 {
     private sealed record SearchHit(string Kind, string Title, string Sub, string Keys, Action Go);
 
-    private List<SearchHit> _searchIndex;
+    private List<SearchHit>? _searchIndex;
     private bool _searchWired;
 
     private void InitGlobalSearch()
@@ -55,7 +55,7 @@ public partial class MainWindow
     private List<SearchHit> BuildSearchIndex()
     {
         var list = new List<SearchHit>();
-        void Sec(string title, string sub, string keys, string page, string target = null) =>
+        void Sec(string title, string sub, string keys, string page, string? target = null) =>
             list.Add(new SearchHit("Раздел", title, sub, keys, () => OpenFeature(page, target)));
 
         Sec("Настройка Windows", "Главная → режим, программы, внешний вид, драйверы", "оптимизировать оптимизация режим игровой бережный обычный первый запуск переустановка мастер", "PageHome", "HomeSetup");
@@ -95,7 +95,7 @@ public partial class MainWindow
 
         try
         {
-            foreach (var a in Apps.Load().Where(a => a.tab == null && !Apps.IsYandex(a.name) && !Apps.IsYandex(a.winget) && Apps.Fits(a, _ctx.S)))
+            foreach (var a in Apps.Load().Where(a => a.tab == null && !Apps.IsYandex(a.name) && (a.winget == null || !Apps.IsYandex(a.winget)) && (_ctx.S == null || Apps.Fits(a, _ctx.S))))
             {
                 string name = a.name;
                 list.Add(new SearchHit("Программа", a.name, a.category ?? "Программы", a.desc ?? "", () => { ShowPageByName("PageApps"); HighlightTitle(PageApps, name); }));
@@ -122,7 +122,7 @@ public partial class MainWindow
             string name = a.Name;
             bool builtin = BuiltinFor(a) is BuiltinApp bi && bi.TweakId == null;   // встроенное из списка — в своём разделе «Удалить»
             list.Add(new SearchHit("Установлена", a.Name, "Удалить · " + (string.IsNullOrEmpty(a.Publisher) ? a.Source : a.Publisher), a.Pkg ?? "",
-                                   () => OpenUninstallFor(builtin ? BuiltinFor(a).Name : name, builtin)));
+                                   () => OpenUninstallFor(builtin ? BuiltinFor(a)?.Name ?? name : name, builtin)));
         }
         // встроенные приложения Windows из списка (Outlook, Xbox, Погода…) — даже если их сейчас не нашли
         var have = new HashSet<string>(list.Where(h => h.Kind == "Установлена").Select(h => h.Title), StringComparer.CurrentCultureIgnoreCase);
@@ -135,7 +135,7 @@ public partial class MainWindow
         return list;
     }
 
-    private List<InstalledApp> _searchInstalled;
+    private List<InstalledApp>? _searchInstalled;
     private bool _searchInstalledLoading;
 
     /// <summary>Список установленного собирается секунды — в фоне; когда готов, результаты дополняются сами.</summary>
@@ -247,7 +247,7 @@ public partial class MainWindow
         timer.Start();
     }
 
-    private static TextBlock FindTitle(DependencyObject root, string title)
+    private static TextBlock? FindTitle(DependencyObject root, string title)
     {
         int n = VisualTreeHelper.GetChildrenCount(root);
         for (int i = 0; i < n; i++)

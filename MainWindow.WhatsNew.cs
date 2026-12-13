@@ -17,8 +17,8 @@ namespace Merno;
 public partial class MainWindow
 {
     /// Since — номер доработки (например, 1.0.0.1), с которой пункт появился: только такие пункты открывают окно после доработки.
-    private sealed class WnItem { public string Text; public string Page; public string Target; public bool Removed; public string Since; }
-    private sealed class WnVersion { public string Version; public string Date; public List<WnItem> Items = new(); }
+    private sealed class WnItem { public string Text = ""; public string? Page; public string? Target; public bool Removed; public string? Since; }
+    private sealed class WnVersion { public string Version = ""; public string Date = ""; public List<WnItem> Items = new(); }
 
     private static string WnSeenFile => System.IO.Path.Combine(Log.DataDir, "whatsnew-seen.txt");
 
@@ -57,14 +57,14 @@ public partial class MainWindow
             {
                 var ver = new WnVersion
                 {
-                    Version = v.TryGetProperty("version", out var a) ? a.GetString() : "",
-                    Date = v.TryGetProperty("date", out var d) ? d.GetString() : ""
+                    Version = v.TryGetProperty("version", out var a) ? a.GetString() ?? "" : "",
+                    Date = v.TryGetProperty("date", out var d) ? d.GetString() ?? "" : ""
                 };
                 if (v.TryGetProperty("items", out var its))
                     foreach (var it in its.EnumerateArray())
                         ver.Items.Add(new WnItem
                         {
-                            Text = it.TryGetProperty("text", out var t) ? t.GetString() : "",
+                            Text = it.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "",
                             Page = it.TryGetProperty("page", out var p) ? p.GetString() : null,
                             Target = it.TryGetProperty("target", out var g) ? g.GetString() : null,
                             Removed = it.TryGetProperty("removed", out var r) && r.ValueKind == JsonValueKind.True,
@@ -168,14 +168,16 @@ public partial class MainWindow
     private void WnGo(Window win, WnItem it)
     {
         win.Close();
+        if (string.IsNullOrEmpty(it.Page)) return;
         if (it.Page == "tour") { StartTour(); return; }   // «пройти обучение заново»
         try { ShowPageByName(it.Page); } catch (Exception ex) { Log.Warn("Что нового: " + ex.Message); return; }
         if (string.IsNullOrEmpty(it.Target)) return;
+        string target = it.Target;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            try { if (FindName(it.Target) is FrameworkElement el) Highlight(el); } catch { }
+            try { if (FindName(target) is FrameworkElement el) Highlight(el); } catch { }
         };
         timer.Start();
     }

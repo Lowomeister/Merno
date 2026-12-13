@@ -186,7 +186,7 @@ public partial class MainWindow
         MenuSearchHint.Visibility = MenuSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         var q = MenuSearch.Text.Trim();
         int mode = MenuFilterShown.IsChecked == true ? 1 : MenuFilterHidden.IsChecked == true ? 2 : 0;
-        bool Match(string s) => !string.IsNullOrEmpty(s) && s.Contains(q, StringComparison.CurrentCultureIgnoreCase);
+        bool Match(string? s) => !string.IsNullOrEmpty(s) && s.Contains(q, StringComparison.CurrentCultureIgnoreCase);
         foreach (var (it, row) in _menuRows)
         {
             bool vis = q.Length == 0 || Match(it.Name) || Match(it.Where) || Match(it.Desc);
@@ -242,8 +242,8 @@ public partial class MainWindow
             : "";
         // название ужимается «…» раньше метки «Лишнее»
         var title = new TextBlock { Text = it.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
-        var line = new TitleLine(title, it.Junk && !it.Hidden ? TagChip("Лишнее", "Warn") : null);
-        string desc = !string.IsNullOrEmpty(it.Desc) ? it.Desc : it.System ? null : "добавила программа";
+        var line = it.Junk && !it.Hidden ? new TitleLine(title, TagChip("Лишнее", "Warn")) : new TitleLine(title);
+        string? desc = !string.IsNullOrEmpty(it.Desc) ? it.Desc : it.System ? null : "добавила программа";
         string sub = string.Join(" · ", new[] { it.Where, desc }.Where(x => !string.IsNullOrEmpty(x)));
         // галочка = пункт есть в меню; изменение — кнопкой «Применить»
         var cb = new CheckBox { IsChecked = !it.Hidden };
@@ -276,7 +276,7 @@ public partial class MainWindow
         int fail = 0;
         if (!await QueueRun("Контекстное меню", "Применяю изменения меню…", todo, it => (it.Hidden ? "Вернуть: " : "Убрать: ") + it.Name, it =>
         {
-            try { ShellMenu.SetHidden(it, !it.Hidden); return (true, null); }
+            try { ShellMenu.SetHidden(it, !it.Hidden); return (true, ""); }
             catch (Exception ex) { Interlocked.Increment(ref fail); Log.Warn($"Меню «{it.Name}»: {ex.Message}"); return (false, ForPerson(ex, "Не получилось изменить")); }
         })) return;
         // пункты-обработчики Проводник покажет только после перезапуска

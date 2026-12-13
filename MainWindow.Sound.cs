@@ -111,7 +111,7 @@ public partial class MainWindow : Window
                 SetStatus(jr.Reboot ? $"Устройство {(want ? "включится" : "выключится")} после перезагрузки компьютера" : (want ? "Звук включён" : "Звук выключен"));
                 return;
             }
-            (bool Ok, bool Reboot, string Error) r = (false, false, null);
+            (bool Ok, bool Reboot, string? Error) r = (false, false, null);
             await Busy(want ? "Включаю звук…" : "Выключаю звук…", () => r = Sound.SetEnabled(d, want));
             cb.IsEnabled = d.Present; guard = false;
             if (!r.Ok)
@@ -215,7 +215,7 @@ public partial class MainWindow : Window
                 SetStatus($"{Sound.PartName(e)}: {(want ? "включено" : "отключено")}");
                 return;
             }
-            (bool Ok, string Error) r = (false, null);
+            (bool Ok, string? Error) r = (false, null);
             await Busy(want ? "Включаю…" : "Отключаю…", () => r = Sound.SetPart(d, e, want));
             cb.IsEnabled = true;
             var fresh = d.Endpoints.FirstOrDefault(x => x.Id == e.Id) ?? e;

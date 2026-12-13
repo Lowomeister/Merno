@@ -13,7 +13,7 @@ namespace Merno;
 // Ничего в Windows не меняет: только открывает страницы.
 public partial class MainWindow
 {
-    internal static string ShotDir, ShotPages;
+    internal static string? ShotDir, ShotPages;
     private static bool ShotScaling;
 
     /// <summary>Замер скорости раскладки (--shot &lt;папка&gt; perf:PageA,PageB): для каждой страницы 10 раз меняем ширину
@@ -49,7 +49,7 @@ public partial class MainWindow
             int rows = CountDescendants<ExpandText>(root);
             sb.AppendLine($"{p}: ширина ср {widths.Average():0.0} мс (макс {widths.Max():0.0}), меню ср {toggles.Average():0.0} мс (макс {toggles.Max():0.0}), ExpandText: {rows}");
         }
-        File.WriteAllText(Path.Combine(ShotDir, "perf.txt"), sb.ToString());
+        if (ShotDir != null) File.WriteAllText(Path.Combine(ShotDir, "perf.txt"), sb.ToString());
     }
 
     private static int CountDescendants<T>(DependencyObject d)
@@ -63,17 +63,19 @@ public partial class MainWindow
     {
         try
         {
-            Directory.CreateDirectory(ShotDir);
+            if (string.IsNullOrEmpty(ShotDir)) return;
+            string dir = ShotDir;
+            Directory.CreateDirectory(dir);
             _settings.Advanced = true;   // только в памяти: чтобы открылись «Настройки Windows» и «Контекстное меню»
             Left = -20000; Top = 0; WindowState = WindowState.Normal;
             // проверка связи с GitHub Releases (--shot <папка> updcheck): пишет итог в updcheck.txt, ничего не ставит
             if (string.Equals(ShotPages, "updcheck", StringComparison.OrdinalIgnoreCase))
             {
                 var r = await Updater.CheckAsync();
-                File.WriteAllText(Path.Combine(ShotDir, "updcheck.txt"), $"{r.Message}\n{r.Info?.Version} {r.Info?.ExeUri}");
+                File.WriteAllText(Path.Combine(dir, "updcheck.txt"), $"{r.Message}\n{r.Info?.Version} {r.Info?.ExeUri}");
                 return;
             }
-            if ((ShotPages ?? "").StartsWith("scale:", StringComparison.OrdinalIgnoreCase))
+            if (ShotPages != null && ShotPages.StartsWith("scale:", StringComparison.OrdinalIgnoreCase))
             {
                 var parts = ShotPages.Split(':', 3);
                 if (parts.Length != 3 || !int.TryParse(parts[1], out int scale) || scale < 50 || scale > 200) throw new ArgumentException("Неверный масштаб снимка.");
@@ -82,8 +84,9 @@ public partial class MainWindow
                 ApplyUiScale(resize: false);
                 ShotPages = parts[2];
             }
-            bool perf = (ShotPages ?? "").StartsWith("perf:", StringComparison.OrdinalIgnoreCase);
-            var pages = (perf ? ShotPages[5..] : ShotPages ?? "PageHome,PageApps,PageRuntime").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            string shotPages = ShotPages ?? "";
+            bool perf = shotPages.StartsWith("perf:", StringComparison.OrdinalIgnoreCase);
+            var pages = (perf ? shotPages[5..] : ShotPages ?? "PageHome,PageApps,PageRuntime").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             // ждём, пока соберутся сведения и списки
             for (int i = 0; i < 120 && !_ready; i++) await Task.Delay(500);
             await Task.Delay(1500);
@@ -99,7 +102,7 @@ public partial class MainWindow
                     if (spec.Length == 2 && FindName(spec[1]) is System.Windows.Controls.Primitives.ToggleButton tab) tab.IsChecked = true;
                     await Task.Delay(p == "PageHome" ? 800 : 6000);   // списки программ догружаются в фоне
                     // для разбора: Windows может не дать окну за экраном нужную ширину, тогда меню свернётся само
-                    File.AppendAllText(Path.Combine(ShotDir, "shots.txt"), $"{p}-{w}: окно {ActualWidth:0}×{ActualHeight:0}, меню {(_sideShown ? "раскрыто" : "свёрнуто")} ({NavFitState()}), масштаб {_uiScale:0.00}\n");
+                    File.AppendAllText(Path.Combine(dir, "shots.txt"), $"{p}-{w}: окно {ActualWidth:0}×{ActualHeight:0}, меню {(_sideShown ? "раскрыто" : "свёрнуто")} ({NavFitState()}), масштаб {_uiScale:0.00}\n");
                     // раскладываем содержимое ровно под нужный размер — окно может не дать стать шире экрана
                     var root = (FrameworkElement)Content;
                     root.Measure(new Size(w, h));
@@ -118,7 +121,7 @@ public partial class MainWindow
                     rtb.Render(dv);
                     var enc = new PngBitmapEncoder();
                     enc.Frames.Add(BitmapFrame.Create(rtb));
-                    using var fs = File.Create(Path.Combine(ShotDir, $"{p}-{w}.png"));
+                    using var fs = File.Create(Path.Combine(dir, $"{p}-{w}.png"));
                     enc.Save(fs);
                 }
             }

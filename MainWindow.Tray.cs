@@ -15,8 +15,8 @@ namespace Merno;
 // тёмное меню значка (WPF ContextMenu из Dark.xaml), закрытие в трей, автозапуск и показ окна по второму запуску
 public partial class MainWindow
 {
-    private TrayIcon _tray;
-    private ContextMenu _trayMenu;
+    private TrayIcon? _tray;
+    private ContextMenu? _trayMenu;
     private readonly List<MenuItem> _trayBusyItems = new();
     private bool _autostartGuard;
 
@@ -25,7 +25,7 @@ public partial class MainWindow
 
     private void InitTray()
     {
-        TrayIcon tray = null;
+        TrayIcon? tray = null;
         try
         {
             var (icon, owns) = LoadTrayIcon();
@@ -99,7 +99,7 @@ public partial class MainWindow
     }
 
     /// <summary>Ожидание сигнала «покажи окно»; снимаем при закрытии, иначе после смены темы сигнал мог уйти старому окну.</summary>
-    private RegisteredWaitHandle _showWait;
+    private RegisteredWaitHandle? _showWait;
 
     private void DisposeTray()
     {
@@ -201,6 +201,7 @@ public partial class MainWindow
         try
         {
             if (_trayMenu == null) BuildTrayMenu();
+            if (_trayMenu == null) return;
             foreach (var mi in _trayBusyItems) mi.IsEnabled = !_busy;
             // своё окно на передний план — иначе меню не закроется щелчком мимо него
             var h = new WindowInteropHelper(this).EnsureHandle();
@@ -213,18 +214,19 @@ public partial class MainWindow
 
     private void BuildTrayMenu()
     {
-        _trayMenu = new ContextMenu();
+        var menu = new ContextMenu();
+        _trayMenu = menu;
         MenuItem Item(string text, Action click, bool busyAware)
         {
             var mi = new MenuItem { Header = text };
-            mi.Click += (_, _) => { _trayMenu.IsOpen = false; click(); };
+            mi.Click += (_, _) => { menu.IsOpen = false; click(); };
             if (busyAware) _trayBusyItems.Add(mi);
-            _trayMenu.Items.Add(mi);
+            menu.Items.Add(mi);
             return mi;
         }
         var open = Item("Открыть Merno", ShowFromTray, false);
         open.FontWeight = FontWeights.SemiBold;
-        _trayMenu.Items.Add(new Separator());
+        menu.Items.Add(new Separator());
         Item("Очистить корзину", TrayRecycle, true);
         Item("Быстрая очистка", () => TrayRun("Быстрая очистка", "Очищаю мусор…", QuickClean), true);
         Item("Очистить кэш DNS", () => TrayRun("Кэш DNS", "Очищаю кэш DNS…", () =>
@@ -239,7 +241,7 @@ public partial class MainWindow
             ShellMenu.RestartExplorer();
             return "Готово. Панель задач и папки перезапущены.";
         }), true);
-        _trayMenu.Items.Add(new Separator());
+        menu.Items.Add(new Separator());
         Item("Выход", ExitFromTray, false);
     }
 
@@ -250,7 +252,7 @@ public partial class MainWindow
         {
             if (_busy) { Balloon("Merno занят. Подождите немного.", title); return; }
             Log.Head("Трей: " + title);
-            string msg = null;
+            string? msg = null;
             if (!await Busy(status, () => msg = work())) { Balloon("Merno занят. Подождите немного.", title); return; }
             SetStatus(msg ?? "Готово");
             Balloon(msg ?? "Не получилось. Попробуйте ещё раз.", title);

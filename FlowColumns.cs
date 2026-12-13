@@ -22,7 +22,7 @@ public class FlowColumns : StackPanel
     /// Для настроек, где строки разной высоты, — иначе кнопки «уезжают» и остаются пустоты.</summary>
     public bool Masonry { get; set; }
 
-    private Style _row, _plate;
+    private Style? _row, _plate;
     private bool IsRow(UIElement e)
     {
         _row ??= TryFindResource("Row") as Style;

@@ -30,7 +30,7 @@ public partial class MainWindow : Window
         var gpu = new List<TempReading>();
         var disks = new List<TempReading>();
         var values = new Dictionary<string, (TextBlock Value, TextBlock Sub)>();
-        string layout = null;
+        string? layout = null;
         bool reading = false, first = true;
         int tick = 0;
 
@@ -83,11 +83,11 @@ public partial class MainWindow : Window
             }
             if (all.All(t => !t.C.HasValue))
                 rows.Children.Add(DrvRow("Windows не отдаёт температуру на этом компьютере",
-                    "Это не поломка. Температуру покажет OCCT («Программы» → «Проверка железа и разгон»).", null, B("Sub"), Glyph.Info));
+                    "Это не поломка. Температуру покажет OCCT («Программы» → «Проверка железа и разгон»).", titleBrush: B("Sub"), glyph: Glyph.Info));
             else
                 // процессор и плата: Windows их не отдаёт без отдельного драйвера
                 rows.Children.Add(DrvRow("Процессор и материнская плата",
-                    "Windows не отдаёт их температуру. Её покажет OCCT («Программы» → «Проверка железа и разгон»).", null, B("Sub"), Glyph.Info));
+                    "Windows не отдаёт их температуру. Её покажет OCCT («Программы» → «Проверка железа и разгон»).", titleBrush: B("Sub"), glyph: Glyph.Info));
         }
 
         async void Tick()
@@ -117,7 +117,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>TextBlock с нужным текстом внутри строки.</summary>
-    private static TextBlock FindText(DependencyObject root, string text)
+    private static TextBlock? FindText(DependencyObject root, string text)
     {
         if (root is TextBlock tb && tb.Text == text) return tb;
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)

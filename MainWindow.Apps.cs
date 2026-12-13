@@ -18,7 +18,7 @@ public partial class MainWindow
         {
         AppsList.Children.Clear();
         AppsList.Children.Add(new TextBlock { Text = "Проверяю, что уже установлено…", Foreground = B("Sub") });
-        var apps = Apps.Load().Where(a => a.tab == null && Apps.Fits(a, _ctx.S)).ToList();
+        var apps = Apps.Load().Where(a => a.tab == null && (_ctx.S == null || Apps.Fits(a, _ctx.S))).ToList();
         HashSet<string> installed = new(); bool wg = false;
         await Task.Run(() => { wg = Apps.WingetAvailable(); installed = Apps.Installed(apps); });
         if (gen != _genApps) return;
@@ -39,9 +39,10 @@ public partial class MainWindow
         AppsCats.Children.Clear();
         foreach (var grp in apps.GroupBy(a => a.category))
         {
-            var head = GroupHeader(grp.Key, grp.Count(), grp.Count(a => installed.Contains(a.name)));
+            string cat = grp.Key ?? "";
+            var head = GroupHeader(cat, grp.Count(), grp.Count(a => installed.Contains(a.name)));
             AppsList.Children.Add(head);
-            AppsCats.Children.Add(CategoryLink(grp.Key, grp.Count(), head));
+            AppsCats.Children.Add(CategoryLink(cat, grp.Count(), head));
             foreach (var a in grp) AppsList.Children.Add(AppRow(a, installed.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
                 register: cb => _appChecks[a.name] = cb));
         }
@@ -144,14 +145,14 @@ public partial class MainWindow
                 return;
             }
             finally { SetOwn(BtnAppSearch, _wingetOk); }
-            foreach (var a in found) a.trusted = trusted.Contains(a.winget);
+            foreach (var a in found) a.trusted = a.winget != null && trusted.Contains(a.winget);
             found = found.OrderByDescending(a => a.trusted).ToList();   // проверенные — наверх
             _searchBox.Children.Clear();
         }
         else found = picks;
-        found = found.Where(a => Apps.Fits(a, _ctx.S)).ToList();
+        found = found.Where(a => _ctx.S == null || Apps.Fits(a, _ctx.S)).ToList();
 
-        headText.Text = picks != null ? $"Подборка Merno: {topic.ToLowerInvariant()}"
+        headText.Text = picks != null ? $"Подборка Merno: {(topic ?? "").ToLowerInvariant()}"
                       : found.Count == 0 ? $"По запросу «{q}» ничего не найдено" : $"Найдено по запросу «{q}»: {found.Count}";
         _searchBox.Children.Add(head);
         if (found.Count == 0)
@@ -196,9 +197,9 @@ public partial class MainWindow
             btn.Click += (_, _) => Fire(async () =>
             {
                 if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
-                (bool Ok, string Error) r = (false, null);
+                (bool Ok, string? Error) r = (false, null);
                 if (!await Busy("Готовлю установку программ…", () => r = WingetSetup.Install(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s, detectError: false)))))) return;
-                if (!r.Ok) { Warn(r.Error); return; }
+                if (!r.Ok) { Warn(r.Error ?? "Не удалось включить установку программ."); return; }
                 Apps.ResetWinget();
                 SetStatus("Установка программ включена");
                 _appsBuilt = false; _runtimeBuilt = false;
@@ -249,13 +250,14 @@ public partial class MainWindow
             AppsUpdBar.Children.Add(new TextBlock { Text = "Обновления программ", FontWeight = FontWeights.SemiBold, FontSize = 15, Foreground = B("Text") });
             var status = new TextBlock { Text = "Проверяю…", Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
             AppsUpdBar.Children.Add(status);
-            List<Apps.WingetUpdate> all = null;
+            List<Apps.WingetUpdate>? all = null;
             await Task.Run(() => all = Apps.Updates());
             AppsUpdBar.Children.Remove(status);
             _updLast = all;
             // «застрявшие»: winget уже «обновлял» их, а версия та же (ChatGPT и др.) — отдельно, без галочки
             var stuckMap = _settings.UpdStuck ??= new();
-            List<Apps.WingetUpdate> stuck = new(), list = all;
+            List<Apps.WingetUpdate> stuck = new();
+            List<Apps.WingetUpdate>? list = all;
             if (all != null)
             {
                 foreach (var k in stuckMap.Keys.ToList())
@@ -330,10 +332,10 @@ public partial class MainWindow
         finally { _appUpdChecking = false; }
     }
 
-    private List<Apps.WingetUpdate> _updLast = null!;   // последний ответ winget (null — не ответил)
+    private List<Apps.WingetUpdate>? _updLast;   // последний ответ winget (null — не ответил)
 
     /// <summary>Блок «winget не может обновить»: программа после «обновления» осталась той же версии.</summary>
-    private void AddStuck(List<Apps.WingetUpdate> stuck)
+    private void AddStuck(List<Apps.WingetUpdate>? stuck)
     {
         // скрытые пользователем («✕») — не показываем, пока у программы не выйдет другая версия (To)
         var hidden = _settings.UpdStuckHidden ??= new();
@@ -460,8 +462,8 @@ public partial class MainWindow
         return box;
     }
 
-    private Border AppRow(AppItem a, bool isInst, string siteLabel, List<(AppItem App, Action MarkDone)> track = null, string installLabel = "Установить", bool removable = false, bool showUninstall = false,
-                          HashSet<string> selectableSet = null, Action<CheckBox> register = null)
+    private Border AppRow(AppItem a, bool isInst, string siteLabel, List<(AppItem App, Action? MarkDone)>? track = null, string installLabel = "Установить", bool removable = false, bool showUninstall = false,
+                          HashSet<string>? selectableSet = null, Action<CheckBox>? register = null)
     {
         var row = new Border { Style = (Style)FindResource("Row") };
         var dp = new DockPanel();
@@ -496,7 +498,7 @@ public partial class MainWindow
                 }
                 try {
                 inst.IsEnabled = false; inst.Content = "Устанавливаю…";
-                (bool Ok, string Message) r = (false, "");
+                (bool Ok, string? Message) r = (false, "");
                 QueueStart("Установка", new[] { a.name }, card: a.tab == null);
                 QueueSet(0, QState.Now);
                 bool ran = await Busy($"Устанавливаю {a.name}…", () => r = Apps.Install(a));
@@ -552,7 +554,7 @@ public partial class MainWindow
                     SwapRow(row, AppRow(a, !gone, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register));
                     return;
                 }
-                (bool Ok, string Message) r = (false, null);
+                (bool Ok, string? Message) r = (false, null);
                 bool still = true;
                 del.IsEnabled = false; del.Content = "Удаляю…";
                 if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); }))
@@ -619,7 +621,7 @@ public partial class MainWindow
             title.Inlines.Add(new System.Windows.Documents.Run("   автор: " + a.author) { FontWeight = FontWeights.Normal, FontSize = 13, Foreground = B("Accent") });
         // «★ Проверено» и «● Установлена» не сжимаются: раньше них ужимается название
         var trusted = a.trusted ? TagText("★ Проверено", "Accent") : null;
-        TextBlock instTag = null;
+        TextBlock? instTag = null;
         if (isInst)   // состояние — точкой и словом, не только цветом
         {
             instTag = TagText("");
@@ -627,10 +629,13 @@ public partial class MainWindow
             instTag.Inlines.Add(new System.Windows.Documents.Run(" Установлена"));
             instTag.Tag = TitleLine.DotOnly;   // в узком окне — только «●», слово в подсказке
         }
-        sp.Children.Add(new TitleLine(title, trusted, instTag));
+        var titleTags = new List<UIElement>();
+        if (trusted != null) titleTags.Add(trusted);
+        if (instTag != null) titleTags.Add(instTag);
+        sp.Children.Add(new TitleLine(title, titleTags.ToArray()));
         string sub = !string.IsNullOrEmpty(a.desc) ? a.desc : $"{(string.IsNullOrEmpty(a.version) ? "" : "Версия " + a.version)}";
         // описание в одну строку; не поместилось — «…» раскрывает его целиком
-        if (sub.Length > 0) sp.Children.Add(new ExpandText(Typo.Nbsp(sub)) { Margin = new Thickness(0, 3, 0, 0) });
+        if (sub.Length > 0) sp.Children.Add(new ExpandText(Typo.Nbsp(sub) ?? "") { Margin = new Thickness(0, 3, 0, 0) });
         dp.Children.Add(btns); dp.Children.Add(icon); dp.Children.Add(sp);
         row.Child = dp;
         return row;

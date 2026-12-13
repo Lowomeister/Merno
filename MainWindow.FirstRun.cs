@@ -14,9 +14,9 @@ public partial class MainWindow
 {
     private sealed class FrStep
     {
-        public string Title, Sub;
+        public string Title = "", Sub = "";
         public StackPanel Body = new();
-        public CheckBox Skip;   // «Пропустить этот шаг»
+        public CheckBox? Skip;   // «Пропустить этот шаг»
     }
 
     private readonly List<FrStep> _frSteps = new();
@@ -25,12 +25,12 @@ public partial class MainWindow
     private readonly List<(CheckBox Cb, Tweak T)> _frDebloat = new();   // шаг «Лишние приложения»
     private readonly List<(CheckBox Cb, AppItem A)> _frApps = new();
     private readonly List<(CheckBox Cb, CleanTarget C)> _frClean = new();
-    private CheckBox _frRp, _frDrivers, _frSound;
-    private RadioButton _frModeRec, _frModeGame, _frModeMin;
-    private TextBlock _frModeInfo;
-    private StackPanel _frBody, _frNav;
-    private TextBlock _frStepTitle, _frStepSub, _frDots, _frProgress, _frResult;
-    private Button _frBack, _frNext, _frGo;
+    private CheckBox? _frRp, _frDrivers, _frSound;
+    private RadioButton? _frModeRec, _frModeGame, _frModeMin;
+    private TextBlock? _frModeInfo;
+    private StackPanel _frBody = null!, _frNav = null!;
+    private TextBlock _frStepTitle = null!, _frStepSub = null!, _frDots = null!, _frProgress = null!, _frResult = null!;
+    private Button _frBack = null!, _frNext = null!, _frGo = null!;
     private bool _frBuilt, _frBuilding;
 
     private void InitFirstRun()
@@ -130,12 +130,13 @@ public partial class MainWindow
             _frModeMin = new RadioButton { Style = (Style)FindResource("Seg"), GroupName = "frMode", Content = "Бережный", ToolTip = "Только самое безопасное." };
             segSp.Children.Add(_frModeRec); segSp.Children.Add(_frModeGame); segSp.Children.Add(_frModeMin); seg.Child = segSp;
             s1.Body.Children.Add(seg);
-            _frModeInfo = new TextBlock { Style = (Style)FindResource("SubText"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
-            s1.Body.Children.Add(_frModeInfo);
+            var modeInfo = new TextBlock { Style = (Style)FindResource("SubText"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+            _frModeInfo = modeInfo;
+            s1.Body.Children.Add(modeInfo);
             void ModeInfo()
             {
                 var list = FrModeTweaks();
-                _frModeInfo.Text = $"Будет включено настроек: {list.Count}. " + string.Join(", ", list.Take(6).Select(t => "«" + t.Name + "»")) + (list.Count > 6 ? " и другие." : ".");
+                modeInfo.Text = $"Будет включено настроек: {list.Count}. " + string.Join(", ", list.Take(6).Select(t => "«" + t.Name + "»")) + (list.Count > 6 ? " и другие." : ".");
             }
             foreach (var rb in new[] { _frModeRec, _frModeGame, _frModeMin }) rb.Checked += (_, _) => ModeInfo();
             ModeInfo();
@@ -254,7 +255,7 @@ public partial class MainWindow
         if (FrOn(_frSteps[0]))
         {
             if (_frRp?.IsChecked == true) lines.Add("• Точка восстановления");
-            string mode = _frModeGame.IsChecked == true ? "Игровой" : _frModeMin.IsChecked == true ? "Бережный" : "Обычный";
+            string mode = _frModeGame?.IsChecked == true ? "Игровой" : _frModeMin?.IsChecked == true ? "Бережный" : "Обычный";
             lines.Add($"• Оптимизация, режим «{mode}»: до {FrModeTweaks().Count} настроек (уже включённые Merno пропустит)");
         }
         int apps = FrOn(_frSteps[1]) ? _frApps.Count(x => x.Cb.IsChecked == true) : 0;
@@ -293,7 +294,7 @@ public partial class MainWindow
         dp.Children.Add(icon);
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var name = new TextBlock { Text = a.name, FontWeight = FontWeights.SemiBold, FontSize = 14.5, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
-        sp.Children.Add(new TitleLine(name, a.rec ? Chip("Рекомендуем", "Accent") : null));
+        sp.Children.Add(a.rec ? new TitleLine(name, Chip("Рекомендуем", "Accent")) : new TitleLine(name));
         string first = FirstPhrase(a.desc);
         if (first.Length > 0)
             sp.Children.Add(new TextBlock { Text = Typo.Nbsp(first), Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap });
@@ -303,7 +304,7 @@ public partial class MainWindow
     }
 
     /// <summary>Первая фраза описания: в мастере — только главное, подробности — в подсказке и в «Программах».</summary>
-    internal static string FirstPhrase(string s)
+    internal static string FirstPhrase(string? s)
     {
         if (string.IsNullOrWhiteSpace(s)) return "";
         s = s.Trim();
@@ -392,7 +393,7 @@ public partial class MainWindow
         _frResult.Visibility = Visibility.Collapsed;
         _frProgress.Visibility = Visibility.Visible;
 
-        bool rpOk = false; int tOk = 0; long freed = 0; int dOk = 0; bool dReboot = false; string dErr = null;
+        bool rpOk = false; int tOk = 0; long freed = 0; int dOk = 0; bool dReboot = false; string? dErr = null;
         var aOk = new List<string>(); var aFail = new List<string>(); var tFail = new List<string>();
         bool noWinget = false;
         // полоска внизу: настройки — одним пунктом, программы — каждая отдельно
@@ -420,7 +421,8 @@ public partial class MainWindow
                 }
                 Backup.Save();
                 _ctx.RefreshAppx();
-                QueueSet(qTw, tFail.Count == 0 ? QState.Done : QState.Fail, tFail.Count > 0 ? "Не включились: " + string.Join("; ", tFail) : null);
+                if (tFail.Count > 0) QueueSet(qTw, QState.Fail, "Не включились: " + string.Join("; ", tFail));
+                else QueueSet(qTw, QState.Done);
             }
             if (apps.Count > 0)
             {
@@ -441,7 +443,7 @@ public partial class MainWindow
                     if (noWinget) { aFail.Add(a.name); QueueSet(qApps + ai, QState.Fail, "Нет установщика программ"); }
                     else
                     {
-                        try { var (ok, msg) = Apps.Install(a); (ok ? aOk : aFail).Add(a.name); QueueSet(qApps + ai, ok ? QState.Done : QState.Fail, ok ? null : msg); }
+                        try { var (ok, msg) = Apps.Install(a); (ok ? aOk : aFail).Add(a.name); if (ok) QueueSet(qApps + ai, QState.Done); else QueueSet(qApps + ai, QState.Fail, msg ?? ""); }
                         catch (Exception ex) { aFail.Add(a.name); Log.Warn($"{a.name}: {ex.Message}"); QueueSet(qApps + ai, QState.Fail, ForPerson(ex, "Не получилось установить")); }
                     }
                     step++;
@@ -462,7 +464,8 @@ public partial class MainWindow
                     dOk = r.Installed; dReboot = r.Reboot; dErr = r.Error;
                     if (r.Error == null) Log.Ok($"Драйверы: установлено {r.Installed} из {ups.Count}" + (r.Reboot ? ", нужна перезагрузка" : ""));
                 }
-                QueueSet(qDrv, dErr == null ? QState.Done : QState.Fail, dErr);
+                if (dErr == null) QueueSet(qDrv, QState.Done);
+                else QueueSet(qDrv, QState.Fail, dErr);
                 step++;
             }
             if (muteGpu)

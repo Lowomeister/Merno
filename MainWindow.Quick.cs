@@ -14,10 +14,10 @@ namespace Merno;
 /// </summary>
 public partial class MainWindow
 {
-    private sealed record QuickPanel(string Id, string Group, string Name, string File, string Args = null);
+    private sealed record QuickPanel(string Id, string Group, string Name, string File, string? Args = null);
 
     /// <summary>Каталог окон и настроек Windows без того, чего нет в этой Windows (gpedit.msc в Home-версии): плитка, которая ничего не открывает, только сбивает с толку. По умолчанию показываются все — лишнее можно снять в «Изменить список».</summary>
-    private static QuickPanel[] _quickCatalog;
+    private static QuickPanel[]? _quickCatalog;
     private static QuickPanel[] QuickCatalog => _quickCatalog ??= QuickCatalogAll.Where(p =>
         p.Id == "cmdadmin" || QuickKind(p.File) is "uri" or "web" || File.Exists(Sh.Resolve(p.File))).ToArray();
 
@@ -151,7 +151,7 @@ public partial class MainWindow
         return "file";
     }
 
-    private FrameworkElement QuickIcon(string glyph, ImageSource img = null)
+    private FrameworkElement QuickIcon(string glyph, ImageSource? img = null)
     {
         var box = new Border
         {
@@ -166,7 +166,7 @@ public partial class MainWindow
         return box;
     }
 
-    private void QuickOpen(string name, string file, string args)
+    private void QuickOpen(string name, string file, string? args)
     {
         try
         {
@@ -178,18 +178,18 @@ public partial class MainWindow
                 if (File.Exists(alias))
                     Sh.Open(@"shell:AppsFolder\Microsoft.WindowsTerminal_8wekyb3d8bbwe!App");
                 else
-                    Sh.Open(Sh.Resolve("powershell.exe"));
+                    Sh.Open(Sh.Resolve("powershell.exe") ?? "powershell.exe");
                 return;
             }
             var f = TrustedPaths.ExpandUserText(file.Trim().Trim('"'));
             if (f.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) f = "https://" + f;
-            var target = QuickKind(f) is "web" or "uri" or "dir" ? f : Sh.Resolve(f);
+            var target = (QuickKind(f) is "web" or "uri" or "dir" ? f : Sh.Resolve(f)) ?? f;
             if (!Unelevated.Open(target, args)) throw new IOException("Windows не разрешила запуск с обычными правами пользователя.");
         }
         catch (Exception ex) { Log.Warn($"Не удалось открыть «{name}»: {ex.Message}"); SetStatus($"Не удалось открыть «{name}»"); }
     }
 
-    private sealed record QuickItem(string Name, string Info, string Glyph, ImageSource Img, string File, string Args, (string Text, Action Act, string Done)[] Menu);
+    private sealed record QuickItem(string Name, string? Info, string Glyph, ImageSource? Img, string File, string? Args, (string Text, Action Act, string? Done)[] Menu);
 
     private void BuildQuickAdv()
     {
@@ -241,7 +241,7 @@ public partial class MainWindow
         // поиск: по названию и пояснению; при поиске показываем и окна каталога, которых нет в списке
         string q = QuickSearch.Text.Trim();
         QuickSearchHint.Visibility = QuickSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        bool Match(params string[] s) => q.Length == 0 || s.Any(x => !string.IsNullOrEmpty(x) && x.Contains(q, StringComparison.CurrentCultureIgnoreCase));
+        bool Match(params string?[] s) => q.Length == 0 || s.Any(x => !string.IsNullOrEmpty(x) && x.Contains(q, StringComparison.CurrentCultureIgnoreCase));
 
         if (total == 0 && q.Length == 0)
         {
@@ -278,7 +278,7 @@ public partial class MainWindow
                 if (!string.IsNullOrWhiteSpace(it.Info))
                 {
                     // пояснение мельче и бледнее названия — иначе строки сливаются и название трудно прочесть
-                    var info = new ExpandText(Typo.Nbsp(it.Info)) { Margin = new Thickness(0, 2, 0, 0) };
+                    var info = new ExpandText(Typo.Nbsp(it.Info) ?? "") { Margin = new Thickness(0, 2, 0, 0) };
                     info.Inner.FontSize = 12.5; info.Inner.Opacity = 0.8;
                     sp.Children.Add(info);
                 }
@@ -312,32 +312,33 @@ public partial class MainWindow
         AddGroup("Мои", custom.Select(c =>
         {
             var item = c;
-            var kind = QuickKind(c.Target);
-            string path = TrustedPaths.ExpandUserText(c.Target.Trim().Trim('"'));
+            string cName = c.Name ?? "", cTarget = c.Target ?? "";
+            var kind = QuickKind(cTarget);
+            string path = TrustedPaths.ExpandUserText(cTarget.Trim().Trim('"'));
             var glyph = kind switch { "web" => "", "dir" => "", "uri" => "", _ => "" };
-            ImageSource img = kind == "file" ? FileIcons.Get(path) : null;
-            var menu = new List<(string, Action, string)>();
+            ImageSource? img = kind == "file" ? FileIcons.Get(path) : null;
+            var menu = new List<(string, Action, string?)>();
             if (kind is "file" or "dir")
                 menu.Add(("Открыть расположение", () =>
                 {
                     try
                     {
-                        if (kind == "dir") QuickOpen(c.Name, path, null);
-                        else if (File.Exists(path)) Sh.Open(Path.GetDirectoryName(path));
+                        if (kind == "dir") QuickOpen(cName, path, null);
+                        else if (File.Exists(path) && Path.GetDirectoryName(path) is string dir) Sh.Open(dir);
                         else SetStatus("Файл не найден. Возможно, его переместили");
                     }
                     catch (Exception ex) { Log.Warn("Открыть расположение: " + ex.Message); }
                 }, null));
             menu.Add(("Убрать из списка", () => _settings.QuickCustom = (_settings.QuickCustom ?? new()).Where(x => !(x.Name == item.Name && x.Target == item.Target)).ToList(),
-                      $"Убрано из списка: «{c.Name}»"));
-            return new QuickItem(c.Name, c.Target, glyph, img, c.Target, null, menu.ToArray());
+                      $"Убрано из списка: «{cName}»"));
+            return new QuickItem(cName, cTarget, glyph, img, cTarget, null, menu.ToArray());
         }));
         foreach (var grp in QuickCatalog.Where(p => chosen.Contains(p.Id)).GroupBy(p => p.Group))
             AddGroup(grp.Key, grp.Select(p =>
             {
                 var id = p.Id;
                 return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
-                    new[] { ("Убрать из списка", (Action)(() => _settings.QuickPanels = QuickChosen().Where(x => x != id).ToList()), $"Убрано из списка: «{p.Name}»") });
+                    new (string, Action, string?)[] { ("Убрать из списка", () => _settings.QuickPanels = QuickChosen().Where(x => x != id).ToList(), $"Убрано из списка: «{p.Name}»") });
             }));
         if (q.Length > 0)
         {
@@ -347,7 +348,7 @@ public partial class MainWindow
                 {
                     var id = p.Id;
                     return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
-                        new[] { ("Добавить в список", (Action)(() => _settings.QuickPanels = QuickChosen().Append(id).Distinct().ToList()), $"Добавлено в список: «{p.Name}»") });
+                        new (string, Action, string?)[] { ("Добавить в список", () => _settings.QuickPanels = QuickChosen().Append(id).Distinct().ToList(), $"Добавлено в список: «{p.Name}»") });
                 }));
             if (shown == 0)
             {
@@ -442,7 +443,7 @@ public partial class MainWindow
     private bool QuickAddValidate()
     {
         var t = QuickAddValue();
-        string err = null;
+        string? err = null;
         if (t.Length > 0)
         {
             var path = TrustedPaths.ExpandUserText(t);

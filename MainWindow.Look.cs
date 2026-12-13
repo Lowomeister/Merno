@@ -16,7 +16,7 @@ namespace Merno;
 public partial class MainWindow
 {
     private Theme ActiveTheme => Theme.Get(_activeThemeId ??= AppSettings.Load().Theme);
-    private string _activeThemeId;
+    private string? _activeThemeId;
 
     /// <summary>Значки на выбор (Настройки → Внешний вид): id, название, файл. Первый — базовый, он же у exe.</summary>
     private static readonly (string Id, string Name, string File)[] Icons =
@@ -38,20 +38,20 @@ public partial class MainWindow
     }
     private bool _settingsLoaded;
 
-    private static BitmapSource LoadLogo(string file)
+    private static BitmapSource? LoadLogo(string file)
     {
         try { var b = new BitmapImage(new Uri("pack://application:,,,/Assets/" + file)); b.Freeze(); return b; }
         catch { return null; }
     }
 
     /// <summary>Выбранный значок до перекраски под тему.</summary>
-    private BitmapSource BaseLogo() => LoadLogo(Icons.First(i => i.Id == LogoId).File);
+    private BitmapSource? BaseLogo() => LoadLogo(Icons.First(i => i.Id == LogoId).File);
 
     /// <summary>Значок нужно рисовать самим: тема не базовая или выбран не тот значок, что у exe.</summary>
     private bool CustomLogo => !ActiveTheme.IsBase || LogoId != Icons[0].Id;
 
     /// <summary>Выбранный значок в цветах темы.</summary>
-    private BitmapSource CurrentLogo()
+    private BitmapSource? CurrentLogo()
     {
         var b = BaseLogo();
         return ActiveTheme.IsBase ? b : ActiveTheme.Logo(b);

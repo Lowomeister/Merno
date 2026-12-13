@@ -43,7 +43,7 @@ public partial class MainWindow
         BtnFbGitHub.Click += (_, _) => Sh.Open(Feedback.GitHubIssuesUrl);
         BtnFbCopy.Click += (_, _) =>
         {
-            if (TryCopy(Feedback.CollectInfo(_ctx.S?.OneLine()))) FbSay("Скопировано. Вставьте сведения в сообщение в Telegram или на GitHub.", "Ok");
+            if (TryCopy(Feedback.CollectInfo(_ctx.S?.OneLine() ?? ""))) FbSay("Скопировано. Вставьте сведения в сообщение в Telegram или на GitHub.", "Ok");
             else FbSay("Не получилось скопировать. Попробуйте ещё раз.", "Warn");
         };
 
@@ -79,7 +79,7 @@ public partial class MainWindow
         try
         {
             if (_wnOpen || _wnPending) { _crashOfferDeferred = true; return; }   // не поверх «Что нового»
-            string report = CrashReport.TakePending();
+            string? report = CrashReport.TakePending();
             if (report == null) return;
             if (!Ask("В прошлый раз Merno закрылся с ошибкой. Отчёт о ней без имён и путей можно скопировать и отправить нам в Telegram. Так мы быстрее её исправим.",
                      "Merno закрылся с ошибкой", yes: "Скопировать и написать", no: "Не сейчас")) return;

@@ -9,7 +9,7 @@ namespace Merno;
 // Обновление Merno с GitHub Releases (Core/Updater.cs): галочка и кнопка в «Настройках», полоска над строкой состояния
 public partial class MainWindow
 {
-    private UpdateInfo _update;
+    private UpdateInfo? _update;
     private bool _updChecking, _updInstalling;
 
     /// <summary>
@@ -91,12 +91,12 @@ public partial class MainWindow
             if (r.Info != null)
             {
                 _update = r.Info;
-                UpdBannerText.Text = $"Вышла версия {r.Info.Version}." + (r.Info.Notes.Length > 0 ? " " + r.Info.Notes : "");
+                UpdBannerText.Text = $"Вышла версия {r.Info.Version}." + (!string.IsNullOrEmpty(r.Info.Notes) ? " " + r.Info.Notes : "");
                 UpdBannerText.ToolTip = UpdBannerText.Text;
                 UpdBanner.Visibility = Visibility.Visible;
                 if (!silent && !_busy) SetStatus($"Вышла версия {r.Info.Version}");
             }
-            else if (!silent && !_busy) SetStatus(r.Message);
+            else if (!silent && !_busy) SetStatus(r.Message ?? "");
         }
         finally { _updChecking = false; BtnUpdCheck.IsEnabled = true; }
     }
@@ -118,7 +118,7 @@ public partial class MainWindow
         _updInstalling = true;
         UpdBtnInstall.IsEnabled = false;
         SetBusy(true, "Скачиваю обновление…");
-        string file = null, error = null;
+        string? file = null, error = null;
         try
         {
             var progress = new Progress<int>(p =>
