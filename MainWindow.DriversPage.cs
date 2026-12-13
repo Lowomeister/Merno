@@ -12,6 +12,154 @@ namespace Merno;
 public partial class MainWindow
 {
     private bool _drvBuilt, _drvSearching;
+
+    private void BtnDrvDevMgmt_Click(object sender, RoutedEventArgs e)
+    {
+        Sh.Open(Sh.Sys32("devmgmt.msc"));
+    }
+
+    private void BtnDrvRestorePoint_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (!MernoDialog(
+                "Попросить Windows запомнить текущее состояние системы: настройки, драйверы и системные файлы?\n\n" +
+                "Если после установки драйвера что-то пойдёт не так, систему можно будет вернуть к этой точке в разделе «Откат изменений».",
+                "Создать точку восстановления", "Создать", "Отмена", safe: false)) return;
+        Fire(() => RunToolAsync("restorepoint", "Создаю точку восстановления…", () => Busy("Создаю точку восстановления…", () => Backup.CreateRestorePoint())),
+            "Точка восстановления");
+    }
+
+    /// <summary>Секция на левом полотне «Драйверов»: аккуратный заголовок сверху и одна плоская панель со строками через разделитель.</summary>
+    private (StackPanel Section, Border Panel, StackPanel Body) DrvSection(string title, string glyph, string? hint = null, string? countBadge = null)
+    {
+        var section = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 2, hint != null ? 4 : 8) };
+        if (!string.IsNullOrEmpty(glyph))
+        {
+            head.Children.Add(new TextBlock
+            {
+                Text = glyph,
+                FontFamily = (FontFamily)FindResource("Icons"),
+                FontSize = 12.5,
+                Foreground = B("Accent"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            });
+        }
+        head.Children.Add(new TextBlock
+        {
+            Text = title.ToUpperInvariant(),
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        if (!string.IsNullOrEmpty(countBadge))
+        {
+            head.Children.Add(new TextBlock
+            {
+                Text = "· " + countBadge,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Accent"),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+        section.Children.Add(head);
+        if (!string.IsNullOrEmpty(hint))
+        {
+            section.Children.Add(new TextBlock
+            {
+                Text = Typo.Nbsp(hint),
+                Style = (Style)FindResource("SubText"),
+                FontSize = 12.5,
+                Margin = new Thickness(2, 0, 2, 10),
+                MaxWidth = 680,
+                HorizontalAlignment = HorizontalAlignment.Left
+            });
+        }
+        var body = new StackPanel();
+        var panel = new Border
+        {
+            Background = B("Panel"),
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(4, 2, 4, 2),
+            Child = body
+        };
+        section.Children.Add(panel);
+        return (section, panel, body);
+    }
+
+    /// <summary>Убирает лишнюю нижнюю линию у последней строки внутри секции, чтобы не было двойной рамки снизу.</summary>
+    private static void TrimLastDivider(Panel body)
+    {
+        for (int i = body.Children.Count - 1; i >= 0; i--)
+        {
+            if (body.Children[i] is Border b && b.Visibility == Visibility.Visible)
+            {
+                b.BorderThickness = new Thickness(0);
+                break;
+            }
+            if (body.Children[i] is Panel nested && nested.Visibility == Visibility.Visible && nested.Children.Count > 0)
+            {
+                TrimLastDivider(nested);
+                break;
+            }
+        }
+    }
+
+    private Border RailDivider() => new()
+    {
+        Height = 1,
+        Background = B("Line"),
+        Margin = new Thickness(0, 18, 0, 18)
+    };
+
+    private void UpdateDrvRailSummary(List<DriverInfo> installed, bool listFailed)
+    {
+        if (listFailed)
+        {
+            DrvSummaryGpu.Text = "Не удалось получить сведения";
+            DrvSummaryVer.Text = "Нажмите «Проверить ещё раз», чтобы повторить опрос.";
+            DrvSummaryPackages.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var gpus = installed.Where(d => d.Class == "Видеокарта").ToList();
+        var primary = gpus.FirstOrDefault(g =>
+        {
+            var v = Drivers.GpuVendor(g.Device + " " + g.Provider).Item1;
+            return v is "NVIDIA" or "AMD";
+        }) ?? gpus.FirstOrDefault();
+
+        if (primary != null)
+        {
+            DrvSummaryGpu.Text = gpus.Count > 1 ? $"{primary.Device} (+{gpus.Count - 1})" : primary.Device;
+            var (vendor, _) = Drivers.GpuVendor(primary.Device + " " + primary.Provider);
+            var nv = Drivers.NvidiaVersion(primary.Version);
+            var ver = vendor == "NVIDIA" && nv != null ? nv : primary.Version;
+            string date = _ctx.S?.GpuDriverDate is DateTime gd && gpus.Count == 1 ? gd.ToString("dd.MM.yyyy") : primary.Date;
+            DrvSummaryVer.Text = !string.IsNullOrWhiteSpace(ver)
+                ? $"Драйвер {ver}{(!string.IsNullOrEmpty(date) ? " от " + date : "")}"
+                : "Версия драйвера не указана";
+        }
+        else
+        {
+            DrvSummaryGpu.Text = !string.IsNullOrWhiteSpace(_ctx.S?.Gpu) ? _ctx.S!.Gpu.Trim() : "Видеокарта не определена";
+            DrvSummaryVer.Text = "Базовый видеодрайвер Windows";
+        }
+
+        int thirdCount = installed.Count(d => System.Text.RegularExpressions.Regex.IsMatch(d.Inf ?? "", @"^oem\d+\.inf$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+        DrvSummaryPackages.Text = thirdCount > 0 && installed.Count > thirdCount
+            ? $"Сторонних пакетов: {thirdCount} · Всего драйверов: {installed.Count}"
+            : thirdCount > 0
+                ? $"Сторонних пакетов драйверов: {thirdCount}"
+                : $"Установленных драйверов: {installed.Count}";
+        DrvSummaryPackages.Visibility = Visibility.Visible;
+    }
     private void AddGameDrivers(StackPanel body, DriverInfo g, string? current)
     {
         var list = Drivers.GameDrivers(g.Device, _ctx.S?.Laptop == true, _settings.Advanced);
@@ -43,7 +191,7 @@ public partial class MainWindow
     {
         var t = Catalog.All().First(x => x.Id == "no_driver_wu");
         bool on = t.IsApplied(_ctx);
-        var cb = new CheckBox { IsChecked = on };
+        var cb = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = on, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
         var apply = new Button { Content = "Применить", Style = (Style)FindResource("Outline"), Margin = new Thickness(12, 0, 0, 0),
                                  VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
         cb.Checked += (_, _) => apply.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
@@ -61,12 +209,24 @@ public partial class MainWindow
             on = want; apply.Visibility = Visibility.Collapsed;
             SetStatus(want ? "Готово. Windows больше не будет менять драйверы" : "Готово. Windows снова может ставить драйверы");
         };
-        var title = new TextBlock { Text = "Не давать Windows менять драйвер", FontWeight = FontWeights.SemiBold, FontSize = 14,
-                                    Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
-        var icon = new Border { Width = 0 };
-        return SelRow(icon, title,
-            "Центр обновления иногда ставит поверх драйвера AMD старую версию. После этого Adrenalin может сообщать об ошибках, а игры могут вылетать. " +
-            "Драйверы для всех устройств придётся обновлять самому.", cb, apply);
+        var row = new Border { Style = (Style)FindResource("Row"), Cursor = System.Windows.Input.Cursors.Hand };
+        var dp = new DockPanel();
+        DockPanel.SetDock(cb, Dock.Left);
+        DockPanel.SetDock(apply, Dock.Right);
+        dp.Children.Add(cb);
+        dp.Children.Add(apply);
+        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        sp.Children.Add(new TextBlock { Text = "Не давать Windows менять драйвер", FontWeight = FontWeights.SemiBold, FontSize = 14,
+                                        Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
+        sp.Children.Add(new TextBlock
+        {
+            Text = Typo.Nbsp("Центр обновления иногда ставит поверх драйвера AMD старую версию. После этого Adrenalin может сообщать об ошибках, а игры могут вылетать. Драйверы для всех устройств придётся обновлять самому."),
+            Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0)
+        });
+        dp.Children.Add(sp);
+        row.Child = dp;
+        row.MouseLeftButtonUp += (_, e) => { if (!(e.OriginalSource is FrameworkElement fe && (IsInside(fe, cb) || IsInside(fe, apply)))) cb.IsChecked = cb.IsChecked != true; };
+        return row;
     }
     private async Task BuildDriversAsync()
     {
@@ -76,6 +236,9 @@ public partial class MainWindow
         {
             SetOwn(BtnDrvRefresh, false);
             Note("Проверяю устройства…");
+            DrvSummaryGpu.Text = "Определяю видеокарту…";
+            DrvSummaryVer.Text = "";
+            DrvSummaryPackages.Visibility = Visibility.Collapsed;
             DrvMain.Children.Clear();
             DrvSide.Children.Clear();
             // без сведений о компьютере Apps.Fits пропускает всё: иначе на виртуальной видеокарте показались бы программы NVIDIA и AMD
@@ -91,6 +254,8 @@ public partial class MainWindow
                 if (installed.Any(d => d.Class == "Видеокарта" && (d.Device ?? "").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase))) Drivers.RefreshNvidia();
             });
 
+            UpdateDrvRailSummary(installed, listFailed);
+
             if (listFailed)
                 DrvMain.Children.Add(DrvErrorRow("Не получилось получить список драйверов. Попробуйте ещё раз.", () => { _drvBuilt = false; return BuildDriversAsync(); }));
 
@@ -99,7 +264,7 @@ public partial class MainWindow
             var gpus = installed.Where(d => d.Class == "Видеокарта").ToList();
             if (gpus.Count > 0)
             {
-                var (card, body) = DrvCard("Видеокарта", Glyph.Gpu);
+                var (section, panel, body) = DrvSection("Видеокарта", Glyph.Gpu);
                 foreach (var g in gpus)
                 {
                     var (vendor, url) = Drivers.GpuVendor(g.Device + " " + g.Provider);
@@ -114,11 +279,18 @@ public partial class MainWindow
                     // без кода устройства или версии запомнить выбор нельзя: такую галочку не показываем
                     // (выключенная кнопка иначе остаётся белым квадратом с нечитаемой подписью)
                     // стиль программы «Check»: без него WPF рисовал белый системный квадрат
-                    var keep = new CheckBox { Content = "Оставить эту версию", Style = (Style)FindResource("Check"), Margin = new Thickness(20, 4, 12, 8),
-                        Visibility = !string.IsNullOrWhiteSpace(g.DeviceId) && !string.IsNullOrWhiteSpace(g.Version) ? Visibility.Visible : Visibility.Collapsed,
+                    var keep = new CheckBox { Content = "Оставить эту версию", Style = (Style)FindResource("Check"),
                         IsChecked = AdvicePolicy.DriverKept(_settings, g.DeviceId, g.Version),
                         ToolTip = "Не напоминать об обновлении из-за возраста драйвера. Это не блокирует обновления Windows. После смены версии напоминания вернутся. Предупреждения об известных проблемах останутся." };
-                    body.Children.Add(keep);
+                    var keepWrap = new Border
+                    {
+                        BorderBrush = B("Line"),
+                        BorderThickness = new Thickness(0, 0, 0, 1),
+                        Padding = new Thickness(12, 8, 12, 10),
+                        Visibility = !string.IsNullOrWhiteSpace(g.DeviceId) && !string.IsNullOrWhiteSpace(g.Version) ? Visibility.Visible : Visibility.Collapsed,
+                        Child = keep
+                    };
+                    body.Children.Add(keepWrap);
                     var choices = new StackPanel(); body.Children.Add(choices);
                     void RenderChoices() { choices.Children.Clear(); AddGameDrivers(choices, g, vendor == "NVIDIA" ? nv : null); }
                     void SaveChoice()
@@ -127,7 +299,7 @@ public partial class MainWindow
                         foreach (var key in _settings.KeptDriverVersions.Keys.Where(key => string.Equals(key, g.DeviceId, StringComparison.OrdinalIgnoreCase)).ToList()) _settings.KeptDriverVersions.Remove(key);
                         if (keep.IsChecked == true) _settings.KeptDriverVersions[g.DeviceId] = g.Version;
                         _settings.Save();
-                        RenderChoices(); RefreshAdviceChoices();
+                        RenderChoices(); TrimLastDivider(body); RefreshAdviceChoices();
                     }
                     keep.Checked += (_, _) => SaveChoice();
                     keep.Unchecked += (_, _) => SaveChoice();
@@ -135,10 +307,11 @@ public partial class MainWindow
                 }
                 if (gpus.Any(g => Drivers.GpuVendor(g.Device + " " + g.Provider).Item1 == "AMD"))
                     body.Children.Add(AmdLockRow());
-                DrvMain.Children.Add(card);
-                // подсказка «драйвер старше года» подсвечивает именно эту карточку
+                TrimLastDivider(body);
+                DrvMain.Children.Add(section);
+                // подсказка «драйвер старше года» подсвечивает именно эту панель
                 try { UnregisterName("DrvCardGpu"); } catch { }
-                try { RegisterName("DrvCardGpu", card); } catch { }
+                try { RegisterName("DrvCardGpu", panel); } catch { }
             }
             // Установленные сторонние драйверы (oemNN.inf): удаление — только в «Опытном» режиме,
             // с подтверждением и обязательной точкой восстановления. Обычному пользователю этот список не нужен.
@@ -148,8 +321,9 @@ public partial class MainWindow
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
                 if (third.Count > 0)
                 {
-                    var (card, body) = DrvCard("Установленные драйверы", Glyph.Chip,
-                        "Сторонние драйверы из пакетов. Удаляйте только если драйвер мешает: Windows вернётся к своему.");
+                    var (section, _, body) = DrvSection("Установленные драйверы", Glyph.Chip,
+                        "Сторонние драйверы из пакетов. Удаляйте только если драйвер мешает: Windows вернётся к своему.",
+                        countBadge: third.Count.ToString());
                     foreach (var d in third)
                     {
                         var del = new Button { Content = "Удалить", ToolTip = $"Удалить пакет {d.Inf}" };
@@ -189,7 +363,8 @@ public partial class MainWindow
                         }, "Удаление драйвера");
                         body.Children.Add(DrvRow(drv.Device, $"{drv.Class} · {drv.Provider} {drv.Version} · {drv.Inf}", del));
                     }
-                    DrvMain.Children.Add(card);
+                    TrimLastDivider(body);
+                    DrvMain.Children.Add(section);
                 }
             }
             // Звук — сразу под видеокартой: пропавший звук обычно последствие её драйвера (MainWindow.Sound.cs)
@@ -201,37 +376,42 @@ public partial class MainWindow
             await Task.Run(() => { board = Drivers.Board(laptop); gear = Drivers.Gear(); });
             if (board.Title != null)
             {
-                var (card, body) = DrvCard(laptop ? "Ноутбук" : "Материнская плата", Glyph.Chip);
+                var (section, _, body) = DrvSection(laptop ? "Ноутбук" : "Материнская плата", Glyph.Chip);
                 var open = new Button { Content = "Найти драйверы", ToolTip = board.Url };
                 var bu = board.Url; open.Click += (_, _) => { if (!string.IsNullOrEmpty(bu)) Sh.Open(bu); };
                 body.Children.Add(DrvRow(board.Title, "Драйверы чипсета, звука и сети найдите на сайте производителя по модели устройства.", open));
-                DrvMain.Children.Add(card);
+                TrimLastDivider(body);
+                DrvMain.Children.Add(section);
             }
             var wheels = gear.Where(g => g.Wheel).ToList();
             gear = gear.Where(g => !g.Wheel).ToList();
             if (wheels.Count > 0)
             {
-                var (card, body) = DrvCard("Руль и педали", Glyph.Gear,
-                    "Без драйвера производителя руль может не работать в играх или работать без отдачи.");
+                var (section, _, body) = DrvSection("Руль и педали", Glyph.Gear,
+                    "Без драйвера производителя руль может не работать в играх или работать без отдачи.",
+                    countBadge: wheels.Count.ToString());
                 foreach (var g in wheels)
                 {
                     var b = new Button { Content = "Скачать", ToolTip = g.Url };
                     var gu = g.Url; b.Click += (_, _) => Sh.Open(gu);
                     body.Children.Add(DrvRow(g.App, $"Найден руль {g.Brand}. Скачайте с сайта производителя.", b));
                 }
-                DrvMain.Children.Add(card);
+                TrimLastDivider(body);
+                DrvMain.Children.Add(section);
             }
             if (gear.Count > 0)
             {
-                var (card, body) = DrvCard("Мышь, клавиатура, наушники", Glyph.Gear,
-                    "Фирменные программы: чувствительность, подсветка, кнопки.");
+                var (section, _, body) = DrvSection("Мышь, клавиатура, наушники", Glyph.Gear,
+                    "Фирменные программы: чувствительность, подсветка, кнопки.",
+                    countBadge: gear.Count.ToString());
                 foreach (var g in gear)
                 {
                     var b = new Button { Content = "Скачать", ToolTip = g.Url };
                     var gu = g.Url; b.Click += (_, _) => Sh.Open(gu);
                     body.Children.Add(DrvRow(g.App, $"Найдено устройство {g.Brand}.", b));
                 }
-                DrvMain.Children.Add(card);
+                TrimLastDivider(body);
+                DrvMain.Children.Add(section);
             }
             // Программы производителей: что показать — решает Apps.Fits по железу (карта NVIDIA, процессор AMD и т. д.).
             // Программы разгона и проверки (Ryzen Master, Afterburner, OCCT) — в «Программах», группа «Проверка железа и разгон».
@@ -243,27 +423,50 @@ public partial class MainWindow
                 var vendorApps = drvApps.Where(a => !a.tuning).ToList();
                 if (vendorApps.Count > 0)
                 {
-                    var (card, body) = DrvCard("Программы производителей", Glyph.Gear,
-                        "Официальные программы производителей.");
-                    // галочки: после переустановки ставят сразу несколько (карточка «Отмеченные» справа, MainWindow.Batch.cs)
+                    var (section, _, body) = DrvSection("Программы производителей", Glyph.Gear,
+                        "Официальные программы производителей.",
+                        countBadge: vendorApps.Count.ToString());
+                    // галочки: после переустановки ставят сразу несколько (секция «Отмеченные» в плоском инспекторе справа)
                     _drvGrp.All = vendorApps; _drvGrp.Installed = new HashSet<string>(vi, StringComparer.OrdinalIgnoreCase);
                     _drvGrp.Rebuild = () => { _drvBuilt = false; return BuildDriversAsync(); };
+                    DrvSide.Children.Add(RailDivider());
                     var selHost = new StackPanel();
-                    DrvSide.Children.Add(new Border { Style = (Style)FindResource("CardBorder"), Padding = new Thickness(16), Margin = new Thickness(0, 0, 0, 16), Child = selHost });
                     BuildGroupCard(selHost, _drvGrp);
+                    if (selHost.Children.Count > 0 && selHost.Children[0] is TextBlock selTitle)
+                    {
+                        selTitle.Text = "ОТМЕЧЕННЫЕ";
+                        selTitle.ClearValue(TextBlock.FontSizeProperty);
+                        selTitle.ClearValue(TextBlock.FontWeightProperty);
+                        selTitle.ClearValue(TextBlock.ForegroundProperty);
+                        selTitle.Style = (Style)FindResource("RailSecTitle");
+                    }
+                    DrvSide.Children.Add(selHost);
                     foreach (var a in vendorApps) body.Children.Add(AppRow(a, vi.Contains(a.name), "Сайт", showUninstall: true,
                         selectableSet: _drvGrp.Sel, register: cb => _drvGrp.Checks[a.name] = cb));
-                    DrvMain.Children.Add(card);
+                    TrimLastDivider(body);
+                    DrvMain.Children.Add(section);
                 }
             }
 
-            // ---------- справа: состояние компьютера ----------
-            // «Требуют внимания» — только когда есть что исправлять; всё в порядке — карточки нет, итог виден в «Проверке»
+            // ---------- справа: проблемные устройства в плоском инспекторе ----------
             if (problems.Count > 0)
             {
-                var (attn, attnBody) = DrvCard("Требуют внимания", "");
-                foreach (var p in problems) attnBody.Children.Add(ProblemRow(p));
-                DrvSide.Children.Add(attn);
+                DrvSide.Children.Add(RailDivider());
+                DrvSide.Children.Add(new TextBlock
+                {
+                    Text = $"ТРЕБУЮТ ВНИМАНИЯ · {problems.Count}",
+                    Style = (Style)FindResource("RailSecTitle"),
+                    Foreground = B("Warn")
+                });
+                var attnBody = new StackPanel();
+                foreach (var p in problems)
+                {
+                    var row = ProblemRow(p);
+                    row.Padding = new Thickness(0, 8, 0, 10);
+                    attnBody.Children.Add(row);
+                }
+                TrimLastDivider(attnBody);
+                DrvSide.Children.Add(attnBody);
             }
 
             // ничего не нашлось (например, стоят только драйверы Microsoft) — пишем это, а не оставляем пустую страницу
