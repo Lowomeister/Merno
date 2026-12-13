@@ -42,7 +42,7 @@ public static class FileIcons
             var (file, idx) = Parse(spec);
             if (file != null && File.Exists(file) && SafeFs.IsLocalNoLinks(file))   // путь из реестра: по сети и ссылкам не ходим
             {
-                if (!Helper.IsSystemPath(file) && !AppSettings.ReadOnly)
+                if (Environment.IsPrivilegedProcess && !Helper.IsSystemPath(file) && !AppSettings.ReadOnly)
                 {
                     // файл из HKCU/папки пользователя: администратор не декодирует его, только копирует пиксели
                     var bytes = Helper.IconBytes(file, idx);

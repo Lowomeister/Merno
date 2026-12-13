@@ -73,7 +73,7 @@ public partial class MainWindow
         NetLimitCustom.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyCustom(); e.Handled = true; } };
         NetLimitCustom.LostKeyboardFocus += (_, _) => ApplyCustom();
         // сохранённый лимит должен действовать и после перезапуска Windows/самой Merno, а не только после клика
-        if (!AppSettings.ReadOnly) _ = SyncNetLimitAsync();
+        if (!AppSettings.ReadOnly && App.IsAdmin) _ = SyncNetLimitAsync();
     }
 
     /// <summary>Показать в radio-кнопках фактическое значение, не запуская применение.</summary>
@@ -133,6 +133,12 @@ public partial class MainWindow
             _settings.DownloadLimitMbps = val;
             _settings.Save();
             NetLimit.Mbps = val;
+            return;
+        }
+        if (!App.IsAdmin)
+        {
+            SelectNetLimit(old);
+            Elevation.Ensure("Ограничение скорости скачивания");
             return;
         }
         _netLimitApplying = true;

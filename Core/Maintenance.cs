@@ -467,7 +467,7 @@ public static class Startup
         {
             var exe = ExeOf(cmd);
             if (exe == null || !SafeFs.IsLocalNoLinks(exe) || !File.Exists(exe)) return null;
-            if (!Helper.IsSystemPath(exe) && !AppSettings.ReadOnly) return Helper.Text(exe);   // HKCU-файл разбирает helper без прав
+            if (Environment.IsPrivilegedProcess && !Helper.IsSystemPath(exe) && !AppSettings.ReadOnly) return Helper.Text(exe);   // HKCU-файл разбирает helper без прав
             var d = System.Diagnostics.FileVersionInfo.GetVersionInfo(exe);
             var t = (d.FileDescription ?? "").Trim();
             if (t.Length < 3) t = (d.ProductName ?? "").Trim();

@@ -2,6 +2,7 @@
 // Copyright © 2026 Merno contributors
 
 using System.IO;
+using System.IO.Pipes;
 using System.Text.Json;
 using Merno.Core;
 
@@ -77,5 +78,81 @@ public class ElevationTests
         Assert.Equal("C:\\Old\\old.exe", copy.RemoveStartup.Single().Command);
         Assert.True(copy.InstallDriverUpdates && copy.MuteGpuSound && copy.WindowsUpdates && copy.RestorePoint);
         Assert.True(copy.AutostartOn);
+    }
+
+    [Fact]
+    public void PipeNameValidationAcceptsOnlyRandomMernoJobNames()
+    {
+        string valid = ElevatedJobRunner.NewPipeName();
+        Assert.True(ElevatedJobRunner.IsValidPipeName(valid));
+        Assert.False(ElevatedJobRunner.IsValidPipeName(""));
+        Assert.False(ElevatedJobRunner.IsValidPipeName("Merno.Job.short"));
+        Assert.False(ElevatedJobRunner.IsValidPipeName(@"..\Merno.Job.0123456789abcdef0123456789abcdef"));
+        Assert.False(ElevatedJobRunner.IsValidPipeName("Other.Pipe.0123456789abcdef0123456789abcdef"));
+    }
+
+    [Fact]
+    public async Task PipeExchangeStreamsStatusAndResult()
+    {
+        string pipeName = ElevatedJobRunner.NewPipeName();
+        var statuses = new List<string>();
+        var job = new ElevatedJob { Apply = new() { "gamemode", "power_high" }, Clean = new() { "tmp_user" } };
+
+        using var server = NamedPipeServerStreamAcl.Create(
+            pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 65536, 65536, Elevation.CreatePipeSecurity());
+
+        var clientTask = Task.Run(() =>
+        {
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.None);
+            client.Connect(5_000);
+            ElevatedJobRunner.RunPipeSession(client, isPrivileged: true, (received, report) =>
+            {
+                Assert.Equal(job.Apply, received.Apply);
+                Assert.Equal(job.Clean, received.Clean);
+                report?.Invoke("Применяю: Игровой режим…");
+                report?.Invoke("Очищаю: Временные файлы…");
+                return new ElevatedResult { Ok = true, Applied = 2, Freed = 4096 };
+            });
+        });
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await server.WaitForConnectionAsync(cts.Token);
+        var result = Elevation.RunPipeServerExchange(server, job, s => statuses.Add(s), null, cts.Token);
+        await clientTask;
+
+        Assert.True(result.Ok);
+        Assert.Equal(2, result.Applied);
+        Assert.Equal(4096, result.Freed);
+        Assert.Equal(new[] { "Применяю: Игровой режим…", "Очищаю: Временные файлы…" }, statuses);
+    }
+
+    [Fact]
+    public async Task PipeSessionRejectsUnprivilegedClient()
+    {
+        string pipeName = ElevatedJobRunner.NewPipeName();
+        bool executed = false;
+
+        using var server = NamedPipeServerStreamAcl.Create(
+            pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 65536, 65536, Elevation.CreatePipeSecurity());
+
+        var clientTask = Task.Run(() =>
+        {
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.None);
+            client.Connect(5_000);
+            ElevatedJobRunner.RunPipeSession(client, isPrivileged: false, (_, _) =>
+            {
+                executed = true;
+                return new ElevatedResult { Ok = true };
+            });
+        });
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await server.WaitForConnectionAsync(cts.Token);
+        var result = Elevation.RunPipeServerExchange(server, new ElevatedJob { Tool = "netreset" }, null, null, cts.Token);
+        await clientTask;
+
+        Assert.False(executed);
+        Assert.False(result.Ok);
+        Assert.Contains("прав", result.Message ?? "", StringComparison.OrdinalIgnoreCase);
     }
 }

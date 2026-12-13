@@ -165,7 +165,7 @@ public partial class MainWindow : Window
         if (!App.IsAdmin)
         {
             AdminBanner.Visibility = Visibility.Visible;
-            AdminBannerText.Text = "Merno работает без прав администратора: просмотр доступен, изменения Windows — через запрос прав. Настройки интерфейса в этом режиме не сохраняются.";
+            AdminBannerText.Text = "Merno работает без прав администратора: просмотр и настройки интерфейса доступны сразу, изменения Windows запрашивают права.";
             AdminLogin.Click += (_, _) => Elevation.RestartAsAdmin();
         }
         BuildLook();   // «Внешний вид» — после загрузки настроек, чтобы отметить выбранную тему

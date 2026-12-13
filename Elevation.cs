@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
 using System.Windows;
 using Merno.Core;
 
 namespace Merno;
 
 /// <summary>
-/// Граница UAC для неадминистративного UI: массовые действия идут в elevated job,
+/// Граница UAC для неадминистративного UI: массовые действия идут в elevated job через именованный канал,
 /// остальные изменения — через явный перезапуск Merno от администратора.
 /// </summary>
 internal static class Elevation
@@ -47,44 +54,113 @@ internal static class Elevation
     }
 
     /// <summary>Повышенный запуск — через нативный запускатель: он очищает env до CLR.</summary>
-    static string Launcher => File.Exists(Autostart.InstalledExe) ? Autostart.InstalledExe : Environment.ProcessPath;
+    static string Launcher => File.Exists(Autostart.InstalledExe) ? Autostart.InstalledExe : (Environment.ProcessPath ?? "");
 
-    /// <summary>Выполнить job: в административном процессе сразу, в обычном — через UAC и elevated helper.</summary>
-    public static ElevatedResult Run(ElevatedJob job)
+    internal static PipeSecurity CreatePipeSecurity()
     {
-        if (App.IsAdmin) return ElevatedJobRunner.Execute(job);
-        string temp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp");
-        try { Directory.CreateDirectory(temp); } catch { }
-        string jobFile = Path.Combine(temp, "merno-job-" + Guid.NewGuid().ToString("N") + ".json");
-        string resultFile = Path.Combine(temp, "merno-result-" + Guid.NewGuid().ToString("N") + ".json");
+        var security = new PipeSecurity();
+        using var identity = WindowsIdentity.GetCurrent();
+        if (identity.User != null)
+            security.AddAccessRule(new PipeAccessRule(identity.User, PipeAccessRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        return security;
+    }
+
+    internal static ElevatedResult RunPipeServerExchange(Stream stream, ElevatedJob job, Action<string>? onStatus, Action<string, LogLevel>? onLog, CancellationToken ct)
+    {
+        var utf8 = new UTF8Encoding(false);
+        using var writer = new StreamWriter(stream, utf8, leaveOpen: true) { AutoFlush = true };
+        using var reader = new StreamReader(stream, utf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+
+        writer.WriteLine(JsonSerializer.Serialize(job));
+
+        ElevatedResult? finalResult = null;
+        while (!ct.IsCancellationRequested)
+        {
+            string? line = reader.ReadLineAsync(ct).AsTask().GetAwaiter().GetResult();
+            if (line == null) break;
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            try
+            {
+                var msg = JsonSerializer.Deserialize<ElevatedPipeMessage>(line);
+                if (msg == null) continue;
+                switch (msg.Kind)
+                {
+                    case "status":
+                        if (!string.IsNullOrWhiteSpace(msg.Message)) onStatus?.Invoke(msg.Message);
+                        break;
+                    case "log":
+                        if (!string.IsNullOrWhiteSpace(msg.Message))
+                        {
+                            var level = Enum.IsDefined(typeof(LogLevel), msg.Level) ? (LogLevel)msg.Level : LogLevel.Info;
+                            onLog?.Invoke(msg.Message, level);
+                        }
+                        break;
+                    case "result":
+                        finalResult = msg.Result;
+                        return finalResult ?? new() { Ok = false, Message = "Пустой результат helper." };
+                }
+            }
+            catch { /* игнорируем повреждённую строку прогресса */ }
+        }
+        return finalResult ?? new() { Ok = false, Message = "Helper не вернул результат." };
+    }
+
+    /// <summary>Выполнить job: в административном процессе сразу, в обычном — через UAC и именованный канал helper-процесса.</summary>
+    public static ElevatedResult Run(ElevatedJob job, Action<string>? onStatus = null, Action<string, LogLevel>? onLog = null)
+    {
+        if (App.IsAdmin) return ElevatedJobRunner.Execute(job, onStatus);
+        string pipeName = ElevatedJobRunner.NewPipeName();
         try
         {
-            File.WriteAllText(jobFile, System.Text.Json.JsonSerializer.Serialize(job));
+            using var server = NamedPipeServerStreamAcl.Create(
+                pipeName,
+                PipeDirection.InOut,
+                1,
+                PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous,
+                65536,
+                65536,
+                CreatePipeSecurity());
+
             var psi = new ProcessStartInfo(Launcher)
             {
                 UseShellExecute = true,
                 Verb = "runas",
-                Arguments = $"--elevated-job \"{jobFile}\" \"{resultFile}\""
+                Arguments = $"{ElevatedJobRunner.PipeArg} {pipeName}"
             };
             using var process = Process.Start(psi);
             if (process == null) return new() { Ok = false, Message = "Не удалось запустить helper." };
-            if (!process.WaitForExit(30 * 60_000))
+
+            using (var connectCts = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+            {
+                var connectTask = server.WaitForConnectionAsync(connectCts.Token);
+                var exitTask = process.WaitForExitAsync(connectCts.Token);
+                var completed = Task.WhenAny(connectTask, exitTask).GetAwaiter().GetResult();
+                if (completed != connectTask)
+                    return new() { Ok = false, Message = "Helper завершился до подключения к каналу." };
+                connectTask.GetAwaiter().GetResult();
+            }
+
+            using var runCts = new CancellationTokenSource(TimeSpan.FromMinutes(30));
+            ElevatedResult result;
+            try
+            {
+                result = RunPipeServerExchange(server, job, onStatus, onLog, runCts.Token);
+            }
+            catch (OperationCanceledException)
             {
                 try { process.Kill(true); } catch { }
                 return new() { Ok = false, Message = "Операция не завершилась за 30 минут." };
             }
-            if (!File.Exists(resultFile)) return new() { Ok = false, Message = "Helper не вернул результат." };
-            return System.Text.Json.JsonSerializer.Deserialize<ElevatedResult>(File.ReadAllText(resultFile))
-                   ?? new() { Ok = false, Message = "Пустой результат helper." };
+
+            try { process.WaitForExit(10_000); } catch { }
+            return result;
         }
         catch (Exception ex)
         {
             return new() { Ok = false, Message = "Запуск с правами администратора отменён или не удался: " + ex.Message };
-        }
-        finally
-        {
-            try { File.Delete(jobFile); } catch { }
-            try { File.Delete(resultFile); } catch { }
         }
     }
 }

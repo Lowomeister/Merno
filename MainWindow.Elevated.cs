@@ -14,7 +14,11 @@ public partial class MainWindow
     private async Task<ElevatedResult?> RunElevatedJobAsync(ElevatedJob job, string status)
     {
         ElevatedResult? result = null;
-        bool ran = await Busy(status, () => result = Elevation.Run(job), adminRequired: false);
+        bool ran = await Busy(status, () => result = Elevation.Run(
+            job,
+            onStatus: msg => Dispatcher.BeginInvoke(() => SetStatus(msg, detectError: false)),
+            onLog: (line, level) => Dispatcher.BeginInvoke(() => OnLog(line, level))),
+            adminRequired: false);
         if (!ran) return null;
         if (result == null || !result.Ok)
         {
