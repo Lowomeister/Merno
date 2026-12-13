@@ -162,11 +162,14 @@ public partial class MainWindow
         SetHealth("tweaks", todo.Count > 0 ? 1 : 0, $"Не применено {todo.Count} {Plural(todo.Count, "рекомендуемая настройка", "рекомендуемые настройки", "рекомендуемых настроек")}. Подробнее на «Главной»");
         var worst = WorstHealth();
         SetStatus(worst.Sev >= 2 ? "Проверка завершена: есть проблемы" : worst.Sev == 1 ? "Проверка завершена: есть советы" : "Проверка завершена: всё в порядке");
-        Step1Text.Text = $"Проверено в {DateTime.Now:HH:mm}.";
+        string uptime = s.LastBoot != default ? $" · работает {(int)(DateTime.Now - s.LastBoot).TotalHours} ч {(DateTime.Now - s.LastBoot).Minutes} м" : "";
+        Step1Text.Text = s.OneLine() + uptime;
         BtnCheck.Style = (Style)FindResource("Outline");
-        BtnCheck.Content = "Проверить ещё раз";
+        BtnCheck.Content = "Проверить";
         BtnGo.Style = (Style)FindResource("Big");
         SetMark(1, 2); SetMark(2, 1); SetMark(3, 1);
+        UpdateHomeQuickStats();
+        _ = RefreshHomeInspectorAsync();
         await BuildTweaksAsync();
         UpdatePlan();
     }
@@ -392,8 +395,8 @@ public partial class MainWindow
         int bad = _health.Values.Count(x => x.Sev >= 2), tips = _health.Values.Count(x => x.Sev == 1);
         var (text, brush) = UI.HomeFormatter.ComputeHomeState(w.Sev, bad, tips, _homeChecked);
         HomeStateText.Text = text;
-        // без значка: состояние — цветом самой надписи
-        HomeStateText.Foreground = B(brush);
+        HomeStateText.Foreground = B("Text");
+        if (HomeStateDot != null) HomeStateDot.Fill = B(brush == "Text" ? "Sub" : brush);
     }
 
     /// <summary>«Последние действия»: последние оптимизации из резервных копий (их же можно отменить в «Откате»).</summary>
