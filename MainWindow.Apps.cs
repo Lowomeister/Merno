@@ -37,10 +37,12 @@ public partial class MainWindow
         }
         SetOwn(BtnAppSearch, _wingetOk);
         AppsCats.Children.Clear();
+        bool firstCat = true;
         foreach (var grp in apps.GroupBy(a => a.category))
         {
             string cat = grp.Key ?? "";
-            var head = GroupHeader(cat, grp.Count(), grp.Count(a => installed.Contains(a.name)));
+            var head = GroupHeader(cat, grp.Count(), grp.Count(a => installed.Contains(a.name)), firstCat);
+            firstCat = false;
             AppsList.Children.Add(head);
             AppsCats.Children.Add(CategoryLink(cat, grp.Count(), head));
             foreach (var a in grp) AppsList.Children.Add(AppRow(a, installed.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
@@ -58,27 +60,28 @@ public partial class MainWindow
     }
 
     /// <summary>Заголовок группы в списке: название и «установлено N из M» мелко рядом. Во всю ширину (FlowColumns).</summary>
-    private FrameworkElement GroupHeader(string title, int total, int installed)
+    private FrameworkElement GroupHeader(string title, int total, int installed, bool first = false)
     {
         // в узкой колонке «установлено N из M» уходит на следующую строку, а не за край (HeaderLine)
-        var cnt = new TextBlock { Text = $"установлено {installed} из {total}", FontSize = 12.5, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
-        var sp = HeaderLine(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Bottom, TextWrapping = TextWrapping.Wrap }, cnt);
-        sp.Margin = new Thickness(4, 24, 0, 8);
+        var cnt = new TextBlock { Text = $"установлено {installed} из {total}", FontSize = 12, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
+        var sp = HeaderLine(new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Bottom, TextWrapping = TextWrapping.Wrap }, cnt);
+        sp.Margin = new Thickness(2, first ? 2 : 22, 0, 8);
         return sp;
     }
 
-    /// <summary>Строка в карточке «Категории»: название и число; щелчок прокручивает список к группе.</summary>
+    /// <summary>Строка в блоке «Категории»: название и число; щелчок прокручивает список к группе.</summary>
     private FrameworkElement CategoryLink(string title, int count, FrameworkElement target)
     {
         var dp = new DockPanel();
-        var n = new TextBlock { Text = count.ToString(), Foreground = B("Sub"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+        var n = new TextBlock { Text = count.ToString(), Foreground = B("Sub"), Opacity = 0.85, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(n, Dock.Right);
         dp.Children.Add(n);
-        dp.Children.Add(new TextBlock { Text = title, FontSize = 13.5, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
-        var b = new Border { Child = dp, Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(-10, 0, -10, 2), CornerRadius = new CornerRadius(6),
+        var label = new TextBlock { Text = title, FontSize = 13, Foreground = B("Text"), Opacity = 0.9, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        dp.Children.Add(label);
+        var b = new Border { Child = dp, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(-10, 0, -10, 1), CornerRadius = new CornerRadius(6),
                              Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
-        b.MouseEnter += (_, _) => b.Background = B("CardHover");
-        b.MouseLeave += (_, _) => b.Background = Brushes.Transparent;
+        b.MouseEnter += (_, _) => { b.Background = B("CardHover"); label.Opacity = 1.0; };
+        b.MouseLeave += (_, _) => { b.Background = Brushes.Transparent; label.Opacity = 0.9; };
         b.MouseLeftButtonUp += (_, _) =>
         {
             // прокручиваем так, чтобы заголовок группы оказался сверху
@@ -247,8 +250,8 @@ public partial class MainWindow
         try
         {
             AppsUpdBar.Children.Clear();
-            AppsUpdBar.Children.Add(new TextBlock { Text = "Обновления программ", FontWeight = FontWeights.SemiBold, FontSize = 15, Foreground = B("Text") });
-            var status = new TextBlock { Text = "Проверяю…", Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
+            AppsUpdBar.Children.Add(new TextBlock { Text = "ОБНОВЛЕНИЯ ПРОГРАММ", Style = (Style)FindResource("RailSecTitle"), Margin = new Thickness(0, 0, 0, 6) });
+            var status = new TextBlock { Text = "Проверяю…", Style = (Style)FindResource("SubText"), Margin = new Thickness(0), TextWrapping = TextWrapping.Wrap };
             AppsUpdBar.Children.Add(status);
             List<Apps.WingetUpdate>? all = null;
             await Task.Run(() => all = Apps.Updates());
@@ -270,7 +273,7 @@ public partial class MainWindow
                 AppsUpdBar.Children.Add(new TextBlock
                 {
                     Text = list == null ? "Не получилось проверить обновления. Попробуйте через минуту." : "Все программы свежие.",
-                    Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 4, 0, 10), TextWrapping = TextWrapping.Wrap,
+                    Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 0, 0, 12), TextWrapping = TextWrapping.Wrap,
                     Foreground = list == null ? B("Warn") : B("Sub")
                 });
                 AddStuck(stuck);
@@ -283,9 +286,9 @@ public partial class MainWindow
             foreach (var u in list) if (_updSeen.Add(u.Id)) _updSel.Add(u.Id);
             _updSel.IntersectWith(list.Select(u => u.Id));
 
-            var allBtn = new Button { Style = (Style)FindResource("Primary"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6, 0, 0) };
+            var allBtn = new Button { Style = (Style)FindResource("Primary"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 8, 0, 0) };
             var checks = new List<CheckBox>();
-            var allCb = new CheckBox { Style = (Style)FindResource("Check"), LayoutTransform = new ScaleTransform(0.8, 0.8), Content = $"Можно обновить: {list.Count}", Foreground = B("Sub"), FontSize = 15, Margin = new Thickness(0, 6, 0, 8), ToolTip = "Отметить все / снять все" };
+            var allCb = new CheckBox { Style = (Style)FindResource("Check"), LayoutTransform = new ScaleTransform(0.8, 0.8), Content = $"Можно обновить: {list.Count}", Foreground = B("Sub"), FontSize = 15, Margin = new Thickness(0, 2, 0, 10), ToolTip = "Отметить все / снять все" };
             bool sync = false;
             void Refresh()
             {
