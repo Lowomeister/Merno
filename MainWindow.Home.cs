@@ -92,20 +92,59 @@ public partial class MainWindow
         SysInfo? s = null;
         if (!await Busy("Проверяю компьютер…", () =>
         {
-            s = SysInfo.Collect();
-            _ctx.RefreshAppx();
-            foreach (var t in _clean.Where(c => c.Default && !c.Dism)) { t.Size = Cleaner.Measure(t); _cleanMeasuredAt[t.Id] = DateTime.Now; if (t.Size > 0) junk += t.Size; }
+            var totalSw = System.Diagnostics.Stopwatch.StartNew();
+            long sysMs = 0, appxMs = 0, cleanMs = 0, startMs = 0;
+            var cleanTargets = _clean.Where(c => c.Default && !c.Dism).ToList();
             var bin = _clean.FirstOrDefault(c => c.Recycle);
-            if (bin != null) recycle = Cleaner.Measure(bin);
-            recTotal = _tweaks.Count(t => t.Rec && t.Applicable(s));
-            todo = _tweaks.Where(t => t.Rec && t.Applicable(s) && !t.IsApplied(_ctx)).Select(t => t.Id).ToList();
-            chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data));
-            // только то, что действительно включит режим «Игровой» (рискованное — лишь в «Настройках Windows» для опытных),
-            // иначе совет обещает больше, чем сделает кнопка «Оптимизировать»
-            var gameIds = Catalog.Preset("gaming", _tweaks).ToHashSet();
-            gameTodo = _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && t.Applicable(s) && !t.IsApplied(_ctx)).Select(t => t.Id).ToList();
-            if (chosen) { todo.Clear(); gameTodo.Clear(); }   // уже выбирал сам — остальное не навязываем
-            try { startup = Startup.List(); } catch (Exception ex) { Log.Warn("Автозагрузка: " + ex.Message); }
+
+            // Независимые этапы проверки идут параллельно — заметно быстрее, чем подряд.
+            Parallel.Invoke(
+                () =>
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    s = SysInfo.Collect();
+                    sysMs = sw.ElapsedMilliseconds;
+                },
+                () =>
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    _ctx.RefreshAppx();
+                    appxMs = sw.ElapsedMilliseconds;
+                },
+                () =>
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    long localJunk = 0;
+                    Parallel.ForEach(cleanTargets, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) }, t =>
+                    {
+                        long sz = Cleaner.Measure(t);
+                        t.Size = sz;
+                        _cleanMeasuredAt[t.Id] = DateTime.Now;
+                        if (sz > 0) Interlocked.Add(ref localJunk, sz);
+                    });
+                    junk = localJunk;
+                    if (bin != null) recycle = Cleaner.Measure(bin);
+                    cleanMs = sw.ElapsedMilliseconds;
+                },
+                () =>
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    try { startup = Startup.List(); } catch (Exception ex) { Log.Warn("Автозагрузка: " + ex.Message); }
+                    startMs = sw.ElapsedMilliseconds;
+                });
+
+            if (s != null)
+            {
+                recTotal = _tweaks.Count(t => t.Rec && t.Applicable(s));
+                todo = _tweaks.Where(t => t.Rec && t.Applicable(s) && !t.IsApplied(_ctx)).Select(t => t.Id).ToList();
+                chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data));
+                // только то, что действительно включит режим «Игровой» (рискованное — лишь в «Настройках Windows» для опытных),
+                // иначе совет обещает больше, чем сделает кнопка «Оптимизировать»
+                var gameIds = Catalog.Preset("gaming", _tweaks).ToHashSet();
+                gameTodo = _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && t.Applicable(s) && !t.IsApplied(_ctx)).Select(t => t.Id).ToList();
+                if (chosen) { todo.Clear(); gameTodo.Clear(); }   // уже выбирал сам — остальное не навязываем
+            }
+            Log.Skip($"Профиль проверки: {totalSw.ElapsedMilliseconds} мс (система {sysMs}, Appx {appxMs}, очистка {cleanMs}, автозагрузка {startMs})");
         }, adminRequired: false)) return;
         if (s == null) { Warn("Не получилось проверить компьютер. Попробуйте ещё раз."); return; }
         _ctx.S = s;

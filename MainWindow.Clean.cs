@@ -27,13 +27,15 @@ public partial class MainWindow
         ["leftovers"] = ("Остатки удалённых программ", null, null, "Могут содержать настройки и сохранения. Удалённые папки нельзя вернуть через откат."),
         ["logs"] = ("Старые журналы Windows", null, null, "Только старше 7 дней. Могут понадобиться для диагностики Windows."),
         ["shader"] = ("Временные файлы видеокарты", null, null, null),
+        ["browser_cache"] = ("Кэш браузеров", null, null, "Только кэш Chrome, Edge, Brave, Opera и Яндекс.Браузера. Пароли, вкладки и входы не трогаются."),
+        ["app_cache"] = ("Кэш Discord и Steam", null, null, "Кэш картинок и страниц. Вход в аккаунты, игры и настройки сохраняются."),
         ["recycle"] = ("Корзина", "Навсегда", "Warn", "Файлы, которые вы уже удалили."),
         ["winsxs"] = ("Остатки старых обновлений Windows", "До получаса", "Sub", null),
     };
 
     private readonly ConcurrentDictionary<string, DateTime> _cleanMeasuredAt = new();
     private readonly Dictionary<string, Panel> _cleanSizeBox = new();
-    private bool _cleanMeasuring, _cleanDone, _cleaning;
+    private bool _cleanMeasuring, _cleanDone, _cleaning, _diskAnalyzing;
     private int _cleanMeasureGen;
 
     private void InitClean()
@@ -41,7 +43,55 @@ public partial class MainWindow
         BtnScan.Click += (_, _) => Fire(ScanAsync, "Очистка");
         BtnClean.Click += (_, _) => Fire(CleanAsync, "Очистка");
         CleanLogLink.Click += (_, _) => NavLog.IsChecked = true;
+        BtnDiskAnalyze.Click += (_, _) => Fire(AnalyzeDiskAsync, "Анализ диска");
         UpdateCleanDisk();
+    }
+
+    private async Task AnalyzeDiskAsync()
+    {
+        if (_diskAnalyzing) return;
+        _diskAnalyzing = true;
+        BtnDiskAnalyze.IsEnabled = false;
+        DiskAnalyzeStatus.Text = "Сканирую основные папки…";
+        DiskAnalyzeStatus.Visibility = Visibility.Visible;
+        DiskAnalyzeList.Children.Clear();
+        DiskAnalyzeList.Visibility = Visibility.Collapsed;
+        try
+        {
+            string root = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var items = await Task.Run(() => DiskAnalyzer.ScanTopFolders(root, 10));
+            Log.Skip($"Анализ диска {root}: найдено {items.Count} папок за {sw.ElapsedMilliseconds} мс");
+            if (items.Count == 0)
+            {
+                DiskAnalyzeStatus.Text = "Крупных папок не найдено.";
+                return;
+            }
+            DiskAnalyzeStatus.Text = "Крупнейшие папки (нажмите, чтобы открыть):";
+            DiskAnalyzeList.Visibility = Visibility.Visible;
+            foreach (var f in items)
+            {
+                string targetPath = f.Path;
+                var row = new DockPanel { Margin = new Thickness(0, 4, 0, 0), Cursor = System.Windows.Input.Cursors.Hand, ToolTip = targetPath };
+                var sz = new TextBlock { Text = Sh.Size(f.Bytes), FontSize = 12.5, Foreground = B("Sub"), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(sz, Dock.Right);
+                var name = new TextBlock { Text = f.Label, FontSize = 12.5, Foreground = B("Accent"), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+                row.Children.Add(sz);
+                row.Children.Add(name);
+                row.MouseLeftButtonUp += (_, _) => Sh.Open(targetPath);
+                DiskAnalyzeList.Children.Add(row);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Анализ диска: " + ex.Message);
+            DiskAnalyzeStatus.Text = "Не удалось просканировать диск.";
+        }
+        finally
+        {
+            _diskAnalyzing = false;
+            BtnDiskAnalyze.IsEnabled = true;
+        }
     }
 
     /// <summary>Страницу открыли: пересортировать (пока ничего не считается) и досчитать устаревшие размеры.</summary>

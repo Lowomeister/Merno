@@ -23,8 +23,8 @@ public class CleanTarget
     public int MinAgeHours;
     /// <summary>Сколько найдено штук (для остатков программ: записи + папки). Нужен, когда места они почти не занимают.</summary>
     public int Count;
-    /// <summary>Требуются ли права администратора (корзина, %TEMP%, миниатюры и кэш шейдеров принадлежат текущему пользователю).</summary>
-    public bool NeedsAdmin => Id is not ("recycle" or "tmp_user" or "thumbs" or "shader");
+    /// <summary>Требуются ли права администратора (корзина, %TEMP%, миниатюры, кэш видеокарты, браузеров и приложений принадлежат текущему пользователю).</summary>
+    public bool NeedsAdmin => Id is not ("recycle" or "tmp_user" or "thumbs" or "shader" or "browser_cache" or "app_cache");
 }
 
 public static class Cleaner
@@ -58,6 +58,35 @@ public static class Cleaner
             new() { Id="shader", Name="Временные файлы видеокарты", Default=false,
                     Paths=new[]{ E(@"%LOCALAPPDATA%\D3DSCache"), E(@"%LOCALAPPDATA%\NVIDIA\DXCache"), E(@"%LOCALAPPDATA%\NVIDIA\GLCache"), E(@"%LOCALAPPDATA%\AMD\DxCache"), E(@"%LOCALAPPDATA%\AMD\DxcCache"), E(@"%LOCALAPPDATA%\AMD\VkCache") },
                     Hint="Помогает, если игры начали дёргаться после обновления драйвера. Первые минуты игры могут идти рывками." },
+            new() { Id="browser_cache", Name="Кэш браузеров", Default=false, SkipBusy=true,
+                    Paths=new[]{
+                        E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\Cache\Cache_Data"),
+                        E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\Code Cache"),
+                        E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\GPUCache"),
+                        E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\GrShaderCache"),
+                        E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Cache\Cache_Data"),
+                        E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Code Cache"),
+                        E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\GPUCache"),
+                        E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Cache\Cache_Data"),
+                        E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Code Cache"),
+                        E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\GPUCache"),
+                        E(@"%LOCALAPPDATA%\Opera Software\Opera Stable\Cache\Cache_Data"),
+                        E(@"%LOCALAPPDATA%\Opera Software\Opera GX Stable\Cache\Cache_Data"),
+                        E(@"%LOCALAPPDATA%\Yandex\YandexBrowser\User Data\Default\Cache\Cache_Data"),
+                        E(@"%LOCALAPPDATA%\Yandex\YandexBrowser\User Data\Default\Code Cache"),
+                        E(@"%LOCALAPPDATA%\Yandex\YandexBrowser\User Data\Default\GPUCache")
+                    },
+                    Hint="Только кэш картинок и скриптов Chrome, Edge, Brave, Opera и Яндекс.Браузера. Вкладки, пароли и входы на сайты не трогаются." },
+            new() { Id="app_cache", Name="Кэш Discord и Steam", Default=false, SkipBusy=true,
+                    Paths=new[]{
+                        E(@"%APPDATA%\discord\Cache\Cache_Data"),
+                        E(@"%APPDATA%\discord\Code Cache"),
+                        E(@"%APPDATA%\discord\GPUCache"),
+                        E(@"%LOCALAPPDATA%\Steam\htmlcache\Cache\Cache_Data"),
+                        E(@"%LOCALAPPDATA%\Steam\htmlcache\Code Cache"),
+                        E(@"%LOCALAPPDATA%\Steam\htmlcache\GPUCache")
+                    },
+                    Hint="Кэш картинок и страниц внутри Discord и Steam. Вход в аккаунты, игры и настройки сохраняются." },
             new() { Id="recycle", Name="Корзина (удаляется навсегда)", Default=false, Recycle=true },
             new() { Id="winsxs", Name="Остатки старых обновлений Windows", Default=true, Dism=true,
                     Hint="Windows хранит старые копии своих файлов после обновлений. Их можно убрать." },
@@ -549,25 +578,8 @@ public static class Startup
                 }
         }
         catch { }
-        // 4. Задачи планировщика, которые запускаются при входе в Windows (их часто ставят лаунчеры и обновлялки)
-        try
-        {
-            var (_, o) = Sh.PS(@"Get-ScheduledTask | Where-Object { $_.TaskPath -notlike '\Microsoft\*' -and ($_.Triggers | Where-Object { $_.CimClass.CimClassName -in 'MSFT_TaskLogonTrigger','MSFT_TaskBootTrigger' }) } |
-  ForEach-Object { [pscustomobject]@{ N = $_.TaskName; P = $_.TaskPath; S = [string]$_.State; C = ($_.Actions | Select-Object -First 1).Execute } } | ConvertTo-Json -Compress", 60_000);
-            o = o.Trim();
-            if (o.StartsWith("[") || o.StartsWith("{"))
-            {
-                using var doc = System.Text.Json.JsonDocument.Parse(o);
-                var arr = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array ? doc.RootElement.EnumerateArray().ToList() : new() { doc.RootElement };
-                foreach (var e in arr)
-                {
-                    string g(string p) => e.TryGetProperty(p, out var v) && v.ValueKind != System.Text.Json.JsonValueKind.Null ? v.ToString() : "";
-                    var cmd = g("C");
-                    res.Add(new StartupItem { Name = g("N"), Title = Describe(cmd), Command = cmd, Scope = "задача планировщика", Kind = StartKind.Task,
-                                              TaskPath = g("P") + g("N"), Enabled = g("S") != "Disabled", Protected = IsProtected(g("N") + " " + cmd) });
-                }
-            }
-        }
+        // 4. Задачи планировщика, которые запускаются при входе в Windows (COM Schedule.Service — без запуска PowerShell)
+        try { ReadStartupTasksCom(res); }
         catch { }
         // убрать совсем можно всё, кроме системного и приложений Store (их можно только выключить)
         foreach (var x in res) x.Removable = !x.Protected && x.Kind != StartKind.Store;
@@ -581,6 +593,143 @@ public static class Startup
             if (n != null && n != x.Name) x.Title = n;
         }
         return res.OrderBy(x => x.Protected).ThenBy(x => x.Title ?? x.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    /// <summary>Чтение задач планировщика с триггером входа/загрузки через COM Schedule.Service (в разы быстрее PowerShell).</summary>
+    private static void ReadStartupTasksCom(List<StartupItem> res)
+    {
+        var type = Type.GetTypeFromProgID("Schedule.Service");
+        if (type == null) return;
+        object? svcObj = Activator.CreateInstance(type);
+        if (svcObj == null) return;
+        try
+        {
+            dynamic svc = svcObj;
+            svc.Connect();
+            object? rootObj = svc.GetFolder("\\");
+            if (rootObj != null)
+            {
+                try { WalkTaskFolderCom(rootObj, res); }
+                finally { Marshal.ReleaseComObject(rootObj); }
+            }
+        }
+        finally { Marshal.ReleaseComObject(svcObj); }
+    }
+
+    private static void WalkTaskFolderCom(object folderObj, List<StartupItem> res)
+    {
+        dynamic folder = folderObj;
+        string folderPath = "";
+        try { folderPath = (string?)folder.Path ?? ""; } catch { }
+        if (folderPath.Equals(@"\Microsoft", StringComparison.OrdinalIgnoreCase) ||
+            folderPath.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        object? tasksObj = null;
+        try
+        {
+            tasksObj = folder.GetTasks(0); // 0 = без скрытых
+            dynamic tasks = tasksObj;
+            int count = (int)tasks.Count;
+            for (int i = 1; i <= count; i++)
+            {
+                object? taskObj = null;
+                try
+                {
+                    taskObj = tasks[i];
+                    dynamic task = taskObj;
+                    bool isBootOrLogon = false;
+                    string cmd = "";
+                    object? defObj = task.Definition;
+                    if (defObj != null)
+                    {
+                        try
+                        {
+                            dynamic def = defObj;
+                            object? triggersObj = def.Triggers;
+                            if (triggersObj != null)
+                            {
+                                try
+                                {
+                                    dynamic triggers = triggersObj;
+                                    int tCount = (int)triggers.Count;
+                                    for (int ti = 1; ti <= tCount; ti++)
+                                    {
+                                        object? trObj = triggers[ti];
+                                        try
+                                        {
+                                            int tType = (int)((dynamic)trObj).Type;
+                                            if (tType == 8 || tType == 9) { isBootOrLogon = true; break; } // BOOT=8, LOGON=9
+                                        }
+                                        finally { if (trObj != null) Marshal.ReleaseComObject(trObj); }
+                                    }
+                                }
+                                finally { Marshal.ReleaseComObject(triggersObj); }
+                            }
+                            if (isBootOrLogon)
+                            {
+                                object? actionsObj = def.Actions;
+                                if (actionsObj != null)
+                                {
+                                    try
+                                    {
+                                        dynamic actions = actionsObj;
+                                        if ((int)actions.Count > 0)
+                                        {
+                                            object? actObj = actions[1];
+                                            try
+                                            {
+                                                dynamic act = actObj;
+                                                if ((int)act.Type == 0) cmd = (string?)act.Path ?? ""; // TASK_ACTION_EXEC=0
+                                            }
+                                            finally { if (actObj != null) Marshal.ReleaseComObject(actObj); }
+                                        }
+                                    }
+                                    finally { Marshal.ReleaseComObject(actionsObj); }
+                                }
+                            }
+                        }
+                        finally { Marshal.ReleaseComObject(defObj); }
+                    }
+                    if (!isBootOrLogon) continue;
+                    string name = (string?)task.Name ?? "";
+                    string path = (string?)task.Path ?? "";
+                    int state = (int)task.State; // 1 = Disabled
+                    res.Add(new StartupItem
+                    {
+                        Name = name,
+                        Title = Describe(cmd),
+                        Command = cmd,
+                        Scope = "задача планировщика",
+                        Kind = StartKind.Task,
+                        TaskPath = path,
+                        Enabled = state != 1,
+                        Protected = IsProtected(name + " " + cmd)
+                    });
+                }
+                catch { }
+                finally { if (taskObj != null) Marshal.ReleaseComObject(taskObj); }
+            }
+        }
+        catch { }
+        finally { if (tasksObj != null) Marshal.ReleaseComObject(tasksObj); }
+
+        object? subsObj = null;
+        try
+        {
+            subsObj = folder.GetFolders(0);
+            dynamic subs = subsObj;
+            int sCount = (int)subs.Count;
+            for (int i = 1; i <= sCount; i++)
+            {
+                object? subObj = null;
+                try { subObj = subs[i]; WalkTaskFolderCom(subObj, res); }
+                catch { }
+                finally { if (subObj != null) Marshal.ReleaseComObject(subObj); }
+            }
+        }
+        catch { }
+        finally { if (subsObj != null) Marshal.ReleaseComObject(subsObj); }
     }
 
     // ---------- файл и значок для каждой записи ----------

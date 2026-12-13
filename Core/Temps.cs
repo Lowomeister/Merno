@@ -90,8 +90,20 @@ public static class Temps
 try {
   $d = @(Get-PhysicalDisk -ErrorAction Stop | ForEach-Object {
     $n = $_.FriendlyName
-    try { $t = ($_ | Get-StorageReliabilityCounter -ErrorAction Stop).Temperature } catch { $t = $null }
-    if ($t -and $t -gt 0 -and $t -lt 100) { [pscustomobject]@{ n = $n; t = [int]$t } }
+    try {
+      $c = $_ | Get-StorageReliabilityCounter -ErrorAction Stop
+      if ($null -ne $c) {
+        $t = if ($null -ne $c.Temperature -and $c.Temperature -gt 0 -and $c.Temperature -lt 100) { [int]$c.Temperature } else { $null }
+        $w = if ($null -ne $c.Wear -and $c.Wear -ge 0 -and $c.Wear -le 100) { [int]$c.Wear } else { $null }
+        $re = if ($null -ne $c.ReadErrorsTotal -and $c.ReadErrorsTotal -ge 0 -and $c.ReadErrorsTotal -le [long]::MaxValue) { [long]$c.ReadErrorsTotal } else { $null }
+        $we = if ($null -ne $c.WriteErrorsTotal -and $c.WriteErrorsTotal -ge 0 -and $c.WriteErrorsTotal -le [long]::MaxValue) { [long]$c.WriteErrorsTotal } else { $null }
+        $poh = if ($null -ne $c.PowerOnHours -and $c.PowerOnHours -gt 0 -and $c.PowerOnHours -le [int]::MaxValue) { [int]$c.PowerOnHours } else { $null }
+        $hasErr = ($null -ne $re -and $re -gt 0) -or ($null -ne $we -and $we -gt 0)
+        if ($null -ne $t -or $null -ne $w -or $hasErr) {
+          [pscustomobject]@{ n = $n; t = $t; w = $w; re = $re; we = $we; poh = $poh }
+        }
+      }
+    } catch {}
   })
 } catch {}
 [pscustomobject]@{ disks = $d } | ConvertTo-Json -Compress -Depth 4", 60_000);
@@ -104,9 +116,47 @@ try {
             foreach (var d in disks.EnumerateArray())
             {
                 string name = d.TryGetProperty("n", out var n) ? n.ToString() ?? "Диск" : "Диск";
-                int? t = d.TryGetProperty("t", out var te) && te.TryGetInt32(out var tv) ? tv : null;
-                r.Items.Add(new TempReading { Name = name, C = t, Why = t == null ? "накопитель не отдаёт температуру" : null });
+                int? t = TryInt(d, "t");
+                int? wear = TryInt(d, "w");
+                long? readErrors = TryLong(d, "re");
+                long? writeErrors = TryLong(d, "we");
+                int? powerOnHours = TryInt(d, "poh");
+                string health = FormatDiskHealth(wear, readErrors, writeErrors, powerOnHours);
+                r.Items.Add(new TempReading
+                {
+                    Name = name,
+                    C = t,
+                    Extra = string.IsNullOrEmpty(health) ? null : health,
+                    Why = t == null ? "накопитель не отдаёт температуру" : null
+                });
             }
+    }
+
+    static int? TryInt(JsonElement obj, string prop) =>
+        obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var v) ? v : null;
+
+    static long? TryLong(JsonElement obj, string prop) =>
+        obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out var v) ? v : null;
+
+    /// <summary>Краткая строка состояния диска (износ, ошибки SMART, наработка) для поля Extra.</summary>
+    internal static string FormatDiskHealth(int? wear, long? readErrors, long? writeErrors, int? powerOnHours)
+    {
+        var parts = new List<string>();
+        if (wear is int w and >= 0 and <= 100)
+        {
+            parts.Add(w >= 80
+                ? $"износ {w} % (пора проверить диск)"
+                : $"износ {w} %");
+        }
+
+        long errors = (readErrors is long re && re > 0 ? re : 0) + (writeErrors is long we && we > 0 ? we : 0);
+        if (errors > 0)
+            parts.Add($"ошибки SMART: {errors}");
+
+        if (powerOnHours is int hours and > 0)
+            parts.Add($"наработка {hours} ч");
+
+        return string.Join(" · ", parts);
     }
 
     /// <summary>Цвет и подпись для готового значения: до 70 — норма, до 85 — тепло, выше — горячо.</summary>

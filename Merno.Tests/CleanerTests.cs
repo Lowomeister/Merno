@@ -175,6 +175,10 @@ public class CleanerTests
         Assert.False(targets["tmp_user"].NeedsAdmin);
         Assert.False(targets["thumbs"].NeedsAdmin);
         Assert.False(targets["shader"].NeedsAdmin);
+        Assert.False(targets["browser_cache"].NeedsAdmin);
+        Assert.False(targets["app_cache"].NeedsAdmin);
+        Assert.False(targets["browser_cache"].Default);
+        Assert.False(targets["app_cache"].Default);
         Assert.True(targets["tmp_win"].NeedsAdmin);
         Assert.True(targets["wu"].NeedsAdmin);
         Assert.True(targets["do"].NeedsAdmin);

@@ -447,6 +447,9 @@
                                     <Border Grid.ColumnSpan="2" Background="{StaticResource Line}" CornerRadius="2"/>
                                     <Border x:Name="CleanDiskBar" Background="{StaticResource Accent}" CornerRadius="2"/>
                                 </Grid>
+                                <Button x:Name="BtnDiskAnalyze" Content="Найти тяжёлые папки" Style="{StaticResource Link}" Margin="0,12,0,0" HorizontalAlignment="Left"/>
+                                <TextBlock x:Name="DiskAnalyzeStatus" Style="{StaticResource SubText}" Margin="0,6,0,0" Visibility="Collapsed"/>
+                                <StackPanel x:Name="DiskAnalyzeList" Margin="0,8,0,0" Visibility="Collapsed"/>
                             </StackPanel>
                         </Border>
                         <TextBlock Style="{StaticResource SubText}" Margin="4,0,4,0"
