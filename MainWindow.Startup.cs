@@ -126,10 +126,14 @@ public partial class MainWindow
             if (items.Count == 0) continue;
             shown += items.Count;
             var (head, cnt) = ListHeader(title, first); first = false;
-            cnt.Inlines.Add(new Run($"{items.Count}"));
-            if (prot) cnt.Inlines.Add(new Run("  ·  лучше не выключать") { Foreground = B("Warn") });
+            int onCount = items.Count(x => x.Enabled);
+            cnt.Inlines.Add(new Run($"{onCount} ИЗ {items.Count}"));
+            if (prot) cnt.Inlines.Add(new Run("  ·  ЛУЧШЕ НЕ ВЫКЛЮЧАТЬ") { Foreground = B("Warn") });
             StartList.Children.Add(head);
-            foreach (var it in items) StartList.Children.Add(StartRow(it));
+            var surface = MakeGroupedSurface(out var stack);
+            foreach (var it in items) stack.Children.Add(StartRow(it));
+            UpdateGroupDividers(stack);
+            StartList.Children.Add(surface);
         }
         if (shown == 0)
         {
@@ -162,9 +166,9 @@ public partial class MainWindow
     private void UpdateStartSummary()
     {
         // _startSel — строки, где галочку изменили, но ещё не применили
-        int toOn = _startSel.Count(x => !x.Enabled), toOff = _startSel.Count(x => x.Enabled), n = _startSel.Count;
-        StartSelCount.Text = n == 0 ? "Галочка означает запуск вместе с Windows. Измените нужное и нажмите «Применить»."
-            : string.Join(" · ", new[] { toOn > 0 ? $"включить: {toOn}" : null, toOff > 0 ? $"выключить: {toOff}" : null }.Where(x => x != null));
+        int n = _startSel.Count;
+        StartSelCount.Text = n == 0 ? "" : $"Отмечено: {n}";
+        StartSelDock.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
         BtnStartApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
         SetOwn(BtnStartApply, n > 0);
         BtnStartSelNone.Visibility = _startSel.Count > 0 ? Visibility.Visible : Visibility.Collapsed;

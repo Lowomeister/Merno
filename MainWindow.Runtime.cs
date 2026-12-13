@@ -17,7 +17,7 @@ public partial class MainWindow
     private bool _runtimeToolbarWired;
 
     private readonly List<(AppItem App, Action? MarkDone)> _runtimeRows = new();
-    private readonly List<(string Category, FrameworkElement Header)> _runtimeHeaders = new();
+    private readonly List<(string Category, FrameworkElement Header, Border Surface, StackPanel Stack)> _runtimeGroups = new();
     private TextBlock? _runtimeEmptyNote;
 
     private void OnRuntimeLoaded(object sender, RoutedEventArgs e)
@@ -59,7 +59,7 @@ public partial class MainWindow
         {
             RuntimeList.Children.Clear();
             _runtimeRows.Clear();
-            _runtimeHeaders.Clear();
+            _runtimeGroups.Clear();
             _runtimeEmptyNote = null;
             SetOwn(BtnRuntimeAll, false);   // до конца проверки список пуст — иначе «всё установлено» по ошибке
             RuntimeList.Children.Add(new TextBlock { Text = "Проверяю, что уже установлено…", Foreground = B("Sub") });
@@ -80,22 +80,27 @@ public partial class MainWindow
 
             RuntimeList.Children.Clear();
             _runtimeRows.Clear();
-            _runtimeHeaders.Clear();
+            _runtimeGroups.Clear();
             SetOwn(BtnRuntimeAll, _wingetOk);
             if (!_wingetOk)
                 RuntimeList.Children.Add(WingetBanner());   // нет или старый winget — Merno поставит его сам (MainWindow.Apps.cs)
 
+            bool firstGroup = true;
             foreach (var grp in apps.GroupBy(a => a.category))
             {
                 string cat = grp.Key ?? "";
-                var head = GroupHeader(cat, grp.Count(), grp.Count(a => installed.Contains(a.name)));
-                _runtimeHeaders.Add((cat, head));
+                var head = GroupHeader(cat, grp.Count(), grp.Count(a => installed.Contains(a.name)), firstGroup);
+                firstGroup = false;
+                var surface = MakeGroupedSurface(out var stack);
+                _runtimeGroups.Add((cat, head, surface, stack));
                 RuntimeList.Children.Add(head);
                 foreach (var a in grp)
                 {
                     var row = BuildRuntimeRow(a, installed.Contains(a.name));
-                    RuntimeList.Children.Add(row);
+                    stack.Children.Add(row);
                 }
+                UpdateGroupDividers(stack);
+                RuntimeList.Children.Add(surface);
             }
 
             _runtimeEmptyNote = new TextBlock
@@ -147,24 +152,24 @@ public partial class MainWindow
 
         string q = RuntimeSearch.Text.Trim();
         var mode = CurrentRuntimeFilterMode();
-        var visibleCats = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int visibleCount = 0;
 
-        foreach (UIElement child in RuntimeList.Children)
+        foreach (var (_, head, surface, stack) in _runtimeGroups)
         {
-            if (child is not Border row || row.Tag is not AppItem app) continue;
-            bool isInst = _runtimeInstalled.Contains(app.name);
-            bool vis = DllDiagnostics.MatchesFilter(app, isInst, mode, q);
-            row.Visibility = vis ? Visibility.Visible : Visibility.Collapsed;
-            if (vis)
+            int groupVis = 0;
+            foreach (UIElement child in stack.Children)
             {
-                visibleCount++;
-                visibleCats.Add(app.category ?? "");
+                if (child is not Border row || row.Tag is not AppItem app) continue;
+                bool isInst = _runtimeInstalled.Contains(app.name);
+                bool vis = DllDiagnostics.MatchesFilter(app, isInst, mode, q);
+                row.Visibility = vis ? Visibility.Visible : Visibility.Collapsed;
+                if (vis) { visibleCount++; groupVis++; }
             }
+            bool showGroup = groupVis > 0;
+            head.Visibility = showGroup ? Visibility.Visible : Visibility.Collapsed;
+            surface.Visibility = showGroup ? Visibility.Visible : Visibility.Collapsed;
+            if (showGroup) UpdateGroupDividers(stack);
         }
-
-        foreach (var (cat, head) in _runtimeHeaders)
-            head.Visibility = visibleCats.Contains(cat) ? Visibility.Visible : Visibility.Collapsed;
 
         if (_runtimeEmptyNote != null)
         {
@@ -186,7 +191,7 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Карточка «Диагностика ошибок игр (DLL)» в правой панели: частые ошибки и действие в 1 клик.</summary>
+    /// <summary>Горизонтальная 4-чиповая полоса «Диагностика ошибок игр (DLL)» под строкой поиска: статус и действие в 1 клик.</summary>
     private void BuildRuntimeDllCard()
     {
         if (RuntimeDllList == null) return;
@@ -204,100 +209,101 @@ public partial class MainWindow
             bool isInst = hasCatalog && _runtimeInstalled.Contains(target!.name);
             bool canAuto = hasCatalog && !isInst && _wingetOk && !string.IsNullOrEmpty(target!.winget);
 
-            var itemBorder = new Border
+            var chip = new Border
             {
+                Background = B("Panel"),
                 BorderBrush = B("Line"),
-                BorderThickness = i == 0 ? new Thickness(0) : new Thickness(0, 1, 0, 0),
-                Padding = i == 0
-                    ? new Thickness(0, 0, 0, 10)
-                    : i == hints.Count - 1
-                        ? new Thickness(0, 10, 0, 0)
-                        : new Thickness(0, 10, 0, 10),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 0, i < hints.Count - 1 ? 8 : 0, 0),
+                Cursor = hasCatalog ? Cursors.Hand : null,
+                ToolTip = hasCatalog
+                    ? $"{hint.ErrorLabel} — {target!.name} ({(isInst ? "установлен" : "отсутствует")}). Нажмите, чтобы перейти к компоненту."
+                    : $"{hint.ErrorLabel} — {hint.TargetAppName}"
             };
+            chip.MouseEnter += (_, _) => chip.Background = B("CardHover");
+            chip.MouseLeave += (_, _) => chip.Background = B("Panel");
 
             var stack = new StackPanel();
-            stack.Children.Add(new TextBlock
+            var top = new DockPanel();
+            var dot = new TextBlock
             {
-                Text = hint.ErrorLabel,
-                FontFamily = new FontFamily("Consolas, Segoe UI"),
-                FontSize = 12.5,
+                Text = "●",
+                FontSize = 9,
+                Foreground = hasCatalog ? B(isInst ? "Ok" : "Warn") : B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            DockPanel.SetDock(dot, Dock.Right);
+            top.Children.Add(dot);
+
+            top.Children.Add(new TextBlock
+            {
+                Text = hint.ExampleQuery,
+                FontFamily = MonoFont,
+                FontSize = 12,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
-                TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
             });
+            stack.Children.Add(top);
 
-            var statusText = new TextBlock
+            var bottom = new DockPanel { Margin = new Thickness(0, 3, 0, 0) };
+            Button? instBtn = null;
+            if (canAuto)
             {
-                FontSize = 12,
-                Margin = new Thickness(0, 3, 0, 0),
-                TextWrapping = TextWrapping.Wrap,
-            };
-            if (hasCatalog)
-            {
-                statusText.Inlines.Add(new Run("● ") { FontSize = 9, Foreground = B(isInst ? "Ok" : "Warn") });
-                statusText.Inlines.Add(new Run($"{target!.name} · {(isInst ? "установлен" : "отсутствует")}") { Foreground = B("Sub") });
+                var capturedTarget = target!;
+                instBtn = new Button
+                {
+                    Content = "Поставить",
+                    Style = (Style)FindResource("Link"),
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Padding = new Thickness(0),
+                    Margin = new Thickness(6, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = $"Установить {capturedTarget.name}"
+                };
+                instBtn.Click += (_, e) =>
+                {
+                    e.Handled = true;
+                    Fire(() => InstallRuntimeFromHintAsync(capturedTarget, instBtn), "Компоненты");
+                };
+                DockPanel.SetDock(instBtn, Dock.Right);
+                bottom.Children.Add(instBtn);
             }
-            else
+            bottom.Children.Add(new TextBlock
             {
-                statusText.Inlines.Add(new Run(hint.TargetAppName) { Foreground = B("Sub") });
-            }
-            stack.Children.Add(statusText);
+                Text = hasCatalog ? target!.name : hint.TargetAppName,
+                FontSize = 11.5,
+                Foreground = B("Sub"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            stack.Children.Add(bottom);
 
             if (hasCatalog)
             {
                 var capturedTarget = target!;
-                var actions = new WrapPanel { Margin = new Thickness(0, 7, 0, 0) };
-                if (canAuto)
+                chip.MouseLeftButtonUp += (_, e) =>
                 {
-                    var instBtn = new Button
-                    {
-                        Content = "Установить",
-                        Style = (Style)FindResource("Outline"),
-                        Padding = new Thickness(10, 4, 10, 4),
-                        FontSize = 12.5,
-                        Margin = new Thickness(0, 0, 6, 0),
-                        ToolTip = $"Установить {capturedTarget.name}",
-                    };
-                    instBtn.Click += (_, _) => Fire(() => InstallRuntimeFromHintAsync(capturedTarget, instBtn), "Компоненты");
-                    actions.Children.Add(instBtn);
-
-                    var showBtn = new Button
-                    {
-                        Content = "Показать",
-                        Style = (Style)FindResource("Ghost"),
-                        Padding = new Thickness(8, 4, 8, 4),
-                        FontSize = 12.5,
-                        ToolTip = $"Показать {capturedTarget.name} в списке",
-                    };
-                    showBtn.Click += (_, _) => ShowRuntimeItem(capturedTarget);
-                    actions.Children.Add(showBtn);
-                }
-                else
-                {
-                    var showBtn = new Button
-                    {
-                        Content = "Показать",
-                        Style = (Style)FindResource(isInst ? "Ghost" : "Outline"),
-                        Padding = isInst ? new Thickness(0, 4, 10, 4) : new Thickness(10, 4, 10, 4),
-                        FontSize = 12.5,
-                        ToolTip = $"Показать {capturedTarget.name} в списке",
-                    };
-                    showBtn.Click += (_, _) => ShowRuntimeItem(capturedTarget);
-                    actions.Children.Add(showBtn);
-                }
-                stack.Children.Add(actions);
+                    if (instBtn != null && e.OriginalSource is DependencyObject d && IsInside(d, instBtn)) return;
+                    ShowRuntimeItem(capturedTarget);
+                };
             }
 
-            itemBorder.Child = stack;
-            RuntimeDllList.Children.Add(itemBorder);
+            chip.Child = stack;
+            RuntimeDllList.Children.Add(chip);
         }
     }
 
-    /// <summary>Строка компонента с компактными отступами и приоритетом полного названия (чтобы версии вроде «.NET Desktop Runtime 8/9/10» не обрезались при 1366px).</summary>
+    /// <summary>Строка компонента в табличном контейнере с приоритетом полного названия.</summary>
     private Border BuildRuntimeRow(AppItem a, bool isInst)
     {
         var row = AppRow(a, isInst, "Сайт", _runtimeRows, removable: true,
-            selectableSet: _runtimeSel, register: cb => _runtimeChecks[a.name] = cb);
+            selectableSet: _runtimeSel, register: cb => _runtimeChecks[a.name] = cb, grouped: true);
         row.Tag = a;
         PolishRuntimeRow(row, a);
         return row;
@@ -305,37 +311,33 @@ public partial class MainWindow
 
     private static void PolishRuntimeRow(Border row, AppItem a)
     {
-        row.Padding = new Thickness(10, 10, 10, 10);
+        row.Padding = new Thickness(14, 10, 14, 10);
         if (row.Child is not DockPanel dp) return;
         foreach (UIElement child in dp.Children)
         {
             if (child is CheckBox cb)
             {
-                cb.Margin = new Thickness(0, 0, 8, 0);
+                cb.Margin = new Thickness(0, 0, 10, 0);
             }
             else if (child is Border icon && DockPanel.GetDock(icon) == Dock.Left)
             {
                 icon.Width = 32;
                 icon.Height = 32;
                 icon.CornerRadius = new CornerRadius(8);
-                icon.Margin = new Thickness(0, 0, 10, 0);
+                icon.Margin = new Thickness(0, 0, 12, 0);
             }
             else if (child is StackPanel btns && DockPanel.GetDock(btns) == Dock.Right)
             {
-                btns.Margin = new Thickness(8, 0, 0, 0);
+                btns.Margin = new Thickness(10, 0, 0, 0);
                 foreach (UIElement b in btns.Children)
                 {
-                    if (b is TextBlock st)
-                    {
-                        st.Margin = string.IsNullOrEmpty(st.Text) ? new Thickness(0) : new Thickness(0, 0, 8, 0);
-                    }
-                    else if (b is Button btn)
+                    if (b is Button btn)
                     {
                         if (btn.Content as string == "\uE712")
                             btn.Padding = new Thickness(6, 6, 6, 6);
                         else
                         {
-                            btn.Padding = new Thickness(10, 5, 10, 5);
+                            btn.Padding = new Thickness(12, 5, 12, 5);
                             btn.FontSize = 12.5;
                         }
                     }
@@ -361,11 +363,14 @@ public partial class MainWindow
 
     private Border? FindRuntimeRow(AppItem target)
     {
-        foreach (UIElement child in RuntimeList.Children)
+        foreach (var (_, _, _, stack) in _runtimeGroups)
         {
-            if (child is Border row && row.Tag is AppItem a &&
-                string.Equals(a.name, target.name, StringComparison.OrdinalIgnoreCase))
-                return row;
+            foreach (UIElement child in stack.Children)
+            {
+                if (child is Border row && row.Tag is AppItem a &&
+                    string.Equals(a.name, target.name, StringComparison.OrdinalIgnoreCase))
+                    return row;
+            }
         }
         return null;
     }
@@ -480,12 +485,14 @@ public partial class MainWindow
             _runtimeInstalled.Remove(a.name);
             UpdateSelBars();
         }
-        int idx = RuntimeList.Children.IndexOf(row);
+        if (row.Parent is not Panel host) return;
+        int idx = host.Children.IndexOf(row);
         if (idx < 0) return;
         _runtimeRows.RemoveAll(x => x.App == a);
-        RuntimeList.Children.RemoveAt(idx);
+        host.Children.RemoveAt(idx);
         var newRow = BuildRuntimeRow(a, still);
-        RuntimeList.Children.Insert(idx, newRow);
+        host.Children.Insert(idx, newRow);
+        UpdateGroupDividers(host);
         int need = _runtimeRows.Count(x => x.App.rec && x.MarkDone != null);
         UpdateRuntimeAll(need);
         UpdateRuntimeFilterCounts();
