@@ -40,11 +40,21 @@ public partial class MainWindow
         };
         QaShutdown.Click += (_, _) => OpenShutdownTimerMenu();
         QaTools.Click += (_, _) => NavTools.IsChecked = true;
+        foreach (var rb in new[] { ProfRec, ProfGame, ProfMin })
+            rb.Checked += (_, _) => UpdateHomeProfDesc();
+        UpdateHomeProfDesc();
         QaGrid.SizeChanged += (_, e) =>
         {
             int cols = e.NewSize.Width < 560 ? 2 : 3;
             if (QaGrid.Columns != cols) QaGrid.Columns = cols;
         };
+        HomeRootGrid.SizeChanged += (_, e) =>
+        {
+            double rightW = e.NewSize.Width < 1050 ? 310 : 370;
+            if (Math.Abs(HomeRightCol.Width.Value - rightW) > 1) HomeRightCol.Width = new GridLength(rightW);
+        };
+        NarrowRow(HomeProfSeg, textMin: 180);
+        NarrowRow(HomeGoButtons, textMin: 220);
 
         Loaded += (_, _) => _ = RefreshHomeInspectorAsync();
     }
@@ -97,6 +107,16 @@ public partial class MainWindow
         {
             SetStatus("Не удалось поставить таймер выключения");
         }
+    }
+
+    private void UpdateHomeProfDesc()
+    {
+        if (HomeProfDesc == null) return;
+        HomeProfDesc.Text = ProfGame.IsChecked == true
+            ? "Рекомендуемый + игровой режим, приоритет игр и меньше задержек."
+            : ProfMin.IsChecked == true
+                ? "Только самое безопасное: телеметрия, реклама и фоновый мусор."
+                : "Убирает телеметрию, рекламу и лишние фоновые задачи. Подходит почти всем.";
     }
 
     private void UpdateHomeQuickStats()
@@ -254,6 +274,10 @@ public partial class MainWindow
 
         string winVal = act.Active == true ? "Активирована" : act.Active == false ? "Не активирована" : "Неизвестно";
         AddRow("Windows", winVal, act.Active == true ? B("Ok") : act.Active == false ? B("Warn") : B("Sub"), () => NavUpdates.IsChecked = true);
+
+        int startupCount = _startup.Count(x => x.Enabled);
+        if (startupCount > 0)
+            AddRow("Автозагрузка", $"{startupCount} {Plural(startupCount, "программа", "программы", "программ")} ›", onClick: () => NavStartup.IsChecked = true);
 
         string rpVal = rp.Found
             ? (rp.When.Date == DateTime.Today ? $"Сегодня, {rp.When:HH:mm}" : rp.When.Date == DateTime.Today.AddDays(-1) ? $"Вчера, {rp.When:HH:mm}" : rp.When.ToString("dd.MM, HH:mm"))

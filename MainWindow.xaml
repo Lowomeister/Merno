@@ -106,10 +106,10 @@
 
             <!-- ГЛАВНАЯ: открытое рабочее полотно слева + полноразмерный правый инспектор (по макету v4) -->
             <ScrollViewer x:Name="PageHome" VerticalScrollBarVisibility="Auto">
-                <Grid>
+                <Grid x:Name="HomeRootGrid">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" MinWidth="500"/>
-                        <ColumnDefinition Width="340"/>
+                        <ColumnDefinition Width="*" MinWidth="460"/>
+                        <ColumnDefinition x:Name="HomeRightCol" Width="360"/>
                     </Grid.ColumnDefinitions>
 
                     <!-- ЛЕВОЕ ПОЛОТНО -->
@@ -143,9 +143,73 @@
 
                         <Border Height="1" Background="{StaticResource Line}" Margin="0,0,0,20"/>
 
-                        <!-- АКТУАЛЬНО СЕЙЧАС (единственная рельефная панель) -->
+                        <!-- РЕЖИМ ОПТИМИЗАЦИИ (компактная рельефная панель в стиле v4) -->
+                        <TextBlock Text="ОПТИМИЗАЦИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,10"/>
+                        <Border x:Name="Wizard" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="20,16" Margin="0,0,0,22">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <Border x:Name="HomeProfSeg" DockPanel.Dock="Right" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="7" Padding="2" Margin="12,0,0,0">
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton x:Name="ProfRec" Style="{StaticResource Seg}" GroupName="homeProf" Content="Обычный" IsChecked="True"
+                                                         ToolTip="Интернет, учёба, работа, фильмы и немного игр."/>
+                                            <RadioButton x:Name="ProfGame" Style="{StaticResource Seg}" GroupName="homeProf" Content="Игровой"
+                                                         ToolTip="Для игр: меньше фоновых задач, точнее мышь."/>
+                                            <RadioButton x:Name="ProfMin" Style="{StaticResource Seg}" GroupName="homeProf" Content="Бережный"
+                                                         ToolTip="Только самое безопасное. Для рабочего компьютера."/>
+                                        </StackPanel>
+                                    </Border>
+                                    <TextBlock Text="Режим оптимизации" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                </DockPanel>
+                                <TextBlock x:Name="HomeProfDesc" Style="{StaticResource SubText}" FontSize="13" Margin="0,0,0,14" TextWrapping="Wrap"
+                                           Text="Убирает телеметрию, рекламу и лишние фоновые задачи. Подходит почти всем."/>
+                                <Border Height="1" Background="{StaticResource Line}" Margin="0,0,0,14"/>
+                                <DockPanel>
+                                    <StackPanel x:Name="HomeGoButtons" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                                        <Button x:Name="BtnPreview" Content="Что изменится" Style="{StaticResource Outline}" Margin="0,0,8,0" Padding="12,7"
+                                                ToolTip="Показать точный список изменений. Ничего не будет применено."/>
+                                        <Button x:Name="BtnGo" Content="Оптимизировать" Style="{StaticResource Primary}" Padding="18,8"/>
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <WrapPanel>
+                                            <CheckBox x:Name="HomeClean" Style="{StaticResource Check}" IsChecked="True" Margin="0,0,20,4" Content="Очистить временные файлы"
+                                                      ToolTip="Ненужные временные файлы. Документы, фото и игры останутся."/>
+                                            <CheckBox x:Name="HomeRP" Style="{StaticResource Check}" IsChecked="True" Margin="0,0,0,4" Content="Точка восстановления"
+                                                      ToolTip="Запасной откат Windows помимо копии Merno."/>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="HomeEstimate" Style="{StaticResource SubText}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"
+                                                   Text="Займёт до 10 минут. Сохраните документы и закройте игры."/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <Expander x:Name="PlanExpander" Margin="0,8,0,0" Foreground="{StaticResource Sub}" Visibility="Collapsed">
+                                    <Expander.Header>
+                                        <TextBlock x:Name="PlanHeader" Text="Что будет изменено" Foreground="{StaticResource Accent}" FontSize="12.5"/>
+                                    </Expander.Header>
+                                    <StackPanel x:Name="PlanList" Margin="0,8,0,0"/>
+                                </Expander>
+                                <StackPanel x:Name="GoProgress" Margin="0,14,0,0" Visibility="Collapsed">
+                                    <DockPanel Margin="0,0,0,6">
+                                        <TextBlock x:Name="GoPercent" DockPanel.Dock="Right" FontWeight="SemiBold" Foreground="{StaticResource Accent}" Text="0%"/>
+                                        <TextBlock x:Name="GoStep" Text="…" Foreground="{StaticResource Sub}" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                    <ProgressBar x:Name="GoBar" Minimum="0" Maximum="100"/>
+                                </StackPanel>
+                                <Border x:Name="GoDone" Margin="0,14,0,0" Visibility="Collapsed"
+                                        BorderBrush="{StaticResource Ok}" BorderThickness="2,0,0,0" Padding="14,2,0,2">
+                                    <StackPanel>
+                                        <TextBlock x:Name="GoDoneTitle" Text="Готово" FontWeight="SemiBold" FontSize="15" Foreground="{StaticResource Ok}"/>
+                                        <TextBlock x:Name="GoDoneText" Style="{StaticResource SubText}" Margin="0,4,0,10"/>
+                                        <WrapPanel>
+                                            <Button x:Name="BtnReboot" Content="Перезагрузить" Style="{StaticResource Primary}" Margin="0,0,10,6"/>
+                                            <Button x:Name="BtnOpenReport" Content="Открыть отчёт" Margin="0,0,0,6"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- АКТУАЛЬНО СЕЙЧАС -->
                         <TextBlock Text="АКТУАЛЬНО СЕЙЧАС" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,10"/>
-                        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14" Margin="0,0,0,24">
+                        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14" Margin="0,0,0,22">
                             <StackPanel>
                                 <StackPanel x:Name="PendingBox"/>
                                 <TextBlock x:Name="HomeTipsEmpty" Style="{StaticResource SubText}" TextWrapping="Wrap"
@@ -213,31 +277,13 @@
                             </Button>
                         </UniformGrid>
 
-                        <!-- Скрытые/вспомогательные блоки для совместимости с мастером и оптимизацией -->
+                        <!-- Скрытые/вспомогательные блоки для совместимости с мастером -->
                         <Border x:Name="HomeSetup" Style="{StaticResource CardBorder}" Padding="20" Margin="0,4,0,20" Visibility="Collapsed">
                             <StackPanel>
                                 <TextBlock Text="Настройка Windows" Style="{StaticResource H2}"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,4,0,8" TextWrapping="Wrap"
                                            Text="По шагам: режим, программы, внешний вид, драйверы. Пока не нажмёте «Начать», ничего не меняется."/>
                                 <StackPanel x:Name="FirstRunPanel"/>
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="Wizard" Style="{StaticResource CardBorder}" Padding="20" Margin="0,0,0,20" Visibility="Collapsed">
-                            <StackPanel>
-                                <TextBlock Text="Оптимизация" Style="{StaticResource H2}"/>
-                                <UniformGrid Columns="3">
-                                    <RadioButton x:Name="ProfRec" Style="{StaticResource ProfileCard}" IsChecked="True"/>
-                                    <RadioButton x:Name="ProfGame" Style="{StaticResource ProfileCard}"/>
-                                    <RadioButton x:Name="ProfMin" Style="{StaticResource ProfileCard}"/>
-                                </UniformGrid>
-                                <WrapPanel>
-                                    <CheckBox x:Name="HomeClean" Style="{StaticResource Check}" IsChecked="True"/>
-                                    <CheckBox x:Name="HomeRP" Style="{StaticResource Check}" IsChecked="True"/>
-                                </WrapPanel>
-                                <Expander x:Name="PlanExpander"><Expander.Header><TextBlock x:Name="PlanHeader"/></Expander.Header><StackPanel x:Name="PlanList"/></Expander>
-                                <Button x:Name="BtnGo"/><Button x:Name="BtnPreview"/><TextBlock x:Name="HomeEstimate"/>
-                                <StackPanel x:Name="GoProgress" Visibility="Collapsed"><TextBlock x:Name="GoPercent"/><TextBlock x:Name="GoStep"/><ProgressBar x:Name="GoBar"/></StackPanel>
-                                <Border x:Name="GoDone" Visibility="Collapsed"><StackPanel><TextBlock x:Name="GoDoneTitle"/><TextBlock x:Name="GoDoneText"/><Button x:Name="BtnReboot"/><Button x:Name="BtnOpenReport"/></StackPanel></Border>
                             </StackPanel>
                         </Border>
                         <StackPanel Visibility="Collapsed">
