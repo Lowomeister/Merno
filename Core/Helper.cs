@@ -4,11 +4,13 @@
 #nullable enable
 
 using System.Diagnostics;
-using System.Drawing;
-using System.Drawing.Imaging;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace Merno.Core;
 
@@ -174,49 +176,67 @@ internal static class Helper
     {
         try
         {
-            using var target = new Bitmap(Size, Size, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(target))
+            BitmapSource? src = null;
+            string ext = Path.GetExtension(file).ToLowerInvariant();
+            if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".ico")
             {
-                g.Clear(Color.Transparent);
-                string ext = Path.GetExtension(file).ToLowerInvariant();
-                if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".ico")
-                {
-                    using var src = Image.FromFile(file);
-                    g.DrawImage(src, new Rectangle(0, 0, Size, Size));
-                }
-                else
-                {
-                    using var icon = IconFromFile(file, index);
-                    if (icon == null) return null;
-                    g.DrawIcon(icon, new Rectangle(0, 0, Size, Size));
-                }
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(file);
+                bmp.DecodePixelWidth = Size;
+                bmp.EndInit();
+                bmp.Freeze();
+                src = bmp;
             }
-            var rect = new Rectangle(0, 0, Size, Size);
-            var data = target.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-            try
+            else
             {
-                var bytes = new byte[Bytes];
-                Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
-                return bytes;
+                IntPtr hIcon = ExtractHIcon(file, index);
+                if (hIcon == IntPtr.Zero) return null;
+                try
+                {
+                    src = Imaging.CreateBitmapSourceFromHIcon(hIcon, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(Size, Size));
+                    src.Freeze();
+                }
+                finally { DestroyIcon(hIcon); }
             }
-            finally { target.UnlockBits(data); }
+            if (src == null || src.PixelWidth <= 0 || src.PixelHeight <= 0) return null;
+            BitmapSource resized = src.PixelWidth == Size && src.PixelHeight == Size
+                ? src
+                : new TransformedBitmap(src, new ScaleTransform(Size / (double)src.PixelWidth, Size / (double)src.PixelHeight));
+            var bgra = new FormatConvertedBitmap(resized, PixelFormats.Bgra32, null, 0);
+            var bytes = new byte[Bytes];
+            bgra.CopyPixels(bytes, Stride, 0);
+            return bytes;
         }
         catch { return null; }
     }
 
-    static Icon? IconFromFile(string file, int index)
+    static IntPtr ExtractHIcon(string file, int index)
     {
         var large = new IntPtr[1];
-        if (ExtractIconEx(file, index, large, null, 1) > 0 && large[0] != IntPtr.Zero)
-        {
-            try { return (Icon)Icon.FromHandle(large[0]).Clone(); }
-            finally { DestroyIcon(large[0]); }
-        }
-        try { return Icon.ExtractAssociatedIcon(file); } catch { return null; }
+        if (ExtractIconEx(file, index, large, null, 1) > 0 && large[0] != IntPtr.Zero) return large[0];
+        var shfi = new ShFileInfo();
+        const uint ShgfiIcon = 0x000000100;
+        if (SHGetFileInfoW(file, 0, ref shfi, (uint)Marshal.SizeOf<ShFileInfo>(), ShgfiIcon) != IntPtr.Zero)
+            return shfi.hIcon;
+        return IntPtr.Zero;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ShFileInfo
+    {
+        public IntPtr hIcon;
+        public int iIcon;
+        public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string szTypeName;
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[]? small, uint count);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SHGetFileInfoW(string path, uint attrs, ref ShFileInfo info, uint size, uint flags);
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
     static extern int SHLoadIndirectString(string src, StringBuilder buf, int size, IntPtr reserved);
     [DllImport("user32.dll")]

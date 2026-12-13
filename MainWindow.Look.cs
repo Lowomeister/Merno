@@ -78,7 +78,7 @@ public partial class MainWindow
         if (LogoId == id) { SetStatus("Этот значок уже выбран"); return; }
         _settings.Logo = id; _settings.Save();
         try { SetLogos(); } catch (Exception ex) { Log.Skip("Значок: " + ex.Message); }
-        try { if (_tray != null) { var old = _tray.Icon; _tray.Icon = LoadTrayIcon(); old?.Dispose(); } } catch (Exception ex) { Log.Skip("Значок трея: " + ex.Message); }
+        try { if (_tray != null) { var (icon, owns) = LoadTrayIcon(); _tray.SetIcon(icon, owns); } } catch (Exception ex) { Log.Skip("Значок трея: " + ex.Message); }
         BuildLook();
         SetStatus($"Значок: {Icons.First(i => i.Id == id).Name.ToLowerInvariant()}");
     }
@@ -114,33 +114,18 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Значок в трее в цветах темы (null — тема базовая, берём обычный app.ico).</summary>
-    private System.Drawing.Icon ThemedTrayIcon()
+    /// <summary>Значок в трее в цветах темы (IntPtr.Zero — тема базовая, берём обычный app.ico).</summary>
+    private IntPtr ThemedTrayIcon()
     {
-        if (!CustomLogo) return null;
+        if (!CustomLogo) return IntPtr.Zero;
         try
         {
             var src = CurrentLogo();
-            if (src == null) return null;
-            var enc = new PngBitmapEncoder();
-            enc.Frames.Add(BitmapFrame.Create(src));
-            using var ms = new MemoryStream();
-            enc.Save(ms); ms.Position = 0;
-            using var bmp = new System.Drawing.Bitmap(ms);
-            var size = System.Windows.Forms.SystemInformation.SmallIconSize;
-            using var small = new System.Drawing.Bitmap(bmp, size);
-            var h = small.GetHicon();
-            try
-            {
-                using var tmp = System.Drawing.Icon.FromHandle(h);
-                return (System.Drawing.Icon)tmp.Clone();   // у копии свой значок — исходный можно освободить
-            }
-            finally { DestroyIconLook(h); }   // иначе значок остаётся в системе до выхода из Merno
+            if (src == null) return IntPtr.Zero;
+            return TrayIcon.CreateIconFromBitmap(src, TrayIcon.SmallIconWidth, TrayIcon.SmallIconHeight);
         }
-        catch (Exception ex) { Log.Skip("Значок трея в цветах темы: " + ex.Message); return null; }
+        catch (Exception ex) { Log.Skip("Значок трея в цветах темы: " + ex.Message); return IntPtr.Zero; }
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "DestroyIcon")] private static extern bool DestroyIconLook(IntPtr h);
 
     private void BuildLook()
     {

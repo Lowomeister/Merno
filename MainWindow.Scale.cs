@@ -103,14 +103,15 @@ public partial class MainWindow
         Show();
         // окно перенесли на другой монитор или поменяли масштаб Windows — «Авто» пересчитывается
         // при перетаскивании — только когда окно перешло на другой монитор
-        string lastScreen = null;
+        IntPtr lastMonitor = IntPtr.Zero;
         LocationChanged += (_, _) =>
         {
             if (_settings.UiScale != 0) return;
-            string scr;
-            try { scr = System.Windows.Forms.Screen.FromHandle(new WindowInteropHelper(this).Handle).DeviceName; } catch { return; }
-            if (scr == lastScreen) return;
-            lastScreen = scr;
+            IntPtr h = new WindowInteropHelper(this).Handle;
+            if (h == IntPtr.Zero) return;
+            IntPtr mon = MonitorFromWindow(h, 2 /* MONITOR_DEFAULTTONEAREST */);
+            if (mon == IntPtr.Zero || mon == lastMonitor) return;
+            lastMonitor = mon;
             ApplyUiScale(resize: false);
         };
         DpiChanged += (_, _) => { if (_settings.UiScale == 0) ApplyUiScale(resize: false); };
@@ -123,12 +124,34 @@ public partial class MainWindow
         try
         {
             var h = new WindowInteropHelper(this).Handle;
-            var scr = h != IntPtr.Zero ? System.Windows.Forms.Screen.FromHandle(h) : System.Windows.Forms.Screen.PrimaryScreen;
-            double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-            return scr.Bounds.Width / (dpi > 0 ? dpi : 1);
+            IntPtr mon = h != IntPtr.Zero ? MonitorFromWindow(h, 2) : MonitorFromWindow(IntPtr.Zero, 1);
+            if (mon != IntPtr.Zero)
+            {
+                var info = new NativeMonitorInfo { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<NativeMonitorInfo>() };
+                if (GetMonitorInfoW(mon, ref info))
+                {
+                    int widthPx = info.rcMonitor.Right - info.rcMonitor.Left;
+                    double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+                    return widthPx / (dpi > 0 ? dpi : 1);
+                }
+            }
         }
-        catch { return SystemParameters.PrimaryScreenWidth; }
+        catch { }
+        return SystemParameters.PrimaryScreenWidth;
     }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct NativeMonitorInfo { public int cbSize; public NativeRect rcMonitor; public NativeRect rcWork; public uint dwFlags; }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref NativeMonitorInfo lpmi);
 
     private double WantedScale()
     {
