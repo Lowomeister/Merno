@@ -514,37 +514,59 @@
 
             <!-- АВТОЗАГРУЗКА -->
             <local:PageShell x:Name="PageStartup" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
                     <DockPanel>
-                        <Button x:Name="StartSort" DockPanel.Dock="Right" Style="{StaticResource Ghost}" VerticalAlignment="Center"/>
+                        <Button x:Name="StartSort" DockPanel.Dock="Right" Style="{StaticResource Ghost}" FontSize="12.5" Padding="10,6" VerticalAlignment="Center" Margin="12,0,0,0"/>
                         <TextBlock Text="Автозагрузка" Style="{StaticResource H1}" VerticalAlignment="Center"/>
                     </DockPanel>
                     <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" HorizontalAlignment="Left" TextWrapping="Wrap"
                                Text="Что запускается вместе с Windows. Выключенная программа не удаляется и больше не запускается сама."/>
                 </StackPanel>
+                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
+                    <Border x:Name="StartFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="StartFilterAll" Style="{StaticResource Seg}" GroupName="startFilter" Content="Все" IsChecked="True"/>
+                            <RadioButton x:Name="StartFilterOn" Style="{StaticResource Seg}" GroupName="startFilter" Content="Включены"/>
+                            <RadioButton x:Name="StartFilterOff" Style="{StaticResource Seg}" GroupName="startFilter" Content="Выключены"/>
+                        </StackPanel>
+                    </Border>
+                    <Grid>
+                        <TextBox x:Name="StartSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14" ToolTip="Поиск по названию, издателю или источнику запуска"/>
+                        <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
+                        <TextBlock x:Name="StartSearchHint" Text="Найти программу в автозагрузке…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,12,0" TextTrimming="CharacterEllipsis"/>
+                    </Grid>
+                </DockPanel>
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><local:FlowColumns x:Name="StartList" Margin="0,0,0,20" VerticalAlignment="Top"/></ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="ИЗМЕНЕНИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
-                                <TextBlock x:Name="StartSelCount" Style="{StaticResource SubText}" TextWrapping="Wrap"/>
-                                <Button x:Name="BtnStartApply" Content="Применить" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,16,0,0" Padding="14,9"/>
-                                <Button x:Name="BtnStartSelNone" Content="Отменить изменения" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="АВТОЗАГРУЗКА" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
-                                <TextBlock Text="Включено" Style="{StaticResource SubText}" FontSize="12"/>
-                                <TextBlock x:Name="StartCount" FontFamily="{DynamicResource Display}" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource Text}"
-                                           Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock x:Name="StartCountInfo" Style="{StaticResource SubText}" Margin="0,2,0,0" TextWrapping="Wrap"/>
-                                <Button x:Name="BtnStartAdd" Content="Добавить свою программу" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Margin="0,16,0,0" Padding="14,9"/>
-                                <Button x:Name="BtnStartRefresh" Content="Обновить список" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0" TextWrapping="Wrap"
+                    <StackPanel Margin="0,0,0,12">
+                        <TextBlock Text="ИЗМЕНЕНИЯ" Style="{StaticResource RailSecTitle}"/>
+                        <TextBlock x:Name="StartSelCount" Style="{StaticResource SubText}" TextWrapping="Wrap"/>
+                        <Button x:Name="BtnStartApply" Content="Применить" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,14,0,0" Padding="14,9"/>
+                        <Button x:Name="BtnStartSelNone" Content="Отменить изменения" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,10,0,0" Visibility="Collapsed"/>
+
+                        <Border Height="1" Background="{StaticResource Line}" Margin="0,18,0,18"/>
+
+                        <TextBlock Text="СВОДКА АВТОЗАГРУЗКИ" Style="{StaticResource RailSecTitle}"/>
+                        <TextBlock Text="Включено" Style="{StaticResource SubText}" FontSize="12"/>
+                        <TextBlock x:Name="StartCount" FontFamily="{DynamicResource Display}" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource Text}"
+                                   Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                        <Grid Height="4" Margin="0,10,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="StartRatioOn" Width="0*"/>
+                                <ColumnDefinition x:Name="StartRatioOff" Width="1*"/>
+                            </Grid.ColumnDefinitions>
+                            <Border Grid.ColumnSpan="2" Background="{StaticResource Line}" CornerRadius="2"/>
+                            <Border x:Name="StartRatioBar" Background="{StaticResource Accent}" CornerRadius="2"/>
+                        </Grid>
+                        <TextBlock x:Name="StartBreakdownText" Style="{StaticResource SubText}" FontSize="12.5" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
+                        <TextBlock x:Name="StartCountInfo" Style="{StaticResource SubText}" FontSize="12.5" TextWrapping="Wrap"/>
+
+                        <Border Height="1" Background="{StaticResource Line}" Margin="0,18,0,18"/>
+
+                        <TextBlock Text="ДЕЙСТВИЯ" Style="{StaticResource RailSecTitle}"/>
+                        <Button x:Name="BtnStartAdd" Content="Добавить свою программу" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Padding="14,9"/>
+                        <Button x:Name="BtnStartRefresh" Content="Обновить список" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12" Margin="0,14,0,0" TextWrapping="Wrap" Opacity="0.85"
                                    Text="Изменения сработают при следующем включении компьютера."/>
                     </StackPanel>
                 </ScrollViewer>
@@ -1466,12 +1488,12 @@
                     <Grid Margin="0,0,16,0">
                         <StackPanel x:Name="DrvHead">
                             <TextBlock Text="Драйверы" Style="{StaticResource H1}"/>
-                            <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                            <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" HorizontalAlignment="Left" TextWrapping="Wrap"
                                        Text="Драйверы видеокарты и звука, программы производителей."/>
                         </StackPanel>
                         <StackPanel x:Name="WinHead" Visibility="Collapsed">
                             <TextBlock Text="Обновления Windows" Style="{StaticResource H1}"/>
-                            <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                            <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" HorizontalAlignment="Left" TextWrapping="Wrap"
                                        Text="Обновления Windows и драйверов, проверка активации. Ставятся в фоне, пока вы пользуетесь Merno."/>
                         </StackPanel>
                     </Grid>
@@ -1485,41 +1507,62 @@
                         <StackPanel x:Name="WinMain" Margin="0,0,0,20"/>
                     </ScrollViewer>
                 </Grid>
-                <!-- боковая панель: проверка и состояние компьютера (у каждой вкладки своё) -->
+                <!-- боковая панель: плоский правый инспектор с тонкими разделителями (единый с «Главной») -->
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="0,0,0,20">
-                        <Border x:Name="DrvCheckCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="ДРАЙВЕРЫ · ПРОВЕРКА" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <StackPanel x:Name="DrvNoteBox" Orientation="Horizontal" Margin="0,0,0,12">
-                                    <TextBlock x:Name="DrvNoteIcon" Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="12"
-                                               Foreground="{StaticResource Sub}" VerticalAlignment="Top" Margin="0,3,9,0"/>
-                                    <TextBlock x:Name="DrvNote" Style="{StaticResource SubText}" VerticalAlignment="Center" MaxWidth="260" Text="Проверяю…"/>
+                        <StackPanel x:Name="DrvCheckCard">
+                            <TextBlock Text="ПРОВЕРКА ДРАЙВЕРОВ" Style="{StaticResource RailSecTitle}"/>
+                            <StackPanel x:Name="DrvNoteBox" Orientation="Horizontal" Margin="0,0,0,12">
+                                <TextBlock x:Name="DrvNoteIcon" Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="12"
+                                           Foreground="{StaticResource Sub}" VerticalAlignment="Top" Margin="0,3,9,0"/>
+                                <TextBlock x:Name="DrvNote" Style="{StaticResource SubText}" VerticalAlignment="Center" MaxWidth="260" Text="Проверяю…"/>
+                            </StackPanel>
+                            <Button x:Name="BtnDrvRefresh" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Padding="14,9">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="12" VerticalAlignment="Center" Margin="0,1,9,0"/>
+                                    <TextBlock Text="Проверить ещё раз" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <Button x:Name="BtnDrvRefresh" HorizontalAlignment="Stretch">
+                            </Button>
+
+                            <StackPanel x:Name="DrvQuickSection">
+                                <Border Height="1" Background="{StaticResource Line}" Margin="0,18,0,18"/>
+                                <TextBlock Text="СВОДКА СИСТЕМЫ" Style="{StaticResource RailSecTitle}"/>
+                                <TextBlock x:Name="DrvSummaryGpu" Text="Определяю видеокарту…" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="DrvSummaryVer" Style="{StaticResource SubText}" FontSize="12.5" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="DrvSummaryPackages" Style="{StaticResource SubText}" FontSize="12.5" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+
+                                <Border Height="1" Background="{StaticResource Line}" Margin="0,18,0,18"/>
+                                <TextBlock Text="БЫСТРЫЕ ИНСТРУМЕНТЫ" Style="{StaticResource RailSecTitle}"/>
+                                <Button x:Name="BtnDrvDevMgmt" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Padding="14,8" Click="BtnDrvDevMgmt_Click"
+                                        ToolTip="Открыть Диспетчер устройств Windows (devmgmt.msc)">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="12" VerticalAlignment="Center" Margin="0,1,9,0"/>
-                                        <TextBlock Text="Проверить ещё раз" VerticalAlignment="Center"/>
+                                        <TextBlock Text="&#xE772;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,1,9,0"/>
+                                        <TextBlock Text="Диспетчер устройств" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="BtnDrvRestorePoint" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Padding="14,8" Margin="0,8,0,0" Click="BtnDrvRestorePoint_Click"
+                                        ToolTip="Создать точку восстановления Windows перед обновлением драйверов">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE81C;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,1,9,0"/>
+                                        <TextBlock Text="Точка восстановления" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
-                        </Border>
-                        <Border x:Name="WinCheckCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
-                            <StackPanel>
-                                <TextBlock Text="ОБНОВЛЕНИЯ · ПРОВЕРКА" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <StackPanel x:Name="WinNoteBox" Orientation="Horizontal" Margin="0,0,0,12">
-                                    <TextBlock x:Name="WinNoteIcon" Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="12"
-                                               Foreground="{StaticResource Sub}" VerticalAlignment="Top" Margin="0,3,9,0"/>
-                                    <TextBlock x:Name="WinNote" Style="{StaticResource SubText}" VerticalAlignment="Center" MaxWidth="260" Text="Проверяю…"/>
-                                </StackPanel>
-                                <Button x:Name="BtnWinRefresh" HorizontalAlignment="Stretch">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="12" VerticalAlignment="Center" Margin="0,1,9,0"/>
-                                        <TextBlock Text="Проверить ещё раз" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </Button>
+                        </StackPanel>
+                        <StackPanel x:Name="WinCheckCard" Visibility="Collapsed">
+                            <TextBlock Text="ОБНОВЛЕНИЯ WINDOWS" Style="{StaticResource RailSecTitle}"/>
+                            <StackPanel x:Name="WinNoteBox" Orientation="Horizontal" Margin="0,0,0,12">
+                                <TextBlock x:Name="WinNoteIcon" Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="12"
+                                           Foreground="{StaticResource Sub}" VerticalAlignment="Top" Margin="0,3,9,0"/>
+                                <TextBlock x:Name="WinNote" Style="{StaticResource SubText}" VerticalAlignment="Center" MaxWidth="260" Text="Проверяю…"/>
                             </StackPanel>
-                        </Border>
+                            <Button x:Name="BtnWinRefresh" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Padding="14,9">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="12" VerticalAlignment="Center" Margin="0,1,9,0"/>
+                                    <TextBlock Text="Проверить ещё раз" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
                         <StackPanel x:Name="DrvSide"/>
                         <StackPanel x:Name="WinSide" Visibility="Collapsed"/>
                     </StackPanel>
