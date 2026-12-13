@@ -45,12 +45,21 @@ public partial class MainWindow
             firstCat = false;
             AppsList.Children.Add(head);
             AppsCats.Children.Add(CategoryLink(cat, grp.Count(), head));
-            foreach (var a in grp) AppsList.Children.Add(AppRow(a, installed.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
-                register: cb => _appChecks[a.name] = cb));
+            var surface = MakeGroupedSurface(out var stack);
+            foreach (var a in grp) stack.Children.Add(AppRow(a, installed.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
+                register: cb => _appChecks[a.name] = cb, grouped: true));
+            UpdateGroupDividers(stack);
+            AppsList.Children.Add(surface);
         }
         UpdateSelBars();
         _appsBuilt = true;
-        if (_wingetOk) _ = BuildUpdatesCardAsync(); else AppsUpdBar.Parent.SetValue(VisibilityProperty, Visibility.Collapsed);
+        if (_wingetOk) _ = BuildUpdatesCardAsync();
+        else
+        {
+            _appUpdatesCount = 0;
+            OnAppUpdatesCountChanged(0);
+            RenderUpdatesEmpty("Для проверки обновлений включите установку программ (winget).", warn: true);
+        }
         }
         catch (Exception ex)
         {
@@ -59,14 +68,31 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Заголовок группы в списке: название и «установлено N из M» мелко рядом. Во всю ширину (FlowColumns).</summary>
+    /// <summary>Спокойный заголовок категории в верхнем регистре + моноширинный счётчик справа.</summary>
     private FrameworkElement GroupHeader(string title, int total, int installed, bool first = false)
     {
-        // в узкой колонке «установлено N из M» уходит на следующую строку, а не за край (HeaderLine)
-        var cnt = new TextBlock { Text = $"установлено {installed} из {total}", FontSize = 12, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
-        var sp = HeaderLine(new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Bottom, TextWrapping = TextWrapping.Wrap }, cnt);
-        sp.Margin = new Thickness(2, first ? 2 : 22, 0, 8);
-        return sp;
+        var dp = new DockPanel { Margin = new Thickness(2, first ? 2 : 18, 2, 8) };
+        var cnt = new TextBlock
+        {
+            Text = $"{installed} ИЗ {total}",
+            FontFamily = MonoFont,
+            FontSize = 11.5,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 0, 0)
+        };
+        DockPanel.SetDock(cnt, Dock.Right);
+        dp.Children.Add(cnt);
+        dp.Children.Add(new TextBlock
+        {
+            Text = (title ?? "").ToUpperInvariant(),
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        return dp;
     }
 
     /// <summary>Строка в блоке «Категории»: название и число; щелчок прокручивает список к группе.</summary>
@@ -127,7 +153,10 @@ public partial class MainWindow
                                                     Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 2, 0, 8) });
             HashSet<string> ia = new();
             await Task.Run(() => ia = Apps.Installed(alt));
-            foreach (var a in alt) _searchBox.Children.Add(AppRow(a, ia.Contains(a.name), "Подробнее", showUninstall: true));
+            var altSurface = MakeGroupedSurface(out var altStack);
+            foreach (var a in alt) altStack.Children.Add(AppRow(a, ia.Contains(a.name), "Подробнее", showUninstall: true, grouped: true));
+            UpdateGroupDividers(altStack);
+            _searchBox.Children.Add(altSurface);
             return;
         }
 
@@ -173,7 +202,10 @@ public partial class MainWindow
         var apps = found;
         HashSet<string> inst = new();
         await Task.Run(() => { foreach (var a in apps) a.match ??= (a.name ?? "").Length >= 4 ? a.name : null; inst = Apps.Installed(apps); });
-        foreach (var a in found) _searchBox.Children.Add(AppRow(a, inst.Contains(a.name), "Подробнее", showUninstall: true));
+        var searchSurface = MakeGroupedSurface(out var searchStack);
+        foreach (var a in found) searchStack.Children.Add(AppRow(a, inst.Contains(a.name), "Подробнее", showUninstall: true, grouped: true));
+        UpdateGroupDividers(searchStack);
+        _searchBox.Children.Add(searchSurface);
     }
 
     // ---------- нет winget: Merno ставит его сам ----------
@@ -233,16 +265,55 @@ public partial class MainWindow
         });
     }
 
-    // ---------- обновления установленных программ ----------
+    // ---------- обновления установленных программ (PageAppUpdates) ----------
+    internal int _appUpdatesCount;
+    partial void OnAppUpdatesCountChanged(int count);
+
     private bool _appUpdChecking, _updRunning;
     private readonly HashSet<string> _updSel = new(StringComparer.OrdinalIgnoreCase);   // Id отмеченных; новые — отмечены
     private readonly HashSet<string> _updSeen = new(StringComparer.OrdinalIgnoreCase);
+    private List<Apps.WingetUpdate> _updCurrent = new();
     private ProgressBar _updProgBar = null!;
     private TextBlock _updProgText = null!;
     private string _updStep = "";
 
-    /// <summary>Карточка «Обновления программ»: что можно обновить (winget upgrade), галочки, «Обновить» по одной
-    /// и «Обновить отмеченные»; пока идёт обновление — полоса и что сейчас происходит.</summary>
+    private void OnAppUpdatesVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (PageAppUpdates.IsVisible && !_appUpdChecking && !_updRunning && _updLast == null)
+            _ = BuildUpdatesCardAsync();
+    }
+
+    private void OnAppUpdCheckClick(object sender, RoutedEventArgs e) => _ = BuildUpdatesCardAsync();
+
+    private void OnAppUpdAllClick(object sender, RoutedEventArgs e)
+    {
+        var picked = _updCurrent.Where(u => _updSel.Contains(u.Id)).ToList();
+        if (picked.Count > 0) Fire(() => RunUpgradesAsync(picked), "Обновление программ");
+    }
+
+    private void RenderUpdatesEmpty(string text, bool warn = false)
+    {
+        AppUpdList.Children.Clear();
+        AppUpdSub.Text = text;
+        AppUpdSub.Foreground = B(warn ? "Warn" : "Sub");
+        BtnAppUpdAll.Content = "Обновить все";
+        BtnAppUpdAll.IsEnabled = false;
+        var card = MakeGroupedSurface(out var stack);
+        var row = new Border { Padding = new Thickness(18, 18, 18, 18) };
+        row.Child = new TextBlock
+        {
+            Text = text,
+            Style = (Style)FindResource("SubText"),
+            Foreground = B(warn ? "Warn" : "Sub"),
+            FontSize = 13.5,
+            TextWrapping = TextWrapping.Wrap
+        };
+        stack.Children.Add(row);
+        AppUpdList.Children.Add(card);
+    }
+
+    /// <summary>Полноширинная таблица «Обновления программ» (PageAppUpdates): что можно обновить (winget upgrade), галочки,
+    /// моноширинный дифф версий, «Обновить» по одной и «Обновить все (N)».</summary>
     private async Task BuildUpdatesCardAsync()
     {
         if (_appUpdChecking || _updRunning) return;
@@ -250,13 +321,19 @@ public partial class MainWindow
         try
         {
             AppsUpdBar.Children.Clear();
-            AppsUpdBar.Children.Add(new TextBlock { Text = "ОБНОВЛЕНИЯ ПРОГРАММ", Style = (Style)FindResource("RailSecTitle"), Margin = new Thickness(0, 0, 0, 6) });
-            var status = new TextBlock { Text = "Проверяю…", Style = (Style)FindResource("SubText"), Margin = new Thickness(0), TextWrapping = TextWrapping.Wrap };
-            AppsUpdBar.Children.Add(status);
+            AppUpdList.Children.Clear();
+            _updCurrent = new();
+            AppUpdSub.Text = "Проверяю доступные обновления установленных программ…";
+            AppUpdSub.Foreground = B("Sub");
+            BtnAppUpdCheck.IsEnabled = false;
+            BtnAppUpdAll.IsEnabled = false;
+            AppUpdList.Children.Add(new TextBlock { Text = "Проверяю через winget…", Foreground = B("Sub"), Margin = new Thickness(2, 4, 0, 0) });
+
             List<Apps.WingetUpdate>? all = null;
             await Task.Run(() => all = Apps.Updates());
-            AppsUpdBar.Children.Remove(status);
+            AppUpdList.Children.Clear();
             _updLast = all;
+
             // «застрявшие»: winget уже «обновлял» их, а версия та же (ChatGPT и др.) — отдельно, без галочки
             var stuckMap = _settings.UpdStuck ??= new();
             List<Apps.WingetUpdate> stuck = new();
@@ -268,33 +345,66 @@ public partial class MainWindow
                 stuck = all.Where(u => stuckMap.ContainsKey(u.Id)).ToList();
                 list = all.Except(stuck).ToList();
             }
+
+            _appUpdatesCount = list?.Count ?? 0;
+            OnAppUpdatesCountChanged(_appUpdatesCount);
+
             if (list == null || list.Count == 0)
             {
-                AppsUpdBar.Children.Add(new TextBlock
-                {
-                    Text = list == null ? "Не получилось проверить обновления. Попробуйте через минуту." : "Все программы свежие.",
-                    Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 0, 0, 12), TextWrapping = TextWrapping.Wrap,
-                    Foreground = list == null ? B("Warn") : B("Sub")
-                });
+                RenderUpdatesEmpty(
+                    list == null ? "Не получилось проверить обновления. Попробуйте через минуту." : "Все установленные программы свежие.",
+                    warn: list == null);
                 AddStuck(stuck);
-                var again = new Button { Content = "Проверить ещё раз", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, stuck.Count > 0 ? 8 : 0, 0, 0) };
-                again.Click += (_, _) => _ = BuildUpdatesCardAsync();
-                AppsUpdBar.Children.Add(again);
                 return;
             }
+
+            _updCurrent = list;
             // новые программы в списке — сразу отмечены; снятые галочки помним
             foreach (var u in list) if (_updSeen.Add(u.Id)) _updSel.Add(u.Id);
             _updSel.IntersectWith(list.Select(u => u.Id));
 
-            var allBtn = new Button { Style = (Style)FindResource("Primary"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 8, 0, 0) };
             var checks = new List<CheckBox>();
-            var allCb = new CheckBox { Style = (Style)FindResource("Check"), LayoutTransform = new ScaleTransform(0.8, 0.8), Content = $"Можно обновить: {list.Count}", Foreground = B("Sub"), FontSize = 15, Margin = new Thickness(0, 2, 0, 10), ToolTip = "Отметить все / снять все" };
+            var headRow = new DockPanel { Margin = new Thickness(2, 2, 2, 8) };
+            var countLabel = new TextBlock
+            {
+                FontFamily = MonoFont,
+                FontSize = 11.5,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            DockPanel.SetDock(countLabel, Dock.Right);
+            headRow.Children.Add(countLabel);
+
+            var leftHead = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var allCb = new CheckBox
+            {
+                Style = (Style)FindResource("Check"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0),
+                ToolTip = "Отметить все / снять все"
+            };
+            leftHead.Children.Add(allCb);
+            leftHead.Children.Add(new TextBlock
+            {
+                Text = "ДОСТУПНЫЕ ОБНОВЛЕНИЯ",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            headRow.Children.Add(leftHead);
+            AppUpdList.Children.Add(headRow);
+
             bool sync = false;
             void Refresh()
             {
                 int n = list.Count(u => _updSel.Contains(u.Id));
-                allBtn.Content = n == 0 ? "Отметьте, что обновить" : n == list.Count ? $"Обновить все ({n})" : $"Обновить отмеченные ({n})";
-                allBtn.IsEnabled = n > 0;
+                AppUpdSub.Text = $"Найдено обновлений: {list.Count}. Отметьте нужные или обновите всё разом.";
+                AppUpdSub.Foreground = B("Sub");
+                countLabel.Text = $"{n} ИЗ {list.Count}";
+                BtnAppUpdAll.Content = n == 0 ? "Обновить все" : n == list.Count ? $"Обновить все ({n})" : $"Обновить отмеченные ({n})";
+                BtnAppUpdAll.IsEnabled = n > 0;
                 sync = true; allCb.IsChecked = n == list.Count ? true : n == 0 ? false : null; sync = false;
             }
             allCb.Click += (_, _) =>
@@ -305,34 +415,91 @@ public partial class MainWindow
                 foreach (var c in checks) c.IsChecked = on;
                 Refresh();
             };
-            AppsUpdBar.Children.Add(allCb);
 
+            var surface = MakeGroupedSurface(out var stack);
             foreach (var u in list)
             {
                 var upd = u;
-                var dp = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-                var cb = new CheckBox { Style = (Style)FindResource("Check"), LayoutTransform = new ScaleTransform(0.8, 0.8), IsChecked = _updSel.Contains(u.Id), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), ToolTip = "Обновить вместе с остальными отмеченными" };
+                var row = new Border { Style = (Style)FindResource("GroupedRow"), Padding = new Thickness(14, 11, 14, 11) };
+                var dp = new DockPanel();
+
+                var cb = new CheckBox
+                {
+                    Style = (Style)FindResource("Check"),
+                    IsChecked = _updSel.Contains(u.Id),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 14, 0),
+                    ToolTip = "Обновить вместе с остальными отмеченными"
+                };
                 cb.Click += (_, _) => { if (cb.IsChecked == true) _updSel.Add(upd.Id); else _updSel.Remove(upd.Id); Refresh(); };
                 checks.Add(cb);
                 DockPanel.SetDock(cb, Dock.Left);
                 dp.Children.Add(cb);
-                var one = new Button { Content = "Обновить", Style = (Style)FindResource("Ghost"), Padding = new Thickness(8, 3, 8, 3), VerticalAlignment = VerticalAlignment.Center };
-                DockPanel.SetDock(one, Dock.Right);
+
+                var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+                DockPanel.SetDock(right, Dock.Right);
+
+                var ver = new TextBlock
+                {
+                    FontFamily = MonoFont,
+                    FontSize = 12.5,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 16, 0)
+                };
+                ver.Inlines.Add(new System.Windows.Documents.Run(u.From) { Foreground = B("Sub") });
+                ver.Inlines.Add(new System.Windows.Documents.Run("  →  ") { Foreground = B("Sub") });
+                ver.Inlines.Add(new System.Windows.Documents.Run(u.To) { Foreground = B("Accent"), FontWeight = FontWeights.SemiBold });
+                right.Children.Add(ver);
+
+                var one = new Button
+                {
+                    Content = "Обновить",
+                    Style = (Style)FindResource("Outline"),
+                    Background = B("AccentSoft"),
+                    Padding = new Thickness(12, 5, 12, 5),
+                    FontSize = 12.5,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
                 one.Click += (_, _) => Fire(() => RunUpgradesAsync(new List<Apps.WingetUpdate> { upd }), "Обновление программы");
-                dp.Children.Add(one);
+                right.Children.Add(one);
+                dp.Children.Add(right);
+
                 var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                sp.Children.Add(new TextBlock { Text = u.Name, FontSize = 13.5, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = u.Name });
-                sp.Children.Add(new TextBlock { Text = $"{u.From} → {u.To}", Style = (Style)FindResource("SubText"), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
+                sp.Children.Add(new TextBlock
+                {
+                    Text = u.Name,
+                    FontSize = 14,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = B("Text"),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    ToolTip = u.Name
+                });
+                if (!string.IsNullOrWhiteSpace(u.Id))
+                {
+                    sp.Children.Add(new TextBlock
+                    {
+                        Text = u.Id,
+                        FontFamily = MonoFont,
+                        FontSize = 11.5,
+                        Foreground = B("Sub"),
+                        Opacity = 0.78,
+                        Margin = new Thickness(0, 2, 0, 0),
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                }
                 dp.Children.Add(sp);
-                AppsUpdBar.Children.Add(dp);
+
+                row.Child = dp;
+                stack.Children.Add(row);
             }
-            allBtn.Click += (_, _) => Fire(() => RunUpgradesAsync(list.Where(u => _updSel.Contains(u.Id)).ToList()), "Обновление программ");
-            AppsUpdBar.Children.Add(allBtn);
+            UpdateGroupDividers(stack);
+            AppUpdList.Children.Add(surface);
+
             Refresh();
             AddStuck(stuck);
         }
         catch (Exception ex) { Log.Skip("Обновления программ: " + ex.Message); }
-        finally { _appUpdChecking = false; }
+        finally { _appUpdChecking = false; BtnAppUpdCheck.IsEnabled = true; }
     }
 
     private List<Apps.WingetUpdate>? _updLast;   // последний ответ winget (null — не ответил)
@@ -347,41 +514,60 @@ public partial class MainWindow
             if (stuck == null || !stuck.Any(u => u.Id.Equals(k, StringComparison.OrdinalIgnoreCase) && u.To == hidden[k])) { hidden.Remove(k); _settings.Save(); }
         stuck = stuck?.Where(u => !(hidden.TryGetValue(u.Id, out var v) && v == u.To)).ToList();
         if (stuck == null || stuck.Count == 0) return;
-        var head = new TextBlock
+
+        var head = GroupHeader("Требуют ручного обновления", stuck.Count, stuck.Count, first: false);
+        AppUpdList.Children.Add(head);
+        var note = new TextBlock
         {
             Text = "Эти программы нужно обновить в самой программе или в Microsoft Store:",
-            Style = (Style)FindResource("SubText"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 6)
+            Style = (Style)FindResource("SubText"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 8)
         };
-        AppsUpdBar.Children.Add(head);
-        var rows = new List<DockPanel>();
+        AppUpdList.Children.Add(note);
+
+        var surface = MakeGroupedSurface(out var stack);
+        var rows = new List<Border>();
         foreach (var u in stuck)
         {
             var upd = u;
-            var dp = new DockPanel { Margin = new Thickness(0, 0, 0, 6), Opacity = 0.75, Tag = "stuck" };
-            rows.Add(dp);
+            var row = new Border { Style = (Style)FindResource("GroupedRow"), Padding = new Thickness(14, 10, 14, 10), Opacity = 0.85, Tag = "stuck" };
+            rows.Add(row);
+            var dp = new DockPanel();
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+            DockPanel.SetDock(right, Dock.Right);
+
+            var ver = new TextBlock { FontFamily = MonoFont, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0), Foreground = B("Sub"), Text = $"{u.From}  →  {u.To}" };
+            right.Children.Add(ver);
+
+            var again = new Button { Content = "Ещё раз", Style = (Style)FindResource("Ghost"), Padding = new Thickness(10, 4, 10, 4), VerticalAlignment = VerticalAlignment.Center,
+                                     ToolTip = "Попробовать обновить ещё раз" };
+            again.Click += (_, _) => Fire(() => RunUpgradesAsync(new List<Apps.WingetUpdate> { upd }), "Обновление программы");
+            right.Children.Add(again);
+
             var hide = new Button { Content = "", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 11, Style = (Style)FindResource("Ghost"),
-                                    Padding = new Thickness(7, 5, 7, 5), Margin = new Thickness(2, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                                    Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(2, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
                                     ToolTip = "Скрыть до выхода новой версии программы" };
-            DockPanel.SetDock(hide, Dock.Right);
             hide.Click += (_, _) =>
             {
                 hidden[upd.Id] = upd.To; _settings.Save();
-                AppsUpdBar.Children.Remove(dp); rows.Remove(dp);
-                if (rows.Count == 0) AppsUpdBar.Children.Remove(head);
+                stack.Children.Remove(row); rows.Remove(row);
+                UpdateGroupDividers(stack);
+                if (rows.Count == 0)
+                {
+                    AppUpdList.Children.Remove(head);
+                    AppUpdList.Children.Remove(note);
+                    AppUpdList.Children.Remove(surface);
+                }
                 SetStatus($"«{upd.Name}» скрыто до следующей версии");
             };
-            dp.Children.Add(hide);
-            var again = new Button { Content = "Ещё раз", Style = (Style)FindResource("Ghost"), Padding = new Thickness(8, 3, 8, 3), VerticalAlignment = VerticalAlignment.Center,
-                                     ToolTip = "Попробовать обновить ещё раз" };
-            DockPanel.SetDock(again, Dock.Right);
-            again.Click += (_, _) => Fire(() => RunUpgradesAsync(new List<Apps.WingetUpdate> { upd }), "Обновление программы");
-            dp.Children.Add(again);
-            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            sp.Children.Add(new TextBlock { Text = u.Name, FontSize = 13.5, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = u.Name });
-            sp.Children.Add(new TextBlock { Text = $"{u.From} → {u.To}", Style = (Style)FindResource("SubText"), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
-            dp.Children.Add(sp);
-            AppsUpdBar.Children.Add(dp);
+            right.Children.Add(hide);
+            dp.Children.Add(right);
+
+            dp.Children.Add(new TextBlock { Text = u.Name, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = u.Name });
+            row.Child = dp;
+            stack.Children.Add(row);
         }
+        UpdateGroupDividers(stack);
+        AppUpdList.Children.Add(surface);
     }
 
     private async Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
@@ -394,15 +580,17 @@ public partial class MainWindow
         list = list.OrderBy(Apps.IsWingetItself).ToList();
         var failed = new List<string>();
 
-        // полоса и текст хода прямо в карточке; кнопки карточки на время гасим
-        foreach (var el in AppsUpdBar.Children.OfType<UIElement>()) el.IsEnabled = false;
-        _updProgBar = new ProgressBar { Height = 6, Minimum = 0, Maximum = list.Count, Value = 0, Margin = new Thickness(0, 10, 0, 6), Foreground = B("Accent"), Background = B("Surface2"), BorderThickness = new Thickness(0) };
-        _updProgText = new TextBlock { Style = (Style)FindResource("SubText"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Text = "Начинаю…" };
-        AppsUpdBar.Children.Add(_updProgBar);
-        AppsUpdBar.Children.Add(_updProgText);
+        // полоса и текст хода прямо на странице обновлений; кнопки на время гасим
+        BtnAppUpdCheck.IsEnabled = false;
+        BtnAppUpdAll.IsEnabled = false;
+        foreach (var el in AppUpdList.Children.OfType<UIElement>()) el.IsEnabled = false;
+        _updProgBar = new ProgressBar { Height = 6, Minimum = 0, Maximum = list.Count, Value = 0, Margin = new Thickness(0, 0, 0, 8), Foreground = B("Accent"), Background = B("Surface2"), BorderThickness = new Thickness(0) };
+        _updProgText = new TextBlock { Style = (Style)FindResource("SubText"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Text = "Начинаю…", Margin = new Thickness(0, 0, 0, 12) };
+        AppUpdList.Children.Insert(0, _updProgText);
+        AppUpdList.Children.Insert(0, _updProgBar);
         _updRunning = true;
         bool ran = false;
-        // полоска внизу — как у всех массовых действий; своя полоса в карточке «Обновления программ» остаётся
+        // полоска внизу — как у всех массовых действий
         QueueStart("Обновление", list.Select(u => u.Name));
         try
         {
@@ -466,20 +654,33 @@ public partial class MainWindow
     }
 
     private Border AppRow(AppItem a, bool isInst, string siteLabel, List<(AppItem App, Action? MarkDone)>? track = null, string installLabel = "Установить", bool removable = false, bool showUninstall = false,
-                          HashSet<string>? selectableSet = null, Action<CheckBox>? register = null)
+                          HashSet<string>? selectableSet = null, Action<CheckBox>? register = null, bool grouped = false)
     {
-        var row = new Border { Style = (Style)FindResource("Row") };
+        var row = grouped
+            ? new Border { Style = (Style)FindResource("GroupedRow"), Padding = new Thickness(14, 11, 14, 11), MinHeight = 52 }
+            : new Border { Style = (Style)FindResource("Row") };
         var dp = new DockPanel();
         var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
         DockPanel.SetDock(btns, Dock.Right);
-        // в «Программах» у установленной программы вместо надписи «Установлено» — только кнопка «Удалить»
-        var state = new TextBlock { Foreground = B("Ok"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0), Text = "" };
+        // в табличном режиме: отдельная спокойная колонка статуса «● Установлена» перед кнопкой действия
+        var state = new TextBlock { Foreground = B("Sub"), FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, grouped && isInst ? 14 : 10, 0) };
+        if (grouped && isInst)
+        {
+            state.Inlines.Add(new System.Windows.Documents.Run("●") { FontSize = 9, Foreground = B("Ok") });
+            state.Inlines.Add(new System.Windows.Documents.Run(" Установлена"));
+        }
         btns.Children.Add(state);
         // Spotify ставится своим установщиком, поэтому кнопка есть даже без winget
         bool canAuto = a.loader == "spotify" || (_wingetOk && !string.IsNullOrEmpty(a.winget));
         if (canAuto && !isInst)
         {
-            var inst = new Button { Content = installLabel, Style = (Style)FindResource("Outline"), Margin = new Thickness(0, 0, 4, 0) };
+            var inst = new Button
+            {
+                Content = installLabel,
+                Style = (Style)FindResource("Outline"),
+                Background = grouped ? B("AccentSoft") : Brushes.Transparent,
+                Margin = new Thickness(0, 0, 4, 0)
+            };
             inst.Click += async (_, _) =>
             {
                 if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
@@ -493,7 +694,13 @@ public partial class MainWindow
                     {
                         (a.tab == "runtime" ? _runtimeInstalled : _appsInstalled).Add(a.name);
                         UpdateSelBars();
-                        if (showUninstall || removable) { track?.RemoveAll(x => x.App == a); SwapRow(row, AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register)); }
+                        if (showUninstall || removable)
+                        {
+                            track?.RemoveAll(x => x.App == a);
+                            var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped);
+                            next.BorderThickness = row.BorderThickness;
+                            SwapRow(row, next);
+                        }
                         else { state.Text = "Установлено"; inst.Visibility = Visibility.Collapsed; track?.RemoveAll(x => x.App == a); }
                     }
                     else { inst.IsEnabled = true; inst.Content = installLabel; Info(string.IsNullOrEmpty(jr.Message) ? "Не получилось установить программу." : jr.Message); }
@@ -513,7 +720,13 @@ public partial class MainWindow
                 {
                     (a.tab == "runtime" ? _runtimeInstalled : _appsInstalled).Add(a.name);
                     UpdateSelBars();
-                    if (showUninstall || removable) { track?.RemoveAll(x => x.App == a); SwapRow(row, AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register)); }
+                    if (showUninstall || removable)
+                    {
+                        track?.RemoveAll(x => x.App == a);
+                        var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped);
+                        next.BorderThickness = row.BorderThickness;
+                        SwapRow(row, next);
+                    }
                     else { state.Text = "Установлено"; inst.Visibility = Visibility.Collapsed; track?.RemoveAll(x => x.App == a); }
                 }
                 else { inst.IsEnabled = true; inst.Content = installLabel; Info(string.IsNullOrEmpty(r.Message) ? "Не получилось установить программу." : r.Message); }
@@ -521,12 +734,11 @@ public partial class MainWindow
             };
             btns.Children.Add(inst);
             // для «Установить всё нужное»: отметить строку установленной снаружи
-            track?.Add((a, () => { state.Text = "Установлено"; inst.Visibility = Visibility.Collapsed; }));
+            track?.Add((a, () => { state.Inlines.Clear(); state.Inlines.Add(new System.Windows.Documents.Run("●") { FontSize = 9, Foreground = B("Ok") }); state.Inlines.Add(new System.Windows.Documents.Run(" Установлена")); inst.Visibility = Visibility.Collapsed; }));
         }
         else track?.Add((a, null));
         if (removable && isInst)
-        {   // «Компоненты»: вместо надписи «Установлено» — кнопка «Удалить»
-            state.Text = "";
+        {   // «Компоненты»: тихая кнопка «Удалить» рядом со статусом
             var del = new Button { Content = "Удалить", Style = (Style)FindResource("Ghost"), Margin = new Thickness(0, 0, 4, 0) };
             del.Click += (_, _) => Fire(() => RemoveRuntimeAsync(a, row), "Удаление компонента");
             btns.Children.Add(del);
@@ -554,7 +766,9 @@ public partial class MainWindow
                         UpdateSelBars();
                         SetStatus($"Удалено: {a.name}");
                     }
-                    SwapRow(row, AppRow(a, !gone, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register));
+                    var next = AppRow(a, !gone, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped);
+                    next.BorderThickness = row.BorderThickness;
+                    SwapRow(row, next);
                     return;
                 }
                 (bool Ok, string? Message) r = (false, null);
@@ -570,7 +784,9 @@ public partial class MainWindow
                     UpdateSelBars();
                     SetStatus($"Удалено: {a.name}");
                 }
-                SwapRow(row, AppRow(a, still, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register));
+                var swapped = AppRow(a, still, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped);
+                swapped.BorderThickness = row.BorderThickness;
+                SwapRow(row, swapped);
             };
             btns.Children.Add(del);
         }
@@ -622,10 +838,10 @@ public partial class MainWindow
         title.Inlines.Add(new System.Windows.Documents.Run(a.name ?? ""));
         if (!string.IsNullOrEmpty(a.author))
             title.Inlines.Add(new System.Windows.Documents.Run("   автор: " + a.author) { FontWeight = FontWeights.Normal, FontSize = 13, Foreground = B("Accent") });
-        // «★ Проверено» и «● Установлена» не сжимаются: раньше них ужимается название
+        // «★ Проверено» и (в нетабличном виде) «● Установлена» не сжимаются: раньше них ужимается название
         var trusted = a.trusted ? TagText("★ Проверено", "Accent") : null;
         TextBlock? instTag = null;
-        if (isInst)   // состояние — точкой и словом, не только цветом
+        if (isInst && !grouped)   // в табличном виде статус вынесен в отдельную правую колонку
         {
             instTag = TagText("");
             instTag.Inlines.Add(new System.Windows.Documents.Run("●") { FontSize = 9, Foreground = B("Ok") });
