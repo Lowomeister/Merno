@@ -1,19 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Merno.Core;
 
 namespace Merno;
 
-// Новая «Главная»: Быстрые действия (с таймером выключения) и полноразмерный правый инспектор.
+// Новая «Главная»: строка железа и аптайма, «Обновления программ», «Быстрые действия» и полноразмерный правый инспектор.
 public partial class MainWindow
 {
     private int _shutdownMinutes;
+    private bool _homeUpdChecking;
+    private bool? _homeWingetAvailable;
+    private bool _homeUpdCheckedOnce;
+    private bool _homeInspectorLoaded;
+    private TempsResult? _homeTemps;
+    private (bool? Active, string Text) _homeActivation;
+    private (bool Found, string Name, DateTime When) _homeRestorePoint;
 
     private void InitHomeCommand()
     {
@@ -40,18 +51,347 @@ public partial class MainWindow
         };
         QaShutdown.Click += (_, _) => OpenShutdownTimerMenu();
         QaTools.Click += (_, _) => NavTools.IsChecked = true;
+
+        BtnHomeCheckUpdates.Click += (_, _) => Fire(() => RefreshHomeUpdatesAsync(force: true), "Обновления программ");
+        BtnHomeOpenApps.Click += (_, _) => ShowPageByName("PageApps");
+        BtnHomeUpdateAll.Click += (_, _) => Fire(UpdateAllFromHomeAsync, "Обновление программ");
+        _actionButtons.Add(BtnHomeUpdateAll);
+        SetOwn(BtnHomeUpdateAll, false);
+
         QaGrid.SizeChanged += (_, e) =>
         {
             int cols = e.NewSize.Width < 560 ? 2 : 3;
             if (QaGrid.Columns != cols) QaGrid.Columns = cols;
         };
-        HomeRootGrid.SizeChanged += (_, e) =>
+        HomeRootGrid.SizeChanged += (_, e) => ApplyHomeResponsiveLayout(e.NewSize.Width);
+        PendingBox.IsVisibleChanged += (_, _) =>
         {
-            double rightW = e.NewSize.Width < 1050 ? 310 : 370;
-            if (Math.Abs(HomeRightCol.Width.Value - rightW) > 1) HomeRightCol.Width = new GridLength(rightW);
+            if (!_homeChecked && !_settings.CheckDismissed && CheckResults.Visibility != Visibility.Visible)
+                HomeTipsEmpty.Text = PendingBox.Visibility == Visibility.Visible
+                    ? "Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows."
+                    : "Критичных проблем не найдено. Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows.";
+        };
+        PageHome.IsVisibleChanged += (_, _) =>
+        {
+            if (!PageHome.IsVisible) return;
+            UpdateHomeHardwareLine();
+            RenderHomeUpdates();
+            RefreshHomeStatusFromCache();
         };
 
-        Loaded += (_, _) => _ = RefreshHomeInspectorAsync();
+        RenderHomeUpdates();
+        Loaded += (_, _) =>
+        {
+            _ = RefreshHomeInspectorAsync();
+            _ = RefreshHomeUpdatesAsync(force: false);
+        };
+    }
+
+    private void ApplyHomeResponsiveLayout(double width)
+    {
+        if (width <= 0) return;
+        double rightW = width < 1050 ? 300 : width >= 1600 ? 400 : 360;
+        if (Math.Abs(HomeRightCol.Width.Value - rightW) > 1)
+            HomeRightCol.Width = new GridLength(rightW);
+
+        var canvasMargin = width < 1050
+            ? new Thickness(24, 14, 24, 24)
+            : width >= 1600 ? new Thickness(40, 18, 40, 32) : new Thickness(32, 14, 32, 28);
+        if (HomeLeftCanvas.Margin != canvasMargin)
+            HomeLeftCanvas.Margin = canvasMargin;
+
+        var inspectorPadding = width < 1050
+            ? new Thickness(20, 18, 20, 22)
+            : width >= 1600 ? new Thickness(28, 22, 28, 28) : new Thickness(24, 20, 24, 24);
+        if (HomeRightInspector.Padding != inspectorPadding)
+            HomeRightInspector.Padding = inspectorPadding;
+    }
+
+    private static string FormatHomeUptime(DateTime lastBoot)
+    {
+        if (lastBoot == default) return "";
+        var span = DateTime.Now - lastBoot;
+        if (span < TimeSpan.Zero) span = TimeSpan.Zero;
+        if (span.TotalDays >= 1) return $"работает\u00A0{(int)span.TotalDays}\u00A0дн.\u00A0{span.Hours}\u00A0ч";
+        if (span.TotalHours >= 1) return $"работает\u00A0{(int)span.TotalHours}\u00A0ч\u00A0{span.Minutes}\u00A0мин";
+        return $"работает\u00A0{span.Minutes}\u00A0мин";
+    }
+
+    private void UpdateHomeHardwareLine()
+    {
+        if (Step1Text == null) return;
+        var s = _ctx.S;
+        if (s == null)
+        {
+            Step1Text.Text = "Нажмите «Проверить», чтобы оценить состояние компьютера.";
+            return;
+        }
+
+        var parts = new List<string>(5);
+        string cpu = Regex.Replace(s.Cpu ?? "", @"\s+\d+-Core Processor|\(R\)|\(TM\)|CPU @.*$", "").Trim();
+        if (!string.IsNullOrWhiteSpace(cpu)) parts.Add(cpu);
+        if (s.RamGB > 0) parts.Add($"{s.RamGB} ГБ ОЗУ");
+        parts.Add(string.IsNullOrWhiteSpace(s.Gpu) ? "встроенная графика" : s.Gpu.Trim());
+        if (!string.IsNullOrWhiteSpace(s.SysDisk) && s.SysDisk != SysInfo.UnknownDisk) parts.Add(s.SysDisk);
+        string uptime = FormatHomeUptime(s.LastBoot);
+        if (!string.IsNullOrEmpty(uptime)) parts.Add(uptime);
+
+        Step1Text.Text = parts.Count > 0 ? string.Join(" · ", parts) : s.OneLine();
+    }
+
+    private async Task RefreshHomeUpdatesAsync(bool force)
+    {
+        if (HomeUpdatesList == null) return;
+        if (_homeUpdChecking || _updRunning) return;
+        if (!force && _updLast != null)
+        {
+            RenderHomeUpdates();
+            return;
+        }
+        if (_appUpdChecking)
+        {
+            RenderHomeUpdates();
+            return;
+        }
+
+        _homeUpdChecking = true;
+        _appUpdChecking = true;
+        RenderHomeUpdates();
+        try
+        {
+            bool wg = false;
+            List<Apps.WingetUpdate>? all = null;
+            await Task.Run(() =>
+            {
+                wg = Apps.WingetAvailable();
+                if (wg) all = Apps.Updates();
+            });
+            _homeWingetAvailable = wg;
+            _homeUpdCheckedOnce = true;
+            if (wg)
+            {
+                _wingetOk = true;
+                _updLast = all;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Skip("Обновления на Главной: " + ex.Message);
+            _homeUpdCheckedOnce = true;
+        }
+        finally
+        {
+            _homeUpdChecking = false;
+            _appUpdChecking = false;
+            RenderHomeUpdates();
+        }
+
+        if (_appsBuilt && AppsUpdBar.Children.Count == 0 && _homeWingetAvailable == true)
+            _ = BuildUpdatesCardAsync();
+    }
+
+    private (List<Apps.WingetUpdate> Updatable, int StuckCount) GetHomeUpdatableApps()
+    {
+        if (_updLast == null) return (new List<Apps.WingetUpdate>(), 0);
+        var stuckMap = _settings.UpdStuck;
+        if (stuckMap == null || stuckMap.Count == 0)
+            return (_updLast.ToList(), 0);
+
+        var updatable = new List<Apps.WingetUpdate>(_updLast.Count);
+        int stuck = 0;
+        foreach (var u in _updLast)
+        {
+            if (stuckMap.TryGetValue(u.Id, out var fromVer) && string.Equals(fromVer, u.From, StringComparison.Ordinal))
+                stuck++;
+            else
+                updatable.Add(u);
+        }
+        return (updatable, stuck);
+    }
+
+    private void RenderHomeUpdates()
+    {
+        if (HomeUpdatesList == null || HomeUpdatesFooter == null || BtnHomeCheckUpdates == null) return;
+
+        bool busyCheck = _homeUpdChecking || _appUpdChecking;
+        BtnHomeCheckUpdates.IsEnabled = !busyCheck && !_updRunning;
+        HomeUpdatesList.Children.Clear();
+        HomeUpdatesCount.Visibility = Visibility.Collapsed;
+        HomeUpdatesFooter.Visibility = Visibility.Collapsed;
+        HomeUpdatesSummary.Visibility = Visibility.Collapsed;
+        SetOwn(BtnHomeUpdateAll, false);
+
+        void AddCompactState(string glyph, Brush glyphBrush, string title, string? sub, Brush? titleBrush = null)
+        {
+            var dp = new DockPanel();
+            var openBtn = new Button
+            {
+                Content = "Открыть Программы →",
+                Style = (Style)FindResource("Link"),
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(14, 0, 0, 0)
+            };
+            openBtn.Click += (_, _) => ShowPageByName("PageApps");
+            DockPanel.SetDock(openBtn, Dock.Right);
+            dp.Children.Add(openBtn);
+
+            var ic = new TextBlock
+            {
+                Text = glyph,
+                FontFamily = (FontFamily)FindResource("Icons"),
+                FontSize = 15,
+                Foreground = glyphBrush,
+                Width = 24,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 2, 8, 0)
+            };
+            DockPanel.SetDock(ic, Dock.Left);
+            dp.Children.Add(ic);
+
+            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            sp.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = titleBrush ?? B("Text"),
+                TextWrapping = TextWrapping.Wrap
+            });
+            if (!string.IsNullOrEmpty(sub))
+                sp.Children.Add(new TextBlock
+                {
+                    Text = sub,
+                    Style = (Style)FindResource("SubText"),
+                    FontSize = 12.5,
+                    Margin = new Thickness(0, 2, 0, 0),
+                    TextWrapping = TextWrapping.Wrap
+                });
+            dp.Children.Add(sp);
+            HomeUpdatesList.Children.Add(dp);
+        }
+
+        if (_updRunning)
+        {
+            AddCompactState("\uE896", B("Accent"), "Обновляю программы…", "Ход обновления показан в нижней строке состояния и в разделе «Программы».");
+            return;
+        }
+        if (busyCheck)
+        {
+            AddCompactState("\uE895", B("Sub"), "Проверяю обновления программ…", "Запрашиваю список установленных пакетов через winget.");
+            return;
+        }
+        if (_homeWingetAvailable == false)
+        {
+            AddCompactState("\uE7BA", B("Warn"), "Установщик программ (winget) не настроен", "Откройте раздел «Программы», чтобы включить автоматическую установку и обновления.");
+            return;
+        }
+        if (_updLast == null)
+        {
+            if (_homeUpdCheckedOnce)
+                AddCompactState("\uE7BA", B("Warn"), "Не удалось проверить обновления", "winget не ответил. Нажмите «Проверить обновления», чтобы попробовать ещё раз.");
+            else
+                AddCompactState("\uE895", B("Sub"), "Обновления ещё не проверены", "Нажмите «Проверить обновления», чтобы узнать, для каких программ вышли новые версии.");
+            return;
+        }
+
+        var (updatable, stuckCount) = GetHomeUpdatableApps();
+        if (updatable.Count == 0)
+        {
+            string sub = stuckCount > 0
+                ? $"Через winget обновлений нет. Ещё {stuckCount} {Plural(stuckCount, "программу", "программы", "программ")} нужно обновить вручную."
+                : "Доступных обновлений через winget не найдено.";
+            AddCompactState("\uE73E", B("Ok"), "Все программы актуальны", sub);
+            return;
+        }
+
+        HomeUpdatesCount.Text = $"· {updatable.Count} {Plural(updatable.Count, "обновление", "обновления", "обновлений")}";
+        HomeUpdatesCount.Visibility = Visibility.Visible;
+
+        const int maxShown = 5;
+        var visible = updatable.Take(maxShown).ToList();
+        for (int i = 0; i < visible.Count; i++)
+        {
+            if (i > 0)
+                HomeUpdatesList.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 4, 0, 4) });
+
+            var u = visible[i];
+            var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var nameTb = new TextBlock
+            {
+                Text = u.Name,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Text"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(nameTb, 0);
+            rowGrid.Children.Add(nameTb);
+
+            var right = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(14, 0, 0, 0)
+            };
+            var verTb = new TextBlock
+            {
+                FontFamily = new FontFamily("Consolas, Segoe UI"),
+                FontSize = 12,
+                MaxWidth = 210,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            verTb.Inlines.Add(new Run($"{u.From} → ") { Foreground = B("Sub") });
+            verTb.Inlines.Add(new Run(u.To) { Foreground = B("Accent"), FontWeight = FontWeights.SemiBold });
+            right.Children.Add(verTb);
+            right.Children.Add(new TextBlock
+            {
+                Text = "›",
+                FontSize = 14,
+                Foreground = B("Sub"),
+                Margin = new Thickness(10, -1, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            Grid.SetColumn(right, 1);
+            rowGrid.Children.Add(right);
+
+            var rowBorder = new Border
+            {
+                Child = rowGrid,
+                Background = Brushes.Transparent,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 6, 8, 6),
+                Margin = new Thickness(-8, 0, -8, 0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = $"{u.Name}: {u.From} → {u.To}\nНажмите, чтобы открыть раздел «Программы»"
+            };
+            rowBorder.MouseEnter += (_, _) => rowBorder.Background = B("CardHover");
+            rowBorder.MouseLeave += (_, _) => rowBorder.Background = Brushes.Transparent;
+            rowBorder.MouseLeftButtonUp += (_, _) => ShowPageByName("PageApps");
+            HomeUpdatesList.Children.Add(rowBorder);
+        }
+
+        HomeUpdatesFooter.Visibility = Visibility.Visible;
+        BtnHomeUpdateAll.Content = updatable.Count == 1 ? "Обновить (1)" : $"Обновить все ({updatable.Count})";
+        SetOwn(BtnHomeUpdateAll, !_updRunning && !busyCheck);
+        if (updatable.Count > maxShown)
+        {
+            HomeUpdatesSummary.Text = $"Показаны первые {maxShown} из {updatable.Count}";
+            HomeUpdatesSummary.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async Task UpdateAllFromHomeAsync()
+    {
+        var (updatable, _) = GetHomeUpdatableApps();
+        if (updatable.Count == 0) return;
+        await RunUpgradesAsync(updatable);
+        RenderHomeUpdates();
     }
 
     private void OpenShutdownTimerMenu()
@@ -107,7 +447,7 @@ public partial class MainWindow
     private void UpdateHomeQuickStats()
     {
         if (QaRecycleSub != null)
-            QaRecycleSub.Text = _adviceRecycle > 0 ? $"{Sh.Size(_adviceRecycle)} (Очистить)" : "Очистить";
+            QaRecycleSub.Text = _adviceRecycle > 0 ? $"{Sh.Size(_adviceRecycle)} · очистить" : "Очистить";
     }
 
     private async Task RefreshHomeInspectorAsync()
@@ -138,6 +478,11 @@ public partial class MainWindow
                     });
             });
 
+            _homeTemps = temps;
+            _homeActivation = act;
+            _homeRestorePoint = rp;
+            _homeInspectorLoaded = true;
+
             if (_adviceRecycle <= 0 && binSize > 0) _adviceRecycle = binSize;
             UpdateHomeQuickStats();
 
@@ -147,19 +492,31 @@ public partial class MainWindow
         catch (Exception ex) { Log.Skip("Инспектор Главной: " + ex.Message); }
     }
 
+    private void RefreshHomeStatusFromCache()
+    {
+        if (!_homeInspectorLoaded || HomeStatusList == null) return;
+        RenderHomeStatus(_homeTemps, _homeActivation, _homeRestorePoint);
+    }
+
     private void RenderHomeDisks(List<DriveInfo> drives, string sysRoot, TempsResult? temps)
     {
         HomeDisksList.Children.Clear();
         var diskReadings = temps?.Items.Where(i => !i.Gpu).ToList() ?? new List<TempReading>();
-        int idx = 0;
-        foreach (var d in drives.Take(4))
+        var shown = drives.Take(4).ToList();
+        for (int idx = 0; idx < shown.Count; idx++)
         {
+            var d = shown[idx];
             bool isSys = string.Equals(d.Name, sysRoot, StringComparison.OrdinalIgnoreCase);
             string letter = d.Name.TrimEnd('\\');
             string label = isSys ? $"Диск {letter} (Система)" : string.IsNullOrWhiteSpace(d.VolumeLabel) ? $"Диск {letter}" : $"Диск {letter} ({d.VolumeLabel})";
             double usedRatio = Math.Clamp(1.0 - (d.AvailableFreeSpace / (double)d.TotalSize), 0.02, 1.0);
 
-            var box = new StackPanel { Margin = new Thickness(0, 0, 0, idx == drives.Count - 1 ? 0 : 14), Cursor = System.Windows.Input.Cursors.Hand };
+            var box = new StackPanel
+            {
+                Margin = new Thickness(0, 0, 0, idx == shown.Count - 1 ? 0 : 14),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = "Открыть анализ тяжёлых папок"
+            };
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var freeTb = new TextBlock
             {
@@ -167,7 +524,8 @@ public partial class MainWindow
                 FontSize = 12,
                 FontFamily = new FontFamily("Consolas, Segoe UI"),
                 Foreground = B("Text"),
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 0, 0)
             };
             DockPanel.SetDock(freeTb, Dock.Right);
             var titleTb = new TextBlock
@@ -214,13 +572,13 @@ public partial class MainWindow
                     Text = $"Всего {Sh.Size(d.TotalSize)}",
                     FontSize = 11.5,
                     FontFamily = new FontFamily("Consolas, Segoe UI"),
-                    Foreground = B("Sub")
+                    Foreground = B("Sub"),
+                    TextTrimming = TextTrimming.CharacterEllipsis
                 });
             }
 
             box.MouseLeftButtonUp += (_, _) => { NavClean.IsChecked = true; Fire(AnalyzeDiskAsync, "Анализ диска"); };
             HomeDisksList.Children.Add(box);
-            idx++;
         }
     }
 
@@ -229,23 +587,55 @@ public partial class MainWindow
         HomeStatusList.Children.Clear();
         void AddRow(string key, string value, Brush? dotBrush = null, Action? onClick = null)
         {
-            var dp = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
-            if (onClick != null) { dp.Cursor = System.Windows.Input.Cursors.Hand; dp.MouseLeftButtonUp += (_, _) => onClick(); }
-            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var grid = new Grid { Margin = new Thickness(0, 0, 0, 9) };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            if (onClick != null)
+            {
+                grid.Cursor = System.Windows.Input.Cursors.Hand;
+                grid.MouseLeftButtonUp += (_, _) => onClick();
+            }
+
+            var keyTb = new TextBlock
+            {
+                Text = key,
+                FontSize = 12.5,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+            Grid.SetColumn(keyTb, 0);
+            grid.Children.Add(keyTb);
+
+            var right = new DockPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
             if (dotBrush != null)
-                right.Children.Add(new Ellipse { Width = 6, Height = 6, Fill = dotBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 7, 0) });
+            {
+                var dot = new Ellipse
+                {
+                    Width = 6,
+                    Height = 6,
+                    Fill = dotBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 1, 7, 0)
+                };
+                DockPanel.SetDock(dot, Dock.Left);
+                right.Children.Add(dot);
+            }
             right.Children.Add(new TextBlock
             {
                 Text = value,
                 FontSize = 12.5,
                 Foreground = B("Text"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 185
+                ToolTip = value
             });
-            DockPanel.SetDock(right, Dock.Right);
-            dp.Children.Add(right);
-            dp.Children.Add(new TextBlock { Text = key, FontSize = 12.5, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center });
-            HomeStatusList.Children.Add(dp);
+            Grid.SetColumn(right, 1);
+            grid.Children.Add(right);
+            HomeStatusList.Children.Add(grid);
         }
 
         var gpu = temps?.Items.FirstOrDefault(i => i.Gpu);
