@@ -93,9 +93,7 @@ public partial class MainWindow
                 RuntimeList.Children.Add(head);
                 foreach (var a in grp)
                 {
-                    var row = AppRow(a, installed.Contains(a.name), "Сайт", _runtimeRows, removable: true,
-                        selectableSet: _runtimeSel, register: cb => _runtimeChecks[a.name] = cb);
-                    row.Tag = a;
+                    var row = BuildRuntimeRow(a, installed.Contains(a.name));
                     RuntimeList.Children.Add(row);
                 }
             }
@@ -295,6 +293,72 @@ public partial class MainWindow
         }
     }
 
+    /// <summary>Строка компонента с компактными отступами и приоритетом полного названия (чтобы версии вроде «.NET Desktop Runtime 8/9/10» не обрезались при 1366px).</summary>
+    private Border BuildRuntimeRow(AppItem a, bool isInst)
+    {
+        var row = AppRow(a, isInst, "Сайт", _runtimeRows, removable: true,
+            selectableSet: _runtimeSel, register: cb => _runtimeChecks[a.name] = cb);
+        row.Tag = a;
+        PolishRuntimeRow(row, a);
+        return row;
+    }
+
+    private static void PolishRuntimeRow(Border row, AppItem a)
+    {
+        row.Padding = new Thickness(10, 10, 10, 10);
+        if (row.Child is not DockPanel dp) return;
+        foreach (UIElement child in dp.Children)
+        {
+            if (child is CheckBox cb)
+            {
+                cb.Margin = new Thickness(0, 0, 8, 0);
+            }
+            else if (child is Border icon && DockPanel.GetDock(icon) == Dock.Left)
+            {
+                icon.Width = 32;
+                icon.Height = 32;
+                icon.CornerRadius = new CornerRadius(8);
+                icon.Margin = new Thickness(0, 0, 10, 0);
+            }
+            else if (child is StackPanel btns && DockPanel.GetDock(btns) == Dock.Right)
+            {
+                btns.Margin = new Thickness(8, 0, 0, 0);
+                foreach (UIElement b in btns.Children)
+                {
+                    if (b is TextBlock st)
+                    {
+                        st.Margin = string.IsNullOrEmpty(st.Text) ? new Thickness(0) : new Thickness(0, 0, 8, 0);
+                    }
+                    else if (b is Button btn)
+                    {
+                        if (btn.Content as string == "\uE712")
+                            btn.Padding = new Thickness(6, 6, 6, 6);
+                        else
+                        {
+                            btn.Padding = new Thickness(10, 5, 10, 5);
+                            btn.FontSize = 12.5;
+                        }
+                    }
+                }
+            }
+            else if (child is StackPanel sp)
+            {
+                foreach (UIElement el in sp.Children)
+                {
+                    if (el is TitleLine tl)
+                    {
+                        tl.MinTitle = 220;
+                        if (tl.Children.Count > 0 && tl.Children[0] is TextBlock title)
+                        {
+                            title.FontSize = 14;
+                            title.ToolTip = a.name;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private Border? FindRuntimeRow(AppItem target)
     {
         foreach (UIElement child in RuntimeList.Children)
@@ -420,9 +484,7 @@ public partial class MainWindow
         if (idx < 0) return;
         _runtimeRows.RemoveAll(x => x.App == a);
         RuntimeList.Children.RemoveAt(idx);
-        var newRow = AppRow(a, still, "Сайт", _runtimeRows, removable: true,
-            selectableSet: _runtimeSel, register: cb => _runtimeChecks[a.name] = cb);
-        newRow.Tag = a;
+        var newRow = BuildRuntimeRow(a, still);
         RuntimeList.Children.Insert(idx, newRow);
         int need = _runtimeRows.Count(x => x.App.rec && x.MarkDone != null);
         UpdateRuntimeAll(need);
