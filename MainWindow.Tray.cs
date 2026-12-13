@@ -11,30 +11,29 @@ using Merno.Core;
 
 namespace Merno;
 
-// Значок в трее (WinForms NotifyIcon — его типы пишем полностью, чтобы не путать с WPF),
+// Нативный значок в трее (Shell_NotifyIconW через TrayIcon, без WinForms),
 // тёмное меню значка (WPF ContextMenu из Dark.xaml), закрытие в трей, автозапуск и показ окна по второму запуску
 public partial class MainWindow
 {
-    private System.Windows.Forms.NotifyIcon _tray;
+    private TrayIcon _tray;
     private ContextMenu _trayMenu;
     private readonly List<MenuItem> _trayBusyItems = new();
     private bool _autostartGuard;
 
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
 
     private void InitTray()
     {
-        System.Windows.Forms.NotifyIcon tray = null;
+        TrayIcon tray = null;
         try
         {
-            tray = new System.Windows.Forms.NotifyIcon { Text = "Merno", Icon = LoadTrayIcon(), Visible = true };
-            tray.MouseUp += (_, e) =>
-            {
-                if (e.Button == System.Windows.Forms.MouseButtons.Left) ShowFromTray();
-                else if (e.Button == System.Windows.Forms.MouseButtons.Right) ShowTrayMenu();
-            };
-            tray.DoubleClick += (_, _) => ShowFromTray();
-            tray.BalloonTipClicked += (_, _) => ShowFromTray();
+            var (icon, owns) = LoadTrayIcon();
+            tray = new TrayIcon("Merno", icon, owns);
+            tray.LeftClick += ShowFromTray;
+            tray.RightClick += ShowTrayMenu;
+            tray.DoubleClick += ShowFromTray;
+            tray.BalloonClick += ShowFromTray;
             _tray = tray;
         }
         catch (Exception ex)
@@ -74,21 +73,29 @@ public partial class MainWindow
         });
     }
 
-    private System.Drawing.Icon LoadTrayIcon()
+    private (IntPtr Icon, bool Owns) LoadTrayIcon()
     {
         try
         {
             // в цветах выбранной темы
             var themed = ThemedTrayIcon();
-            if (themed != null) return themed;
-            var res = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/app.ico"));
+            if (themed != IntPtr.Zero) return (themed, true);
+            var res = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/logo.png"));
             if (res != null)
-                using (var st = res.Stream)
-                    return new System.Drawing.Icon(st, System.Windows.Forms.SystemInformation.SmallIconSize);
+            {
+                using var st = res.Stream;
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.StreamSource = st;
+                bmp.EndInit();
+                bmp.Freeze();
+                IntPtr h = TrayIcon.CreateIconFromBitmap(bmp, TrayIcon.SmallIconWidth, TrayIcon.SmallIconHeight);
+                if (h != IntPtr.Zero) return (h, true);
+            }
         }
         catch (Exception ex) { Log.Skip("Значок трея из ресурсов: " + ex.Message); }
-        try { return System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath); } catch { }
-        return System.Drawing.SystemIcons.Application;
+        return TrayIcon.LoadDefaultIcon(Environment.ProcessPath);
     }
 
     /// <summary>Ожидание сигнала «покажи окно»; снимаем при закрытии, иначе после смены темы сигнал мог уйти старому окну.</summary>
@@ -97,13 +104,13 @@ public partial class MainWindow
     private void DisposeTray()
     {
         try { _showWait?.Unregister(null); _showWait = null; } catch { }
-        try { if (_tray != null) { _tray.Visible = false; _tray.Dispose(); _tray = null; } } catch { }
+        try { _tray?.Dispose(); _tray = null; } catch { }
     }
 
     private void Balloon(string text, string title = "Merno")
     {
         Log.Skip($"Уведомление в трее: {text}");
-        try { _tray?.ShowBalloonTip(5000, title, text, System.Windows.Forms.ToolTipIcon.Info); } catch { }
+        try { _tray?.ShowBalloon(title, text); } catch { }
     }
 
     /// <summary>Запуск с --tray: окно не показываем (сведения о компьютере, «Что нового» и проверка обновлений — когда окно откроют).</summary>
