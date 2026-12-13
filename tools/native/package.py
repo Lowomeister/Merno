@@ -101,6 +101,7 @@ if STAGE in ("all", "binaries"):
     # значок и сведения о версии: без них Windows не покажет продукт и издателя, а SignPath сверяет название и версию
     parts = (VERSION.split(".") + ["0", "0", "0", "0"])[:4]
     (OUT / "launcher.rc").write_text("\n".join([
+        "// Merno native launcher resources (UTF-8)",
         "#pragma code_page(65001)",
         '1 ICON "' + (ROOT / "Assets/app.ico").as_posix() + '"',
         "1 VERSIONINFO",
