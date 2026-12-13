@@ -170,7 +170,10 @@ public static class Sh
     }
 
     /// <param name="quiet">не писать ошибку в журнал — для проверок «есть ли такое», где «нет» — обычный ответ</param>
-    public static (int Code, string Output) Run(string? file, string? args, int timeoutMs = 600_000, bool quiet = false)
+    public static (int Code, string Output) Run(string? file, string? args, int timeoutMs = 600_000, bool quiet = false) =>
+        RunCore(file, args, stdin: null, timeoutMs, quiet);
+
+    private static (int Code, string Output) RunCore(string? file, string? args, string? stdin, int timeoutMs, bool quiet)
     {
         file = Resolve(file);
         if (file == null) return (-1, "Программа недоступна или её путь небезопасен.");
@@ -185,12 +188,14 @@ public static class Sh
                 UseShellExecute = false,
                 WorkingDirectory = Environment.SystemDirectory,   // не «Загрузки» — оттуда могли бы подгрузиться чужие файлы
                 CreateNoWindow = true,
+                RedirectStandardInput = stdin != null,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
                 StandardOutputEncoding = enc,
                 StandardErrorEncoding = enc
             };
+            if (stdin != null) psi.StandardInputEncoding = OemEncoding();
             ProcessEnvironment.Configure(psi);
             using var p = Process.Start(psi);
             if (p == null) return (-1, "не удалось запустить " + file);
@@ -199,6 +204,12 @@ public static class Sh
             // исключения в задачах чтения всегда наблюдаем, чтобы не было UnobservedTaskException
             outTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
             errTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            if (stdin != null)
+            {
+                try { p.StandardInput.Write(stdin); p.StandardInput.WriteLine(); }
+                catch { }
+                finally { try { p.StandardInput.Close(); } catch { } }
+            }
             if (!p.WaitForExit(timeoutMs))
             {
                 try { p.Kill(true); } catch { }
@@ -225,12 +236,11 @@ public static class Sh
         catch (Exception ex) { return (-1, ex.Message); }
     }
 
-    /// <summary>Выполнить PowerShell-скрипт (вывод в UTF-8).</summary>
+    /// <summary>Выполнить PowerShell-скрипт (вывод в UTF-8, передача через stdin без EncodedCommand).</summary>
     public static (int Code, string Output) PS(string script, int timeoutMs = 600_000)
     {
         string full = PowerShellScript(script, stream: false);
-        string enc = Convert.ToBase64String(Encoding.Unicode.GetBytes(full));
-        return Run(Resolve("powershell.exe"), $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {enc}", timeoutMs);
+        return RunCore(Resolve("powershell.exe"), "-NoProfile -NonInteractive -Command -", full, timeoutMs, quiet: false);
     }
 
     /// <summary>
@@ -240,15 +250,16 @@ public static class Sh
     public static (int Code, string Output) PSStream(string script, Action<string> onLine, int timeoutMs = 600_000)
     {
         string full = PowerShellScript(script, stream: true);
-        string enc = Convert.ToBase64String(Encoding.Unicode.GetBytes(full));
-        return RunStream(Resolve("powershell.exe"), $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {enc}", onLine, timeoutMs);
+        return RunStreamCore(Resolve("powershell.exe"), "-NoProfile -NonInteractive -Command -", full, onLine, timeoutMs);
     }
 
     /// <summary>Запуск программы с построчным выводом (UTF-8): каждая строка сразу уходит в onLine (фон-поток).
     /// Строки делятся и по «\r» — так затёртые «крутилки» не склеиваются с текстом.</summary>
-    public static (int Code, string Output) RunStream(string? file, string? args, Action<string>? onLine, int timeoutMs = 600_000)
+    public static (int Code, string Output) RunStream(string? file, string? args, Action<string>? onLine, int timeoutMs = 600_000) =>
+        RunStreamCore(file, args, stdin: null, onLine, timeoutMs);
+
+    private static (int Code, string Output) RunStreamCore(string? file, string? args, string? stdin, Action<string>? onLine, int timeoutMs)
     {
-        var sb = new StringBuilder();
         file = Resolve(file);
         if (file == null) return (-1, "Программа недоступна или её путь небезопасен.");
         try
@@ -258,17 +269,25 @@ public static class Sh
                 UseShellExecute = false,
                 WorkingDirectory = Environment.SystemDirectory,   // не «Загрузки» — оттуда могли бы подгрузиться чужие файлы
                 CreateNoWindow = true,
+                RedirectStandardInput = stdin != null,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 WindowStyle = ProcessWindowStyle.Hidden,
                 StandardOutputEncoding = new UTF8Encoding(false),
                 StandardErrorEncoding = new UTF8Encoding(false)
             };
+            if (stdin != null) psi.StandardInputEncoding = OemEncoding();
             ProcessEnvironment.Configure(psi);
             using var p = Process.Start(psi);
             if (p == null) return (-1, "не удалось запустить " + System.IO.Path.GetFileName(file));
             var outTask = BoundedOutput.ReadAsync(p.StandardOutput, onLine);
             var errTask = BoundedOutput.ReadAsync(p.StandardError, onLine);
+            if (stdin != null)
+            {
+                try { p.StandardInput.Write(stdin); p.StandardInput.WriteLine(); }
+                catch { }
+                finally { try { p.StandardInput.Close(); } catch { } }
+            }
             bool exited = p.WaitForExit(timeoutMs);
             if (!exited)
             {

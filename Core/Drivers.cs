@@ -166,14 +166,25 @@ public static class Drivers
     /// <summary>Устройства с жёлтым значком в Диспетчере устройств.</summary>
     public static List<DeviceProblem> Problems()
     {
-        var (_, o) = Sh.PS(@"Get-CimInstance Win32_PnPEntity | Where-Object { $_.ConfigManagerErrorCode -ne 0 -and $_.ConfigManagerErrorCode -ne 45 -and $_.ConfigManagerErrorCode -ne 22 } |
-            Select-Object Name, DeviceID, Manufacturer, PNPClass, ConfigManagerErrorCode | ConvertTo-Json -Compress", 90_000);
-        return Json(o).Select(e =>
+        var list = new List<DeviceProblem>();
+        Wmi.TryQuery("SELECT Name, DeviceID, Manufacturer, PNPClass, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0 AND ConfigManagerErrorCode <> 45 AND ConfigManagerErrorCode <> 22", row =>
         {
-            int code = int.TryParse(Str(e, "ConfigManagerErrorCode"), out var c) ? c : 0;
-            var (hw, maker) = HwId(Str(e, "DeviceID"));
-            return new DeviceProblem { Name = NiceDeviceName(Str(e, "Name"), Str(e, "PNPClass"), Str(e, "Manufacturer"), Str(e, "DeviceID")), Class = Str(e, "PNPClass"), Code = code, Problem = ProblemText(code), HwId = hw, Maker = maker };
-        }).ToList();
+            int code = Wmi.Int(row, "ConfigManagerErrorCode");
+            if (code is 0 or 22 or 45) return;
+            string deviceId = Wmi.Str(row, "DeviceID");
+            string pnpClass = Wmi.Str(row, "PNPClass");
+            var (hw, maker) = HwId(deviceId);
+            list.Add(new DeviceProblem
+            {
+                Name = NiceDeviceName(Wmi.Str(row, "Name"), pnpClass, Wmi.Str(row, "Manufacturer"), deviceId),
+                Class = pnpClass,
+                Code = code,
+                Problem = ProblemText(code),
+                HwId = hw,
+                Maker = maker
+            });
+        });
+        return list;
     }
 
     // Самые частые производители по коду PCI/USB. Остальное человек найдёт поиском по коду устройства.
@@ -213,36 +224,54 @@ public static class Drivers
         return t[0] == '[' || t[0] == '{';
     }
 
-    /// <summary>null — список получить не удалось (PowerShell не ответил или вернул не JSON). Пустой список — драйверов
+    /// <summary>null — список получить не удалось (WMI недоступен). Пустой список — драйверов
     /// не от Microsoft нет: это не ошибка.</summary>
     public static List<DriverInfo>? InstalledOrNull()
     {
-        var (code, o) = Sh.PS(@"Get-CimInstance Win32_PnPSignedDriver | Where-Object { $_.DeviceClass -in 'DISPLAY','NET','MEDIA','BLUETOOTH' -and $_.DeviceName -and $_.DriverProviderName -ne 'Microsoft' } |
-            Select-Object DeviceName, DeviceID, DeviceClass, DriverVersion, @{n='Date';e={ if ($_.DriverDate) { $_.DriverDate.ToString('dd.MM.yyyy') } else { '' } }}, DriverProviderName, InfName |
-            Sort-Object DeviceClass, DeviceName, DeviceID -Unique | ConvertTo-Json -Compress", 90_000);
-        if (!ListAnswerOk(code, o)) return null;
         string Cls(string c) => c switch { "DISPLAY" => "Видеокарта", "NET" => "Сеть", "MEDIA" => "Звук", "BLUETOOTH" => "Bluetooth", _ => c };
-        return Json(o).Select(e => new DriverInfo
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<DriverInfo>();
+        bool ok = Wmi.TryQuery("SELECT DeviceName, DeviceID, DeviceClass, DriverVersion, DriverDate, DriverProviderName, InfName FROM Win32_PnPSignedDriver WHERE DeviceClass = 'DISPLAY' OR DeviceClass = 'NET' OR DeviceClass = 'MEDIA' OR DeviceClass = 'BLUETOOTH'", row =>
         {
-            Device = Str(e, "DeviceName"), DeviceId = Str(e, "DeviceID"), Class = Cls(Str(e, "DeviceClass")), Version = Str(e, "DriverVersion"),
-            Date = Str(e, "Date"), Provider = Str(e, "DriverProviderName"), Inf = Str(e, "InfName")
-        }).ToList();
+            string name = Wmi.Str(row, "DeviceName");
+            string provider = Wmi.Str(row, "DriverProviderName");
+            if (string.IsNullOrEmpty(name) || string.Equals(provider, "Microsoft", StringComparison.OrdinalIgnoreCase)) return;
+            string devClass = Wmi.Str(row, "DeviceClass");
+            string deviceId = Wmi.Str(row, "DeviceID");
+            if (!seen.Add($"{devClass}|{name}|{deviceId}")) return;
+            var dt = Wmi.Date(row, "DriverDate");
+            list.Add(new DriverInfo
+            {
+                Device = name,
+                DeviceId = deviceId,
+                Class = Cls(devClass),
+                Version = Wmi.Str(row, "DriverVersion"),
+                Date = dt.HasValue ? dt.Value.ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture) : "",
+                Provider = provider,
+                Inf = Wmi.Str(row, "InfName")
+            });
+        });
+        if (!ok) return null;
+        return list.OrderBy(d => d.Class, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.Device, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>Материнская плата (или модель ноутбука) и ссылка на поиск драйверов на сайте производителя.</summary>
     public static (string? Title, string? Url) Board(bool laptop)
     {
-        var (_, o) = Sh.PS(@"$b = Get-CimInstance Win32_BaseBoard | Select-Object -First 1
-$p = Get-CimInstance Win32_ComputerSystemProduct | Select-Object -First 1
-'B:' + $b.Manufacturer + '|' + $b.Product
-'P:' + $p.Vendor + '|' + $p.Name", 30_000);
-        string Line(string pre) => o.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith(pre))?[pre.Length..] ?? "|";
-        var b = Line("B:").Split('|'); var p = Line("P:").Split('|');
+        string bMaker = "", bModel = "", pMaker = "", pModel = "";
+        Wmi.TryQuery("SELECT Manufacturer, Product FROM Win32_BaseBoard", row =>
+        {
+            if (bMaker.Length == 0 && bModel.Length == 0) { bMaker = Wmi.Str(row, "Manufacturer"); bModel = Wmi.Str(row, "Product"); }
+        });
+        Wmi.TryQuery("SELECT Vendor, Name FROM Win32_ComputerSystemProduct", row =>
+        {
+            if (pMaker.Length == 0 && pModel.Length == 0) { pMaker = Wmi.Str(row, "Vendor"); pModel = Wmi.Str(row, "Name"); }
+        });
         // у ноутбуков драйверы ищут по модели ноутбука, у ПК — по плате
-        string maker = (laptop ? p[0] : b[0]).Trim(), model = (laptop ? p.ElementAtOrDefault(1) : b.ElementAtOrDefault(1))?.Trim() ?? "";
+        string maker = laptop ? pMaker : bMaker, model = laptop ? pModel : bModel;
         bool junk(string s) => string.IsNullOrWhiteSpace(s) || s.Contains("O.E.M", StringComparison.OrdinalIgnoreCase) || s.Contains("To be filled", StringComparison.OrdinalIgnoreCase)
                                || s.Equals("Default string", StringComparison.OrdinalIgnoreCase) || s.Equals("System Product Name", StringComparison.OrdinalIgnoreCase);
-        if (junk(model)) { maker = b[0].Trim(); model = b.ElementAtOrDefault(1)?.Trim() ?? ""; }
+        if (junk(model)) { maker = bMaker; model = bModel; }
         if (junk(model)) return (null, null);
         string m = maker.ToLowerInvariant();        string? site = m.Contains("asus") ? "asus.com" : m.Contains("micro-star") || m.Contains("msi") ? "msi.com" : m.Contains("gigabyte") ? "gigabyte.com"
                     : m.Contains("asrock") ? "asrock.com" : m.Contains("lenovo") ? "lenovo.com" : m.StartsWith("hp") || m.Contains("hewlett") ? "hp.com"
