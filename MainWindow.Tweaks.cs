@@ -20,8 +20,6 @@ public partial class MainWindow
     private readonly List<(string Cat, TextBlock Count, TextBlock Jump, List<Tweak> Items)> _tweakCats = new();
     private readonly Dictionary<string, (Border Surface, StackPanel Stack)> _tweakCatSurfaces = new();
 
-    private static readonly FontFamily MonoFont = new("Consolas, Cascadia Mono, Segoe UI");
-
     /// <summary>Единый контейнер групповой таблицы (GroupedSurface): 1px рамка, скругление 8px, 1 колонка во всю ширину.</summary>
     private Border MakeGroupedSurface(out StackPanel stack, Thickness? margin = null)
     {
