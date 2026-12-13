@@ -924,17 +924,97 @@
             </local:PageShell>
 
             <local:PageShell x:Name="PageQuick" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
+                <local:PageShell.Resources>
+                    <Style x:Key="QuickLauncherTile" TargetType="Button" BasedOn="{StaticResource QuickTile}">
+                        <Setter Property="Padding" Value="12,10,8,10"/>
+                        <Setter Property="MinHeight" Value="56"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="VerticalContentAlignment" Value="Center"/>
+                    </Style>
+                    <Style x:Key="QuickTileMoreBtn" TargetType="Button" BasedOn="{StaticResource Ghost}">
+                        <Setter Property="Padding" Value="6,5"/>
+                        <Setter Property="MinWidth" Value="26"/>
+                        <Setter Property="MinHeight" Value="26"/>
+                        <Setter Property="FontSize" Value="12.5"/>
+                        <Setter Property="Foreground" Value="{StaticResource Sub}"/>
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Setter Property="Background" Value="Transparent"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                            BorderThickness="1" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="b" Property="Background" Value="{StaticResource Panel}"/>
+                                            <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Line}"/>
+                                            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="b" Property="Background" Value="{StaticResource Side}"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </local:PageShell.Resources>
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
                     <TextBlock Text="Быстрый доступ" Style="{StaticResource H1}"/>
                     <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                Text="Открывайте в один клик окна и настройки Windows, которые обычно долго искать."/>
+                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0">
+                        <WrapPanel x:Name="QuickCatBar" Orientation="Horizontal">
+                            <RadioButton x:Name="QuickCatAll" Style="{StaticResource SubTab}" GroupName="quickCat" IsChecked="True"
+                                         ToolTip="Показать все окна Windows и ваши ярлыки">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Все"/>
+                                    <TextBlock x:Name="QuickCatAllCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="QuickCatMy" Style="{StaticResource SubTab}" GroupName="quickCat" Visibility="Collapsed"
+                                         ToolTip="Добавленные вами программы, папки и сайты">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Мои"/>
+                                    <TextBlock x:Name="QuickCatMyCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="QuickCatSys" Style="{StaticResource SubTab}" GroupName="quickCat"
+                                         ToolTip="Классические оснастки и системные окна Windows">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Система"/>
+                                    <TextBlock x:Name="QuickCatSysCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="QuickCatTools" Style="{StaticResource SubTab}" GroupName="quickCat"
+                                         ToolTip="Реестр, терминал, мониторинг и диагностика">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Инструменты"/>
+                                    <TextBlock x:Name="QuickCatToolsCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton x:Name="QuickCatParams" Style="{StaticResource SubTab}" GroupName="quickCat" Margin="0"
+                                         ToolTip="Разделы современных «Параметров» Windows">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Параметры"/>
+                                    <TextBlock x:Name="QuickCatParamsCount" FontSize="11.5" FontWeight="Normal" Foreground="{StaticResource Sub}" Opacity="0.72" Margin="6,1,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </RadioButton>
+                        </WrapPanel>
+                    </Border>
                 </StackPanel>
                 <Grid local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
-                    <TextBox x:Name="QuickSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14" ToolTip="Поиск по названию и описанию в вашем списке и во всём каталоге"/>
+                    <TextBox x:Name="QuickSearch" Padding="36,0,34,0" VerticalContentAlignment="Center" FontSize="14" ToolTip="Поиск по названию и описанию в вашем списке и во всём каталоге"/>
                     <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                    <TextBlock x:Name="QuickSearchHint" Text="Найти окно: реестр, звук, диски…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,0,0"/>
+                    <TextBlock x:Name="QuickSearchHint" Text="Найти окно: реестр, звук, диски…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,36,0" TextTrimming="CharacterEllipsis"/>
+                    <Button x:Name="QuickSearchClear" Content="&#xE711;" FontFamily="{StaticResource Icons}" FontSize="11" Style="{StaticResource Ghost}"
+                            Padding="8,6" Margin="0,0,4,0" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="Очистить поиск (Esc)" Visibility="Collapsed"/>
                 </Grid>
-                <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><local:FlowColumns x:Name="QuickAdvList" Margin="0,0,0,20" VerticalAlignment="Top"/></ScrollViewer>
+                <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
+                    <StackPanel x:Name="QuickAdvList" Margin="0,0,0,20" VerticalAlignment="Top"/>
+                </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <StackPanel>
@@ -949,24 +1029,28 @@
                         <Border x:Name="QuickAddCard">
                             <StackPanel>
                                 <TextBlock Text="ДОБАВИТЬ СВОЁ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,10" Text="Программу, игру, папку или сайт можно открыть одним нажатием."/>
-                                <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left">
-                                    <StackPanel Orientation="Horizontal">
-                                        <!-- узкий отступ: в компактном правом инспекторе три кнопки иначе не помещаются -->
-                                        <RadioButton x:Name="QuickAddExe" Style="{StaticResource Seg}" Padding="8,7" GroupName="quickAdd" Content="Программа" IsChecked="True"/>
-                                        <RadioButton x:Name="QuickAddDir" Style="{StaticResource Seg}" Padding="8,7" GroupName="quickAdd" Content="Папка"/>
-                                        <RadioButton x:Name="QuickAddWeb" Style="{StaticResource Seg}" Padding="8,7" GroupName="quickAdd" Content="Сайт"/>
-                                    </StackPanel>
+                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Программу, игру, папку или сайт можно открыть одним нажатием."/>
+                                <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Stretch">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="1.25*"/>
+                                            <ColumnDefinition Width="0.9*"/>
+                                            <ColumnDefinition Width="0.85*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <RadioButton x:Name="QuickAddExe" Grid.Column="0" Style="{StaticResource Seg}" FontSize="13" Padding="6,7" HorizontalAlignment="Stretch" GroupName="quickAdd" Content="Программа" IsChecked="True"/>
+                                        <RadioButton x:Name="QuickAddDir" Grid.Column="1" Style="{StaticResource Seg}" FontSize="13" Padding="6,7" HorizontalAlignment="Stretch" GroupName="quickAdd" Content="Папка"/>
+                                        <RadioButton x:Name="QuickAddWeb" Grid.Column="2" Style="{StaticResource Seg}" FontSize="13" Padding="6,7" HorizontalAlignment="Stretch" GroupName="quickAdd" Content="Сайт"/>
+                                    </Grid>
                                 </Border>
-                                <TextBlock x:Name="QuickAddTargetLabel" Text="Что открыть" Foreground="{StaticResource Sub}" FontSize="12.5" Margin="0,12,0,4"/>
+                                <TextBlock x:Name="QuickAddTargetLabel" Text="Что открыть" Foreground="{StaticResource Sub}" FontSize="12.5" Margin="0,14,0,5"/>
                                 <DockPanel>
-                                    <Button x:Name="QuickAddBrowse" DockPanel.Dock="Right" Content="Обзор…" Margin="6,0,0,0" Padding="10,5"/>
-                                    <TextBox x:Name="QuickAddTarget" Padding="8,5" VerticalContentAlignment="Center"/>
+                                    <Button x:Name="QuickAddBrowse" DockPanel.Dock="Right" Content="Обзор…" Margin="8,0,0,0" Padding="12,6" MinHeight="34"/>
+                                    <TextBox x:Name="QuickAddTarget" Padding="10,6" MinHeight="34" VerticalContentAlignment="Center"/>
                                 </DockPanel>
-                                <TextBlock x:Name="QuickAddErr" Foreground="{StaticResource Bad}" FontSize="12.5" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                                <TextBlock Text="Название" Foreground="{StaticResource Sub}" FontSize="12.5" Margin="0,10,0,4"/>
-                                <TextBox x:Name="QuickAddName" Padding="8,5" VerticalContentAlignment="Center" MaxLength="40"/>
-                                <Button x:Name="QuickAddBtn" Content="Добавить" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,14,0,0" Padding="14,8" IsEnabled="False"/>
+                                <TextBlock x:Name="QuickAddErr" Foreground="{StaticResource Bad}" FontSize="12.5" Margin="0,5,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                <TextBlock Text="Название" Foreground="{StaticResource Sub}" FontSize="12.5" Margin="0,12,0,5"/>
+                                <TextBox x:Name="QuickAddName" Padding="10,6" MinHeight="34" VerticalContentAlignment="Center" MaxLength="40"/>
+                                <Button x:Name="QuickAddBtn" Content="Добавить" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,16,0,0" Padding="14,9" IsEnabled="False"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

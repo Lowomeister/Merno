@@ -8,14 +8,59 @@ using Merno.Core;
 
 namespace Merno;
 
-// «Быстрый доступ»: значки программ и вспомогательные элементы.
+// «Быстрый доступ»: значки программ, адаптивная сетка плиток и вспомогательные элементы.
 public partial class MainWindow
 {
     // ---------- быстрый доступ к Windows ----------
     private void BuildQuick()
     {
+        EnsureQuickUiWired();
         QuickAdvList.Children.Clear();
         BuildQuickAdv();   // окна Windows — MainWindow.Quick.cs
+    }
+
+    /// <summary>Calm empty-state block for «Быстрый доступ» when a filter or search yields no tiles.</summary>
+    private Border BuildQuickEmptyState(string title, string subtitle, string? actionText = null, Action? onAction = null)
+    {
+        var box = new Border
+        {
+            Background = B("Panel"),
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(22, 20, 22, 20),
+            Margin = new Thickness(0, 6, 0, 0)
+        };
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 14.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Text"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = subtitle,
+            Style = (Style)FindResource("SubText"),
+            Margin = new Thickness(0, 4, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        });
+        if (!string.IsNullOrEmpty(actionText) && onAction != null)
+        {
+            var btn = new Button
+            {
+                Content = actionText,
+                Style = (Style)FindResource("Link"),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 12, 0, 0)
+            };
+            btn.Click += (_, _) => onAction();
+            sp.Children.Add(btn);
+        }
+        box.Child = sp;
+        return box;
     }
 
     /// <summary>Значок программы из её файла; пока грузится (или если его нет) — плашка с первой буквой.</summary>
@@ -64,5 +109,84 @@ public partial class MainWindow
         newRow.Tag = oldRow.Tag;
         p.Children.RemoveAt(i); p.Children.Insert(i, newRow);
     }
+}
 
+/// <summary>Responsive launcher tile grid: 1 col (&lt;640px), 2 cols (640-1139px), 3 cols (1140-1679px), 4 cols (&gt;=1680px).</summary>
+internal sealed class QuickTilePanel : Panel
+{
+    public double GapX { get; set; } = 10;
+    public double GapY { get; set; } = 8;
+
+    private static int ColumnsFor(double width)
+    {
+        if (double.IsInfinity(width) || double.IsNaN(width) || width < 640) return 1;
+        if (width < 1140) return 2;
+        if (width < 1680) return 3;
+        return 4;
+    }
+
+    protected override Size MeasureOverride(Size avail)
+    {
+        int visible = 0;
+        foreach (UIElement c in InternalChildren)
+            if (c.Visibility != Visibility.Collapsed) visible++;
+        if (visible == 0) return new Size(0, 0);
+
+        int cols = ColumnsFor(avail.Width);
+        double colW = double.IsInfinity(avail.Width)
+            ? double.PositiveInfinity
+            : Math.Max(0, (avail.Width - GapX * (cols - 1)) / cols);
+
+        double y = 0, rowH = 0, maxW = 0;
+        int col = 0, rows = 0;
+        foreach (UIElement c in InternalChildren)
+        {
+            if (c.Visibility == Visibility.Collapsed) { c.Measure(new Size(0, 0)); continue; }
+            c.Measure(new Size(colW, double.PositiveInfinity));
+            rowH = Math.Max(rowH, c.DesiredSize.Height);
+            maxW = Math.Max(maxW, c.DesiredSize.Width);
+            if (++col == cols)
+            {
+                if (rows > 0) y += GapY;
+                y += rowH;
+                rowH = 0; col = 0; rows++;
+            }
+        }
+        if (col > 0)
+        {
+            if (rows > 0) y += GapY;
+            y += rowH;
+        }
+        double totalW = double.IsInfinity(avail.Width) ? maxW : avail.Width;
+        return new Size(totalW, y);
+    }
+
+    protected override Size ArrangeOverride(Size final)
+    {
+        int cols = ColumnsFor(final.Width);
+        double colW = Math.Max(0, (final.Width - GapX * (cols - 1)) / cols);
+        double y = 0, rowH = 0;
+        int col = 0, rows = 0;
+        var row = new List<UIElement>(cols);
+
+        void Flush()
+        {
+            if (rows > 0) y += GapY;
+            for (int i = 0; i < row.Count; i++)
+                row[i].Arrange(new Rect(i * (colW + GapX), y, colW, rowH));
+            y += rowH;
+            rowH = 0; col = 0; rows++;
+            row.Clear();
+        }
+
+        foreach (UIElement c in InternalChildren)
+        {
+            if (c.Visibility == Visibility.Collapsed) { c.Arrange(new Rect()); continue; }
+            row.Add(c);
+            rowH = Math.Max(rowH, c.DesiredSize.Height);
+            if (++col == cols) Flush();
+        }
+        if (col > 0) Flush();
+        return new Size(final.Width, Math.Max(y, final.Height));
+    }
 }
