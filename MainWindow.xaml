@@ -399,146 +399,220 @@
 
             <!-- ОЧИСТКА -->
             <local:PageShell x:Name="PageClean" Visibility="Collapsed">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <DockPanel>
-                        <TextBlock Text="Очистка" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               Text="Удаляем только мусор. Документы, фото и игры не трогаем."/>
-                </StackPanel>
-                <ScrollViewer x:Name="CleanMainScroll" local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
-                    <StackPanel Margin="0,0,0,24">
-                        <!-- Верхняя панель сводки и быстрых наборов -->
-                        <Border x:Name="CleanHeroBar" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                CornerRadius="8" Padding="18,14" Margin="0,0,0,18">
-                            <Grid x:Name="CleanHeroGrid">
+                <!-- Верхняя карточка: выбор диска и сегментированная шкала занятости -->
+                <Border x:Name="DiskStorageCard" local:PageShell.Part="Header"
+                        Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                        CornerRadius="10" Padding="18,16" Margin="0,0,0,18">
+                    <StackPanel>
+                        <!-- Верхняя строка: вкладки дисков слева + сводка свободного места справа -->
+                        <Grid x:Name="DiskStorageTopGrid">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border x:Name="DiskDriveTabsBox" Grid.Row="0" Grid.Column="0"
+                                    Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                <WrapPanel x:Name="DiskDriveTabs" Orientation="Horizontal"/>
+                            </Border>
+
+                            <StackPanel x:Name="DiskFreeSummary" Grid.Row="0" Grid.Column="1"
+                                        Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="16,0,0,0">
+                                <TextBlock Text="Свободно" FontSize="12.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="DiskFreeValue" Text="—" FontFamily="Consolas, Segoe UI" FontSize="15.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource Text}" Margin="7,0,7,0" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="DiskTotalValue" Text="" FontSize="12.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Пропорциональная 12px многосегментная шкала -->
+                        <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                CornerRadius="6" Height="12" Margin="0,13,0,11" Padding="1" SnapsToDevicePixels="True">
+                            <Grid x:Name="DiskBarGrid">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="DiskSegWinCol" Width="0*"/>
+                                    <ColumnDefinition x:Name="DiskSegDataCol" Width="0*"/>
+                                    <ColumnDefinition x:Name="DiskSegCleanCol" Width="0*"/>
+                                    <ColumnDefinition x:Name="DiskSegFreeCol" Width="1*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="DiskSegWin" Grid.Column="0" Background="{StaticResource Sub}" Opacity="0.45"
+                                        CornerRadius="4,0,0,4" Margin="0,0,1,0" Visibility="Collapsed"/>
+                                <Border x:Name="DiskSegData" Grid.Column="1" Background="{StaticResource Accent}" Opacity="0.72"
+                                        CornerRadius="2" Margin="0,0,1,0" Visibility="Collapsed"/>
+                                <Border x:Name="DiskSegClean" Grid.Column="2" Background="{StaticResource Warn}"
+                                        CornerRadius="2" Margin="0,0,1,0" Visibility="Collapsed"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Легенда со свотчами 9×9 и живыми цифрами -->
+                        <WrapPanel x:Name="DiskBarLegend" Orientation="Horizontal"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Нижняя рабочая зона: 50/50 Split Workbench (стек < 820px) -->
+                <ScrollViewer x:Name="DiskWorkbenchScroll" local:PageShell.Part="Main"
+                              VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
+                              Margin="0,0,0,18">
+                    <Grid x:Name="DiskWorkbenchGrid">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="DiskSplitColLeft" Width="*"/>
+                            <ColumnDefinition x:Name="DiskSplitColGap" Width="20"/>
+                            <ColumnDefinition x:Name="DiskSplitColRight" Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition x:Name="DiskSplitRowTop" Height="*"/>
+                            <RowDefinition x:Name="DiskSplitRowGap" Height="0"/>
+                            <RowDefinition x:Name="DiskSplitRowBottom" Height="0"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Левая панель: Умная очистка -->
+                        <Border x:Name="CleanPaneCard" Grid.Row="0" Grid.Column="0"
+                                Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                CornerRadius="10" SnapsToDevicePixels="True">
+                            <Grid>
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
 
-                                <Grid x:Name="CleanHeroMetrics" Grid.Row="0" Grid.Column="0" VerticalAlignment="Center">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition x:Name="CleanMetricCol1" Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition x:Name="CleanMetricCol2" Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition x:Name="CleanMetricCol3" Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
+                                <!-- Шапка левой панели -->
+                                <Border Grid.Row="0" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="16,11">
+                                    <Grid x:Name="CleanPaneHeaderGrid">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
 
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                        <TextBlock Text="МОЖНО ОСВОБОДИТЬ" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Sub}" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock x:Name="CleanHeroSelected" Text="Считаю…" FontFamily="{DynamicResource Display}" FontSize="20" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource Text}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="CleanPaneTitle" Grid.Row="0" Grid.Column="0"
+                                                   Text="УМНАЯ ОЧИСТКА · 13 КАТЕГОРИЙ" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Sub}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"/>
+
+                                        <StackPanel x:Name="CleanPanePresets" Grid.Row="0" Grid.Column="1"
+                                                    Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="10,0,0,0">
+                                            <Button x:Name="BtnPresetSafe" Content="Безопасные" Style="{StaticResource Outline}" FontSize="12" Padding="9,4" Margin="0,0,4,0"
+                                                    ToolTip="Отметить только безопасные пункты по умолчанию"/>
+                                            <Button x:Name="BtnPresetCaches" Content="Всё + кэши" Style="{StaticResource Ghost}" FontSize="12" Padding="9,4" Margin="0,0,4,0"
+                                                    ToolTip="Отметить безопасные пункты, кэш браузеров, Discord, Steam и видеокарты"/>
+                                            <Button x:Name="BtnPresetNone" Content="Сбросить" Style="{StaticResource Ghost}" FontSize="12" Padding="8,4"
+                                                    ToolTip="Снять все галочки"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Прокручиваемая одноколоночная таблица категорий -->
+                                <ScrollViewer x:Name="CleanListScroll" Grid.Row="1"
+                                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="CleanList"/>
+                                </ScrollViewer>
+
+                                <!-- Закреплённый футер левой панели -->
+                                <Border Grid.Row="2" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}"
+                                        BorderThickness="0,1,0,0" CornerRadius="0,0,9,9" Padding="16,12">
+                                    <StackPanel>
+                                        <Border x:Name="CleanDoneBox" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                                CornerRadius="6" Padding="10,8" Margin="0,0,0,10" Visibility="Collapsed">
+                                            <DockPanel>
+                                                <Button x:Name="CleanLogLink" DockPanel.Dock="Right" Content="Журнал →" Style="{StaticResource Link}"
+                                                        VerticalAlignment="Center" Margin="10,0,0,0" FontSize="12"/>
+                                                <TextBlock x:Name="CleanDoneText" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Ok}"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                            </DockPanel>
+                                        </Border>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                <TextBlock x:Name="CleanCount" Text="ВЫБРАНО 0 ИЗ 13" FontSize="10.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource Sub}" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock x:Name="CleanTotal" Text="Считаю…" FontFamily="Consolas, Segoe UI" FontSize="20" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource Text}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="12,0,0,0">
+                                                <Button x:Name="BtnScan" Content="Пересчитать" Style="{StaticResource Ghost}" FontSize="12.5" Padding="10,7" Margin="0,0,6,0"/>
+                                                <Button x:Name="BtnClean" Content="Очистить" Style="{StaticResource Primary}" FontSize="13" Padding="14,8"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- Правая панель: Тяжёлые папки на выбранном диске -->
+                        <Border x:Name="DiskAnalyzeCard" Grid.Row="0" Grid.Column="2"
+                                Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                CornerRadius="10" SnapsToDevicePixels="True">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <!-- Шапка правой панели -->
+                                <Border Grid.Row="0" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="16,11">
+                                    <DockPanel>
+                                        <Button x:Name="BtnDiskAnalyze" DockPanel.Dock="Right" Content="Просканировать" Style="{StaticResource Outline}"
+                                                FontSize="12" Padding="11,4" VerticalAlignment="Center" Margin="10,0,0,0"
+                                                ToolTip="Найти 10 самых крупных папок на выбранном диске"/>
+                                        <TextBlock x:Name="DiskAnalyzeTitle" Text="ТЯЖЁЛЫЕ ПАПКИ НА C:" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Sub}" VerticalAlignment="Center"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                </Border>
+
+                                <!-- Содержимое правой панели: прогресс, пустое состояние или список папок -->
+                                <Grid Grid.Row="1">
+                                    <ProgressBar x:Name="DiskAnalyzeProgress" Height="2" IsIndeterminate="True" VerticalAlignment="Top"
+                                                 Foreground="{StaticResource Accent}" Background="Transparent" BorderThickness="0" Visibility="Collapsed"/>
+
+                                    <StackPanel x:Name="DiskAnalyzeEmpty" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                Margin="24,28" MaxWidth="340">
+                                        <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource Icons}" FontSize="26"
+                                                   Foreground="{StaticResource Sub}" Opacity="0.6" HorizontalAlignment="Center" Margin="0,0,0,10"/>
+                                        <TextBlock x:Name="DiskAnalyzeStatus" Style="{StaticResource SubText}" FontSize="13"
+                                                   TextAlignment="Center" TextWrapping="Wrap"
+                                                   Text="Нажмите «Просканировать», чтобы увидеть самые крупные папки на диске C:."/>
+                                        <Button x:Name="BtnDiskAnalyzeEmpty" Content="Просканировать" Style="{StaticResource Outline}"
+                                                FontSize="13" Padding="16,7" HorizontalAlignment="Center" Margin="0,14,0,0"/>
                                     </StackPanel>
 
-                                    <Border x:Name="CleanHeroDiv1" Grid.Column="1" Width="1" Background="{StaticResource Line}" Margin="20,2,20,2"/>
-
-                                    <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                                        <TextBlock Text="ВСЕГО НАЙДЕНО" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Sub}" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock x:Name="CleanHeroFound" Text="Считаю…" FontFamily="{DynamicResource Display}" FontSize="20" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource Text}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-
-                                    <Border x:Name="CleanHeroDiv2" Grid.Column="3" Width="1" Background="{StaticResource Line}" Margin="20,2,20,2"/>
-
-                                    <StackPanel Grid.Column="4" VerticalAlignment="Center">
-                                        <TextBlock x:Name="CleanHeroDiskLabel" Text="ДИСК C: СВОБОДНО" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Sub}" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock x:Name="CleanHeroDisk" Text="—" FontFamily="{DynamicResource Display}" FontSize="20" FontWeight="SemiBold"
-                                                   Foreground="{StaticResource Text}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
+                                    <ScrollViewer x:Name="DiskAnalyzeScroll" VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                                        <StackPanel x:Name="DiskAnalyzeList"/>
+                                    </ScrollViewer>
                                 </Grid>
 
-                                <StackPanel x:Name="CleanHeroPresets" Grid.Row="0" Grid.Column="1" Orientation="Horizontal"
-                                            VerticalAlignment="Center" HorizontalAlignment="Right" Margin="16,0,0,0">
-                                    <Button x:Name="BtnPresetSafe" Content="Безопасные" Style="{StaticResource Outline}" FontSize="12.5" Padding="11,5" Margin="0,0,6,0"
-                                            ToolTip="Отметить только безопасные пункты по умолчанию"/>
-                                    <Button x:Name="BtnPresetCaches" Content="Всё + кэши" Style="{StaticResource Ghost}" FontSize="12.5" Padding="11,5" Margin="0,0,6,0"
-                                            ToolTip="Отметить безопасные пункты, кэш браузеров, Discord, Steam и видеокарты"/>
-                                    <Button x:Name="BtnPresetNone" Content="Сбросить" Style="{StaticResource Ghost}" FontSize="12.5" Padding="10,5"
-                                            ToolTip="Снять все галочки"/>
-                                </StackPanel>
+                                <!-- Закреплённый футер правой панели -->
+                                <Border Grid.Row="2" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}"
+                                        BorderThickness="0,1,0,0" CornerRadius="0,0,9,9" Padding="16,10">
+                                    <DockPanel>
+                                        <TextBlock x:Name="DiskAnalyzeFooterRight" DockPanel.Dock="Right" Text="Топ 10"
+                                                   FontFamily="Consolas, Segoe UI" FontSize="11.5" Foreground="{StaticResource Sub}"
+                                                   VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                        <TextBlock Text="Нажмите на любую папку, чтобы открыть её в Проводнике"
+                                                   FontSize="11.5" Foreground="{StaticResource Sub}"
+                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                </Border>
                             </Grid>
                         </Border>
-
-                        <!-- Сгруппированный список очистки -->
-                        <local:FlowColumns x:Name="CleanList" Margin="0,0,0,24" VerticalAlignment="Top"/>
-
-                        <!-- Встроенный анализатор тяжёлых папок на диске -->
-                        <StackPanel x:Name="DiskAnalyzeSection" Margin="0,4,0,0">
-                            <Grid x:Name="DiskAnalyzeHeader" Margin="0,0,0,10">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-
-                                <TextBlock Grid.Row="0" Grid.Column="0" Text="ТЯЖЁЛЫЕ ПАПКИ НА ДИСКЕ" FontSize="11" FontWeight="SemiBold"
-                                           Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="2,0,12,0"/>
-
-                                <StackPanel x:Name="DiskAnalyzeControls" Grid.Row="0" Grid.Column="1" Orientation="Horizontal"
-                                            VerticalAlignment="Center" HorizontalAlignment="Right">
-                                    <Border x:Name="DiskDrivePillsBox" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}"
-                                            BorderThickness="1" CornerRadius="7" Margin="0,0,10,0" VerticalAlignment="Center">
-                                        <StackPanel x:Name="DiskDrivePills" Orientation="Horizontal"/>
-                                    </Border>
-                                    <Button x:Name="BtnDiskAnalyze" Content="Просканировать" Style="{StaticResource Outline}"
-                                            FontSize="12.5" Padding="13,5" VerticalAlignment="Center"
-                                            ToolTip="Найти 10 самых крупных папок на выбранном диске"/>
-                                </StackPanel>
-                            </Grid>
-
-                            <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                    CornerRadius="8" Padding="16,14">
-                                <StackPanel>
-                                    <TextBlock x:Name="DiskAnalyzeStatus" Style="{StaticResource SubText}" FontSize="13" TextWrapping="Wrap"
-                                               Text="Нажмите «Просканировать», чтобы увидеть самые крупные папки на выбранном диске (нажмите на папку, чтобы открыть в Проводнике)."/>
-                                    <ProgressBar x:Name="DiskAnalyzeProgress" Height="3" IsIndeterminate="True" Foreground="{StaticResource Accent}"
-                                                 Background="{StaticResource Line}" BorderThickness="0" Margin="0,10,0,0" Visibility="Collapsed"/>
-                                    <StackPanel x:Name="DiskAnalyzeList" Margin="0,10,0,0" Visibility="Collapsed"/>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-                <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <!-- Раздел 1: К очистке -->
-                        <TextBlock Text="К ОЧИСТКЕ" Style="{StaticResource RailSecTitle}"/>
-                        <TextBlock x:Name="CleanTotalLabel" Text="Можно освободить" Style="{StaticResource SubText}" FontSize="12"/>
-                        <TextBlock x:Name="CleanTotal" FontFamily="{DynamicResource Display}" FontSize="30" FontWeight="SemiBold" Foreground="{StaticResource Text}"
-                                   Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock x:Name="CleanCount" Style="{StaticResource SubText}" Margin="0,3,0,0"/>
-                        <Button x:Name="BtnClean" Content="Очистить отмеченное" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,16,0,0" Padding="14,10"/>
-                        <Button x:Name="BtnScan" Content="Посчитать заново" Style="{StaticResource Ghost}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Padding="12,7"/>
-                        <Border x:Name="CleanDoneBox" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                CornerRadius="6" Padding="12,10" Margin="0,12,0,0" Visibility="Collapsed">
-                            <StackPanel>
-                                <TextBlock x:Name="CleanDoneText" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource Ok}" TextWrapping="Wrap"/>
-                                <Button x:Name="CleanLogLink" Content="Подробнее в журнале →" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,6,0,0" FontSize="12.5"/>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Height="1" Background="{StaticResource Line}" Margin="0,18,0,18"/>
-
-                        <!-- Раздел 2: Накопители -->
-                        <TextBlock Text="НАКОПИТЕЛИ" Style="{StaticResource RailSecTitle}"/>
-                        <StackPanel x:Name="CleanDrivesList"/>
-
-                        <Border Height="1" Background="{StaticResource Line}" Margin="0,18,0,18"/>
-
-                        <!-- Раздел 3: Безопасность -->
-                        <TextBlock Text="БЕЗОПАСНОСТЬ" Style="{StaticResource RailSecTitle}"/>
-                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5"
-                                   Text="Документы, фото и игры не трогаем. Программы закрывать не нужно — Корзину и кэш видеокарты чистим, только если вы их отметите."/>
-                    </StackPanel>
+                    </Grid>
                 </ScrollViewer>
             </local:PageShell>
 
