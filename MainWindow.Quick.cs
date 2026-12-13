@@ -213,16 +213,9 @@ public partial class MainWindow
             {
                 if (guard) return;
                 if (_busy) { guard = true; sw.IsChecked = !on; guard = false; SetStatus("Подождите, Merno ещё занят"); return; }
-                if (!App.IsAdmin)
-                {
-                    var jr = await RunElevatedJobAsync(new ElevatedJob { ClassicMenu = on }, on ? "Включаю меню Windows 10 с правами администратора…" : "Включаю меню Windows 11 с правами администратора…");
-                    if (jr == null || !string.IsNullOrEmpty(jr.Message)) { guard = true; sw.IsChecked = !on; guard = false; if (!string.IsNullOrEmpty(jr?.Message)) SetStatus(jr.Message); return; }
-                    SetStatus(on ? "Меню правой кнопки как в Windows 10 включено" : "Меню Windows 11 включено");
-                    return;
-                }
                 try
                 {
-                    if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }))
+                    if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }, adminRequired: false))
                     { guard = true; sw.IsChecked = !on; guard = false; return; }
                     SetStatus(on ? "Меню правой кнопки как в Windows 10 включено" : "Меню Windows 11 включено");
                 }

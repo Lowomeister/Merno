@@ -304,7 +304,8 @@ public partial class MainWindow
         if (sel.Any(c => c.Recycle) && !Ask("Удалённое из корзины не вернуть. Очистить?", "Корзина", MessageBoxImage.Warning, "Очистить")) return;
         if (sel.Any(c => c.Leftovers) && !Ask("Папки остатков могут содержать настройки и сохранения, в том числе от переносных программ. Удалённые папки нельзя вернуть через откат. Продолжить?",
             "Остатки программ", MessageBoxImage.Warning, "Удалить остатки")) return;
-        if (!App.IsAdmin)
+        bool needsAdmin = sel.Any(c => c.NeedsAdmin);
+        if (!App.IsAdmin && needsAdmin)
         {
             var r = await RunElevatedJobAsync(new ElevatedJob { Clean = sel.Select(c => c.Id).ToList() }, "Чищу с правами администратора…");
             if (r == null) return;
@@ -344,7 +345,7 @@ public partial class MainWindow
                 }
                 Log.Head($"Всего освобождено: {Sh.Size(freed)}");
                 foreach (var (n, f) in summary) Log.Write($"  {n}: {Sh.Size(f)}");
-            });
+            }, adminRequired: needsAdmin);
         }
         finally { _cleaning = false; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
         if (!started) { foreach (var c in _clean) SetCleanSize(c); HighlightBiggestClean(); UpdateCleanSummary(); return; }

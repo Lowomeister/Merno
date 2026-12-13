@@ -228,32 +228,32 @@ public partial class MainWindow
         open.FontWeight = FontWeights.SemiBold;
         menu.Items.Add(new Separator());
         Item("Очистить корзину", TrayRecycle, true);
-        Item("Быстрая очистка", () => TrayRun("Быстрая очистка", "Очищаю мусор…", QuickClean), true);
+        Item("Быстрая очистка", TrayQuickClean, true);
         Item("Очистить кэш DNS", () => TrayRun("Кэш DNS", "Очищаю кэш DNS…", () =>
         {
             var (code, _) = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000);
             if (code == 0) { Log.Ok("Кэш DNS очищен"); return "Готово. Если сайты не открывались, попробуйте открыть их снова."; }
             Log.Warn("Не удалось очистить кэш DNS");
             return "Не получилось очистить кэш DNS. Попробуйте ещё раз или перезагрузите компьютер.";
-        }), true);
+        }, adminRequired: false), true);
         Item("Перезапустить Проводник", () => TrayRun("Проводник", "Перезапускаю панель задач и папки…", () =>
         {
             ShellMenu.RestartExplorer();
             return "Готово. Панель задач и папки перезапущены.";
-        }), true);
+        }, adminRequired: false), true);
         menu.Items.Add(new Separator());
         Item("Выход", ExitFromTray, false);
     }
 
     /// <summary>Действие из трея: в фоне (окно может быть скрыто), результат — уведомлением.</summary>
-    private async void TrayRun(string title, string status, Func<string> work)
+    private async void TrayRun(string title, string status, Func<string> work, bool adminRequired = false)
     {
         try
         {
             if (_busy) { Balloon("Merno занят. Подождите немного.", title); return; }
             Log.Head("Трей: " + title);
             string? msg = null;
-            if (!await Busy(status, () => msg = work())) { Balloon("Merno занят. Подождите немного.", title); return; }
+            if (!await Busy(status, () => msg = work(), adminRequired: adminRequired)) { Balloon("Merno занят. Подождите немного.", title); return; }
             SetStatus(msg ?? "Готово");
             Balloon(msg ?? "Не получилось. Попробуйте ещё раз.", title);
         }
@@ -270,7 +270,23 @@ public partial class MainWindow
             Cleaner.Clean(t);
             Log.Ok("Корзина очищена" + (size > 0 ? $": {Sh.Size(size)}" : ""));
             return size > 0 ? $"Готово. Освобождено {Sh.Size(size)}." : "Корзина уже пустая.";
-        });
+        }, adminRequired: false);
+    }
+
+    private async void TrayQuickClean()
+    {
+        if (_busy) { Balloon("Merno занят. Подождите немного.", "Быстрая очистка"); return; }
+        if (App.IsAdmin) { TrayRun("Быстрая очистка", "Очищаю мусор…", QuickClean, adminRequired: true); return; }
+        try
+        {
+            var ids = Cleaner.Targets().Where(x => x.Default && !x.Recycle && !x.Dism && !x.Leftovers).Select(x => x.Id).ToList();
+            var r = await RunElevatedJobAsync(new ElevatedJob { Clean = ids }, "Быстрая очистка с правами администратора…");
+            if (r == null) return;
+            string msg = $"Готово. Освобождено {Sh.Size(r.Freed)}.";
+            SetStatus(msg);
+            Balloon(msg, "Быстрая очистка");
+        }
+        catch (Exception ex) { Log.Warn($"Трей (Быстрая очистка): {ex.Message}"); }
     }
 
     /// <summary>Безопасные пункты очистки по умолчанию — без корзины, долгой очистки компонентов Windows и остатков программ (их лучше видеть в «Очистке»).</summary>
