@@ -23,8 +23,8 @@ public partial class MainWindow
     private readonly HashSet<string> _appSel = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _runtimeSel = new(StringComparer.OrdinalIgnoreCase);
 
-    private TextBlock _appsSelCount, _runtimeSelCount;
-    private Button _appsSelInstall, _appsSelRemove, _runtimeSelInstall, _runtimeSelRemove;
+    private TextBlock? _appsSelCount, _runtimeSelCount;
+    private Button? _appsSelInstall, _appsSelRemove, _runtimeSelInstall, _runtimeSelRemove;
 
     /// <summary>Карточка «Отмеченные» в боковой панели: подсказка, счётчик, «Установить» / «Удалить», «Отметить все» / «Снять».</summary>
     private (TextBlock Count, Button Install, Button Remove) BuildSelCard(Panel host, string hint, Func<Task> install, Func<Task> remove,
@@ -63,8 +63,8 @@ public partial class MainWindow
     // «Программы» → «Удалить»: галочки у программ, которые можно удалить; выбор хранится по ключу и переживает перерисовку
     private readonly Dictionary<string, CheckBox> _unChecks = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _unSel = new(StringComparer.OrdinalIgnoreCase);
-    private TextBlock _unSelCount;
-    private Button _unSelInstall, _unSelRemove;
+    private TextBlock? _unSelCount;
+    private Button? _unSelInstall, _unSelRemove;
     private const string UnSelHint = "Чтобы удалить несколько программ разом, отметьте их галочками.";
 
     private static string UnKey(InstalledApp a) => (a.Name ?? "") + "|" + (a.AppxName ?? a.UninstallCmd ?? "");
@@ -89,7 +89,7 @@ public partial class MainWindow
         if (BlockedByWinInstall("Удалите программы")) return;
         var todo = _unApps.Where(a => !a.System && _unSel.Contains(UnKey(a))).ToList();
         // Edge, OneDrive и приложения Windows из списка — своим способом и с предупреждением; остальное — как обычно
-        var builtin = todo.Select(BuiltinFor).Where(b => b != null).Distinct().ToList();
+        var builtin = todo.Select(BuiltinFor).OfType<BuiltinApp>().Distinct().ToList();
         if (builtin.Count > 0)
         {
             todo = todo.Where(a => BuiltinFor(a) == null).ToList();
@@ -121,7 +121,7 @@ public partial class MainWindow
             i++;
             if (_qStop) break;
             string n = string.IsNullOrEmpty(a.Name) ? "Без названия" : a.Name;
-            (bool Ok, string Error) r = (false, null);
+            (bool Ok, string? Error) r = (false, null);
             QueueSet(i - 1, QState.Now);
             if (!await Busy($"Удаляю {n} ({i} из {todo.Count})…", () => r = Uninstall.Remove(a))) { QueueFinish(); return; }
             QueueSet(i - 1, r.Ok ? QState.Done : QState.Fail, r.Error);
@@ -314,10 +314,10 @@ public partial class MainWindow
         public HashSet<string> Installed = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, CheckBox> Checks = new(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> Sel = new(StringComparer.OrdinalIgnoreCase);
-        public TextBlock Count;
-        public Button Inst, Rm;
-        public string Hint, What, InstallLabel = "Установить отмеченные";
-        public Func<Task> Rebuild;
+        public TextBlock? Count;
+        public Button? Inst, Rm;
+        public string Hint = "", What = "", InstallLabel = "Установить отмеченные";
+        public Func<Task>? Rebuild;
     }
 
     private readonly AppSelGroup _storeGrp = new() { Hint = "Чтобы вернуть или удалить несколько приложений разом, отметьте их галочками.", What = "приложений", InstallLabel = "Вернуть отмеченные" };
@@ -406,7 +406,7 @@ public partial class MainWindow
     private Task<bool> ConfirmCloseRunningAsync(AppItem a) => ConfirmCloseProcessesAsync(Uninstall.RunningFor(a), a.name);
 
     /// <summary>Пока ничего не отмечено — в карточке только подсказка; кнопки появляются вместе с первой галочкой и только нужные.</summary>
-    private static void ShowSelButtons(Button inst, Button rm, bool any, bool canInstall, bool canRemove)
+    private static void ShowSelButtons(Button? inst, Button? rm, bool any, bool canInstall, bool canRemove)
     {
         if (inst == null || rm == null) return;
         inst.Visibility = any && canInstall ? Visibility.Visible : Visibility.Collapsed;

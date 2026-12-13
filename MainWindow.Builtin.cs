@@ -60,7 +60,7 @@ public partial class MainWindow
     // ---------- встроенные приложения Windows ----------
     private readonly Dictionary<BuiltinApp, CheckBox> _builtinChecks = new();
 
-    private Tweak TweakById(string id) => _tweaks.FirstOrDefault(t => t.Id == id);
+    private Tweak? TweakById(string id) => _tweaks.FirstOrDefault(t => t.Id == id);
 
     private bool BuiltinInstalled(BuiltinApp b)
     {
@@ -110,8 +110,8 @@ public partial class MainWindow
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             // название ужимается «…» раньше метки — метка не вылезает за строку
             var name = new TextBlock { Text = b.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
-            sp.Children.Add(new TitleLine(name, b.Danger != null ? Chip("Для опытных", "Bad") : null));
-            sp.Children.Add(new ExpandText(Typo.Nbsp(b.Desc)) { Margin = new Thickness(0, 3, 0, 0) });
+            sp.Children.Add(b.Danger != null ? new TitleLine(name, Chip("Для опытных", "Bad")) : new TitleLine(name));
+            sp.Children.Add(new ExpandText(Typo.Nbsp(b.Desc) ?? "") { Margin = new Thickness(0, 3, 0, 0) });
             if (b.Danger != null)
                 sp.Children.Add(new TextBlock { Text = Typo.Nbsp(b.Danger), Foreground = B("Bad"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             dp.Children.Add(del); dp.Children.Add(cb); dp.Children.Add(sp);
@@ -139,7 +139,7 @@ public partial class MainWindow
             var job = new ElevatedJob
             {
                 RestorePoint = needPoint,
-                Apply = items.Where(b => b.TweakId != null).Select(b => b.TweakId).Distinct().ToList(),
+                Apply = items.Select(b => b.TweakId).OfType<string>().Distinct().ToList(),
                 UninstallApps = items.Where(b => b.TweakId == null).Select(b => b.Name).ToList()
             };
             var jr = await RunElevatedJobAsync(job, "Удаляю приложения с правами администратора…");
@@ -165,7 +165,7 @@ public partial class MainWindow
         {
             i++;
             if (_qStop) break;
-            (bool Ok, string Error) r = (false, null);
+            (bool Ok, string? Error) r = (false, null);
             var st = items.Count > 1 ? $"Удаляю {b.Name} ({i} из {items.Count})…" : $"Удаляю {b.Name}…";
             QueueSet(i - 1, QState.Now);
             if (!await Busy(st, () => r = b.TweakId != null ? RemoveViaTweak(b.TweakId) : Uninstall.RemoveBuiltin(b, apps))) { QueueFinish(); return; }
@@ -181,7 +181,7 @@ public partial class MainWindow
 
     /// <summary>Строка из «Удалить», которую надо удалять как встроенное приложение: Edge (свой удалятель Microsoft блокирует),
     /// OneDrive и приложения Windows из списка Builtin. null — обычная программа.</summary>
-    private static BuiltinApp BuiltinFor(InstalledApp a)
+    private static BuiltinApp? BuiltinFor(InstalledApp? a)
     {
         if (a == null) return null;
         if (a.AppxName == null)
@@ -195,7 +195,7 @@ public partial class MainWindow
     }
 
     /// <summary>Edge и OneDrive удаляются готовыми настройками из Tweaks.cs — без копии их логики.</summary>
-    private (bool Ok, string Error) RemoveViaTweak(string id)
+    private (bool Ok, string? Error) RemoveViaTweak(string id)
     {
         var t = TweakById(id);
         if (t == null) return (false, "Не получилось удалить. Обновите Merno.");

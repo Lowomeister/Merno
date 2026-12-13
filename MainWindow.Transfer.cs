@@ -31,7 +31,7 @@ public partial class MainWindow
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
         var dlg = new Microsoft.Win32.SaveFileDialog { Filter = Transfer.Filter, FileName = $"Перенос настроек Merno {DateTime.Now:dd.MM.yyyy}.merno" };
         if (dlg.ShowDialog(this) != true) return;
-        TransferData d = null; string err = null;
+        TransferData? d = null; string? err = null;
         var tweaks = _tweaks.ToList();
         if (!await Busy("Сохраняю настройки…", () =>
         {
@@ -135,7 +135,7 @@ public partial class MainWindow
                     QueueSet(qApps + ai, QState.Now);
                     if (noWinget) { aFail.Add(a.name); QueueSet(qApps + ai, QState.Fail, "Нет установщика программ"); continue; }
                     if (inst.Contains(a.name)) { QueueSet(qApps + ai, QState.Done, "уже стоит"); continue; }
-                    try { var (ok, m) = Apps.Install(a); (ok ? aOk : aFail).Add(a.name); QueueSet(qApps + ai, ok ? QState.Done : QState.Fail, ok ? null : m); }
+                    try { var (ok, m) = Apps.Install(a); (ok ? aOk : aFail).Add(a.name); if (ok) QueueSet(qApps + ai, QState.Done); else QueueSet(qApps + ai, QState.Fail, m ?? ""); }
                     catch (Exception ex) { aFail.Add(a.name); Log.Warn($"{a.name}: {ex.Message}"); QueueSet(qApps + ai, QState.Fail, ForPerson(ex, "Не получилось установить")); }
                 }
             }

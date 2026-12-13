@@ -22,8 +22,8 @@ namespace Merno;
 public partial class MainWindow
 {
     private const int PxW = 130, PxH = 70, Horizon = 48, WaterFrames = 16;
-    private WriteableBitmap[] _waterFrames;
-    private DispatcherTimer _waterTimer;
+    private WriteableBitmap[]? _waterFrames;
+    private DispatcherTimer? _waterTimer;
     private int _waterFrame;
     private bool _bannerRunning;
 
@@ -39,7 +39,7 @@ public partial class MainWindow
         if (ShotDir != null) return;
 
         _waterTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(125) };
-        _waterTimer.Tick += (_, _) => { _waterFrame = (_waterFrame + 1) % WaterFrames; BannerWater.Source = _waterFrames[_waterFrame]; };
+        _waterTimer.Tick += (_, _) => { _waterFrame = (_waterFrame + 1) % WaterFrames; if (_waterFrames != null) BannerWater.Source = _waterFrames[_waterFrame]; };
         HomeStateCard.IsVisibleChanged += (_, _) => UpdateBanner();
         StateChanged += (_, _) => UpdateBanner();
         IsVisibleChanged += (_, _) => UpdateBanner();
@@ -49,7 +49,8 @@ public partial class MainWindow
 
     private void UpdateBanner()
     {
-        bool want = _waterTimer != null && HomeStateCard.IsVisible && IsVisible && WindowState != WindowState.Minimized;
+        if (_waterTimer == null) return;
+        bool want = HomeStateCard.IsVisible && IsVisible && WindowState != WindowState.Minimized;
         if (want == _bannerRunning) return;
         _bannerRunning = want;
         if (want) _waterTimer.Start(); else _waterTimer.Stop();

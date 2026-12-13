@@ -53,7 +53,7 @@ public partial class MainWindow
         {
             string sub = $"Разрешение {m.Width}×{m.Height}. Сейчас {m.Now}\u00A0Гц" + (m.Rates.Count > 1 ? $", доступно: {string.Join(", ", m.Rates)}\u00A0Гц." : ".");
             FrameworkElement right;
-            Brush title = null;
+            Brush? title = null;
             if (m.CanFaster)
             {
                 title = B("Warn");
@@ -64,7 +64,8 @@ public partial class MainWindow
                 sub += $" Монитор умеет {m.Max}\u00A0Гц. На такой частоте изображение может выглядеть плавнее.";
             }
             else right = new TextBlock { Text = "Максимальная частота", Foreground = B("Ok"), VerticalAlignment = VerticalAlignment.Center };
-            MonList.Children.Add(DrvRow($"{m.Name}{(m.Primary && list.Count > 1 ? " (основной)" : "")}: {m.Now}\u00A0Гц", sub, right, title));
+            string rowTitle = $"{m.Name}{(m.Primary && list.Count > 1 ? " (основной)" : "")}: {m.Now}\u00A0Гц";
+            MonList.Children.Add(title != null ? DrvRow(rowTitle, sub, right, title) : DrvRow(rowTitle, sub, right));
         }
         MonList.Children.Add(new TextBlock
         {
@@ -89,13 +90,14 @@ public partial class MainWindow
         if (!Ask($"Включить {hz}\u00A0Гц на мониторе «{m.Name}»?\n\nЭкран может на секунду мигнуть. Если изображение пропадёт, ничего не нажимайте: " +
                  $"через {MonRevertSec} секунд Merno сам вернёт {m.Now}\u00A0Гц.", "Частота монитора", MessageBoxImage.Warning, $"Включить {hz}\u00A0Гц")) return;
         int old = m.Now;
-        string err = null;
-        await Task.Run(() => err = Display.SetRate(m.Device, hz));
+        string dev = m.Device ?? "";
+        string? err = null;
+        await Task.Run(() => err = Display.SetRate(dev, hz));
         if (err != null) { Warn(err); BuildMonitors(); return; }
         if (ConfirmKeep(hz, old)) SetStatus($"Монитор работает на {hz}\u00A0Гц");
         else
         {
-            await Task.Run(() => Display.SetRate(m.Device, old));
+            await Task.Run(() => Display.SetRate(dev, old));
             SetStatus($"Вернул {old}\u00A0Гц");
         }
         BuildMonitors();

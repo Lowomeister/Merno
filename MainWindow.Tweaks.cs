@@ -160,7 +160,7 @@ public partial class MainWindow
     }
 
     /// <summary>Метка рядом с названием (для TitleLine: не сжимается, название ужимается раньше неё).</summary>
-    private Border TagChip(string text, string brush, string tip = null)
+    private Border TagChip(string text, string brush, string? tip = null)
     {
         var c = Chip(text, brush);
         c.Margin = new Thickness(8, 0, 0, 0);
@@ -183,7 +183,7 @@ public partial class MainWindow
 
     /// <summary>Строка списка с галочкой выбора — общий вид «Настроек Windows», «Автозагрузки» и «Контекстного меню»:
     /// [галочка] [значок] название + метки, ниже описание (не влезло — «ещё»), справа «⋯». Щелчок по строке ставит/снимает галочку.</summary>
-    private Border SelRow(FrameworkElement icon, UIElement titleLine, string desc, CheckBox cb, Button more = null, object descTip = null)
+    private Border SelRow(FrameworkElement icon, UIElement titleLine, string desc, CheckBox cb, Button? more = null, object? descTip = null)
     {
         var row = new Border { Style = (Style)FindResource("Plate") };
         var g = new Grid();
@@ -200,7 +200,7 @@ public partial class MainWindow
         Grid.SetColumn(sp, 2);
         sp.Children.Add(titleLine);
         if (!string.IsNullOrWhiteSpace(desc))
-            sp.Children.Add(new ExpandText(Typo.Nbsp(desc)) { Margin = new Thickness(0, 3, 0, 0), ToolTip = descTip });
+            sp.Children.Add(new ExpandText(Typo.Nbsp(desc) ?? "") { Margin = new Thickness(0, 3, 0, 0), ToolTip = descTip });
         g.Children.Add(cb); g.Children.Add(icon); g.Children.Add(sp);
         if (more != null) { Grid.SetColumn(more, 3); g.Children.Add(more); }
         row.Child = g;
@@ -295,12 +295,11 @@ public partial class MainWindow
         // название ужимается «…» первым; за ним метки: плашки риска, серый текст — прочее
         var title = new TextBlock { Text = t.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
         // коротко: длинное «не подходит этому компьютеру» обрезало название даже на 1920
-        TextBlock notFit = null;
-        if (!ok) { notFit = TagText("не подходит"); notFit.ToolTip = "Не подходит этому компьютеру: не действует в этой версии, редакции или с этими настройками Windows"; }
-        var line = new TitleLine(title,
-            t.Risk == 1 ? TagChip("Осторожно", "Warn") : null,
-            t.Risk == 2 ? TagChip("Риск", "Bad", "Может сломать Windows") : null,
-            notFit);
+        var tags = new List<UIElement>();
+        if (t.Risk == 1) tags.Add(TagChip("Осторожно", "Warn"));
+        if (t.Risk == 2) tags.Add(TagChip("Риск", "Bad", "Может сломать Windows"));
+        if (!ok) { var notFit = TagText("не подходит"); notFit.ToolTip = "Не подходит этому компьютеру: не действует в этой версии, редакции или с этими настройками Windows"; tags.Add(notFit); }
+        var line = new TitleLine(title, tags.ToArray());
         // галочка = состояние; изменения — кнопкой «Применить». Сделанное без отмены (удалённые приложения) снять нельзя
         bool keep = _tweakSel.Contains(t.Id);   // после перестройки списка ручной выбор сохраняется
         var cb = new CheckBox { IsEnabled = ok && (!applied || t.CanRevert), IsChecked = keep ? !applied : applied,
@@ -494,7 +493,7 @@ public partial class MainWindow
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(dlg.FileName));
-            var ids = doc.RootElement.GetProperty("tweaks").EnumerateArray().Select(x => x.GetString()).ToList();
+            var ids = doc.RootElement.GetProperty("tweaks").EnumerateArray().Select(x => x.GetString()).OfType<string>().ToList();
             SetPreset(ids);
             Log.Ok("Набор загружен: " + System.IO.Path.GetFileName(dlg.FileName));
         }
@@ -512,8 +511,8 @@ public partial class MainWindow
         var risky = sel.Where(t => t.Risk == 2).ToList();
         if (risky.Count > 0 && !Ask("Эти настройки могут сломать Windows:\n\n" + string.Join("\n", risky.Select(r => "• " + r.Name)) + "\n\nВключить всё равно?", "Merno", MessageBoxImage.Warning, "Включить")) return;
         // второе подтверждение для самых опасных (отключение запроса UAC): красное окно, по умолчанию — «Отмена»
-        foreach (var t in sel.Where(t => t.Confirm != null))
-            if (!MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", "Да, включить", "Отмена", true, B("Bad"), t.Confirm)) return;
+        foreach (var t in sel)
+            if (t.Confirm is string confirm && !MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", "Да, включить", "Отмена", true, B("Bad"), confirm)) return;
         // точка восстановления — если среди изменений есть «Осторожно»/«Риск» или необратимое действие:
         // обычные настройки и так откатываются из копии Merno, а точка — это минута ожидания и место на диске
         bool rp = TweakRP.IsChecked == true && (sel.Any(t => t.Risk >= 1) || sel.Any(t => !t.CanRevert)), rep = TweakReport.IsChecked == true;
@@ -562,7 +561,7 @@ public partial class MainWindow
                 }
                 Backup.Save();
                 _ctx.RefreshAppx();
-                if (rep) _lastReport = Report.Write(_ctx.S, applied, 0);
+                if (rep && _ctx.S != null) _lastReport = Report.Write(_ctx.S, applied, 0);
             }
             Log.Head("Готово");
         });

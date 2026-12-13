@@ -507,7 +507,7 @@ public partial class MainWindow : Window
     private void SetBusy(bool busy, string? status = null)
     {
         _busy = busy;
-        _busyText = busy ? status : null;
+        _busyText = busy ? (status ?? "") : "";
         foreach (var b in _actionButtons) b.IsEnabled = !busy && (!_own.TryGetValue(b, out var own) || own);
         BusyIcon.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         StatusDot.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;   // пока работаем — крутится значок, кружок прячем
@@ -1150,7 +1150,7 @@ public partial class MainWindow : Window
             tile.Click += (_, _) =>
             {
                 if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
-                if (confirm != null && !MernoDialog(Typo.Nbsp(confirm), title, btn, "Отмена", safe: warn)) return;
+                if (confirm != null && !MernoDialog(Typo.Nbsp(confirm) ?? confirm, title, btn, "Отмена", safe: warn)) return;
                 Fire(act, title);
             };
             _actionButtons.Add(tile);

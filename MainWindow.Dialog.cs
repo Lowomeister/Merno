@@ -23,7 +23,7 @@ public partial class MainWindow
     /// Диалог Merno. cancel == null — одна кнопка (сообщение). safe — по умолчанию фокус на «Отмене»
     /// (для предупреждений, чтобы случайный Enter ничего не сломал).
     /// </summary>
-    private bool MernoDialog(string text, string title, string ok, string cancel, bool safe, Brush accent = null, string warning = null)
+    private bool MernoDialog(string text, string title, string ok, string? cancel, bool safe, Brush? accent = null, string? warning = null)
     {
         var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
         var head = new TextBlock { Text = title, Style = (Style)FindResource("H2"), FontSize = 18, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
@@ -40,7 +40,7 @@ public partial class MainWindow
 
         var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0) };
         var okBtn = new Button { Content = ok, Style = (Style)FindResource("Primary"), MinWidth = 96, Margin = new Thickness(8, 0, 0, 0) };
-        Button cancelBtn = null;
+        Button? cancelBtn = null;
         if (cancel != null)
         {
             cancelBtn = new Button { Content = cancel, MinWidth = 96, IsCancel = true };

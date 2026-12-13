@@ -31,12 +31,12 @@ public partial class MainWindow
     private List<DriverUpdate> _drvUpdatesWin = new();
     private readonly HashSet<string> _drvUpdSel = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CheckBox> _drvUpdChecks = new(StringComparer.OrdinalIgnoreCase);
-    private Button _drvUpdBtn, _drvUpdAllBtn;
-    private TextBlock _drvUpdCount;
+    private Button? _drvUpdBtn, _drvUpdAllBtn;
+    private TextBlock? _drvUpdCount;
 
-    private ProgressBar _winBar;
-    private TextBlock _winStageText, _winPercentText, _winItemText, _winSubText;
-    private Border _winProgressBox;
+    private ProgressBar? _winBar;
+    private TextBlock? _winStageText, _winPercentText, _winItemText, _winSubText;
+    private Border? _winProgressBox;
 
     private void InitWinTab()
     {
@@ -71,7 +71,7 @@ public partial class MainWindow
 
             // Карточки-заготовки: страница не пустая, пока идёт долгий поиск
             var (actCard, actBody) = DrvCard("Активация Windows", Glyph.Key);
-            actBody.Children.Add(DrvRow("Проверяю активацию…", null));
+            actBody.Children.Add(DrvRow("Проверяю активацию…", ""));
             WinSide.Children.Add(actCard);
 
             var (updCard, updBody) = DrvCard("Обновления Windows", Glyph.Sync);
@@ -95,22 +95,22 @@ public partial class MainWindow
             (bool? Active, string Text) act = (null, "Не удалось проверить активацию");
             try { act = await actTask; } catch (Exception ex) { Log.Warn("Активация: " + ex.Message); }
             actBody.Children.Clear();
-            if (act.Active == true) actBody.Children.Add(DrvRow(act.Text, null, null, B("Ok"), Glyph.Check));
+            if (act.Active == true) actBody.Children.Add(DrvRow(act.Text, "", null, B("Ok"), Glyph.Check));
             else
             {
                 var open = new Button { Content = "Открыть параметры" };
                 open.Click += (_, _) => WinUpdate.OpenActivationSettings();
-                actBody.Children.Add(DrvRow(act.Text, null, open,
+                actBody.Children.Add(DrvRow(act.Text, "", open,
                     act.Active == false ? B("Warn") : null, act.Active == false ? Glyph.Warn : Glyph.Info));
             }
 
-            List<WinPending> pending = new(); string updErr = null;
+            List<WinPending>? pending = new(); string? updErr = null;
             try { (pending, updErr) = await updTask; } catch (Exception ex) { updErr = ex.Message; }
             pending ??= new();
             _winPending = pending;
             RenderWinUpdates(updBody, pending, updErr);
 
-            List<DriverUpdate> drvUps = new(); string drvErr = null;
+            List<DriverUpdate>? drvUps = new(); string? drvErr = null;
             try { (drvUps, drvErr) = await drvTask; } catch (Exception ex) { drvErr = ex.Message; }
             drvUps ??= new();
             _drvUpdatesWin = drvUps;
@@ -137,13 +137,13 @@ public partial class MainWindow
             return;
         }
         string win = string.Join(" ", new[] { System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim(), s.Edition }.Where(x => !string.IsNullOrWhiteSpace(x)));
-        body.Children.Add(DrvRow(win.Length > 0 ? win : "Windows", null));
+        body.Children.Add(DrvRow(win.Length > 0 ? win : "Windows", ""));
         body.Children.Add(DrvRow("Разрядность", Environment.Is64BitOperatingSystem ? "64-битная" : "32-битная"));
         body.Children.Add(DrvRow("Перезагрузка", WinUpdate.RebootPending() ? "Требуется перезагрузка" : "Не требуется",
             null, WinUpdate.RebootPending() ? B("Warn") : B("Ok"), WinUpdate.RebootPending() ? Glyph.Warn : Glyph.Check));
     }
 
-    private void RenderWinUpdates(StackPanel body, List<WinPending> list, string err)
+    private void RenderWinUpdates(StackPanel body, List<WinPending> list, string? err)
     {
         body.Children.Clear();
         _winProgressBox = null;
@@ -157,7 +157,7 @@ public partial class MainWindow
         }
         if (list.Count == 0)
         {
-            body.Children.Add(DrvRow("Обновлений нет", null, null, B("Ok"), Glyph.Check));
+            body.Children.Add(DrvRow("Обновлений нет", "", null, B("Ok"), Glyph.Check));
             return;
         }
 
@@ -228,7 +228,7 @@ public partial class MainWindow
         });
     }
 
-    private void RenderDriverUpdates(StackPanel body, List<DriverUpdate> list, string err)
+    private void RenderDriverUpdates(StackPanel body, List<DriverUpdate> list, string? err)
     {
         body.Children.Clear();
         _drvUpdChecks.Clear();
@@ -316,7 +316,7 @@ public partial class MainWindow
     private readonly HashSet<string> _winSel = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>only — какие обновления ставить (null — все).</summary>
-    private async void StartWinUpdateInstall(Button btn, List<string> only)
+    private async void StartWinUpdateInstall(Button btn, List<string>? only)
     {
         if (_winInstalling || _winSearching) { SetStatus("Подождите: обновления уже проверяются или устанавливаются"); return; }
         if (_updInstalling) { SetStatus("Подождите: Merno обновляется и скоро перезапустится"); return; }   // иначе перезапуск оборвёт установку
@@ -328,7 +328,7 @@ public partial class MainWindow
 
         if (!App.IsAdmin)
         {
-            var ids = only ?? _winPending.Select(p => p.Id).Where(id => !string.IsNullOrEmpty(id)).ToList();
+            var ids = only ?? _winPending.Select(p => p.Id).OfType<string>().Where(id => id.Length > 0).ToList();
             var jr = await RunElevatedJobAsync(new ElevatedJob { WindowsUpdates = true, WindowsUpdateIds = ids.ToList() }, "Устанавливаю обновления Windows с правами администратора…");
             if (jr == null) return;
             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
@@ -360,7 +360,7 @@ public partial class MainWindow
     private void ShowWinProgress(string text)
     {
         QueueSingleDetail(_qWinGen, text);
-        if (_winProgressBox == null) return;
+        if (_winProgressBox == null || _winStageText == null || _winBar == null || _winPercentText == null || _winItemText == null || _winSubText == null) return;
         _winProgressBox.Visibility = Visibility.Visible;
         _winStageText.Text = text;
         _winBar.IsIndeterminate = true;
@@ -371,7 +371,7 @@ public partial class MainWindow
 
     private void ShowWinProgress(WinProgress p)
     {
-        if (_winProgressBox == null) return;
+        if (_winProgressBox == null || _winStageText == null || _winBar == null || _winPercentText == null || _winItemText == null || _winSubText == null) return;
         _winProgressBox.Visibility = Visibility.Visible;
         int total = Math.Max(1, p.Total);
         _winBar.Maximum = total;
@@ -396,7 +396,7 @@ public partial class MainWindow
         else _winSubText.Visibility = Visibility.Collapsed;
     }
 
-    private async Task FinishWinInstallAsync((int Installed, bool Reboot, string Error) r, int count)
+    private async Task FinishWinInstallAsync((int Installed, bool Reboot, string? Error) r, int count)
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
         UpdateDrvSel();
@@ -458,7 +458,7 @@ public partial class MainWindow
         });
     }
 
-    private async Task FinishDriverInstallAsync((int Installed, bool Reboot, string Error) r, int count)
+    private async Task FinishDriverInstallAsync((int Installed, bool Reboot, string? Error) r, int count)
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
         QueueSingleDone(_qDrvGen, r.Error == null, r.Error);

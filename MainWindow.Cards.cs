@@ -21,7 +21,7 @@ public partial class MainWindow
                             Info = "\uE783";
     }
     /// <summary>Карточка раздела: заголовок со значком и место для строк.</summary>
-    private (Border Card, StackPanel Body) DrvCard(string title, string glyph, string hint = null, Brush glyphBrush = null)
+    private (Border Card, StackPanel Body) DrvCard(string title, string glyph, string? hint = null, Brush? glyphBrush = null)
     {
         // заголовок переносится в узкой карточке, а не уходит за край
         var head = new DockPanel { Margin = new Thickness(18, 15, 18, 6) };
@@ -60,7 +60,7 @@ public partial class MainWindow
     }
 
     /// <summary>Строка списка: текст слева, значение справа, значок — перед текстом.</summary>
-    private Border DrvRow(string title, string sub, FrameworkElement right = null, Brush titleBrush = null, string glyph = null)
+    private Border DrvRow(string title, string? sub, FrameworkElement? right = null, Brush? titleBrush = null, string? glyph = null)
     {
         var row = new Border { Style = (Style)FindResource("Row") };
         var dp = new DockPanel();
@@ -95,7 +95,7 @@ public partial class MainWindow
     }
 
     /// <summary>Подзаголовок внутри карточки: значок, название и пояснение.</summary>
-    private FrameworkElement DrvMicro(string title, string sub, string glyph = null)
+    private FrameworkElement DrvMicro(string title, string? sub, string? glyph = null)
     {
         var dp = new DockPanel { Margin = new Thickness(12, 14, 12, 2) };
         if (!string.IsNullOrEmpty(glyph))

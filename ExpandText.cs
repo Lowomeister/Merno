@@ -17,7 +17,7 @@ internal static class Offscreen
 {
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ScrollViewer, HashSet<FrameworkElement>> _stale = new();
 
-    public static bool Check(FrameworkElement e, ref ScrollViewer sv)
+    public static bool Check(FrameworkElement e, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] ref ScrollViewer? sv)
     {
         if (e.ActualHeight <= 0 || !e.IsVisible) return false;
         if (sv == null)
@@ -47,8 +47,8 @@ internal static class Offscreen
     private static void Refresh(ScrollViewer sv, HashSet<FrameworkElement> set)
     {
         if (set.Count == 0) return;
-        List<FrameworkElement> wake = null;
-        foreach (var e in set) { var s = sv; if (!Check(e, ref s)) (wake ??= new List<FrameworkElement>()).Add(e); }
+        List<FrameworkElement>? wake = null;
+        foreach (var e in set) { ScrollViewer? s = sv; if (!Check(e, ref s)) (wake ??= new List<FrameworkElement>()).Add(e); }
         if (wake == null) return;
         foreach (var e in wake) { set.Remove(e); e.InvalidateMeasure(); e.InvalidateArrange(); }
     }
@@ -58,16 +58,17 @@ internal static class Offscreen
 public class ExpandText : Decorator
 {
     private readonly TextBlock _tb = new() { TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-    private string _text = "", _flat = "", _fontKey;
+    private string _text = "", _flat = "";
+    private string? _fontKey;
     private bool _expanded, _over;
     private double _naturalWidth;
     public TextBlock Inner => _tb;
     public ExpandText() : this("") { }
-    public ExpandText(string text)
+    public ExpandText(string? text)
     {
         _tb.SetResourceReference(StyleProperty, "SubText");
         Child = _tb;
-        Text = text;
+        Text = text ?? "";
         MouseLeftButtonUp += (_, e) => { if (Toggle()) e.Handled = true; };
         KeyDown += (_, e) => { if (e.Key is Key.Enter or Key.Space && Toggle()) e.Handled = true; };
     }
@@ -117,5 +118,5 @@ public class ExpandText : Decorator
         return _tb.DesiredSize;
     }
     protected override System.Windows.Media.HitTestResult HitTestCore(System.Windows.Media.PointHitTestParameters point) =>
-        new Rect(RenderSize).Contains(point.HitPoint) ? new System.Windows.Media.PointHitTestResult(this, point.HitPoint) : null;
+        new Rect(RenderSize).Contains(point.HitPoint) ? new System.Windows.Media.PointHitTestResult(this, point.HitPoint) : null!;
 }

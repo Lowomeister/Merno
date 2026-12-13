@@ -12,7 +12,7 @@ namespace Merno;
 public partial class MainWindow
 {
     private bool _drvBuilt, _drvSearching;
-    private void AddGameDrivers(StackPanel body, DriverInfo g, string current)
+    private void AddGameDrivers(StackPanel body, DriverInfo g, string? current)
     {
         var list = Drivers.GameDrivers(g.Device, _ctx.S?.Laptop == true, _settings.Advanced);
         if (list.Count == 0) return;
@@ -50,7 +50,7 @@ public partial class MainWindow
         cb.Unchecked += (_, _) => apply.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         apply.Click += async (_, _) =>
         {
-            bool want = cb.IsChecked == true; string msg = null;
+            bool want = cb.IsChecked == true; string? msg = null;
             bool started = await Busy(want ? "Запрещаю Windows менять драйверы…" : "Снимаю запрет…", () =>
             {
                 if (want) { using var backupSession = Backup.Session(); try { t.Apply(_ctx); } finally { Backup.Save(); } }
@@ -103,7 +103,7 @@ public partial class MainWindow
                 foreach (var g in gpus)
                 {
                     var (vendor, url) = Drivers.GpuVendor(g.Device + " " + g.Provider);
-                    Button site = null;
+                    Button? site = null;
                     if (url != null) { site = new Button { Content = $"Сайт {vendor}", ToolTip = url }; var u = url; site.Click += (_, _) => Sh.Open(u); }
                     var nv = Drivers.NvidiaVersion(g.Version);
                     var ver = vendor == "NVIDIA" && nv != null ? nv : g.Version;
@@ -175,7 +175,7 @@ public partial class MainWindow
                                 else Warn(string.IsNullOrEmpty(jr.Message) ? "Не удалось удалить драйвер." : jr.Message);
                                 return;
                             }
-                            string error = null;
+                            string? error = null;
                             bool started = await Busy("Удаляю драйвер…", () =>
                             {
                                 if (!Backup.CreateRestorePoint()) { error = "Точка восстановления не создана. Удаление драйвера остановлено; проверьте защиту системы."; return; }
@@ -195,7 +195,7 @@ public partial class MainWindow
             // Звук — сразу под видеокартой: пропавший звук обычно последствие её драйвера (MainWindow.Sound.cs)
             await AddSoundBlockAsync(DrvMain);
             // Материнская плата / ноутбук и фирменный софт для мыши, клавиатуры, наушников
-            (string Title, string Url) board = (null, null);
+            (string? Title, string? Url) board = (null, null);
             List<Drivers.GearApp> gear = new();
             bool laptop = _ctx.S?.Laptop == true;
             await Task.Run(() => { board = Drivers.Board(laptop); gear = Drivers.Gear(); });
@@ -203,7 +203,7 @@ public partial class MainWindow
             {
                 var (card, body) = DrvCard(laptop ? "Ноутбук" : "Материнская плата", Glyph.Chip);
                 var open = new Button { Content = "Найти драйверы", ToolTip = board.Url };
-                var bu = board.Url; open.Click += (_, _) => Sh.Open(bu);
+                var bu = board.Url; open.Click += (_, _) => { if (!string.IsNullOrEmpty(bu)) Sh.Open(bu); };
                 body.Children.Add(DrvRow(board.Title, "Драйверы чипсета, звука и сети найдите на сайте производителя по модели устройства.", open));
                 DrvMain.Children.Add(card);
             }
@@ -235,7 +235,7 @@ public partial class MainWindow
             }
             // Программы производителей: что показать — решает Apps.Fits по железу (карта NVIDIA, процессор AMD и т. д.).
             // Программы разгона и проверки (Ryzen Master, Afterburner, OCCT) — в «Программах», группа «Проверка железа и разгон».
-            var drvApps = Apps.Load().Where(a => a.tab == "drivers" && Apps.Fits(a, _ctx.S)).ToList();
+            var drvApps = Apps.Load().Where(a => a.tab == "drivers" && (_ctx.S == null || Apps.Fits(a, _ctx.S))).ToList();
             if (drvApps.Count > 0)
             {
                 HashSet<string> vi = new();
@@ -261,7 +261,7 @@ public partial class MainWindow
             // «Требуют внимания» — только когда есть что исправлять; всё в порядке — карточки нет, итог виден в «Проверке»
             if (problems.Count > 0)
             {
-                var (attn, attnBody) = DrvCard("Требуют внимания", null);
+                var (attn, attnBody) = DrvCard("Требуют внимания", "");
                 foreach (var p in problems) attnBody.Children.Add(ProblemRow(p));
                 DrvSide.Children.Add(attn);
             }
@@ -284,7 +284,7 @@ public partial class MainWindow
     }
 
     /// <summary>Строка вместо пустой страницы: что случилось и (если есть) «Повторить».</summary>
-    private Border DrvErrorRow(string text, Func<Task> retry)
+    private Border DrvErrorRow(string text, Func<Task>? retry)
     {
         var row = new Border { Style = (Style)FindResource("Row") };
         var dp = new DockPanel();
@@ -310,7 +310,7 @@ public partial class MainWindow
                 ? $"{p.Problem}. Производитель: {p.Maker}. Поищите драйвер в «Обновлениях Windows». Если его там нет, проверьте сайт {p.Maker}."
                 : $"{p.Problem}. Поищите драйвер в «Обновлениях Windows». Если его там нет, найдите его по коду устройства.";
         if (!string.IsNullOrEmpty(p.HwId)) sub += $"\nКод устройства: {p.HwId}";
-        FrameworkElement right = null;
+        FrameworkElement? right = null;
         if (!string.IsNullOrEmpty(p.HwId))
         {
             var menu = new ContextMenu();

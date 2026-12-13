@@ -13,7 +13,7 @@ public partial class MainWindow
 {
     private bool _runtimeBuilt;
 
-    private readonly List<(AppItem App, Action MarkDone)> _runtimeRows = new();
+    private readonly List<(AppItem App, Action? MarkDone)> _runtimeRows = new();
 
     private async Task BuildRuntimeAsync()
     {
@@ -23,7 +23,7 @@ public partial class MainWindow
         RuntimeList.Children.Clear(); _runtimeRows.Clear();
         SetOwn(BtnRuntimeAll, false);   // до конца проверки список пуст — иначе «всё установлено» по ошибке
         RuntimeList.Children.Add(new TextBlock { Text = "Проверяю, что уже установлено…", Foreground = B("Sub") });
-        var apps = Apps.Load().Where(a => a.tab == "runtime" && Apps.Fits(a, _ctx.S)).ToList();
+        var apps = Apps.Load().Where(a => a.tab == "runtime" && (_ctx.S == null || Apps.Fits(a, _ctx.S))).ToList();
         HashSet<string> installed = new(); bool wg = false;
         await Task.Run(() => { wg = Apps.WingetAvailable(); installed = Apps.Installed(apps); });
         if (gen != _genRuntime) return;
@@ -38,7 +38,7 @@ public partial class MainWindow
             RuntimeList.Children.Add(WingetBanner());   // нет или старый winget — Merno поставит его сам (MainWindow.Apps.cs)
         foreach (var grp in apps.GroupBy(a => a.category))
         {
-            RuntimeList.Children.Add(GroupHeader(grp.Key, grp.Count(), grp.Count(a => installed.Contains(a.name))));
+            RuntimeList.Children.Add(GroupHeader(grp.Key ?? "", grp.Count(), grp.Count(a => installed.Contains(a.name))));
             foreach (var a in grp) RuntimeList.Children.Add(AppRow(a, installed.Contains(a.name), "Сайт", _runtimeRows, removable: true,
                 selectableSet: _runtimeSel, register: cb => _runtimeChecks[a.name] = cb));
         }
@@ -61,7 +61,7 @@ public partial class MainWindow
         if (BlockedByWinInstall("Удалите компонент")) return;
         if (!MernoDialog("Без этого компонента игры и программы могут перестать запускаться. Удалить?", $"Удалить {a.name}?", "Удалить", "Отмена", true, B("Warn"))) return;
         if (!await ConfirmCloseRunningAsync(a)) return;
-        (bool Ok, string Message) r = (false, null);
+        (bool Ok, string? Message) r = (false, null);
         bool still = true;
         if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); })) return;
         if (!r.Ok) Warn(string.IsNullOrEmpty(r.Message) ? "Не получилось удалить компонент. Попробуйте ещё раз." : r.Message);
@@ -106,11 +106,11 @@ public partial class MainWindow
         {
             i++;
             if (_qStop) break;
-            (bool Ok, string Message) r = (false, "");
+            (bool Ok, string? Message) r = (false, "");
             QueueSet(i - 1, QState.Now);
             if (!await Busy($"Устанавливаю {app.name} ({i} из {todo.Count})…", () => r = Apps.Install(app))) { failed.Add(app.name); QueueSet(i - 1, QState.Fail); continue; }
             QueueSet(i - 1, r.Ok ? QState.Done : QState.Fail, r.Ok ? null : r.Message);
-            if (r.Ok) { okCount++; done(); _runtimeRows.RemoveAll(x => x.App == app); _runtimeInstalled.Add(app.name); } else failed.Add(app.name);
+            if (r.Ok) { okCount++; done?.Invoke(); _runtimeRows.RemoveAll(x => x.App == app); _runtimeInstalled.Add(app.name); } else failed.Add(app.name);
         }
         await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         QueueFinish();

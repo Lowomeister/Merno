@@ -75,21 +75,21 @@ public class PageShell : Grid
     }
 
     public ShellMode Mode { get; private set; } = ShellMode.Normal;
-    public event Action<ShellMode> ModeChanged;
+    public event Action<ShellMode>? ModeChanged;
 
     private readonly ColumnDefinition _main = new() { Width = new GridLength(1, GridUnitType.Star) };
     private readonly ColumnDefinition _gap = new() { Width = new GridLength(24) };
     private readonly ColumnDefinition _side = new() { Width = new GridLength(288) };
     private readonly RowDefinition _rBody = new();
     private readonly RowDefinition _rUnder = new() { Height = GridLength.Auto };
-    private FrameworkElement _host;
+    private FrameworkElement? _host;
     private bool _built;
 
     // У страниц со своей прокруткой раскладка живёт во внутренней сетке _g внутри _sv.
     // Обычно _sv не прокручивает (колонки прокручиваются сами); в узком окне прокручивает всю страницу целиком —
     // чтобы не было двух маленьких окошек с отдельными полосами прокрутки.
-    private ScrollViewer _sv;
-    private Grid _g;
+    private ScrollViewer? _sv;
+    private Grid? _g;
     private Grid L => _g ?? this;
     private bool _whole;
 

@@ -26,13 +26,13 @@ public class TitleLine : Panel
     // кэш полной ширины названия; _titleInf — название сейчас измерено без ограничения ширины
     private double _full = -1, _h = double.NaN;
     private bool _titleInf;
-    private string _sig;
+    private string? _sig;
     private bool _lazy;          // последняя мерка пропущена: строка вне видимой области
-    private ScrollViewer _sv;
+    private ScrollViewer? _sv;
     private bool _posOk;         // только что показана (фильтр, смена страницы) — прежнему положению не верим
     public TitleLine() { IsVisibleChanged += (_, _) => _posOk = false; }
 
-    public TitleLine(UIElement title, params UIElement[] tags) : this()
+    public TitleLine(UIElement title, params UIElement?[] tags) : this()
     {
         Children.Add(title);
         foreach (var t in tags) if (t != null) Children.Add(t);
@@ -53,7 +53,7 @@ public class TitleLine : Panel
         // Полную ширину названия меряем только при смене текста: иначе название форматировалось бы дважды
         // при каждом шаге растягивания окна (без ограничения и с ограничением) — на сотнях строк это заметно.
         // Название помещается — меряем его «без ограничения» (тот же размер, WPF берёт готовый результат).
-        string sig = (title as TextBlock)?.Text;
+        string? sig = (title as TextBlock)?.Text;
         if (_titleInf || _full < 0 || sig != _sig || !title.IsMeasureValid || avail.Height != _h)
         {
             title.Measure(new Size(double.PositiveInfinity, avail.Height));

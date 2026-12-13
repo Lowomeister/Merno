@@ -98,9 +98,9 @@ public partial class MainWindow
     /// <summary>Одна строка пояснения: кто сделал программу и откуда она запускается.</summary>
     private static string StartWhat(StartupItem it)
     {
-        string who = it.Company;
+        string? who = it.Company;
         if (string.IsNullOrWhiteSpace(who) && it.FilePath != null && !it.FilePath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) who = Path.GetFileName(it.FilePath);
-        string how = it.Kind switch { StartKind.Task => "через планировщик", StartKind.Store => "приложение Microsoft Store", StartKind.Folder => "из папки автозагрузки", _ => null };
+        string? how = it.Kind switch { StartKind.Task => "через планировщик", StartKind.Store => "приложение Microsoft Store", StartKind.Folder => "из папки автозагрузки", _ => null };
         var s = string.Join(" · ", new[] { who, how }.Where(x => !string.IsNullOrWhiteSpace(x)));
         if (s.Length == 0) return "Запускается вместе с Windows";
         return char.ToUpper(s[0]) + s[1..];
@@ -110,7 +110,7 @@ public partial class MainWindow
     private Border StartRow(StartupItem it)
     {
         string name = it.Title ?? it.Name;
-        var ico = FileIconBox(name, it.IconPath);   // значок найден заранее в Startup.List()
+        var ico = FileIconBox(name, it.IconPath ?? "");   // значок найден заранее в Startup.List()
         var title = new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis,
                                     ToolTip = it.Title != null && it.Title != it.Name ? $"{it.Title}\n{it.Name}" : null };
         var line = new TitleLine(title);
@@ -137,7 +137,7 @@ public partial class MainWindow
             RefreshAdviceChoices();
         };
         menu.Items.Add(ignore);
-        string file = it.FilePath;
+        string? file = it.FilePath;
         if (file != null)
         {
             var mi = new MenuItem { Header = "Показать в Проводнике" };
@@ -182,7 +182,7 @@ public partial class MainWindow
                         return (false, $"Windows не подтвердила изменение: {it.Title ?? it.Name}");
                     }
                     Log.Ok($"{it.Name}: {(on ? "будет запускаться" : "больше не запускается")} вместе с Windows");
-                    return (true, null);
+                    return (true, "");
                 }
                 catch (Exception ex)
                 {
