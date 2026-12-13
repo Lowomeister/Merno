@@ -71,15 +71,14 @@ public partial class MainWindow
         _ => "Реестр"
     };
 
-    /// <summary>Аккуратная метка источника запуска рядом с названием.</summary>
+    /// <summary>Аккуратная метка источника запуска справа.</summary>
     private Border StartSourcePill(StartKind kind) => new()
     {
         Background = B("Surface2"),
         BorderBrush = B("Line"),
         BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(5),
-        Padding = new Thickness(6, 1, 6, 2),
-        Margin = new Thickness(8, 0, 0, 0),
+        Padding = new Thickness(7, 2, 7, 2),
         VerticalAlignment = VerticalAlignment.Center,
         Child = new TextBlock
         {
@@ -215,33 +214,73 @@ public partial class MainWindow
             : "Нужную программу можно оставить: в её меню «⋯» выберите «Не предлагать отключать».";
     }
 
-    /// <summary>Одна строка пояснения: издатель или имя файла (источник показан меткой рядом с названием).</summary>
-    private static string StartWhat(StartupItem it)
+    /// <summary>Короткий издатель или имя файла для тихого инлайн-текста рядом с названием.</summary>
+    private static string? StartInlineMeta(StartupItem it)
     {
         string? who = it.Company;
         if (string.IsNullOrWhiteSpace(who) && it.FilePath != null && !it.FilePath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
             who = Path.GetFileName(it.FilePath);
-        if (!string.IsNullOrWhiteSpace(who))
-            return char.ToUpper(who[0]) + who[1..];
-        return it.Kind switch
-        {
-            StartKind.Task => "Задача планировщика Windows",
-            StartKind.Store => "Приложение Microsoft Store",
-            StartKind.Folder => "Ярлык в папке автозагрузки",
-            _ => "Запись в реестре Windows"
-        };
+        if (string.IsNullOrWhiteSpace(who)) return null;
+        who = who.Trim();
+        return char.ToUpper(who[0]) + who[1..];
     }
 
-    /// <summary>Строка: галочка · значок · название + источник · пояснение · «⋯».</summary>
+    /// <summary>Компактный 22×22 значок программы для 1-строчной строки автозагрузки.</summary>
+    private FrameworkElement CompactStartIcon(string name, string spec)
+    {
+        var tones = new[] { "#2F5D57", "#3B4F6B", "#5B4A6E", "#6B4F3A", "#3F5F3F", "#5E3F4A" };
+        int h = 0; foreach (var c in name ?? "?") h = h * 31 + c;
+        var letter = (name ?? "?").TrimStart('.', ' ').FirstOrDefault(char.IsLetterOrDigit);
+        var box = new Border
+        {
+            Width = 22,
+            Height = 22,
+            CornerRadius = new CornerRadius(5),
+            Margin = new Thickness(0, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(tones[Math.Abs(h % tones.Length)])),
+            Child = new TextBlock
+            {
+                Text = char.ToUpper(letter == default ? '?' : letter).ToString(),
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 11,
+                Foreground = B("Text"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+        if (!string.IsNullOrWhiteSpace(spec))
+            _ = Task.Run(() => FileIcons.Get(spec)).ContinueWith(t =>
+            {
+                if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
+                box.Background = Brushes.Transparent;
+                var img = new Image { Source = t.Result, Width = 20, Height = 20 };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                box.Child = img;
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        return box;
+    }
+
+    /// <summary>Компактная 1-строчная строка автозагрузки: [CheckBox] [22×22] Название · издатель | [Источник] [⋯].</summary>
     private Border StartRow(StartupItem it)
     {
         string name = it.Title ?? it.Name;
-        var ico = FileIconBox(name, it.IconPath ?? "");   // значок найден заранее в Startup.List()
-        var title = new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis,
-                                    ToolTip = it.Title != null && it.Title != it.Name ? $"{it.Title}\n{it.Name}" : null };
-        var line = new TitleLine(title);
-        line.Children.Add(StartSourcePill(it.Kind));
-        if (AdvicePolicy.StartupIgnored(_settings, it)) line.Children.Add(Chip("Нужна", "Sub"));
+        var ico = CompactStartIcon(name, it.IconPath ?? "");
+        var meta = StartInlineMeta(it);
+        var title = new TextBlock
+        {
+            FontSize = 13.5,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        title.Inlines.Add(new Run(name) { FontWeight = FontWeights.Medium, Foreground = B("Text") });
+        if (!string.IsNullOrWhiteSpace(meta) && !string.Equals(meta, name, StringComparison.OrdinalIgnoreCase))
+            title.Inlines.Add(new Run("  ·  " + meta) { FontSize = 12.5, Foreground = B("Sub") });
+
+        UIElement left = AdvicePolicy.StartupIgnored(_settings, it)
+            ? new TitleLine(title, TagChip("Нужна", "Sub"))
+            : title;
+
         // галочка = запускается с Windows; изменение — кнопкой «Применить»
         var cb = new CheckBox { IsChecked = _startSel.Contains(it) ? !it.Enabled : it.Enabled };
         void Changed() { if (cb.IsChecked != it.Enabled) _startSel.Add(it); else _startSel.Remove(it); UpdateStartSummary(); }
@@ -249,8 +288,6 @@ public partial class MainWindow
         cb.Unchecked += (_, _) => Changed();
         _startChecks.Add((it, cb));
 
-        var more = new Button { Content = "", FontFamily = (FontFamily)FindResource("Icons"), Style = (Style)FindResource("Ghost"), Padding = new Thickness(9, 7, 9, 7),
-                                Margin = new Thickness(8, 0, -4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Ещё" };
         var menu = new ContextMenu();
         var ignore = new MenuItem { Header = "Не предлагать отключать", IsCheckable = true, IsChecked = AdvicePolicy.StartupIgnored(_settings, it) };
         ignore.Click += (_, _) =>
@@ -278,10 +315,17 @@ public partial class MainWindow
             mi.Click += (_, _) => Fire(() => RemoveStartAsync(it), "Автозагрузка");
             menu.Items.Add(mi);
         }
-        more.ContextMenu = menu;
-        more.Click += (_, _) => { menu.PlacementTarget = more; menu.Placement = PlacementMode.Bottom; menu.IsOpen = true; };
+        var more = MoreButton(menu);
         if (menu.Items.Count == 0) more.Visibility = Visibility.Hidden;   // место остаётся — строки стоят ровно
-        return SelRow(ico, line, StartWhat(it), cb, more, string.IsNullOrWhiteSpace(it.Command) ? null : it.Command);
+
+        var tipParts = new List<string> { it.Title != null && it.Title != it.Name ? $"{it.Title} ({it.Name})" : name };
+        tipParts.Add($"Источник: {StartKindLabel(it.Kind)}");
+        if (!string.IsNullOrWhiteSpace(meta)) tipParts.Add($"Издатель / файл: {meta}");
+        if (!string.IsNullOrWhiteSpace(it.Command)) tipParts.Add(it.Command);
+        else if (!string.IsNullOrWhiteSpace(it.FilePath)) tipParts.Add(it.FilePath);
+        if (it.Protected) tipParts.Add("Системный компонент или защита — лучше не выключать.");
+
+        return CompactSelRow(cb, left, ico, StartSourcePill(it.Kind), more, minHeight: 44, rowTip: string.Join("\n", tipParts));
     }
 
     /// <summary>«Применить»: включить отмеченные, выключить снятые.</summary>

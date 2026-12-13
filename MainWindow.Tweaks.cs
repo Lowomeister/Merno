@@ -61,7 +61,7 @@ public partial class MainWindow
         };
         Search.TextChanged += (_, _) => FilterTweaks();
         foreach (var rb in new[] { TweakFilterAll, TweakFilterChanged, TweakFilterRisk }) rb.Checked += (_, _) => FilterTweaks();
-        NarrowToolbar(TweakFilter);
+        NarrowToolbar(TweakFilter, searchMin: 220);
         BtnApply.Click += (_, _) => Fire(ApplyTweaksAsync, "Применение настроек");
         BtnResetSel.Click += (_, _) => { foreach (var (id, cb) in _tweakChecks) if (cb.IsEnabled) cb.IsChecked = TweakOn(id); };
         TweakRollbackLink.Click += (_, _) => NavRollback.IsChecked = true;
@@ -108,14 +108,29 @@ public partial class MainWindow
     {
         if (filter.Parent is not DockPanel bar) return;
         double height = bar.Height;
+        int origIdx = bar.Children.IndexOf(filter);
         void Sync()
         {
             filter.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            bool narrow = bar.ActualWidth > 0 && bar.ActualWidth - filter.DesiredSize.Width - 12 < searchMin;
+            double otherRight = 0;
+            for (int i = 0; i < bar.Children.Count - 1; i++)
+            {
+                if (bar.Children[i] is FrameworkElement sibling && sibling != filter && sibling.Visibility != Visibility.Collapsed
+                    && DockPanel.GetDock(sibling) == Dock.Right)
+                {
+                    sibling.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    otherRight += sibling.DesiredSize.Width + sibling.Margin.Left + sibling.Margin.Right;
+                }
+            }
+            bool narrow = bar.ActualWidth > 0 && bar.ActualWidth - otherRight - filter.DesiredSize.Width - 12 < searchMin;
             var dock = narrow ? Dock.Bottom : Dock.Right;
             if (DockPanel.GetDock(filter) == dock) return;
+            // При переносе вниз ставим фильтр первым ребёнком DockPanel, чтобы он занял всю ширину,
+            // а остальные правые кнопки остались выровнены по верхней строке с поиском.
+            bar.Children.Remove(filter);
+            bar.Children.Insert(narrow ? 0 : Math.Min(origIdx, bar.Children.Count), filter);
             DockPanel.SetDock(filter, dock);
-            filter.Margin = narrow ? new Thickness(0, 8, 0, 0) : new Thickness(12, 0, 0, 0);
+            filter.Margin = narrow ? new Thickness(0, 8, 0, 0) : new Thickness(10, 0, 0, 0);
             filter.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
             // поиску — прежняя высота, полосе — сколько нужно на две строки
             if (bar.Children.Count > 0 && bar.Children[bar.Children.Count - 1] is FrameworkElement search) search.Height = narrow ? height : double.NaN;
@@ -228,28 +243,64 @@ public partial class MainWindow
         return tb;
     }
 
-    /// <summary>Строка списка с галочкой выбора — общий вид «Настроек Windows», «Автозагрузки» и «Контекстного меню»:
-    /// [галочка] [значок] название + метки, ниже описание (не влезло — «ещё»), справа «⋯». Щелчок по строке ставит/снимает галочку.</summary>
-    private Border SelRow(FrameworkElement icon, UIElement titleLine, string desc, CheckBox cb, Button? more = null, object? descTip = null)
+    /// <summary>Компактная 1-строчная строка списка с галочкой: [CheckBox] [опц. иконка] [левый контент] [правый бейдж/метка] [⋯].
+    /// Щелчок по строке ставит/снимает галочку; подробное описание — в ToolTip.</summary>
+    private Border CompactSelRow(
+        CheckBox cb,
+        UIElement leftContent,
+        FrameworkElement? icon = null,
+        UIElement? rightMeta = null,
+        Button? more = null,
+        double minHeight = 42,
+        object? rowTip = null)
     {
-        var row = new Border { Style = (Style)FindResource("GroupedRow"), Padding = new Thickness(14, 11, 14, 11), MinHeight = 52 };
+        var row = new Border
+        {
+            Style = (Style)FindResource("GroupedRow"),
+            Padding = new Thickness(14, 9, 14, 9),
+            MinHeight = minHeight,
+            ToolTip = rowTip
+        };
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
         cb.Style = (Style)FindResource("Check");
         cb.VerticalAlignment = VerticalAlignment.Center;
         cb.Margin = new Thickness(0, 0, 12, 0);
         Grid.SetColumn(cb, 0);
-        Grid.SetColumn(icon, 1);
-        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(sp, 2);
-        sp.Children.Add(titleLine);
-        if (!string.IsNullOrWhiteSpace(desc))
-            sp.Children.Add(new ExpandText(Typo.Nbsp(desc) ?? "") { Margin = new Thickness(0, 3, 0, 0), ToolTip = descTip });
-        g.Children.Add(cb); g.Children.Add(icon); g.Children.Add(sp);
-        if (more != null) { Grid.SetColumn(more, 3); g.Children.Add(more); }
+        g.Children.Add(cb);
+
+        if (icon != null)
+        {
+            Grid.SetColumn(icon, 1);
+            g.Children.Add(icon);
+        }
+
+        if (leftContent is FrameworkElement fe) fe.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(leftContent, 2);
+        g.Children.Add(leftContent);
+
+        if (rightMeta != null)
+        {
+            if (rightMeta is FrameworkElement rm)
+            {
+                rm.VerticalAlignment = VerticalAlignment.Center;
+                rm.Margin = new Thickness(12, 0, 0, 0);
+            }
+            Grid.SetColumn(rightMeta, 3);
+            g.Children.Add(rightMeta);
+        }
+
+        if (more != null)
+        {
+            Grid.SetColumn(more, 4);
+            g.Children.Add(more);
+        }
+
         row.Child = g;
         row.Cursor = cb.IsEnabled ? System.Windows.Input.Cursors.Hand : null;
         cb.IsEnabledChanged += (_, _) => row.Cursor = cb.IsEnabled ? System.Windows.Input.Cursors.Hand : null;
@@ -265,8 +316,8 @@ public partial class MainWindow
     /// <summary>Кнопка «⋯» с выпадающим меню.</summary>
     private Button MoreButton(ContextMenu menu)
     {
-        var more = new Button { Content = "", FontFamily = (FontFamily)FindResource("Icons"), Style = (Style)FindResource("Ghost"), Padding = new Thickness(9, 7, 9, 7),
-                                Margin = new Thickness(8, 0, -4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Ещё" };
+        var more = new Button { Content = "", FontFamily = (FontFamily)FindResource("Icons"), Style = (Style)FindResource("Ghost"), Padding = new Thickness(8, 5, 8, 5),
+                                Margin = new Thickness(6, 0, -4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Ещё" };
         more.ContextMenu = menu;
         more.Click += (_, _) => { menu.PlacementTarget = more; menu.Placement = PlacementMode.Bottom; menu.IsOpen = true; };
         return more;
@@ -330,35 +381,52 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Значок раздела для плитки слева (как у окон в «Быстром доступе»).</summary>
-    private static string TweakGlyph(string cat) => cat switch
-    {
-        "Производительность" => "", "Игры" => "", "Конфиденциальность" => "", "Интерфейс" => "",
-        "Удобство" => "", "Проводник" => "", "Службы" => "", "Обновления" => "",
-        "Защита Windows" => "", "Приложения" => "", _ => ""
-    };
-
-    /// <summary>Строка настройки: галочка показывает текущее состояние, изменения применяются кнопкой «Применить».</summary>
+    /// <summary>Компактная 1-строчная строка настройки: [CheckBox] Название слева, [Осторожно/Риск] + [⋯] справа, описание в ToolTip.</summary>
     private Border TweakRow(Tweak t, bool ok, bool applied)
     {
-        var tile = new Border { Style = (Style)FindResource("IconTile"),
-                                Child = new TextBlock { Text = TweakGlyph(t.Cat), Style = (Style)FindResource("IconGlyph") } };
-        // название ужимается «…» первым; за ним метки: плашки риска, серый текст — прочее
-        var title = new TextBlock { Text = t.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
-        // коротко: длинное «не подходит этому компьютеру» обрезало название даже на 1920
-        var tags = new List<UIElement>();
-        if (t.Risk == 1) tags.Add(TagChip("Осторожно", "Warn"));
-        if (t.Risk == 2) tags.Add(TagChip("Риск", "Bad", "Может сломать Windows"));
-        if (!ok) { var notFit = TagText("не подходит"); notFit.ToolTip = "Не подходит этому компьютеру: не действует в этой версии, редакции или с этими настройками Windows"; tags.Add(notFit); }
-        var line = new TitleLine(title, tags.ToArray());
+        var title = new TextBlock
+        {
+            Text = t.Name,
+            FontSize = 13.5,
+            FontWeight = FontWeights.Medium,
+            Foreground = B("Text"),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        UIElement left;
+        if (!ok)
+        {
+            var notFit = TagText("не подходит", "Sub", 12);
+            notFit.ToolTip = "Не подходит этому компьютеру: не действует в этой версии, редакции или с этими настройками Windows";
+            left = new TitleLine(title, notFit);
+        }
+        else
+        {
+            left = title;
+        }
+
+        UIElement? rightTag = t.Risk switch
+        {
+            1 => Chip("Осторожно", "Warn"),
+            2 => new Border
+            {
+                Child = Chip("Риск", "Bad"),
+                ToolTip = "Может сломать Windows"
+            },
+            _ => null
+        };
+
         // галочка = состояние; изменения — кнопкой «Применить». Сделанное без отмены (удалённые приложения) снять нельзя
         bool keep = _tweakSel.Contains(t.Id);   // после перестройки списка ручной выбор сохраняется
-        var cb = new CheckBox { IsEnabled = ok && (!applied || t.CanRevert), IsChecked = keep ? !applied : applied,
-                                ToolTip = applied && !t.CanRevert ? "Уже сделано. Отменить кнопкой нельзя" : null };
+        var cb = new CheckBox
+        {
+            IsEnabled = ok && (!applied || t.CanRevert),
+            IsChecked = keep ? !applied : applied,
+            ToolTip = applied && !t.CanRevert ? "Уже сделано. Отменить кнопкой нельзя" : null
+        };
         void Changed() { if (cb.IsChecked != applied) _tweakSel.Add(t.Id); else _tweakSel.Remove(t.Id); UpdateCount(); }
         cb.Checked += (_, _) => Changed();
         cb.Unchecked += (_, _) => Changed();
-        // «Подробнее» — только когда есть что добавить к описанию под названием, а не повторять его
+
         var menu = new ContextMenu();
         string details = TweakDetails(t);
         if (details.Length > 0)
@@ -369,7 +437,14 @@ public partial class MainWindow
         }
         var more = MoreButton(menu);
         if (menu.Items.Count == 0) more.Visibility = Visibility.Hidden;   // место остаётся — строки стоят ровно
-        var row = SelRow(tile, line, t.Desc, cb, more);
+
+        var tipParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(t.Desc)) tipParts.Add(Typo.Nbsp(t.Desc)!);
+        if (t.Reboot) tipParts.Add("Нужна перезагрузка.");
+        if (!ok) tipParts.Add("Не подходит этому компьютеру: не действует в этой версии или редакции Windows.");
+        string? rowTip = tipParts.Count > 0 ? string.Join("\n\n", tipParts) : null;
+
+        var row = CompactSelRow(cb, left, icon: null, rightMeta: rightTag, more: more, minHeight: 42, rowTip: rowTip);
         if (!ok) row.Opacity = 0.5;
         _tweakChecks[t.Id] = cb; _tweakRows[t.Id] = row;
         return row;
