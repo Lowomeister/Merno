@@ -3,9 +3,11 @@
 
 #nullable enable
 
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Text;
-using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace Merno.Core;
 
@@ -38,15 +40,125 @@ public static class Autostart
     }
 
     /// <summary>Путь программы в задании; null — задания нет.</summary>
-    public static string? TaskCommand()
+    public static string? TaskCommand() =>
+        TaskCommandFrom(
+            () => TryReadTaskCommandCom(TaskName),
+            () => Sh.Run(Schtasks, $"/Query /TN \"{TaskName}\" /XML", 15_000, quiet: true));
+
+    internal static string? TaskCommandFrom(
+        Func<(bool Handled, string? Command)> comQuery,
+        Func<(int Code, string Output)> schtasksQuery)
     {
-        // Get-ScheduledTask отдаёт готовую строку в UTF-8, без разбора XML в OEM-кодировке
-        var (code, o) = Sh.PS(@"$t = Get-ScheduledTask -TaskName 'Merno' -ErrorAction SilentlyContinue
-if (-not $t) { 'MERNO_NO_TASK' } else { $a = @($t.Actions | Select-Object -First 1); if ($a.Count -gt 0) { $a[0].Execute } }", 15_000);
-        if (code != 0) return null;
-        string text = o.Trim();
-        if (text.Length == 0 || text.Contains("MERNO_NO_TASK", StringComparison.Ordinal)) return null;
-        return text.Trim().Trim('"');
+        var (handled, cmd) = comQuery();
+        if (handled) return NormalizeTaskCommand(cmd);
+        var (code, xml) = schtasksQuery();
+        return code == 0 ? ParseTaskCommandXml(xml) : null;
+    }
+
+    internal static string? NormalizeTaskCommand(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        string text = raw.Trim().Trim('"').Trim();
+        return text.Length == 0 ? null : text;
+    }
+
+    /// <summary>Извлекает путь исполняемого файла из XML задания Планировщика (узел Exec/Command).</summary>
+    internal static string? ParseTaskCommandXml(string? xml)
+    {
+        if (string.IsNullOrWhiteSpace(xml)) return null;
+        string trimmed = xml.Trim().TrimStart('\uFEFF');
+        if (trimmed.Length == 0) return null;
+        try
+        {
+            var settings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null
+            };
+            using var sr = new StringReader(trimmed);
+            using var reader = XmlReader.Create(sr, settings);
+            var doc = XDocument.Load(reader);
+            var exec = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Exec");
+            var cmd = exec?.Elements().FirstOrDefault(e => e.Name.LocalName == "Command")?.Value;
+            return NormalizeTaskCommand(cmd);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Быстрое чтение команды задания через COM Schedule.Service без запуска PowerShell.</summary>
+    internal static (bool Handled, string? Command) TryReadTaskCommandCom(string taskName)
+    {
+        if (string.IsNullOrWhiteSpace(taskName)) return (true, null);
+        object? svcObj = null;
+        object? rootObj = null;
+        object? taskObj = null;
+        object? defObj = null;
+        object? actionsObj = null;
+        object? actObj = null;
+        try
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service");
+            if (type == null) return (false, null);
+            svcObj = Activator.CreateInstance(type);
+            if (svcObj == null) return (false, null);
+            dynamic svc = svcObj;
+            svc.Connect();
+            rootObj = svc.GetFolder("\\");
+            if (rootObj == null) return (false, null);
+            try
+            {
+                taskObj = ((dynamic)rootObj).GetTask(taskName);
+            }
+            catch (FileNotFoundException)
+            {
+                return (true, null);
+            }
+            catch (COMException cex) when (cex.HResult == unchecked((int)0x80070002) || cex.HResult == unchecked((int)0x80070003))
+            {
+                return (true, null);
+            }
+            if (taskObj == null) return (true, null);
+            defObj = ((dynamic)taskObj).Definition;
+            if (defObj == null) return (true, null);
+            actionsObj = ((dynamic)defObj).Actions;
+            if (actionsObj == null) return (true, null);
+            dynamic actions = actionsObj;
+            int count = (int)actions.Count;
+            if (count <= 0) return (true, null);
+            for (int i = 1; i <= count; i++)
+            {
+                actObj = actions[i];
+                if (actObj == null) continue;
+                try
+                {
+                    dynamic act = actObj;
+                    if ((int)act.Type == 0) // TASK_ACTION_EXEC = 0
+                        return (true, NormalizeTaskCommand((string?)act.Path));
+                }
+                finally
+                {
+                    Marshal.ReleaseComObject(actObj);
+                    actObj = null;
+                }
+            }
+            return (true, null);
+        }
+        catch
+        {
+            return (false, null);
+        }
+        finally
+        {
+            if (actObj != null) try { Marshal.ReleaseComObject(actObj); } catch { }
+            if (actionsObj != null) try { Marshal.ReleaseComObject(actionsObj); } catch { }
+            if (defObj != null) try { Marshal.ReleaseComObject(defObj); } catch { }
+            if (taskObj != null) try { Marshal.ReleaseComObject(taskObj); } catch { }
+            if (rootObj != null) try { Marshal.ReleaseComObject(rootObj); } catch { }
+            if (svcObj != null) try { Marshal.ReleaseComObject(svcObj); } catch { }
+        }
     }
 
     public static bool IsEnabled() => TaskCommand() != null;
