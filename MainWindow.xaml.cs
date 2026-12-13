@@ -87,8 +87,8 @@ public partial class MainWindow : Window
         BtnLogo.Click += (_, _) => NavHome.IsChecked = true;
         BtnBack.Click += (_, _) => GoBack();
         BtnForward.Click += (_, _) => GoForward();
-        // плитки «Инструментов»: столько колонок, сколько помещается (2–4), чтобы не было пустых полей и тесноты
-        ToolList.SizeChanged += (_, e) => { int n = Math.Clamp((int)(e.NewSize.Width / 330), 2, 4); if (ToolList.Columns != n) ToolList.Columns = n; };
+        // плитки «Инструментов»: 2 или 3 колонки (6 плиток всегда ложатся ровной сеткой 2×3 или 3×2)
+        ToolList.SizeChanged += (_, e) => { int n = e.NewSize.Width < 700 ? 2 : 3; if (ToolList.Columns != n) ToolList.Columns = n; };
         // Alt+← / Alt+→ и боковые кнопки мыши «назад» / «вперёд»
         PreviewKeyDown += (_, e) =>
         {
@@ -286,7 +286,8 @@ public partial class MainWindow : Window
 
         BuildHelp();
         BuildTools();
-        // боковые карточки страниц на каркасе PageShell
+        InitToolsPage();   // MainWindow.Tools.cs: таймер выключения и быстрые системные утилиты
+        // боковые переходы страниц на каркасе PageShell
         BtnToolsRollback.Click += (_, _) => NavRollback.IsChecked = true;
         BtnToolsContact.Click += (_, _) => NavContact.IsChecked = true;
         BtnQuickEdit.Click += (_, _) => EditQuick();
@@ -1082,14 +1083,14 @@ public partial class MainWindow : Window
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var ic = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 22, Foreground = B("Accent"), Margin = new Thickness(0, 0, 0, 10) };
-            var t = new TextBlock { Text = title, FontSize = 15.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
-            var d = new TextBlock { Text = Typo.Nbsp(desc), Style = (Style)FindResource("SubText"), FontSize = 13, Margin = new Thickness(0, 4, 12, 0), TextWrapping = TextWrapping.Wrap };
-            var arrow = new TextBlock { Text = "\uE72A", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 14, Foreground = B("Accent"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 2) };
+            var ic = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 18, Foreground = B("Accent"), Margin = new Thickness(0, 0, 0, 8) };
+            var t = new TextBlock { Text = title, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
+            var d = new TextBlock { Text = Typo.Nbsp(desc), Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 4, 12, 0), TextWrapping = TextWrapping.Wrap };
+            var arrow = new TextBlock { Text = "\uE72A", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12.5, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 2) };
             Grid.SetRow(t, 1); Grid.SetRow(d, 2); Grid.SetColumn(arrow, 1); Grid.SetRow(arrow, 2);
             Grid.SetColumnSpan(ic, 2); Grid.SetColumnSpan(t, 2);
             g.Children.Add(ic); g.Children.Add(t); g.Children.Add(d); g.Children.Add(arrow);
-            var tile = new Button { Style = (Style)FindResource("Tile"), Content = g, Margin = new Thickness(0, 0, 12, 12) };
+            var tile = new Button { Style = (Style)FindResource("Tile"), Content = g, Padding = new Thickness(16, 14, 14, 13), Margin = new Thickness(0, 0, 10, 10) };
             tile.Click += (_, _) =>
             {
                 if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
