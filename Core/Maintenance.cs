@@ -23,6 +23,8 @@ public class CleanTarget
     public int MinAgeHours;
     /// <summary>Сколько найдено штук (для остатков программ: записи + папки). Нужен, когда места они почти не занимают.</summary>
     public int Count;
+    /// <summary>Требуются ли права администратора (корзина, %TEMP%, миниатюры и кэш шейдеров принадлежат текущему пользователю).</summary>
+    public bool NeedsAdmin => Id is not ("recycle" or "tmp_user" or "thumbs" or "shader");
 }
 
 public static class Cleaner

@@ -47,14 +47,7 @@ public partial class MainWindow
         BtnMenuExplorer.Click += (_, _) => Fire(async () =>
         {
             if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
-            if (!App.IsAdmin)
-            {
-                var jr = await RunElevatedJobAsync(new ElevatedJob { RestartExplorer = true }, "Перезапускаю Проводник с правами администратора…");
-                if (jr == null) return;
-                _menuNeedsRestart = false; UpdateMenuSummary(); SetStatus(string.IsNullOrEmpty(jr.Message) ? "Готово" : jr.Message);
-                return;
-            }
-            if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer)) { _menuNeedsRestart = false; UpdateMenuSummary(); SetStatus("Готово"); }
+            if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer, adminRequired: false)) { _menuNeedsRestart = false; UpdateMenuSummary(); SetStatus("Готово"); }
         }, "Проводник");
         MenuSearch.TextChanged += (_, _) => FilterMenu();
         foreach (var rb in new[] { MenuFilterAll, MenuFilterShown, MenuFilterHidden }) rb.Checked += (_, _) => FilterMenu();
@@ -70,18 +63,9 @@ public partial class MainWindow
         if (_menuClassicGuard) return;
         void Revert() { _menuClassicGuard = true; MenuClassic.IsChecked = !on; _menuClassicGuard = false; }
         if (_busy) { Revert(); SetStatus("Подождите, Merno ещё занят"); return; }
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(new ElevatedJob { ClassicMenu = on }, on ? "Включаю меню Windows 10 с правами администратора…" : "Включаю меню Windows 11 с правами администратора…");
-            if (jr == null || !string.IsNullOrEmpty(jr.Message)) { Revert(); if (!string.IsNullOrEmpty(jr?.Message)) SetStatus(jr.Message); return; }
-            _menuNeedsRestart = false;
-            UpdateMenuSummary();
-            SetStatus(on ? "Меню правой кнопки как в Windows 10 включено" : "Меню Windows 11 включено");
-            return;
-        }
         try
         {
-            if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }))
+            if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }, adminRequired: false))
             { Revert(); return; }
             _menuNeedsRestart = false;
             UpdateMenuSummary();

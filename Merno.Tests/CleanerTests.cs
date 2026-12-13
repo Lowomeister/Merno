@@ -167,6 +167,21 @@ public class CleanerTests
         }
     }
 
+    [Fact]
+    public void UserOwnedCleanTargetsDoNotRequireAdmin()
+    {
+        var targets = Cleaner.Targets(@"C:\Users\Test", @"C:\Windows", @"C:\ProgramData").ToDictionary(t => t.Id);
+        Assert.False(targets["recycle"].NeedsAdmin);
+        Assert.False(targets["tmp_user"].NeedsAdmin);
+        Assert.False(targets["thumbs"].NeedsAdmin);
+        Assert.False(targets["shader"].NeedsAdmin);
+        Assert.True(targets["tmp_win"].NeedsAdmin);
+        Assert.True(targets["wu"].NeedsAdmin);
+        Assert.True(targets["do"].NeedsAdmin);
+        Assert.True(targets["winsxs"].NeedsAdmin);
+        Assert.True(targets["logs"].NeedsAdmin);
+    }
+
     private sealed class TestArea : IDisposable
     {
         // Только выделенная папка рядом с тестовой сборкой, никакие настоящие кэши Windows не затрагиваются.
