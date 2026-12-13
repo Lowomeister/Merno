@@ -51,12 +51,14 @@ public partial class MainWindow
             page == PageHome || page == PageSystem || page == PageFirstRun ? NavHome :
             page == PageApps || page == PageUninstall || page == PageStore ? NavApps :
             page == PageSettings && SetTabContact.IsChecked == true ? NavContact :
-            page == PageSettings || page == PageRollback || page == PageLog ? NavSettings :
+            page == PageSettings ? NavSettings :
+            page == PageRollback ? NavRollback : page == PageLog ? NavLog :
             page == PageClean ? NavClean : page == PageStartup ? NavStartup : page == PageRuntime ? NavRuntime :
             page == PageDrivers ? (DrvTabWin.IsChecked == true ? NavUpdates : NavDrivers) : page == PageTools ? NavTools : page == PageTweaks ? NavTweaks :
             page == PageMenu ? NavMenu : page == PageQuick ? NavQuick : page == PageHelp ? NavHelp : page == PageSearch ? NavSearch : null;
         if (nav != null && nav.IsChecked != true) { _navSync = true; try { nav.IsChecked = true; } finally { _navSync = false; } }
         if (page.Visibility != Visibility.Visible) ShowPage(page);
+        else SyncHubState(page);
         EnsureIdleStatus();
     }
 
