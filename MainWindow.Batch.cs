@@ -26,28 +26,30 @@ public partial class MainWindow
     private TextBlock? _appsSelCount, _runtimeSelCount;
     private Button? _appsSelInstall, _appsSelRemove, _runtimeSelInstall, _runtimeSelRemove;
 
-    /// <summary>Карточка «Отмеченные» в боковой панели: подсказка, счётчик, «Установить» / «Удалить», «Отметить все» / «Снять».</summary>
+    /// <summary>Секция «Отмеченные» в боковой панели: подсказка, счётчик, «Установить» / «Удалить», «Отметить все» / «Снять».</summary>
     private (TextBlock Count, Button Install, Button Remove) BuildSelCard(Panel host, string hint, Func<Task> install, Func<Task> remove,
                                                                            Dictionary<string, CheckBox> checks, HashSet<string> sel, string what)
     {
         host.Children.Clear();
         checks.Clear();
-        host.Children.Add(new TextBlock { Text = "Отмеченные", FontWeight = FontWeights.SemiBold, FontSize = 15, Foreground = B("Text") });
-        var count = new TextBlock { Style = (Style)FindResource("SubText"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 12), Text = Typo.Nbsp(hint) };
+        host.Children.Add(new TextBlock { Text = "ОТМЕЧЕННЫЕ", Style = (Style)FindResource("RailSecTitle"), Margin = new Thickness(0, 0, 0, 6) });
+        var count = new TextBlock { Style = (Style)FindResource("SubText"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0), Text = Typo.Nbsp(hint) };
         host.Children.Add(count);
+        var actions = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
         var inst = new Button { Content = "Установить отмеченные", Style = (Style)FindResource("Primary"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8) };
         inst.Click += (_, _) => Fire(install, "Установка " + what);
         var rm = new Button { Content = "Удалить отмеченные", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8) };
         rm.Click += (_, _) => Fire(remove, "Удаление " + what);
-        host.Children.Add(inst); host.Children.Add(rm);
+        actions.Children.Add(inst); actions.Children.Add(rm);
         var two = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
         var all = new Button { Content = "Отметить все", Margin = new Thickness(0, 0, 4, 0) };
         all.Click += (_, _) => SetAllSelected(checks, sel, true);
         var none = new Button { Content = "Снять все", Margin = new Thickness(4, 0, 0, 0) };
         none.Click += (_, _) => SetAllSelected(checks, sel, false);
         two.Children.Add(all); two.Children.Add(none);
-        host.Children.Add(two);
-        inst.Tag = two;   // строку «Отметить все / Снять» показываем вместе с кнопками
+        actions.Children.Add(two);
+        host.Children.Add(actions);
+        inst.Tag = actions;   // блок кнопок показываем вместе с первой галочкой, без пустого отступа когда ничего не отмечено
         return (count, inst, rm);
     }
 
@@ -405,12 +407,12 @@ public partial class MainWindow
 
     private Task<bool> ConfirmCloseRunningAsync(AppItem a) => ConfirmCloseProcessesAsync(Uninstall.RunningFor(a), a.name);
 
-    /// <summary>Пока ничего не отмечено — в карточке только подсказка; кнопки появляются вместе с первой галочкой и только нужные.</summary>
+    /// <summary>Пока ничего не отмечено — в секции только подсказка; кнопки появляются вместе с первой галочкой и только нужные.</summary>
     private static void ShowSelButtons(Button? inst, Button? rm, bool any, bool canInstall, bool canRemove)
     {
         if (inst == null || rm == null) return;
         inst.Visibility = any && canInstall ? Visibility.Visible : Visibility.Collapsed;
         rm.Visibility = any && canRemove ? Visibility.Visible : Visibility.Collapsed;
-        if (inst.Tag is UIElement two) two.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        if (inst.Tag is UIElement actions) actions.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
     }
 }

@@ -94,7 +94,37 @@
         <Setter Property="FontSize" Value="11"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Foreground" Value="{StaticResource Sub}"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
         <Setter Property="Margin" Value="0,0,0,10"/>
+    </Style>
+
+    <!-- Тонкий горизонтальный разделитель секций в правом инспекторе -->
+    <Style x:Key="RailDivider" TargetType="Border">
+        <Setter Property="Height" Value="1"/>
+        <Setter Property="Background" Value="{StaticResource Line}"/>
+        <Setter Property="Margin" Value="0,18,0,18"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+    </Style>
+
+    <!-- Групповая таблица настроек/сводок: единая поверхность + строки с 1px разделителем -->
+    <Style x:Key="GroupedSurface" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource Panel}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+    </Style>
+    <Style x:Key="GroupedRow" TargetType="Border">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        <Setter Property="Padding" Value="16,13"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource CardHover}"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <!-- Панель: для блоков-сводок, не для каждой строки -->
@@ -106,19 +136,19 @@
         <Setter Property="BorderThickness" Value="1"/>
     </Style>
 
-    <!-- Строка списка: только разделитель снизу -->
+    <!-- Строка списка: тихий 1px разделитель снизу, аккуратная подсветка при наведении -->
     <Style x:Key="Row" TargetType="Border">
-        <!-- линия между пунктами — заметнее обычной, чтобы пункты не сливались -->
-        <Setter Property="BorderBrush" Value="#344042"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
         <Setter Property="BorderThickness" Value="0,0,0,1"/>
         <Setter Property="Padding" Value="12,10,12,10"/>
-        <Setter Property="MinHeight" Value="60"/>
+        <Setter Property="MinHeight" Value="56"/>
         <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
         <Style.Triggers>
-            <!-- чередование фона через строку: FlowColumns ставит Uid="alt" чётным рядам -->
+            <!-- еле заметное чередование фона через строку: FlowColumns ставит Uid="alt" чётным рядам -->
             <Trigger Property="Uid" Value="alt">
-                <Setter Property="Background" Value="#182023"/>
+                <Setter Property="Background" Value="#171E21"/>
             </Trigger>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="{StaticResource CardHover}"/>
@@ -126,21 +156,22 @@
         </Style.Triggers>
     </Style>
 
-    <!-- Плашка: строка с тонкой рамкой и зазором — общий вид списков («Быстрый доступ», «Настройки Windows»,
-         «Контекстное меню», «Настройки»). FlowColumns считает её такой же строкой, как Row. -->
+    <!-- Плашка: спокойная плоская строка с деликатной рамкой и компактным зазором. FlowColumns считает её такой же строкой, как Row. -->
     <Style x:Key="Plate" TargetType="Border" BasedOn="{StaticResource Row}">
         <Setter Property="Background" Value="{StaticResource Panel}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+        <Setter Property="BorderBrush" Value="#232C2F"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="8"/>
-        <Setter Property="Margin" Value="0,0,0,6"/>
-        <Setter Property="Padding" Value="14,11,14,11"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="Margin" Value="0,0,0,5"/>
+        <Setter Property="Padding" Value="14,10,14,10"/>
+        <Setter Property="MinHeight" Value="54"/>
         <Style.Triggers>
             <Trigger Property="Uid" Value="alt">
                 <Setter Property="Background" Value="{StaticResource Panel}"/>
             </Trigger>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="{StaticResource CardHover}"/>
+                <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
             </Trigger>
         </Style.Triggers>
     </Style>

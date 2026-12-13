@@ -25,9 +25,10 @@ public partial class MainWindow
     {
         // заголовок переносится в узкой карточке, а не уходит за край
         var head = new DockPanel { Margin = new Thickness(18, 15, 18, 6) };
+        TextBlock? hic = null;
         if (!string.IsNullOrEmpty(glyph))
         {
-            var hic = new TextBlock
+            hic = new TextBlock
             {
                 Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 15,
                 Foreground = glyphBrush ?? B("Accent"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 3, 10, 0)
@@ -35,11 +36,12 @@ public partial class MainWindow
             DockPanel.SetDock(hic, Dock.Left);
             head.Children.Add(hic);
         }
-        head.Children.Add(new TextBlock
+        var titleBlock = new TextBlock
         {
             Text = title, Style = (Style)FindResource("H2"), FontSize = 15.5,
             FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
-        });
+        };
+        head.Children.Add(titleBlock);
 
         var body = new StackPanel { Margin = new Thickness(8, 0, 8, 8) };
         var root = new StackPanel();
@@ -55,6 +57,24 @@ public partial class MainWindow
         {
             Style = (Style)FindResource("CardBorder"), CornerRadius = new CornerRadius(8), Padding = new Thickness(0),
             Margin = new Thickness(0, 0, 0, 12), Child = root
+        };
+        // В плоском правом инспекторе («Мой компьютер» → Температура) убираем лишнюю внешнюю рамку и выравниваем стиль заголовка под RailSecTitle
+        card.Loaded += (_, _) =>
+        {
+            if (card.Parent is not FrameworkElement host || host.Name != "SysTemps") return;
+            card.Background = Brushes.Transparent;
+            card.BorderThickness = new Thickness(0);
+            card.CornerRadius = new CornerRadius(0);
+            card.Margin = new Thickness(0);
+            head.Margin = new Thickness(0, 0, 0, 8);
+            if (hic != null) hic.Visibility = Visibility.Collapsed;
+            titleBlock.ClearValue(TextBlock.FontSizeProperty);
+            titleBlock.ClearValue(TextBlock.FontWeightProperty);
+            titleBlock.ClearValue(TextBlock.ForegroundProperty);
+            titleBlock.Style = (Style)FindResource("RailSecTitle");
+            titleBlock.Text = title.ToUpperInvariant();
+            titleBlock.Margin = new Thickness(0);
+            body.Margin = new Thickness(-12, 0, -12, 0);
         };
         return (card, body);
     }
