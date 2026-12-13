@@ -82,13 +82,20 @@ public class MenuPreviewTests
     }
 
     [Fact]
-    public void Build_IncludesStandardBuiltInsAndLiveItemsWithoutAlreadyHiddenByDefault()
+    public void Build_Win11ModeShowsQuickBarAndMoreOptionsWithoutClassicCutCopyRows()
     {
         var items = SampleItems();
-        var model = MenuPreviewBuilder.Build(items, MenuScope.All);
+        var model = MenuPreviewBuilder.Build(items, MenuScope.All, isClassic: false);
 
         Assert.Equal(MenuScope.Files, model.Scope);
         Assert.Equal("Файлы", model.ScopeLabel);
+        Assert.False(model.IsClassicMode);
+        Assert.True(model.ShowWin11QuickBar);
+        Assert.True(model.ShowWin11MoreOptions);
+        Assert.Equal("Проводник · Файл", model.Scene.Breadcrumb);
+        Assert.Equal("Документ.pdf", model.Scene.TargetName);
+        Assert.False(model.Scene.IsDesktop);
+
         Assert.Equal(5, model.TotalMatchingCount);
         Assert.Equal(4, model.ActiveCount);
         Assert.Equal(1, model.AlreadyHiddenCount);
@@ -98,8 +105,9 @@ public class MenuPreviewTests
 
         var builtIns = model.Entries.Where(e => e.Kind == MenuPreviewEntryKind.BuiltIn).Select(e => e.Label).ToList();
         Assert.Contains("Открыть", builtIns);
-        Assert.Contains("Вырезать / Копировать", builtIns);
         Assert.Contains("Свойства", builtIns);
+        Assert.DoesNotContain("Вырезать", builtIns);
+        Assert.DoesNotContain("Копировать", builtIns);
         Assert.Equal(builtIns.Count, model.BuiltInCount);
 
         var liveLabels = model.Entries.Where(e => e.Kind == MenuPreviewEntryKind.Item).Select(e => e.Label).ToList();
@@ -111,6 +119,36 @@ public class MenuPreviewTests
         var shareEntry = model.Entries.Single(e => e.Label == "Поделиться");
         Assert.True(shareEntry.IsJunk);
         Assert.Equal(MenuPreviewItemState.Visible, shareEntry.State);
+        Assert.Equal(MenuPreviewIconKind.Share, shareEntry.Icon);
+
+        var sevenZipEntry = model.Entries.Single(e => e.Label == "7-Zip");
+        Assert.Equal(MenuPreviewIconKind.Archive, sevenZipEntry.Icon);
+        Assert.True(sevenZipEntry.HasSubmenu);
+    }
+
+    [Fact]
+    public void Build_Win10ClassicModeHidesWin11ChromeAndShowsClassicActionRows()
+    {
+        var items = SampleItems();
+        var model = MenuPreviewBuilder.Build(items, MenuScope.Files, isClassic: true);
+
+        Assert.True(model.IsClassicMode);
+        Assert.False(model.ShowWin11QuickBar);
+        Assert.False(model.ShowWin11MoreOptions);
+
+        var builtIns = model.Entries.Where(e => e.Kind == MenuPreviewEntryKind.BuiltIn).Select(e => e.Label).ToList();
+        Assert.Contains("Открыть", builtIns);
+        Assert.Contains("Вырезать", builtIns);
+        Assert.Contains("Копировать", builtIns);
+        Assert.Contains("Удалить", builtIns);
+        Assert.Contains("Свойства", builtIns);
+        Assert.Equal(builtIns.Count, model.BuiltInCount);
+
+        var driveClassic = MenuPreviewBuilder.Build(items, MenuScope.Drives, isClassic: true);
+        var driveBuiltIns = driveClassic.Entries.Where(e => e.Kind == MenuPreviewEntryKind.BuiltIn).Select(e => e.Label).ToList();
+        Assert.Contains("Открыть", driveBuiltIns);
+        Assert.Contains("Копировать", driveBuiltIns);
+        Assert.Contains("Свойства", driveBuiltIns);
     }
 
     [Fact]
@@ -144,18 +182,31 @@ public class MenuPreviewTests
     }
 
     [Fact]
-    public void Build_GeneratesDistinctBuiltInsForDesktopAndDrivesAndTruthfulSummary()
+    public void Build_GeneratesDistinctScenesAndBuiltInsForDesktopFoldersAndDrives()
     {
         var items = SampleItems();
 
-        var desktopModel = MenuPreviewBuilder.Build(items, MenuScope.Desktop);
+        var desktopModel = MenuPreviewBuilder.Build(items, MenuScope.Desktop, isClassic: false);
         Assert.Equal("Рабочий стол", desktopModel.ScopeLabel);
+        Assert.Equal("Рабочий стол", desktopModel.Scene.Breadcrumb);
+        Assert.True(desktopModel.Scene.IsDesktop);
+        Assert.False(desktopModel.ShowWin11QuickBar); // На пустом рабочем столе нет Вырезать/Удалить
+        Assert.True(desktopModel.ShowWin11MoreOptions);
+        Assert.Contains(desktopModel.Entries, e => e.Kind == MenuPreviewEntryKind.BuiltIn && e.Label == "Вид" && e.HasSubmenu);
         Assert.Contains(desktopModel.Entries, e => e.Kind == MenuPreviewEntryKind.BuiltIn && e.Label == "Обновить");
+        Assert.Contains(desktopModel.Entries, e => e.Kind == MenuPreviewEntryKind.BuiltIn && e.Label == "Создать" && e.HasSubmenu);
         Assert.Contains(desktopModel.Entries, e => e.Kind == MenuPreviewEntryKind.Item && e.Label == "Git Bash Here");
         Assert.Contains(desktopModel.Entries, e => e.Kind == MenuPreviewEntryKind.Item && e.Label == "Панель управления NVIDIA");
 
-        var driveModel = MenuPreviewBuilder.Build(items, MenuScope.Drives);
+        var folderModel = MenuPreviewBuilder.Build(items, MenuScope.Folders, isClassic: false);
+        Assert.Equal("Проводник · Папка", folderModel.Scene.Breadcrumb);
+        Assert.Equal("Проекты", folderModel.Scene.TargetName);
+        Assert.True(folderModel.ShowWin11QuickBar);
+
+        var driveModel = MenuPreviewBuilder.Build(items, MenuScope.Drives, isClassic: false);
         Assert.Equal("Диски", driveModel.ScopeLabel);
+        Assert.Equal("Этот компьютер · Диск C:", driveModel.Scene.Breadcrumb);
+        Assert.Equal("Диск C:", driveModel.Scene.TargetName);
         Assert.Contains(driveModel.Entries, e => e.Kind == MenuPreviewEntryKind.BuiltIn && e.Label == "Открыть");
         Assert.Contains(driveModel.Entries, e => e.Kind == MenuPreviewEntryKind.BuiltIn && e.Label == "Свойства");
         Assert.Contains(driveModel.Entries, e => e.Kind == MenuPreviewEntryKind.Item && e.Label == "Проверить диск в утилите");
@@ -173,5 +224,99 @@ public class MenuPreviewTests
         Assert.Contains("Файлы", pendingSummary);
         Assert.Contains("уберётся: 1", pendingSummary);
         Assert.DoesNotContain("мс", pendingSummary, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("Открыть", "Open")]
+    [InlineData("Печать (для картинок)", "Print")]
+    [InlineData("Проверить с помощью Microsoft Defender", "Shield")]
+    [InlineData("Отправить", "Send")]
+    [InlineData("Поделиться", "Share")]
+    [InlineData("7-Zip Shell Extension", "Archive")]
+    [InlineData("Compressed Archive Folder Context Menu", "Archive")]
+    [InlineData("Изменить в Clipchamp", "Media")]
+    [InlineData("Воспроизвести в VLC", "Media")]
+    [InlineData("Воспроизведение с помощью Медиаплеера", "Media")]
+    [InlineData("Добавить в Медиаплеер очередь воспроизведения", "Media")]
+    [InlineData("Сделать фоном рабочего стола", "Image")]
+    [InlineData("Удалить объект («Фотографии»)", "Image")]
+    [InlineData("Открыть в Терминале", "Terminal")]
+    [InlineData("Git Bash Here", "Terminal")]
+    [InlineData("Добавить в библиотеку", "Folder")]
+    [InlineData("Изменить в Блокноте", "Edit")]
+    [InlineData("Панель управления NVIDIA", "Properties")]
+    [InlineData("Неизвестная утилита", "App")]
+    public void ClassifyIcon_MapsContextualFluentCategoriesAccurately(string label, string expectedKind)
+    {
+        var actual = MenuPreviewBuilder.ClassifyIcon(label);
+        Assert.Equal(Enum.Parse<MenuPreviewIconKind>(expectedKind), actual);
+        Assert.False(string.IsNullOrEmpty(MenuPreviewBuilder.IconGlyph(actual)));
+    }
+
+    [Fact]
+    public void ClsidResolution_ResolvesFriendlyNamesFromRegistryOrDllAndNeverExposesRawGuids()
+    {
+        const string guid = "{a2a9545d-a0c2-42b4-9708-a0b2badd77c9}";
+
+        Assert.True(ShellMenu.IsRawGuid(guid));
+        Assert.True(ShellMenu.IsRawGuid("a2a9545d-a0c2-42b4-9708-a0b2badd77c9"));
+        Assert.False(ShellMenu.IsRawGuid("7-Zip"));
+
+        Assert.True(ShellMenu.IsGenericExtensionName("Shell Extension"));
+        Assert.True(ShellMenu.IsGenericExtensionName("ContextMenuHandler"));
+        Assert.True(ShellMenu.IsGenericExtensionName(guid));
+        Assert.False(ShellMenu.IsGenericExtensionName("7-Zip Shell Extension"));
+
+        // 1. MUIVerb имеет приоритет над сырым GUID
+        Assert.Equal("StartAllBack",
+            ShellMenu.ResolveHandlerDisplayName(guid, null, "StartAllBack", null, guid));
+
+        // 2. Если (Default) — шаблонный «Shell Extension», берём осмысленное имя ключа
+        Assert.Equal("WinRAR",
+            ShellMenu.ResolveHandlerDisplayName("WinRAR", "Shell Extension", null, null, guid));
+
+        // 3. Если ключ — сырой GUID и в CLSID пусто, берём FileDescription из DLL
+        Assert.Equal("StartAllBack main library",
+            ShellMenu.ResolveHandlerDisplayName(
+                guid,
+                null,
+                null,
+                @"C:\Users\Test\AppData\Local\StartAllBack\StartAllBackX64.dll",
+                guid,
+                fileDescriptionLookup: _ => "StartAllBack main library"));
+
+        // 4. Если FileDescription пустой/шаблонный — берём чистое имя DLL без .dll
+        Assert.Equal("StartAllBackX64",
+            ShellMenu.ResolveHandlerDisplayName(
+                guid,
+                "Shell Extension",
+                null,
+                "\"C:\\Users\\Test\\StartAllBack\\StartAllBackX64.dll\"",
+                guid,
+                fileDescriptionLookup: _ => "Shell Extension"));
+
+        // 5. Если и имя DLL шаблонное (shellext.dll) — берём имя папки приложения
+        Assert.Equal("WinRAR",
+            ShellMenu.ResolveHandlerDisplayName(
+                guid,
+                null,
+                null,
+                @"C:\Program Files\WinRAR\shellext.dll",
+                guid,
+                fileDescriptionLookup: _ => null));
+
+        // 6. Если вообще ничего не удалось прочитать — чистая заглушка без сырого {GUID}
+        var fallback = ShellMenu.ResolveHandlerDisplayName(guid, guid, null, null, guid, _ => null);
+        Assert.Equal(ShellMenu.UnknownExtensionFallback, fallback);
+        Assert.False(ShellMenu.IsRawGuid(fallback));
+        Assert.DoesNotContain("{", fallback);
+
+        // 7. Даже если сырой GUID случайно попал в MenuItemInfo.Name, предпросмотр его вычищает
+        var model = MenuPreviewBuilder.Build(
+            [new MenuItemInfo { Name = guid, Where = "Файлы", Hidden = false }],
+            MenuScope.Files);
+        var entry = model.Entries.Single(e => e.Kind == MenuPreviewEntryKind.Item);
+        Assert.Equal(ShellMenu.UnknownExtensionFallback, entry.Label);
+        Assert.DoesNotContain("{", entry.Label);
     }
 }
