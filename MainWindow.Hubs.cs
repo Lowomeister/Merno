@@ -187,7 +187,7 @@ public partial class MainWindow
         else if (isTools)
         {
             AddSubNavTitle("ИНСТРУМЕНТЫ");
-            AddSubNavItem("Восстановление и утилиты", page == PageTools, () => ShowPage(PageTools));
+            AddSubNavItem("Восстановление", page == PageTools, () => ShowPage(PageTools));
             AddSubNavItem("Быстрый доступ", page == PageQuick, () => ShowPage(PageQuick));
             AddSubNavItem("Откат изменений", page == PageRollback, () => ShowPage(PageRollback));
             AddSubNavItem("Журнал", page == PageLog, () => ShowPage(PageLog));
