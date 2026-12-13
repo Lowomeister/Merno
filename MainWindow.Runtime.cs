@@ -311,7 +311,8 @@ public partial class MainWindow
 
     private static void PolishRuntimeRow(Border row, AppItem a)
     {
-        row.Padding = new Thickness(14, 10, 14, 10);
+        row.Padding = new Thickness(14, 9, 14, 9);
+        row.MinHeight = 46;
         if (row.Child is not DockPanel dp) return;
         foreach (UIElement child in dp.Children)
         {
@@ -321,9 +322,9 @@ public partial class MainWindow
             }
             else if (child is Border icon && DockPanel.GetDock(icon) == Dock.Left)
             {
-                icon.Width = 32;
-                icon.Height = 32;
-                icon.CornerRadius = new CornerRadius(8);
+                icon.Width = 24;
+                icon.Height = 24;
+                icon.CornerRadius = new CornerRadius(5);
                 icon.Margin = new Thickness(0, 0, 12, 0);
             }
             else if (child is StackPanel btns && DockPanel.GetDock(btns) == Dock.Right)
@@ -334,10 +335,10 @@ public partial class MainWindow
                     if (b is Button btn)
                     {
                         if (btn.Content as string == "\uE712")
-                            btn.Padding = new Thickness(6, 6, 6, 6);
+                            btn.Padding = new Thickness(7, 4, 7, 4);
                         else
                         {
-                            btn.Padding = new Thickness(12, 5, 12, 5);
+                            btn.Padding = new Thickness(11, 4, 11, 4);
                             btn.FontSize = 12.5;
                         }
                     }
@@ -352,7 +353,7 @@ public partial class MainWindow
                         tl.MinTitle = 220;
                         if (tl.Children.Count > 0 && tl.Children[0] is TextBlock title)
                         {
-                            title.FontSize = 14;
+                            title.FontSize = 13.5;
                             title.ToolTip = a.name;
                         }
                     }
