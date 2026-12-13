@@ -3,6 +3,7 @@
 
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Merno.Core;
 
@@ -155,14 +156,19 @@ public partial class MainWindow
     {
         var box = new Border
         {
-            Width = 32, Height = 32, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center,
-            Background = B("AccentSoft")
+            Style = (Style)FindResource("IconTile"),
+            Margin = new Thickness(0, 0, 12, 0)
         };
         if (img != null)
-            box.Child = new Image { Source = img, Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        {
+            var image = new Image { Source = img, Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+            box.Child = image;
+        }
         else
-            box.Child = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 16, Foreground = B("Accent"),
-                                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        {
+            box.Child = new TextBlock { Text = glyph, Style = (Style)FindResource("IconGlyph"), FontSize = 15.5 };
+        }
         return box;
     }
 
@@ -191,15 +197,162 @@ public partial class MainWindow
 
     private sealed record QuickItem(string Name, string? Info, string Glyph, ImageSource? Img, string File, string? Args, (string Text, Action Act, string? Done)[] Menu);
 
+    private string? _quickCat;   // null = "Все", otherwise "Мои" / "Система" / "Инструменты" / "Параметры"
+    private bool _quickUiWired;
+    private bool _quickCatGuard;
+
+    private void EnsureQuickUiWired()
+    {
+        if (_quickUiWired) return;
+        _quickUiWired = true;
+
+        void SelectCat(string? cat)
+        {
+            if (_quickCatGuard) return;
+            _quickCat = cat;
+            BuildQuickAdv();
+        }
+        QuickCatAll.Checked += (_, _) => SelectCat(null);
+        QuickCatMy.Checked += (_, _) => SelectCat("Мои");
+        QuickCatSys.Checked += (_, _) => SelectCat("Система");
+        QuickCatTools.Checked += (_, _) => SelectCat("Инструменты");
+        QuickCatParams.Checked += (_, _) => SelectCat("Параметры");
+
+        QuickSearchClear.Click += (_, _) =>
+        {
+            QuickSearch.Text = "";
+            QuickSearch.Focus();
+        };
+        QuickSearch.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && QuickSearch.Text.Length > 0)
+            {
+                QuickSearch.Text = "";
+                e.Handled = true;
+            }
+        };
+    }
+
+    private void SelectQuickCategoryTab(RadioButton tab, string? cat)
+    {
+        _quickCatGuard = true;
+        _quickCat = cat;
+        tab.IsChecked = true;
+        _quickCatGuard = false;
+    }
+
+    private Button CreateQuickTile(QuickItem it)
+    {
+        var tile = new Button
+        {
+            Style = (Style)PageQuick.FindResource("QuickLauncherTile"),
+            ToolTip = string.IsNullOrWhiteSpace(it.Info) ? it.Name : $"{it.Name}\n{it.Info}"
+        };
+
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var icon = QuickIcon(it.Glyph, it.Img);
+        Grid.SetColumn(icon, 0);
+
+        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        Grid.SetColumn(sp, 1);
+        sp.Children.Add(new TextBlock
+        {
+            Text = it.Name,
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Text"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap
+        });
+        if (!string.IsNullOrWhiteSpace(it.Info))
+        {
+            sp.Children.Add(new TextBlock
+            {
+                Text = Typo.Nbsp(it.Info),
+                FontSize = 12,
+                Foreground = B("Sub"),
+                Opacity = 0.85,
+                Margin = new Thickness(0, 2, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap
+            });
+        }
+
+        var launchArrow = new TextBlock
+        {
+            Text = "\uE8A7",
+            FontFamily = (FontFamily)FindResource("Icons"),
+            FontSize = 11.5,
+            Foreground = B("Sub"),
+            Opacity = 0.55,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 1, 2, 0),
+            IsHitTestVisible = false
+        };
+        Grid.SetColumn(launchArrow, 2);
+
+        tile.MouseEnter += (_, _) => { launchArrow.Foreground = B("Accent"); launchArrow.Opacity = 1.0; };
+        tile.MouseLeave += (_, _) => { launchArrow.Foreground = B("Sub"); launchArrow.Opacity = 0.55; };
+
+        var menu = new ContextMenu();
+        foreach (var (text, act, done) in it.Menu)
+        {
+            var mi = new MenuItem { Header = text };
+            var a = act; var d = done;
+            mi.Click += (_, _) => { a(); if (d != null) { _settings.Save(); BuildQuickAdv(); SetStatus(d); } };
+            menu.Items.Add(mi);
+        }
+
+        var more = new Button
+        {
+            Content = "\uE712",
+            FontFamily = (FontFamily)FindResource("Icons"),
+            Style = (Style)PageQuick.FindResource("QuickTileMoreBtn"),
+            Margin = new Thickness(2, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Ещё"
+        };
+        Grid.SetColumn(more, 3);
+        if (menu.Items.Count > 0)
+        {
+            tile.ContextMenu = menu;
+            more.ContextMenu = menu;
+            more.Click += (_, e) =>
+            {
+                e.Handled = true;
+                menu.PlacementTarget = more;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                menu.IsOpen = true;
+            };
+        }
+        else
+        {
+            more.Visibility = Visibility.Collapsed;
+        }
+
+        g.Children.Add(icon);
+        g.Children.Add(sp);
+        g.Children.Add(launchArrow);
+        g.Children.Add(more);
+        tile.Content = g;
+        tile.Click += (_, _) => QuickOpen(it.Name, it.File, it.Args);
+        return tile;
+    }
+
     private void BuildQuickAdv()
     {
+        EnsureQuickUiWired();
         QuickAdvList.Children.Clear();
 
         // «Меню как в Windows 10» — то же, что в «Контекстном меню», чтобы включать в один клик
         if (ShowMenuToggleInQuick)   // переключатель вида меню живёт в «Контекстном меню» — здесь не дублируем
         {
             var row = new Border { Style = (Style)FindResource("Plate") };
-            FlowColumns.SetFull(row, true);
             var dp = new DockPanel();
             var sw = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = ShellMenu.ClassicEnabled(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
             DockPanel.SetDock(sw, Dock.Left);
@@ -227,129 +380,150 @@ public partial class MainWindow
 
         var chosen = QuickChosen().ToHashSet();
         var custom = (_settings.QuickCustom ?? new()).Where(c => !string.IsNullOrWhiteSpace(c.Name) && !string.IsNullOrWhiteSpace(c.Target)).ToList();
-        int total = QuickCatalog.Count(p => chosen.Contains(p.Id)) + custom.Count;
-        QuickCount.Text = total.ToString();
-        QuickCountInfo.Text = total == 0 ? "Список пуст." : custom.Count > 0 ? $"Из них ваших: {custom.Count}. Чтобы открыть окно, нажмите «Открыть»." : "Чтобы открыть окно, нажмите «Открыть».";
+        var chosenCatalog = QuickCatalog.Where(p => chosen.Contains(p.Id)).ToList();
+        int sysCount = chosenCatalog.Count(p => p.Group == "Система");
+        int toolsCount = chosenCatalog.Count(p => p.Group == "Инструменты");
+        int paramsCount = chosenCatalog.Count(p => p.Group == "Параметры");
+        int total = chosenCatalog.Count + custom.Count;
 
-        // поиск: по названию и пояснению; при поиске показываем и окна каталога, которых нет в списке
+        // Обновляем счётчики вкладок категорий и боковой панели
+        QuickCatAllCount.Text = total.ToString();
+        QuickCatMyCount.Text = custom.Count.ToString();
+        QuickCatSysCount.Text = sysCount.ToString();
+        QuickCatToolsCount.Text = toolsCount.ToString();
+        QuickCatParamsCount.Text = paramsCount.ToString();
+        QuickCatMy.Visibility = custom.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (custom.Count == 0 && _quickCat == "Мои")
+            SelectQuickCategoryTab(QuickCatAll, null);
+
+        QuickCount.Text = total.ToString();
+        QuickCountInfo.Text = total == 0
+            ? "Список пуст."
+            : custom.Count > 0
+                ? $"Из них ваших: {custom.Count}. Нажмите на плитку, чтобы открыть."
+                : "Нажмите на любую плитку, чтобы открыть.";
+
+        // Поиск: по названию и пояснению; при поиске показываем и окна каталога, которых нет в списке
         string q = QuickSearch.Text.Trim();
         QuickSearchHint.Visibility = QuickSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        QuickSearchClear.Visibility = QuickSearch.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         bool Match(params string?[] s) => q.Length == 0 || s.Any(x => !string.IsNullOrEmpty(x) && x.Contains(q, StringComparison.CurrentCultureIgnoreCase));
+        bool CategoryVisible(string group) => _quickCat == null || string.Equals(_quickCat, group, StringComparison.Ordinal);
 
         if (total == 0 && q.Length == 0)
         {
-            var empty = new TextBlock { Text = "Список пуст. Нажмите «Выбрать окна Windows» или добавьте своё справа.", Foreground = B("Sub"), TextWrapping = TextWrapping.Wrap };
-            FlowColumns.SetFull(empty, true);
-            QuickAdvList.Children.Add(empty);
+            QuickAdvList.Children.Add(BuildQuickEmptyState(
+                "Список быстрого доступа пуст",
+                "Отметьте нужные окна Windows или добавьте свою программу, папку или сайт справа.",
+                "Выбрать окна Windows", EditQuick));
             return;
         }
 
         bool first = QuickAdvList.Children.Count == 0;
         int shown = 0;
-        void AddGroup(string title, IEnumerable<QuickItem> source)
+        void AddGroup(string title, IEnumerable<QuickItem> source, bool showHeader)
         {
             var list = source.Where(x => Match(x.Name, x.Info)).ToList();
             if (list.Count == 0) return;
             shown += list.Count;
-            var (head, cnt) = ListHeader(title, first); first = false;
-            cnt.Inlines.Add(new System.Windows.Documents.Run($"{list.Count}"));
-            FlowColumns.SetFull(head, true);
-            QuickAdvList.Children.Add(head);
-            foreach (var it in list)
+            if (showHeader)
             {
-                // каждое окно — отдельная плашка с тонкой рамкой и зазором: пункты не сливаются
-                var row = new Border { Style = (Style)FindResource("Plate") };
-                var g = new Grid();
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-                Grid.SetColumn(sp, 1);
-                sp.Children.Add(new TextBlock { Text = it.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
-                if (!string.IsNullOrWhiteSpace(it.Info))
-                {
-                    // пояснение мельче и бледнее названия — иначе строки сливаются и название трудно прочесть
-                    var info = new ExpandText(Typo.Nbsp(it.Info) ?? "") { Margin = new Thickness(0, 2, 0, 0) };
-                    info.Inner.FontSize = 12.5; info.Inner.Opacity = 0.8;
-                    sp.Children.Add(info);
-                }
-
-                var open = new Button { Content = "Открыть", Style = (Style)FindResource("Outline"), VerticalAlignment = VerticalAlignment.Center };
-                Grid.SetColumn(open, 2);
-                open.Click += (_, _) => QuickOpen(it.Name, it.File, it.Args);
-
-                var more = new Button { Content = "", FontFamily = (FontFamily)FindResource("Icons"), Style = (Style)FindResource("Ghost"), Padding = new Thickness(9, 7, 9, 7),
-                                        Margin = new Thickness(8, 0, -4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Ещё" };
-                Grid.SetColumn(more, 3);
-                var menu = new ContextMenu();
-                foreach (var (text, act, done) in it.Menu)
-                {
-                    var mi = new MenuItem { Header = text };
-                    var a = act; var d = done;
-                    mi.Click += (_, _) => { a(); if (d != null) { _settings.Save(); BuildQuickAdv(); SetStatus(d); } };
-                    menu.Items.Add(mi);
-                }
-                more.ContextMenu = menu;
-                more.Click += (_, _) => { menu.PlacementTarget = more; menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; menu.IsOpen = true; };
-                if (menu.Items.Count == 0) more.Visibility = Visibility.Hidden;   // пустое меню не показываем
-
-                g.Children.Add(QuickIcon(it.Glyph, it.Img)); g.Children.Add(sp); g.Children.Add(open); g.Children.Add(more);
-                row.Child = g;
-                QuickAdvList.Children.Add(row);
+                var (head, cnt) = ListHeader(title, first);
+                cnt.Inlines.Add(new System.Windows.Documents.Run($"{list.Count}"));
+                QuickAdvList.Children.Add(head);
             }
+            var grid = new QuickTilePanel { Margin = new Thickness(0, showHeader ? 0 : (first ? 4 : 16), 0, 0) };
+            first = false;
+            foreach (var it in list)
+                grid.Children.Add(CreateQuickTile(it));
+            QuickAdvList.Children.Add(grid);
         }
 
-        // свои — первой группой: их добавили сами, они нужнее всего
-        AddGroup("Мои", custom.Select(c =>
+        bool showGroupHeaders = _quickCat == null || q.Length > 0;
+
+        // Свои — первой группой: их добавили сами, они нужнее всего
+        if (CategoryVisible("Мои"))
         {
-            var item = c;
-            string cName = c.Name ?? "", cTarget = c.Target ?? "";
-            var kind = QuickKind(cTarget);
-            string path = TrustedPaths.ExpandUserText(cTarget.Trim().Trim('"'));
-            var glyph = kind switch { "web" => "", "dir" => "", "uri" => "", _ => "" };
-            ImageSource? img = kind == "file" ? FileIcons.Get(path) : null;
-            var menu = new List<(string, Action, string?)>();
-            if (kind is "file" or "dir")
-                menu.Add(("Открыть расположение", () =>
-                {
-                    try
+            AddGroup("Мои", custom.Select(c =>
+            {
+                var item = c;
+                string cName = c.Name ?? "", cTarget = c.Target ?? "";
+                var kind = QuickKind(cTarget);
+                string path = TrustedPaths.ExpandUserText(cTarget.Trim().Trim('"'));
+                var glyph = kind switch { "web" => "\uE774", "dir" => "\uE8B7", "uri" => "\uE71B", _ => "\uE8E5" };
+                ImageSource? img = kind == "file" ? FileIcons.Get(path) : null;
+                var menu = new List<(string, Action, string?)>();
+                if (kind is "file" or "dir")
+                    menu.Add(("Открыть расположение", () =>
                     {
-                        if (kind == "dir") QuickOpen(cName, path, null);
-                        else if (File.Exists(path) && Path.GetDirectoryName(path) is string dir) Sh.Open(dir);
-                        else SetStatus("Файл не найден. Возможно, его переместили");
-                    }
-                    catch (Exception ex) { Log.Warn("Открыть расположение: " + ex.Message); }
-                }, null));
-            menu.Add(("Убрать из списка", () => _settings.QuickCustom = (_settings.QuickCustom ?? new()).Where(x => !(x.Name == item.Name && x.Target == item.Target)).ToList(),
-                      $"Убрано из списка: «{cName}»"));
-            return new QuickItem(cName, cTarget, glyph, img, cTarget, null, menu.ToArray());
-        }));
-        foreach (var grp in QuickCatalog.Where(p => chosen.Contains(p.Id)).GroupBy(p => p.Group))
+                        try
+                        {
+                            if (kind == "dir") QuickOpen(cName, path, null);
+                            else if (File.Exists(path) && Path.GetDirectoryName(path) is string dir) Sh.Open(dir);
+                            else SetStatus("Файл не найден. Возможно, его переместили");
+                        }
+                        catch (Exception ex) { Log.Warn("Открыть расположение: " + ex.Message); }
+                    }, null));
+                menu.Add(("Убрать из списка", () => _settings.QuickCustom = (_settings.QuickCustom ?? new()).Where(x => !(x.Name == item.Name && x.Target == item.Target)).ToList(),
+                          $"Убрано из списка: «{cName}»"));
+                return new QuickItem(cName, cTarget, glyph, img, cTarget, null, menu.ToArray());
+            }), showGroupHeaders);
+        }
+
+        foreach (var grp in chosenCatalog.GroupBy(p => p.Group))
+        {
+            if (!CategoryVisible(grp.Key)) continue;
             AddGroup(grp.Key, grp.Select(p =>
             {
                 var id = p.Id;
                 return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
                     new (string, Action, string?)[] { ("Убрать из списка", () => _settings.QuickPanels = QuickChosen().Where(x => x != id).ToList(), $"Убрано из списка: «{p.Name}»") });
-            }));
+            }), showGroupHeaders);
+        }
+
         if (q.Length > 0)
         {
-            // при поиске — и то, что убрано из списка: открыть сразу или вернуть в список
+            // При поиске — и то, что убрано из списка: открыть сразу или вернуть в список
             foreach (var grp in QuickCatalog.Where(p => !chosen.Contains(p.Id)).GroupBy(p => p.Group))
+            {
+                if (!CategoryVisible(grp.Key)) continue;
                 AddGroup("Нет в вашем списке · " + grp.Key, grp.Select(p =>
                 {
                     var id = p.Id;
                     return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
                         new (string, Action, string?)[] { ("Добавить в список", () => _settings.QuickPanels = QuickChosen().Append(id).Distinct().ToList(), $"Добавлено в список: «{p.Name}»") });
-                }));
+                }), showHeader: true);
+            }
+
             if (shown == 0)
             {
-                var none = new TextBlock { Text = $"По запросу «{q}» ничего не нашлось. Попробуйте другое слово, например «сеть» или «диск».",
-                                           Foreground = B("Sub"), TextWrapping = TextWrapping.Wrap };
-                FlowColumns.SetFull(none, true);
-                QuickAdvList.Children.Add(none);
+                if (_quickCat != null)
+                {
+                    int otherMatches = custom.Count(c => Match(c.Name, c.Target))
+                        + QuickCatalog.Count(p => Match(p.Name, QuickInfo.GetValueOrDefault(p.Id)));
+                    if (otherMatches > 0)
+                    {
+                        QuickAdvList.Children.Add(BuildQuickEmptyState(
+                            $"В разделе «{_quickCat}» ничего не нашлось",
+                            $"По запросу «{q}» есть совпадения в других разделах.",
+                            $"Показать во всех разделах ({otherMatches})",
+                            () => { SelectQuickCategoryTab(QuickCatAll, null); BuildQuickAdv(); }));
+                        return;
+                    }
+                }
+                QuickAdvList.Children.Add(BuildQuickEmptyState(
+                    $"По запросу «{q}» ничего не нашлось",
+                    "Попробуйте другое слово — например, «реестр», «звук», «сеть» или «диск».",
+                    "Сбросить поиск",
+                    () => { QuickSearch.Text = ""; QuickSearch.Focus(); }));
             }
+        }
+        else if (shown == 0 && _quickCat != null)
+        {
+            QuickAdvList.Children.Add(BuildQuickEmptyState(
+                $"В разделе «{_quickCat}» пока пусто",
+                "Отметьте нужные окна Windows в каталоге, чтобы вернуть их в быстрый доступ.",
+                "Выбрать окна Windows", EditQuick));
         }
     }
 
@@ -397,6 +571,11 @@ public partial class MainWindow
             _settings.Save();
             _quickNameAuto = true; QuickAddTarget.Text = ""; QuickAddName.Text = "";
             QuickSearch.Text = "";
+            if (_quickCat != null && _quickCat != "Мои")
+            {
+                QuickCatMy.Visibility = Visibility.Visible;
+                SelectQuickCategoryTab(QuickCatMy, "Мои");
+            }
             BuildQuickAdv();
             SetStatus($"«{n}» добавлено в «Мои»");
         };
