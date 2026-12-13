@@ -90,12 +90,18 @@
         <Setter Property="TextWrapping" Value="Wrap"/>
         <Setter Property="FontSize" Value="13"/>
     </Style>
+    <Style x:Key="RailSecTitle" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource Sub}"/>
+        <Setter Property="Margin" Value="0,0,0,10"/>
+    </Style>
 
     <!-- Панель: для блоков-сводок, не для каждой строки -->
     <Style x:Key="CardBorder" TargetType="Border">
         <Setter Property="Background" Value="{StaticResource Panel}"/>
-        <Setter Property="CornerRadius" Value="10"/>
-        <Setter Property="Padding" Value="18"/>
+        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="Padding" Value="16"/>
         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
         <Setter Property="BorderThickness" Value="1"/>
     </Style>
@@ -123,10 +129,20 @@
     <!-- Плашка: строка с тонкой рамкой и зазором — общий вид списков («Быстрый доступ», «Настройки Windows»,
          «Контекстное меню», «Настройки»). FlowColumns считает её такой же строкой, как Row. -->
     <Style x:Key="Plate" TargetType="Border" BasedOn="{StaticResource Row}">
+        <Setter Property="Background" Value="{StaticResource Panel}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
         <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="8"/>
         <Setter Property="Margin" Value="0,0,0,6"/>
         <Setter Property="Padding" Value="14,11,14,11"/>
+        <Style.Triggers>
+            <Trigger Property="Uid" Value="alt">
+                <Setter Property="Background" Value="{StaticResource Panel}"/>
+            </Trigger>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{StaticResource CardHover}"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <!-- Плитка со значком слева в строке (как в «Быстром доступе»): Border IconTile + TextBlock IconGlyph -->
@@ -754,7 +770,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
-                            CornerRadius="10" Padding="{TemplateBinding Padding}">
+                            CornerRadius="8" Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -1014,9 +1030,11 @@
     <Style x:Key="SubTab" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{StaticResource Sub}"/>
         <Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="Padding" Value="0,6,0,8"/>
         <Setter Property="Margin" Value="0,0,20,0"/>
         <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -1025,7 +1043,7 @@
                         <Border Padding="{TemplateBinding Padding}">
                             <ContentPresenter VerticalAlignment="Center"/>
                         </Border>
-                        <Border x:Name="bar" Height="2" VerticalAlignment="Bottom" CornerRadius="1" Background="Transparent"/>
+                        <Border x:Name="bar" Height="2" VerticalAlignment="Bottom" CornerRadius="1" Background="Transparent" SnapsToDevicePixels="True"/>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">

@@ -38,15 +38,16 @@ public enum ShellPart { None, Header, Toolbar, Main, Side }
 public enum ShellMode { Narrow, Normal, Wide }
 
 /// <summary>
-/// Общий каркас страницы: шапка, полоса инструментов, основная колонка и боковая панель справа.
+/// Общий каркас страницы: открытое рабочее полотно слева (шапка, панель инструментов, основная колонка)
+/// и полноразмерный правый инспектор во всю высоту, единый с «Главной».
 /// Дети объявляются прямо в MainWindow.xaml (имена остаются видны FindName) и помечаются PageShell.Part.
 ///
-/// Ширина содержимого (окно минус меню слева):
-///   узко  &lt; 760  — боковая панель уходит под основную колонку, страница прокручивается целиком;
-///   обычно 760–1439 — боковая панель справа: 256 (до 960) или 288;
-///   широко ≥ 1440 — боковая панель 336, вся страница не шире 1600 и стоит по центру.
-/// Scrolling=true — основная и боковая колонки прокручиваются сами (шапка стоит на месте);
-/// false — страница целиком внутри внешнего ScrollViewer (Главная).
+/// Ширина содержимого:
+///   узко  &lt; 760  — правый инспектор уходит под основную колонку с верхней границей, страница прокручивается целиком;
+///   обычно 760–1439 — инспектор справа во всю высоту: 300 (&lt;960) или 336 (960–1439);
+///   широко ≥ 1440 — инспектор 368; на сверхшироких (&gt;2000) левое полотно мягко ограничивается без тёмных «островков».
+/// Scrolling=true — основная и боковая колонки прокручиваются независимо (шапка стоит на месте);
+/// false — страница целиком внутри внешнего ScrollViewer (например, «Настройки»), инспектор тянется на всю высоту.
 /// </summary>
 public class PageShell : Grid
 {
@@ -60,7 +61,7 @@ public class PageShell : Grid
     public bool Scrolling { get; set; } = true;
 
     private bool _sideHidden;
-    /// <summary>Спрятать боковую панель (вкладки «Настроек»: карточки справа только у вкладки «Настройки») — основная колонка во всю ширину.</summary>
+    /// <summary>Спрятать правый инспектор (например, вкладки «Внешний вид» и «Связь» в «Настройках») — основная колонка во всю ширину.</summary>
     public bool SideHidden
     {
         get => _sideHidden;
@@ -68,8 +69,7 @@ public class PageShell : Grid
         {
             if (_sideHidden == value) return;
             _sideHidden = value;
-            foreach (var c in (_g ?? (Grid)this).Children.OfType<UIElement>().Where(c => GetPart(c) == ShellPart.Side))
-                c.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+            if (_railHost != null) _railHost.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
             Relayout();
         }
     }
@@ -78,10 +78,10 @@ public class PageShell : Grid
     public event Action<ShellMode>? ModeChanged;
 
     private readonly ColumnDefinition _main = new() { Width = new GridLength(1, GridUnitType.Star) };
-    private readonly ColumnDefinition _gap = new() { Width = new GridLength(24) };
-    private readonly ColumnDefinition _side = new() { Width = new GridLength(288) };
-    private readonly RowDefinition _rBody = new();
+    private readonly ColumnDefinition _side = new() { Width = new GridLength(336) };
+    private readonly RowDefinition _rTop = new() { Height = new GridLength(1, GridUnitType.Star) };
     private readonly RowDefinition _rUnder = new() { Height = GridLength.Auto };
+    private readonly RowDefinition _rBody = new();
     private FrameworkElement? _host;
     private bool _built;
 
@@ -90,12 +90,16 @@ public class PageShell : Grid
     // чтобы не было двух маленьких окошек с отдельными полосами прокрутки.
     private ScrollViewer? _sv;
     private Grid? _g;
+    private Grid? _leftHost;
+    private Border? _railHost;
+    private ScrollViewer? _sideSv;
     private Grid L => _g ?? this;
     private bool _whole;
 
     public PageShell()
     {
         HorizontalAlignment = HorizontalAlignment.Stretch;
+        VerticalAlignment = VerticalAlignment.Stretch;
         Loaded += (_, _) => { Build(); Attach(); Relayout(); };
         IsVisibleChanged += (_, _) => { if (IsVisible && _dirty) Relayout(); };
     }
@@ -104,15 +108,20 @@ public class PageShell : Grid
     {
         if (_built) return;
         _built = true;
+
+        var kids = Children.OfType<UIElement>().ToList();
+        Children.Clear();
+
         if (Scrolling)
         {
-            _g = new Grid();
-            var kids = Children.OfType<UIElement>().ToList();
-            Children.Clear();
-            foreach (var k in kids) _g.Children.Add(k);
-            _sv = new ScrollViewer { Content = _g, Focusable = false,
-                                     HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                                     VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            _g = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+            _sv = new ScrollViewer
+            {
+                Content = _g,
+                Focusable = false,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
             // вложенные списки забирают колесо себе — в режиме «целиком» крутим всю страницу
             _sv.PreviewMouseWheel += (_, e) =>
             {
@@ -122,27 +131,105 @@ public class PageShell : Grid
             };
             Children.Add(_sv);
         }
-        foreach (var sv in L.Children.OfType<ScrollViewer>()) ScrollOnce.Attach(sv);
-        var g = L;
-        g.ColumnDefinitions.Clear(); g.RowDefinitions.Clear();
-        g.ColumnDefinitions.Add(_main); g.ColumnDefinitions.Add(_gap); g.ColumnDefinitions.Add(_side);
-        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // шапка
-        g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // инструменты
-        _rBody.Height = Scrolling ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-        g.RowDefinitions.Add(_rBody);                                            // основное + боковая
-        g.RowDefinitions.Add(_rUnder);                                           // боковая в узком режиме
-        foreach (UIElement c in g.Children)
+
+        var sideKids = new List<UIElement>();
+        var leftKids = new List<UIElement>();
+        foreach (var k in kids)
         {
+            if (GetPart(k) == ShellPart.Side) sideKids.Add(k);
+            else leftKids.Add(k);
+        }
+
+        // Левое рабочее полотно: шапка, инструменты, основная колонка (исходные XAML Margin детей сохраняются)
+        _leftHost = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
+        _leftHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // шапка
+        _leftHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });   // инструменты
+        _rBody.Height = Scrolling ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        _leftHost.RowDefinitions.Add(_rBody);                                            // основное
+        foreach (var c in leftKids)
+        {
+            if (c is ScrollViewer sv) ScrollOnce.Attach(sv);
             switch (GetPart(c))
             {
-                case ShellPart.Header: SetRow(c, 0); SetColumn(c, 0); SetColumnSpan(c, 3); break;
-                case ShellPart.Toolbar: SetRow(c, 1); SetColumn(c, 0); SetColumnSpan(c, 1); break;   // только над списком: боковая панель стоит рядом с поиском
-                case ShellPart.Main: SetRow(c, 2); SetColumn(c, 0); break;
+                case ShellPart.Header: SetRow(c, 0); break;
+                case ShellPart.Toolbar: SetRow(c, 1); break;
+                case ShellPart.Main: SetRow(c, 2); break;
             }
+            _leftHost.Children.Add(c);
+        }
+
+        // Правый инспектор во всю высоту: единый контейнер с фоном Side и тонкой 1px границей Line
+        if (sideKids.Count > 0)
+        {
+            UIElement sideContent;
+            if (sideKids.Count == 1)
+            {
+                sideContent = sideKids[0];
+            }
+            else
+            {
+                var stack = new StackPanel();
+                foreach (var s in sideKids) stack.Children.Add(s);
+                sideContent = stack;
+            }
+
+            if (Scrolling)
+            {
+                if (sideContent is ScrollViewer existingSv)
+                {
+                    ScrollOnce.Attach(existingSv);
+                    if (existingSv.Padding == default) existingSv.Padding = new Thickness(0, 0, 8, 0);
+                    _sideSv = existingSv;
+                }
+                else
+                {
+                    _sideSv = new ScrollViewer
+                    {
+                        Content = sideContent,
+                        Focusable = false,
+                        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        Padding = new Thickness(0, 0, 8, 0)
+                    };
+                    ScrollOnce.Attach(_sideSv);
+                    sideContent = _sideSv;
+                }
+            }
+
+            _railHost = new Border
+            {
+                Child = sideContent,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                BorderThickness = new Thickness(1, 0, 0, 0),
+                Padding = new Thickness(20, 20, 20, 24),
+                Visibility = _sideHidden ? Visibility.Collapsed : Visibility.Visible
+            };
+            _railHost.SetResourceReference(Border.BackgroundProperty, "Side");
+            _railHost.SetResourceReference(Border.BorderBrushProperty, "Line");
+        }
+
+        var g = L;
+        g.ColumnDefinitions.Clear();
+        g.RowDefinitions.Clear();
+        g.ColumnDefinitions.Add(_main);
+        g.ColumnDefinitions.Add(_side);
+        g.RowDefinitions.Add(_rTop);
+        g.RowDefinitions.Add(_rUnder);
+
+        SetRow(_leftHost, 0);
+        SetColumn(_leftHost, 0);
+        g.Children.Add(_leftHost);
+
+        if (_railHost != null)
+        {
+            SetRow(_railHost, 0);
+            SetColumn(_railHost, 1);
+            g.Children.Add(_railHost);
         }
     }
 
-    /// <summary>Ширину берём у родителя: сама страница сжимается до MaxWidth.</summary>
+    /// <summary>Ширину берём у родителя, чтобы реагировать на изменение окна.</summary>
     private void Attach()
     {
         if (_host != null) return;
@@ -150,52 +237,82 @@ public class PageShell : Grid
         if (_host != null) _host.SizeChanged += (_, _) => Relayout();
     }
 
-    /// <summary>Есть полоса инструментов (поиск): тогда боковая панель начинается рядом с ней, иначе — рядом с основной колонкой.</summary>
-    private bool HasToolbar => L.Children.OfType<UIElement>().Any(c => GetPart(c) == ShellPart.Toolbar && c.Visibility != Visibility.Collapsed);
-
     private bool _dirty;
 
     private void Relayout()
     {
-        if (!_built || _host == null) return;
-        // Скрытая страница не перекладывается: иначе при сворачивании меню или растягивании окна все уже открытые
-        // разделы вставали в очередь раскладки WPF и мерились заново — тормоза росли с каждым открытым разделом.
+        if (!_built || _host == null || _leftHost == null) return;
+        // Скрытая страница не перекладывается: иначе при растягивании окна все уже открытые
+        // разделы вставали бы в очередь раскладки WPF и мерились заново.
         // Переложим, когда страницу покажут.
         if (!IsVisible) { _dirty = true; return; }
         _dirty = false;
         double total = _host.ActualWidth;
         if (_host is ScrollViewer) total -= 14;   // место под полосу прокрутки
         if (total <= 0) return;
+
         var mode = total < NarrowBelow ? ShellMode.Narrow : total < WideFrom ? ShellMode.Normal : ShellMode.Wide;
         bool compact = total < CompactBelow;
-        double pad = mode == ShellMode.Wide ? 40 : compact ? 24 : 32;
-        double top = 24;   // «Назад» находится в боковом меню — над заголовком только обычный отступ
-        double inner = total - pad * 2;
-        double side = Math.Max(pad, (inner > MaxContent ? (total - MaxContent) / 2 : pad));
-
         bool narrow = mode == ShellMode.Narrow;
-        // узко: у страниц со своей прокруткой прокручивается вся страница
+        bool noSide = _sideHidden || _railHost == null;
+
+        // узко: у страниц со своей прокруткой прокручивается вся страница целиком
         _whole = narrow && _sv != null;
         if (_sv != null)
         {
             _sv.VerticalScrollBarVisibility = _whole ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
             if (!_whole) _sv.ScrollToVerticalOffset(0);
-            _rBody.Height = _whole ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
         }
-        L.Margin = new Thickness(side, top, _whole ? Math.Max(8, side - 14) : side, Scrolling && !_whole ? 0 : 24);
+        _rBody.Height = !Scrolling || _whole ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        _rTop.Height = narrow ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        _rUnder.Height = narrow && !noSide ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
 
-        // без боковой панели (Настройки) основная колонка занимает всю ширину
-        bool noSide = _sideHidden || !L.Children.OfType<UIElement>().Any(c => GetPart(c) == ShellPart.Side);
-        double sideW = mode == ShellMode.Wide ? 336 : compact ? 256 : 288;
-        double gapW = mode == ShellMode.Wide ? 32 : compact ? 20 : 24;
-        _side.Width = narrow || noSide ? new GridLength(0) : new GridLength(sideW);
-        _gap.Width = narrow || noSide ? new GridLength(0) : new GridLength(gapW);
-        foreach (UIElement c in L.Children)
+        if (_sideSv != null)
         {
-            if (GetPart(c) != ShellPart.Side) continue;
-            if (narrow) { SetRow(c, 3); SetRowSpan(c, 1); SetColumn(c, 0); SetColumnSpan(c, 3); if (c is FrameworkElement f) f.Margin = new Thickness(0, 16, 0, 0); }
-            else { bool tb = HasToolbar; SetRow(c, tb ? 1 : 2); SetRowSpan(c, tb ? 2 : 1); SetColumn(c, 2); SetColumnSpan(c, 1); if (c is FrameworkElement f) f.Margin = new Thickness(0); }
+            if (_whole) _sideSv.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            else if (_sideSv.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled) _sideSv.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         }
+
+        double sideW = mode == ShellMode.Wide ? 368 : compact ? 300 : 336;
+        _side.Width = narrow || noSide ? new GridLength(0) : new GridLength(sideW);
+
+        double padX = compact ? 20 : 32;
+        double padTop = compact ? 16 : 20;
+        double padBottom = Scrolling && !_whole ? 0 : 24;
+        double leftAvail = narrow || noSide ? total : Math.Max(0, total - sideW);
+        if (total > 2000)
+        {
+            double cap = noSide ? MaxContent : 1840;
+            if (leftAvail - padX * 2 > cap)
+                padX = Math.Floor((leftAvail - cap) / 2);
+        }
+        _leftHost.Margin = new Thickness(padX, padTop, padX, padBottom);
+
+        if (_railHost != null)
+        {
+            _railHost.Visibility = noSide ? Visibility.Collapsed : Visibility.Visible;
+            if (!noSide)
+            {
+                if (narrow)
+                {
+                    SetRow(_railHost, 1);
+                    SetColumn(_railHost, 0);
+                    SetColumnSpan(_railHost, 2);
+                    _railHost.BorderThickness = new Thickness(0, 1, 0, 0);
+                    _railHost.Padding = new Thickness(padX, 20, padX, 24);
+                }
+                else
+                {
+                    SetRow(_railHost, 0);
+                    SetColumn(_railHost, 1);
+                    SetColumnSpan(_railHost, 1);
+                    _railHost.BorderThickness = new Thickness(1, 0, 0, 0);
+                    double rPad = _sideSv != null ? (compact ? 8 : 12) : (compact ? 16 : 20);
+                    _railHost.Padding = compact ? new Thickness(16, 18, rPad, 20) : new Thickness(20, 20, rPad, 24);
+                }
+            }
+        }
+
         if (mode != Mode) { Mode = mode; ModeChanged?.Invoke(mode); }
     }
 }
