@@ -18,6 +18,36 @@ public partial class MainWindow
 {
     private readonly HashSet<string> _tweakSel = new();
     private readonly List<(string Cat, TextBlock Count, TextBlock Jump, List<Tweak> Items)> _tweakCats = new();
+    private readonly Dictionary<string, (Border Surface, StackPanel Stack)> _tweakCatSurfaces = new();
+
+    private static readonly FontFamily MonoFont = new("Consolas, Cascadia Mono, Segoe UI");
+
+    /// <summary>Единый контейнер групповой таблицы (GroupedSurface): 1px рамка, скругление 8px, 1 колонка во всю ширину.</summary>
+    private Border MakeGroupedSurface(out StackPanel stack, Thickness? margin = null)
+    {
+        stack = new StackPanel();
+        return new Border
+        {
+            Style = (Style)FindResource("GroupedSurface"),
+            Margin = margin ?? new Thickness(0, 0, 0, 14),
+            Child = stack
+        };
+    }
+
+    /// <summary>Расставляет 1px нижние разделители между видимыми строками таблицы; у последней видимой строки разделитель убирается.</summary>
+    private static void UpdateGroupDividers(Panel stack)
+    {
+        Border? last = null;
+        foreach (UIElement child in stack.Children)
+        {
+            if (child is Border b && b.Visibility == Visibility.Visible)
+            {
+                b.BorderThickness = new Thickness(0, 0, 0, 1);
+                last = b;
+            }
+        }
+        if (last != null) last.BorderThickness = new Thickness(0);
+    }
 
     private void InitTweaks()
     {
@@ -43,13 +73,31 @@ public partial class MainWindow
 
     // ---------- общее для страниц-списков ----------
 
-    /// <summary>Заголовок группы во всю ширину: «Название · счётчик». Счётчик заполняет вызывающий.</summary>
+    /// <summary>Спокойный заголовок категории в верхнем регистре + моноширинный счётчик справа.</summary>
     private (StackPanel Head, TextBlock Count) ListHeader(string title, bool first)
     {
-        // в узкой колонке счётчик уходит на следующую строку, а не за край (HeaderLine)
-        var sp = new StackPanel { Margin = new Thickness(2, first ? 2 : 22, 0, 8) };
-        var cnt = new TextBlock { FontSize = 12, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 1) };
-        sp.Children.Add(HeaderLine(new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Bottom, TextWrapping = TextWrapping.Wrap }, cnt));
+        var sp = new StackPanel { Margin = new Thickness(2, first ? 2 : 18, 2, 8) };
+        var dp = new DockPanel();
+        var cnt = new TextBlock
+        {
+            FontFamily = MonoFont,
+            FontSize = 11.5,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 0, 0)
+        };
+        DockPanel.SetDock(cnt, Dock.Right);
+        dp.Children.Add(cnt);
+        dp.Children.Add(new TextBlock
+        {
+            Text = (title ?? "").ToUpperInvariant(),
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        sp.Children.Add(dp);
         return (sp, cnt);
     }
 
@@ -186,7 +234,7 @@ public partial class MainWindow
     /// [галочка] [значок] название + метки, ниже описание (не влезло — «ещё»), справа «⋯». Щелчок по строке ставит/снимает галочку.</summary>
     private Border SelRow(FrameworkElement icon, UIElement titleLine, string desc, CheckBox cb, Button? more = null, object? descTip = null)
     {
-        var row = new Border { Style = (Style)FindResource("Plate") };
+        var row = new Border { Style = (Style)FindResource("GroupedRow"), Padding = new Thickness(14, 11, 14, 11), MinHeight = 52 };
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -255,7 +303,7 @@ public partial class MainWindow
             _adviceGameTodo = chosen ? new() : _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && state.TryGetValue(t.Id, out var value) && value.ok && !value.applied).Select(t => t.Id).ToList();
             RenderCheckAdvice();
         }
-        TweakList.Children.Clear(); _tweakChecks.Clear(); _tweakRows.Clear(); _catHeaders.Clear(); _tweakCats.Clear();
+        TweakList.Children.Clear(); _tweakChecks.Clear(); _tweakRows.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); _tweakCatSurfaces.Clear();
         TweakJump.Children.Clear();
         bool first = true;
         foreach (var cat in Catalog.Categories)
@@ -268,7 +316,11 @@ public partial class MainWindow
             TweakJump.Children.Add(jump);
             head.Tag = jump;   // ссылка прячется вместе с заголовком, когда фильтр не оставил строк
             _tweakCats.Add((cat, cnt, jr, items));
-            foreach (var t in items) TweakList.Children.Add(TweakRow(t, state[t.Id].ok, state[t.Id].applied));
+            var surface = MakeGroupedSurface(out var stack);
+            _tweakCatSurfaces[cat] = (surface, stack);
+            foreach (var t in items) stack.Children.Add(TweakRow(t, state[t.Id].ok, state[t.Id].applied));
+            UpdateGroupDividers(stack);
+            TweakList.Children.Add(surface);
         }
         FilterTweaks();
         UpdateCount();
@@ -342,8 +394,8 @@ public partial class MainWindow
     {
         var (on, off) = Pending();
         int n = on.Count + off.Count;
-        TweakCount.Text = n == 0 ? "Пока ничего не изменено. Windows изменится только после «Применить»."
-            : string.Join(" · ", new[] { on.Count > 0 ? $"включить: {on.Count}" : null, off.Count > 0 ? $"выключить: {off.Count}" : null }.Where(x => x != null));
+        TweakCount.Text = n == 0 ? "" : $"Отмечено: {n}";
+        TweakSelDock.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
         TweakRebootNote.Visibility = on.Concat(off).Any(t => t.Reboot) ? Visibility.Visible : Visibility.Collapsed;
         TweakOptions.Visibility = on.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         BtnApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
@@ -356,8 +408,8 @@ public partial class MainWindow
             int applied = items.Count(t => _state.TryGetValue(t.Id, out var st) && st.applied);
             int sel = items.Count(t => _tweakSel.Contains(t.Id));
             cnt.Inlines.Clear();
-            cnt.Inlines.Add(new Run($"включено {applied} из {items.Count}"));
-            if (sel > 0) cnt.Inlines.Add(new Run($"  ·  изменено {sel}") { Foreground = B("Accent") });
+            cnt.Inlines.Add(new Run($"{applied} ИЗ {items.Count}"));
+            if (sel > 0) cnt.Inlines.Add(new Run($"  ·  ИЗМЕНЕНО {sel}") { Foreground = B("Accent") });
             jr.Text = $"{applied}/{items.Count}";
             jr.Foreground = sel > 0 ? B("Accent") : B("Sub");
         }
@@ -471,6 +523,11 @@ public partial class MainWindow
             bool any = _tweaks.Any(t => t.Cat == cat && _tweakRows.TryGetValue(t.Id, out var r) && r.Visibility == Visibility.Visible);
             h.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
             if (h.Tag is FrameworkElement jump) jump.Visibility = h.Visibility;
+            if (_tweakCatSurfaces.TryGetValue(cat, out var grp))
+            {
+                grp.Surface.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+                if (any) UpdateGroupDividers(grp.Stack);
+            }
         }
     }
 
