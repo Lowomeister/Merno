@@ -1349,16 +1349,16 @@
                 <DockPanel>
                     <Button x:Name="AdminLogin" DockPanel.Dock="Right" Content="Запустить от администратора" Style="{StaticResource Outline}"
                             Padding="12,4,12,4" FontSize="12.5" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock Text="&#xE83D;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}"
+                    <DockPanel VerticalAlignment="Center">
+                        <TextBlock DockPanel.Dock="Left" Text="&#xE83D;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}"
                                    VerticalAlignment="Center" Margin="0,1,8,0"/>
                         <TextBlock x:Name="AdminBannerText" VerticalAlignment="Center" FontSize="12.5" Foreground="{StaticResource Sub}"
                                    TextTrimming="CharacterEllipsis"/>
-                    </StackPanel>
+                    </DockPanel>
                 </DockPanel>
             </Border>
             <Border x:Name="UpdBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}"
-                    BorderThickness="0,1,0,0" Padding="48,7,48,7">
+                    BorderThickness="0,1,0,0" Padding="24,7,24,7">
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="UpdBtnInstall" Content="Обновить" Style="{StaticResource Primary}" Margin="12,0,0,0" Padding="14,4,14,4"/>
@@ -1369,7 +1369,7 @@
                                TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
             </Border>
-            <Border x:Name="StatusBar" Background="{StaticResource Side}" Padding="48,9,48,9">
+            <Border x:Name="StatusBar" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="24,9,24,9">
                 <DockPanel>
                     <!-- ход установки (вариант Б): деления по программе, «3 из 5», список по щелчку (кроме раздела «Программы») — MainWindow.InstallProgress.cs -->
                     <StackPanel x:Name="InstBar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="16,0,0,0" Cursor="Hand" Background="Transparent">
@@ -1387,7 +1387,7 @@
                         <TextBlock.RenderTransform><RotateTransform/></TextBlock.RenderTransform>
                     </TextBlock>
                     <Ellipse x:Name="StatusDot" DockPanel.Dock="Left" Width="7" Height="7" Fill="{StaticResource Ok}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <TextBlock x:Name="Status" Text="" Foreground="{StaticResource Sub}" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="Status" Text="Готово к работе" Foreground="{StaticResource Sub}" FontSize="13" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
             </Border>
             </StackPanel>
