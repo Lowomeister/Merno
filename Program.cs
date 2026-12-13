@@ -44,8 +44,6 @@ public static class Program
         }
         using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
         App.IsAdmin = new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
-        // без прав UI работает только на чтение и не сохраняет настройки; изменения — через elevated job/перезапуск
-        Merno.Core.AppSettings.ReadOnly = !App.IsAdmin;
         try
         {
             // До настроек, отчётов, заданий и любых изменений Windows.

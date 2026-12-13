@@ -3,7 +3,11 @@
 
 #nullable enable
 
+using System.IO.Pipes;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Merno.Core;
 
@@ -94,16 +98,39 @@ public sealed class ElevatedResult
     public string? Report { get; set; }
 }
 
+internal sealed class ElevatedPipeMessage
+{
+    public string? Kind { get; set; }
+    public string? Message { get; set; }
+    public int Level { get; set; }
+    public ElevatedResult? Result { get; set; }
+
+    public static ElevatedPipeMessage Status(string message) => new() { Kind = "status", Message = message };
+    public static ElevatedPipeMessage LogLine(string line, LogLevel level) => new() { Kind = "log", Message = line, Level = (int)level };
+    public static ElevatedPipeMessage Done(ElevatedResult result) => new() { Kind = "result", Result = result };
+}
+
 /// <summary>
 /// Мини-helper для ARCH-01: запускается через UAC только на время изменения Windows.
-/// Принимает только ID из каталога и файлы во временной папке; произвольные пути не выполняет.
+/// Принимает только ID из каталога через именованный канал (или legacy-файл во временной папке); произвольные пути не выполняет.
 /// </summary>
 internal static class ElevatedJobRunner
 {
     const string Arg = "--elevated-job";
+    internal const string PipeArg = "--elevated-pipe";
+    private static readonly Regex PipeNamePattern = new(@"^Merno\.Job\.[0-9a-f]{32}\z", RegexOptions.Compiled);
+
+    internal static string NewPipeName() => "Merno.Job." + Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+    internal static bool IsValidPipeName(string? name) => !string.IsNullOrEmpty(name) && PipeNamePattern.IsMatch(name);
 
     public static bool TryRun(string[] args)
     {
+        int pi = Array.FindIndex(args, a => a.Equals(PipeArg, StringComparison.OrdinalIgnoreCase));
+        if (pi >= 0)
+        {
+            if (pi + 1 < args.Length) RunPipe(args[pi + 1]);
+            return true;
+        }
         int i = Array.FindIndex(args, a => a.Equals(Arg, StringComparison.OrdinalIgnoreCase));
         if (i < 0) return false;
         if (i + 2 >= args.Length) return true;
@@ -119,14 +146,76 @@ internal static class ElevatedJobRunner
                 result = new() { Ok = false, Message = "Задание требует прав администратора." };
             else
             {
-                var job = JsonSerializer.Deserialize<ElevatedJob>(File.ReadAllText(jobFile)) ?? throw new InvalidDataException("Пустое задание.");
-                job.Apply ??= new(); job.Revert ??= new(); job.Clean ??= new(); job.InstallApps ??= new(); job.UninstallApps ??= new(); job.InstallDrivers ??= new(); job.RemoveDrivers ??= new(); job.WindowsUpdateIds ??= new(); job.HideMenu ??= new(); job.SoundDevices ??= new(); job.SoundParts ??= new(); job.HideMenuItems ??= new(); job.ShowMenuItems ??= new(); job.RemoveStartup ??= new();
+                var job = DeserializeJob(File.ReadAllText(jobFile));
                 result = Execute(job);
             }
         }
         catch (Exception ex) { result = new() { Ok = false, Message = ex.Message }; }
         try { File.WriteAllText(resultFile, JsonSerializer.Serialize(result)); } catch { }
         return true;
+    }
+
+    internal static ElevatedJob DeserializeJob(string json)
+    {
+        var job = JsonSerializer.Deserialize<ElevatedJob>(json) ?? throw new InvalidDataException("Пустое задание.");
+        job.Apply ??= new(); job.Revert ??= new(); job.Clean ??= new(); job.InstallApps ??= new(); job.UninstallApps ??= new(); job.InstallDrivers ??= new(); job.RemoveDrivers ??= new(); job.WindowsUpdateIds ??= new(); job.HideMenu ??= new(); job.SoundDevices ??= new(); job.SoundParts ??= new(); job.HideMenuItems ??= new(); job.ShowMenuItems ??= new(); job.RemoveStartup ??= new();
+        return job;
+    }
+
+    private static void RunPipe(string pipeName)
+    {
+        if (!IsValidPipeName(pipeName)) return;
+        try
+        {
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.None);
+            client.Connect(15_000);
+            RunPipeSession(client, Environment.IsPrivilegedProcess, Execute);
+        }
+        catch { /* UI закроет канал и покажет ошибку */ }
+    }
+
+    internal static void RunPipeSession(Stream stream, bool isPrivileged, Func<ElevatedJob, Action<string>?, ElevatedResult> executor)
+    {
+        var utf8 = new UTF8Encoding(false);
+        using var reader = new StreamReader(stream, utf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        using var writer = new StreamWriter(stream, utf8, leaveOpen: true) { AutoFlush = true };
+        var writeLock = new object();
+        void Send(ElevatedPipeMessage msg)
+        {
+            lock (writeLock)
+            {
+                try { writer.WriteLine(JsonSerializer.Serialize(msg)); } catch { }
+            }
+        }
+
+        ElevatedResult result;
+        string? line = null;
+        try { line = reader.ReadLine(); } catch { }
+
+        if (!isPrivileged)
+        {
+            result = new() { Ok = false, Message = "Задание требует прав администратора." };
+            Send(ElevatedPipeMessage.Done(result));
+            return;
+        }
+
+        Action<string, LogLevel> logHandler = (logLine, level) => Send(ElevatedPipeMessage.LogLine(logLine, level));
+        Log.Written += logHandler;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                result = new() { Ok = false, Message = "Пустое задание." };
+            }
+            else
+            {
+                var job = DeserializeJob(line);
+                result = executor(job, status => { if (!string.IsNullOrWhiteSpace(status)) Send(ElevatedPipeMessage.Status(status)); });
+            }
+        }
+        catch (Exception ex) { result = new() { Ok = false, Message = ex.Message }; }
+        finally { Log.Written -= logHandler; }
+        Send(ElevatedPipeMessage.Done(result));
     }
 
     internal static bool AllowedPath(string path)
@@ -148,22 +237,30 @@ internal static class ElevatedJobRunner
         catch { return false; }
     }
 
-    internal static ElevatedResult Execute(ElevatedJob job)
+    internal static ElevatedResult Execute(ElevatedJob? job, Action<string>? onProgress = null)
     {
         if (job == null) return new() { Ok = false, Message = "Пустое задание." };
         var result = new ElevatedResult { Ok = true };
         var errors = new List<string>();
+        void ReportProgress(string message) { if (!string.IsNullOrWhiteSpace(message)) onProgress?.Invoke(message); }
+        Action<string> appProgress = ReportProgress;
+        Apps.Progress += appProgress;
         try
         {
             bool needsCtx = job.Apply.Count + job.Revert.Count + job.Clean.Count > 0 || job.Report || job.RestorePoint;
             Ctx? c = null;
             if (needsCtx)
             {
+                ReportProgress("Собираю сведения о системе…");
                 c = new Ctx { S = SysInfo.Collect() };
                 c.RefreshAppx();
             }
-            if (job.RestorePoint && !Backup.CreateRestorePoint())
-                return new() { Ok = false, Message = "Точка восстановления не создана. Изменения не применены." };
+            if (job.RestorePoint)
+            {
+                ReportProgress("Создаю точку восстановления…");
+                if (!Backup.CreateRestorePoint())
+                    return new() { Ok = false, Message = "Точка восстановления не создана. Изменения не применены." };
+            }
 
             if (job.AutostartOn is bool on)
             {
@@ -235,7 +332,8 @@ internal static class ElevatedJobRunner
             {
                 if (!Apps.WingetAvailable())
                 {
-                    var (wOk, wErr) = WingetSetup.Install(null);
+                    ReportProgress("Настраиваю установщик программ…");
+                    var (wOk, wErr) = WingetSetup.Install(ReportProgress);
                     if (wOk) { Apps.ResetWinget(); }
                     else errors.Add("Установщик программ: " + wErr);
                 }
@@ -245,6 +343,7 @@ internal static class ElevatedJobRunner
                     var app = catalog.FirstOrDefault(a => string.Equals(a.name, name, StringComparison.OrdinalIgnoreCase) ||
                                                           string.Equals(a.winget, name, StringComparison.OrdinalIgnoreCase));
                     if (app == null) { errors.Add(name + ": нет в каталоге"); continue; }
+                    ReportProgress("Устанавливаю " + app.name + "…");
                     try
                     {
                         var (ok, message) = Apps.Install(app);
@@ -306,8 +405,19 @@ internal static class ElevatedJobRunner
             {
                 try
                 {
+                    ReportProgress("Устанавливаю обновления Windows…");
                     var ids = job.WindowsUpdateIds.Where(x => System.Text.RegularExpressions.Regex.IsMatch(x ?? "", "^[0-9a-fA-F-]{36}$")).ToList();
-                    var (count, reboot, error) = WinUpdate.InstallAll(null, ids.Count > 0 ? ids : null);
+                    var (count, reboot, error) = WinUpdate.InstallAll(p =>
+                    {
+                        string stage = p.Stage switch
+                        {
+                            WinStage.Searching => "Ищу обновления Windows…",
+                            WinStage.Downloading => p.Total > 0 ? $"Скачиваю обновление {p.Index}/{p.Total}…" : "Скачиваю обновления Windows…",
+                            WinStage.Installing => p.Total > 0 ? $"Устанавливаю обновление {p.Index}/{p.Total}…" : "Устанавливаю обновления Windows…",
+                            _ => "Обновления Windows завершены"
+                        };
+                        ReportProgress(string.IsNullOrWhiteSpace(p.Title) ? stage : $"{stage} {p.Title}");
+                    }, ids.Count > 0 ? ids : null);
                     result.Installed += count;
                     result.Reboot |= reboot;
                     if (error != null) errors.Add("Обновления Windows: " + error);
@@ -409,6 +519,7 @@ internal static class ElevatedJobRunner
                 {
                     var t = all.FirstOrDefault(x => x.Id == id);
                     if (t == null) { errors.Add(id + ": неизвестная настройка"); continue; }
+                    ReportProgress("Применяю: " + t.Name + "…");
                     try { if (!t.IsApplied(c)) { t.Apply(c!); applied.Add(t); } }
                     catch (Exception ex) { errors.Add(t.Name + ": " + ex.Message); }
                 }
@@ -416,6 +527,7 @@ internal static class ElevatedJobRunner
                 {
                     var t = all.FirstOrDefault(x => x.Id == id);
                     if (t == null) { errors.Add(id + ": неизвестная настройка"); continue; }
+                    ReportProgress("Отменяю: " + t.Name + "…");
                     var (ok, message) = Backup.RevertTweak(t, c!);
                     if (!ok) errors.Add(t.Name + ": " + message);
                 }
@@ -426,6 +538,7 @@ internal static class ElevatedJobRunner
             {
                 var target = Cleaner.Targets().FirstOrDefault(x => x.Id == id);
                 if (target == null) { errors.Add(id + ": неизвестный пункт очистки"); continue; }
+                ReportProgress("Очищаю: " + target.Name + "…");
                 try { result.Freed += Cleaner.Clean(target); }
                 catch (Exception ex) { errors.Add(target.Name + ": " + ex.Message); }
             }
@@ -436,5 +549,6 @@ internal static class ElevatedJobRunner
             return result;
         }
         catch (Exception ex) { return new() { Ok = false, Message = ex.Message }; }
+        finally { Apps.Progress -= appProgress; }
     }
 }

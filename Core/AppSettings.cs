@@ -67,11 +67,112 @@ public class AppSettings
     public bool WingetDoByMerno { get; set; }
     /// <summary>Политику «Оптимизации доставки» поставил Merno; прежние значения хранятся в netlimit.json.</summary>
     public bool NetLimitByMerno { get; set; }
+    /// <summary>Время последнего сохранения настроек интерфейса (UTC) — для выбора свежего слоя между system и user.</summary>
+    public DateTime UiUpdatedUtc { get; set; }
 
     private static string FilePath => Path.Combine(Log.DataDir, "settings.json");
+    private static string UserFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Merno", "ui-settings.json");
+
+    internal sealed class UserUiSettings
+    {
+        public DateTime UiUpdatedUtc { get; set; }
+        public bool Advanced { get; set; }
+        public bool SideOpen { get; set; }
+        public bool Onboarded { get; set; }
+        public bool FirstRunDone { get; set; }
+        public int SortUninstall { get; set; }
+        public int SortStartup { get; set; }
+        public int SortClean { get; set; }
+        public bool AutoUpdateCheck { get; set; } = true;
+        public DateTime LastUpdateCheck { get; set; }
+        public string? LastUpdateResult { get; set; }
+        public int CloseAction { get; set; }
+        public int UiScale { get; set; }
+        public bool TrayHintShown { get; set; }
+        public List<string>? QuickPanels { get; set; }
+        public List<QuickCustom> QuickCustom { get; set; } = new();
+        public string Theme { get; set; } = "teal";
+        public string Logo { get; set; } = "smooth";
+        public bool CheckDismissed { get; set; }
+        public List<string> StartupAdviceIgnored { get; set; } = new();
+        public Dictionary<string, string> KeptDriverVersions { get; set; } = new();
+        public Dictionary<string, string> UpdStuck { get; set; } = new();
+        public Dictionary<string, string> UpdStuckHidden { get; set; } = new();
+
+        public static UserUiSettings From(AppSettings s) => new()
+        {
+            UiUpdatedUtc = s.UiUpdatedUtc,
+            Advanced = s.Advanced,
+            SideOpen = s.SideOpen,
+            Onboarded = s.Onboarded,
+            FirstRunDone = s.FirstRunDone,
+            SortUninstall = s.SortUninstall,
+            SortStartup = s.SortStartup,
+            SortClean = s.SortClean,
+            AutoUpdateCheck = s.AutoUpdateCheck,
+            LastUpdateCheck = s.LastUpdateCheck,
+            LastUpdateResult = s.LastUpdateResult,
+            CloseAction = s.CloseAction,
+            UiScale = s.UiScale,
+            TrayHintShown = s.TrayHintShown,
+            QuickPanels = s.QuickPanels,
+            QuickCustom = s.QuickCustom ?? new(),
+            Theme = s.Theme,
+            Logo = s.Logo,
+            CheckDismissed = s.CheckDismissed,
+            StartupAdviceIgnored = s.StartupAdviceIgnored ?? new(),
+            KeptDriverVersions = s.KeptDriverVersions ?? new(),
+            UpdStuck = s.UpdStuck ?? new(),
+            UpdStuckHidden = s.UpdStuckHidden ?? new()
+        };
+
+        public void ApplyTo(AppSettings target, bool includeCustomPaths)
+        {
+            target.UiUpdatedUtc = UiUpdatedUtc;
+            target.Advanced = Advanced;
+            target.SideOpen = SideOpen;
+            target.Onboarded = Onboarded;
+            target.FirstRunDone = FirstRunDone;
+            target.SortUninstall = SortUninstall;
+            target.SortStartup = SortStartup;
+            target.SortClean = SortClean;
+            target.AutoUpdateCheck = AutoUpdateCheck;
+            target.LastUpdateCheck = LastUpdateCheck;
+            target.LastUpdateResult = LastUpdateResult;
+            target.CloseAction = CloseAction;
+            target.UiScale = UiScale;
+            target.TrayHintShown = TrayHintShown;
+            target.QuickPanels = QuickPanels;
+            if (includeCustomPaths) target.QuickCustom = QuickCustom ?? new();
+            target.Theme = string.IsNullOrWhiteSpace(Theme) ? "teal" : Theme;
+            target.Logo = string.IsNullOrWhiteSpace(Logo) ? "smooth" : Logo;
+            target.CheckDismissed = CheckDismissed;
+            target.StartupAdviceIgnored = StartupAdviceIgnored ?? new();
+            target.KeptDriverVersions = KeptDriverVersions ?? new();
+            target.UpdStuck = UpdStuck ?? new();
+            target.UpdStuckHidden = UpdStuckHidden ?? new();
+        }
+    }
 
     private bool _saveBlocked;
-    public static AppSettings Load() => LoadFrom(FilePath, Log.Warn, Log.Skip);
+    public static AppSettings Load() => LoadMerged(FilePath, UserFilePath, Environment.IsPrivilegedProcess, Log.Warn, Log.Skip);
+
+    /// <summary>Загружает системные настройки и при наличии более свежего слоя UI-настроек пользователя применяет безопасные поля поверх.</summary>
+    internal static AppSettings LoadMerged(string systemPath, string userPath, bool isPrivileged, Action<string>? warning, Action<string>? detail = null)
+    {
+        var settings = LoadFrom(systemPath, warning, detail);
+        if (string.IsNullOrWhiteSpace(userPath) || !File.Exists(userPath)) return settings;
+        try
+        {
+            if (!SafeFs.IsLocalNoLinks(userPath)) return settings;
+            var ui = JsonSerializer.Deserialize<UserUiSettings>(File.ReadAllText(userPath));
+            if (ui != null && ui.UiUpdatedUtc != default && ui.UiUpdatedUtc >= settings.UiUpdatedUtc)
+                ui.ApplyTo(settings, includeCustomPaths: !isPrivileged);
+        }
+        catch (Exception ex) { detail?.Invoke("Настройки интерфейса пользователя: " + ex.GetType().Name + ": " + ex.Message); }
+        return settings;
+    }
+
     /// <param name="warning">понятное сообщение (видно в строке состояния)</param>
     /// <param name="detail">подробности ошибки — только для журнала</param>
     internal static AppSettings LoadFrom(string path, Action<string>? warning, Action<string>? detail = null)
@@ -95,12 +196,27 @@ public class AppSettings
     public void Save()
     {
         if (ReadOnly) return;
-        try { SaveTo(FilePath); }
+        UiUpdatedUtc = DateTime.UtcNow;
+        try
+        {
+            if (Environment.IsPrivilegedProcess) SaveTo(FilePath);
+            else SaveUserTo(UserFilePath);
+        }
         catch (Exception ex) { Log.Warn("Настройки не сохранены: " + ex.Message); }
     }
     internal void SaveTo(string path)
     {
         if (_saveBlocked) throw new IOException("Сохранение запрещено, пока исходный файл настроек недоступен.");
         AtomicFile.Write(path, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+    }
+    internal void SaveUserTo(string path)
+    {
+        if (_saveBlocked) throw new IOException("Сохранение запрещено, пока исходный файл настроек недоступен.");
+        string? dir = Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(dir)) throw new IOException("Недопустимый путь настроек интерфейса.");
+        Directory.CreateDirectory(dir);
+        if (!SafeFs.IsLocalNoLinks(dir) || (File.Exists(path) && !SafeFs.IsLocalNoLinks(path)))
+            throw new IOException("Недопустимый путь настроек интерфейса.");
+        AtomicFile.Write(path, JsonSerializer.Serialize(UserUiSettings.From(this), new JsonSerializerOptions { WriteIndented = true }));
     }
 }
