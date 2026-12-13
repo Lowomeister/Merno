@@ -331,39 +331,35 @@
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="ИЗМЕНЕНИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
-                                <TextBlock x:Name="TweakCount" Style="{StaticResource SubText}" TextWrapping="Wrap"/>
-                                <TextBlock x:Name="TweakRebootNote" FontSize="13" Foreground="{StaticResource Warn}" Margin="0,8,0,0" Visibility="Collapsed">
-                                    <Run Text="&#xE777;" FontFamily="{StaticResource Icons}" FontSize="12"/><Run Text="  Нужна перезагрузка"/>
-                                </TextBlock>
-                                <StackPanel x:Name="TweakOptions" Margin="0,12,0,0">
-                                    <!-- подпись переносится: в узкой боковой карточке строка обрезалась («перед «…») -->
-                                    <CheckBox x:Name="TweakRP" Style="{StaticResource Check}" IsChecked="True" Margin="0,0,0,8" FontSize="13"><TextBlock TextWrapping="Wrap" Text="Точка восстановления перед рискованными настройками"/></CheckBox>
-                                    <CheckBox x:Name="TweakReport" Style="{StaticResource Check}" IsChecked="True" FontSize="13"><TextBlock TextWrapping="Wrap" Text="Отчёт на рабочий стол"/></CheckBox>
-                                </StackPanel>
-                                <Button x:Name="BtnApply" Content="Применить" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,16,0,0" Padding="14,9"/>
-                                <Button x:Name="BtnResetSel" Content="Отменить изменения" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
+                        <StackPanel>
+                            <TextBlock Text="ИЗМЕНЕНИЯ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
+                            <TextBlock x:Name="TweakCount" Style="{StaticResource SubText}" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="TweakRebootNote" FontSize="13" Foreground="{StaticResource Warn}" Margin="0,8,0,0" Visibility="Collapsed">
+                                <Run Text="&#xE777;" FontFamily="{StaticResource Icons}" FontSize="12"/><Run Text="  Нужна перезагрузка"/>
+                            </TextBlock>
+                            <StackPanel x:Name="TweakOptions" Margin="0,12,0,0">
+                                <!-- подпись переносится: в узкой боковой панели строка обрезалась («перед «…») -->
+                                <CheckBox x:Name="TweakRP" Style="{StaticResource Check}" IsChecked="True" Margin="0,0,0,8" FontSize="13"><TextBlock TextWrapping="Wrap" Text="Точка восстановления перед рискованными настройками"/></CheckBox>
+                                <CheckBox x:Name="TweakReport" Style="{StaticResource Check}" IsChecked="True" FontSize="13"><TextBlock TextWrapping="Wrap" Text="Отчёт на рабочий стол"/></CheckBox>
                             </StackPanel>
-                        </Border>
+                            <Button x:Name="BtnApply" Content="Применить" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,16,0,0" Padding="14,9"/>
+                            <Button x:Name="BtnResetSel" Content="Отменить изменения" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
+                        </StackPanel>
                         <!-- «Наборы» скрыты: наборы — только в мастере на «Главной» -->
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
-                            <StackPanel>
-                                <TextBlock Text="НАБОРЫ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,10" TextWrapping="Wrap"/>
-                                <Button x:Name="PRec" Style="{StaticResource ListBtn}" Margin="0,0,0,6"/>
-                                <Button x:Name="PGame" Style="{StaticResource ListBtn}" Margin="0,0,0,6"/>
-                                <Button x:Name="PMin" Style="{StaticResource ListBtn}"/>
-                                <TextBlock Style="{StaticResource SubText}" FontSize="12" Margin="0,8,0,0" Text="Набор только отмечает настройки. Чтобы применить их, нажмите кнопку выше."/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16,14,16,10" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="РАЗДЕЛЫ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <StackPanel x:Name="TweakJump"/>
-                            </StackPanel>
-                        </Border>
-                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0">
+                        <StackPanel Visibility="Collapsed">
+                            <TextBlock Text="НАБОРЫ" Style="{StaticResource RailSecTitle}"/>
+                            <Button x:Name="PRec" Style="{StaticResource ListBtn}" Margin="0,0,0,6"/>
+                            <Button x:Name="PGame" Style="{StaticResource ListBtn}" Margin="0,0,0,6"/>
+                            <Button x:Name="PMin" Style="{StaticResource ListBtn}"/>
+                            <TextBlock Style="{StaticResource SubText}" FontSize="12" Margin="0,8,0,0" Text="Набор только отмечает настройки. Чтобы применить их, нажмите кнопку выше."/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <StackPanel>
+                            <TextBlock Text="РАЗДЕЛЫ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                            <StackPanel x:Name="TweakJump"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5">
                             <Run Text="Сохранённые настройки можно вернуть в разделе"/>
                             <Hyperlink x:Name="TweakRollbackLink" Foreground="{StaticResource Accent}">«Откат изменений»</Hyperlink><Run Text="."/>
                         </TextBlock>
@@ -479,14 +475,11 @@
                     </StackPanel>
                     <StackPanel x:Name="FirstRunPanelOld" local:PageShell.Part="Main"/>
                     <StackPanel local:PageShell.Part="Side">
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="КАК ЭТО РАБОТАЕТ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <TextBlock Style="{StaticResource SubText}"
-                                           Text="На каждом шаге отметьте нужное. Пока вы не нажали «Начать», ничего не меняется. В конце Merno сделает всё сам."/>
-                            </StackPanel>
-                        </Border>
-                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0"
+                        <TextBlock Text="КАК ЭТО РАБОТАЕТ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                        <TextBlock Style="{StaticResource SubText}"
+                                   Text="На каждом шаге отметьте нужное. Пока вы не нажали «Начать», ничего не меняется. В конце Merno сделает всё сам."/>
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5"
                                    Text="Сохранённые настройки можно вернуть в «Откате изменений». Очистку файлов и удаление приложений отменить нельзя."/>
                     </StackPanel>
                 </local:PageShell>
@@ -508,9 +501,9 @@
                     </StackPanel>
                     <StackPanel local:PageShell.Part="Main">
                         <!-- Монитор: частота обновления экрана (MainWindow.Monitor.cs). -->
-                        <Border x:Name="MonCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                        <Border x:Name="MonCard" Style="{StaticResource GroupedSurface}" Padding="16" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="МОНИТОР" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
+                                <TextBlock Text="МОНИТОР" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,10" TextWrapping="Wrap"
                                            Text="Чем выше частота, тем плавнее картинка и игры. Если экран погаснет, через 15 секунд всё вернётся само."/>
                                 <StackPanel x:Name="MonList"/>
@@ -524,22 +517,20 @@
                         </Grid>
                     </StackPanel>
                     <StackPanel local:PageShell.Part="Side">
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="ЧТО СТОИТ ИСПРАВИТЬ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,10" TextWrapping="Wrap"/>
-                                <StackPanel x:Name="SysIssues"/>
-                                <TextBlock x:Name="SysIssuesEmpty" Style="{StaticResource SubText}" Text="Проблем не найдено." Visibility="Collapsed"/>
-                            </StackPanel>
-                        </Border>
+                        <StackPanel>
+                            <TextBlock Text="ЧТО СТОИТ ИСПРАВИТЬ" Style="{StaticResource RailSecTitle}"/>
+                            <StackPanel x:Name="SysIssues"/>
+                            <TextBlock x:Name="SysIssuesEmpty" Style="{StaticResource SubText}" Text="Проблем не найдено." Visibility="Collapsed"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
                         <!-- Температура в реальном времени (MainWindow.Temps.cs) -->
                         <StackPanel x:Name="SysTemps"/>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16">
-                            <StackPanel>
-                                <TextBlock Text="СВЕДЕНИЯ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Скопируйте сведения одним текстом и вставьте их в сообщение в Telegram."/>
-                                <Button x:Name="BtnCopyInfo" Content="Скопировать сведения" HorizontalAlignment="Stretch"/>
-                            </StackPanel>
-                        </Border>
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <StackPanel>
+                            <TextBlock Text="СВЕДЕНИЯ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                            <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Скопируйте сведения одним текстом и вставьте их в сообщение в Telegram."/>
+                            <Button x:Name="BtnCopyInfo" Content="Скопировать сведения" HorizontalAlignment="Stretch"/>
+                        </StackPanel>
                     </StackPanel>
                 </local:PageShell>
             </ScrollViewer>
@@ -607,23 +598,22 @@
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><local:FlowColumns x:Name="QuickAdvList" Margin="0,0,0,20" VerticalAlignment="Top"/></ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="В СПИСКЕ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,4"/>
-                                <TextBlock x:Name="QuickCount" FontFamily="{DynamicResource Display}" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource Text}"
-                                           Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                                <TextBlock x:Name="QuickCountInfo" Style="{StaticResource SubText}" Margin="0,2,0,0" TextWrapping="Wrap"/>
-                                <Button x:Name="BtnQuickEdit" Content="Выбрать окна Windows" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Margin="0,14,0,0" Padding="14,8"/>
-                            </StackPanel>
-                        </Border>
+                        <StackPanel>
+                            <TextBlock Text="В СПИСКЕ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="QuickCount" FontFamily="{DynamicResource Display}" FontSize="28" FontWeight="SemiBold" Foreground="{StaticResource Text}"
+                                       Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="QuickCountInfo" Style="{StaticResource SubText}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                            <Button x:Name="BtnQuickEdit" Content="Выбрать окна Windows" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Margin="0,14,0,0" Padding="14,8"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
                         <!-- свои программы, папки и сайты — сразу на виду, а не в окне «Изменить список» (MainWindow.Quick.cs: InitQuickAdd) -->
-                        <Border x:Name="QuickAddCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                        <Border x:Name="QuickAddCard">
                             <StackPanel>
-                                <TextBlock Text="ДОБАВИТЬ СВОЁ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
+                                <TextBlock Text="ДОБАВИТЬ СВОЁ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,10" Text="Программу, игру, папку или сайт можно открыть одним нажатием."/>
-                                <Border Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left">
+                                <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Left">
                                     <StackPanel Orientation="Horizontal">
-                                        <!-- узкий отступ: в боковой панели 256 px три кнопки иначе не помещаются -->
+                                        <!-- узкий отступ: в компактном правом инспекторе три кнопки иначе не помещаются -->
                                         <RadioButton x:Name="QuickAddExe" Style="{StaticResource Seg}" Padding="8,7" GroupName="quickAdd" Content="Программа" IsChecked="True"/>
                                         <RadioButton x:Name="QuickAddDir" Style="{StaticResource Seg}" Padding="8,7" GroupName="quickAdd" Content="Папка"/>
                                         <RadioButton x:Name="QuickAddWeb" Style="{StaticResource Seg}" Padding="8,7" GroupName="quickAdd" Content="Сайт"/>
@@ -655,22 +645,19 @@
                 <ListBox x:Name="BakList" local:PageShell.Part="Main" Margin="0,0,0,20" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="ВЕРНУТЬ КАК БЫЛО" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,14"
-                                           Text="Merno вернёт всё, что изменил в выбранной записи: настройки, службы и автозагрузку. После этого нужна перезагрузка."/>
-                                <Button x:Name="BtnRollback" Content="Вернуть как было" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Padding="14,9"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16">
-                            <StackPanel>
-                                <TextBlock Text="ВОССТАНОВЛЕНИЕ WINDOWS" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12"
-                                           Text="Вернёт Windows к состоянию на выбранную дату, если точка была создана."/>
-                                <Button x:Name="BtnSysRestore" Content="Восстановление системы" HorizontalAlignment="Stretch"/>
-                            </StackPanel>
-                        </Border>
+                        <StackPanel>
+                            <TextBlock Text="ВЕРНУТЬ КАК БЫЛО" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                            <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,14"
+                                       Text="Merno вернёт всё, что изменил в выбранной записи: настройки, службы и автозагрузку. После этого нужна перезагрузка."/>
+                            <Button x:Name="BtnRollback" Content="Вернуть как было" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Padding="14,9"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <StackPanel>
+                            <TextBlock Text="ВОССТАНОВЛЕНИЕ WINDOWS" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                            <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12"
+                                       Text="Вернёт Windows к состоянию на выбранную дату, если точка была создана."/>
+                            <Button x:Name="BtnSysRestore" Content="Восстановление системы" HorizontalAlignment="Stretch"/>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </local:PageShell>
@@ -702,13 +689,12 @@
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16,14,16,10" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="РАЗДЕЛЫ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <StackPanel x:Name="HelpJump"/>
-                            </StackPanel>
-                        </Border>
-                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0" TextWrapping="Wrap" Text="Не нашли ответ?&#xA;Откройте «Связаться с нами» и напишите нам в Telegram."/>
+                        <StackPanel>
+                            <TextBlock Text="РАЗДЕЛЫ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                            <StackPanel x:Name="HelpJump"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" TextWrapping="Wrap" Text="Не нашли ответ?&#xA;Откройте «Связаться с нами» и напишите нам в Telegram."/>
                     </StackPanel>
                 </ScrollViewer>
             </local:PageShell>
@@ -724,14 +710,10 @@
                 <TextBox x:Name="LogBox" local:PageShell.Part="Main" Margin="0,0,0,20" IsReadOnly="True" FontFamily="Cascadia Mono, Consolas" FontSize="13" Padding="12,10"
                          TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{StaticResource Side}"/>
                 <StackPanel local:PageShell.Part="Side">
-                    <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                        <StackPanel>
-                            <TextBlock Text="ФАЙЛЫ ЖУРНАЛА" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                            <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12"
-                                       Text="Что-то пошло не так? Приложите файл журнала к сообщению в Telegram."/>
-                            <Button x:Name="BtnOpenLogs" Content="Открыть папку" HorizontalAlignment="Stretch"/>
-                        </StackPanel>
-                    </Border>
+                    <TextBlock Text="ФАЙЛЫ ЖУРНАЛА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                    <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12"
+                               Text="Что-то пошло не так? Приложите файл журнала к сообщению в Telegram."/>
+                    <Button x:Name="BtnOpenLogs" Content="Открыть папку" HorizontalAlignment="Stretch"/>
                 </StackPanel>
             </local:PageShell>
 
@@ -766,25 +748,22 @@
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <!-- ход установки (вариант А): видна, пока идёт очередь; обновляется, только пока открыт этот раздел — MainWindow.InstallProgress.cs -->
-                        <Border x:Name="InstCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
+                        <Border x:Name="InstCard" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="0,0,0,18" Margin="0,0,0,18" Visibility="Collapsed">
                             <StackPanel x:Name="InstCardBody"/>
                         </Border>
                         <!-- выбор нескольких программ: установить или удалить разом (MainWindow.Batch.cs) -->
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel x:Name="AppsSelBar"/>
-                        </Border>
-                        <!-- обновления установленных программ (winget upgrade) — MainWindow.Apps.cs, BuildUpdatesCardAsync -->
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                        <StackPanel x:Name="AppsSelBar"/>
+                        <!-- обновления установленных программ (winget upgrade) — MainWindow.Apps.cs, BuildUpdatesCardAsync;
+                             собственный Border-родитель нужен, так как AppsUpdBar.Parent скрывается при отсутствии winget -->
+                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="0,18,0,0" Margin="0,18,0,0">
                             <StackPanel x:Name="AppsUpdBar"/>
                         </Border>
 
                         <!-- категории скрыты -->
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16,14,16,10" Visibility="Collapsed">
-                            <StackPanel>
-                                <TextBlock Text="КАТЕГОРИИ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <StackPanel x:Name="AppsCats"/>
-                            </StackPanel>
-                        </Border>
+                        <StackPanel Visibility="Collapsed">
+                            <TextBlock Text="КАТЕГОРИИ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                            <StackPanel x:Name="AppsCats"/>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </local:PageShell>
@@ -817,26 +796,22 @@
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="ВСЁ НУЖНОЕ РАЗОМ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6"/>
-                                <TextBlock x:Name="RuntimeAllNote" Style="{StaticResource SubText}" Margin="0,0,0,12"
-                                           Text="Visual C++ всех версий, .NET 8 и DirectX. Займёт несколько минут."/>
-                                <Button x:Name="BtnRuntimeAll" Content="Установить всё нужное" Style="{StaticResource Primary}" HorizontalAlignment="Stretch"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="ДИАГНОСТИКА ОШИБОК (DLL)" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,6" TextWrapping="Wrap"/>
-                                <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,10"
-                                           Text="Частые ошибки при запуске игр — перейдите к нужному компоненту или сразу поставьте его."/>
-                                <StackPanel x:Name="RuntimeDllList"/>
-                            </StackPanel>
-                        </Border>
+                        <StackPanel>
+                            <TextBlock Text="ВСЁ НУЖНОЕ РАЗОМ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
+                            <TextBlock x:Name="RuntimeAllNote" Style="{StaticResource SubText}" Margin="0,0,0,12"
+                                       Text="Visual C++ всех версий, .NET 8 и DirectX. Займёт несколько минут."/>
+                            <Button x:Name="BtnRuntimeAll" Content="Установить всё нужное" Style="{StaticResource Primary}" HorizontalAlignment="Stretch"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <StackPanel>
+                            <TextBlock Text="ДИАГНОСТИКА ОШИБОК (DLL)" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
+                            <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,10"
+                                       Text="Частые ошибки при запуске игр — перейдите к нужному компоненту или сразу поставьте его."/>
+                            <StackPanel x:Name="RuntimeDllList"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
                         <!-- выбор нескольких компонентов (MainWindow.Batch.cs) -->
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel x:Name="RuntimeSelBar"/>
-                        </Border>
+                        <StackPanel x:Name="RuntimeSelBar"/>
                     </StackPanel>
                 </ScrollViewer>
             </local:PageShell>
@@ -862,9 +837,7 @@
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><local:FlowColumns x:Name="StoreList" Margin="0,0,0,20"/></ScrollViewer>
                 <StackPanel local:PageShell.Part="Side">
                     <!-- «Отмеченные»: вернуть или удалить несколько приложений разом (MainWindow.Batch.cs, AppSelGroup) -->
-                    <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                        <StackPanel x:Name="StoreSelBar"/>
-                    </Border>
+                    <StackPanel x:Name="StoreSelBar"/>
                 </StackPanel>
             </local:PageShell>
 
@@ -891,23 +864,22 @@
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
                         <!-- выбор нескольких программ: удалить разом (MainWindow.Batch.cs) -->
-                        <Border x:Name="UnSelCard" Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
+                        <Border x:Name="UnSelCard" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="0,0,0,18" Margin="0,0,0,18">
                             <StackPanel x:Name="UnSelBar"/>
                         </Border>
-                        <Border Style="{StaticResource CardBorder}" CornerRadius="8" Padding="16" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="ПОКАЗАТЬ" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource Sub}" Margin="0,0,0,10" TextWrapping="Wrap"/>
-                                <Border x:Name="UnViewBar" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Stretch" Margin="0,0,0,10">
-                                    <StackPanel>
-                                        <RadioButton x:Name="UnViewAll" Style="{StaticResource Seg}" GroupName="unView" Content="Все программы" IsChecked="True"/>
-                                        <RadioButton x:Name="UnViewBuiltin" Style="{StaticResource Seg}" GroupName="unView" Content="Встроенные приложения" ToolTip="Cortana, Xbox, Новости, Погода и другие предустановленные приложения"/>
-                                    </StackPanel>
-                                </Border>
-                                <Button x:Name="UnSort" HorizontalAlignment="Stretch" Margin="0,0,0,8"/>
-                                <Button x:Name="BtnUnRefresh" Content="Обновить список" HorizontalAlignment="Stretch"/>
-                            </StackPanel>
-                        </Border>
-                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5" Margin="2,0,2,0"
+                        <StackPanel>
+                            <TextBlock Text="ПОКАЗАТЬ" Style="{StaticResource RailSecTitle}"/>
+                            <Border x:Name="UnViewBar" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Stretch" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <RadioButton x:Name="UnViewAll" Style="{StaticResource Seg}" GroupName="unView" Content="Все программы" IsChecked="True"/>
+                                    <RadioButton x:Name="UnViewBuiltin" Style="{StaticResource Seg}" GroupName="unView" Content="Встроенные приложения" ToolTip="Cortana, Xbox, Новости, Погода и другие предустановленные приложения"/>
+                                </StackPanel>
+                            </Border>
+                            <Button x:Name="UnSort" HorizontalAlignment="Stretch" Margin="0,0,0,8"/>
+                            <Button x:Name="BtnUnRefresh" Content="Обновить список" HorizontalAlignment="Stretch"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12.5"
                                    Text="Системные программы и драйверы здесь не удаляются: без них Windows и игры могут перестать работать."/>
                     </StackPanel>
                 </ScrollViewer>
@@ -1014,27 +986,26 @@
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <Border Style="{StaticResource CardBorder}" Padding="14,11" Margin="0,0,0,12">
+                        <StackPanel>
+                            <DockPanel>
+                                <Button x:Name="BtnMenuApply" DockPanel.Dock="Right" Content="Применить" Style="{StaticResource Primary}"
+                                        Padding="12,6" FontSize="12.5" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                <TextBlock Text="ИЗМЕНЕНИЯ" Style="{StaticResource RailSecTitle}" Margin="0" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock x:Name="MenuSelCount" Style="{StaticResource SubText}" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                            <Button x:Name="BtnMenuSelNone" Content="Отменить изменения" Style="{StaticResource Link}" FontSize="12" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <Border x:Name="MenuPreviewCard">
                             <StackPanel>
                                 <DockPanel>
-                                    <Button x:Name="BtnMenuApply" DockPanel.Dock="Right" Content="Применить" Style="{StaticResource Primary}"
-                                            Padding="12,6" FontSize="12.5" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                                    <TextBlock Text="Изменения" FontWeight="SemiBold" FontSize="14.5" VerticalAlignment="Center"/>
-                                </DockPanel>
-                                <TextBlock x:Name="MenuSelCount" Style="{StaticResource SubText}" FontSize="11.5" Margin="0,6,0,0" TextWrapping="Wrap"/>
-                                <Button x:Name="BtnMenuSelNone" Content="Отменить изменения" Style="{StaticResource Link}" FontSize="12" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed"/>
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="MenuPreviewCard" Style="{StaticResource CardBorder}" Padding="14,12" Margin="0,0,0,12">
-                            <StackPanel>
-                                <DockPanel>
-                                    <Border x:Name="MenuPreviewModePill" DockPanel.Dock="Right" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    <Border x:Name="MenuPreviewModePill" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
                                             CornerRadius="5" Padding="6,2" VerticalAlignment="Center" Margin="6,0,0,0">
                                         <TextBlock x:Name="MenuPreviewModeText" Text="Win 11" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Sub}"/>
                                     </Border>
-                                    <TextBlock Text="Предпросмотр меню" FontWeight="SemiBold" FontSize="14.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    <TextBlock Text="ПРЕДПРОСМОТР МЕНЮ" Style="{StaticResource RailSecTitle}" Margin="0" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <TextBlock x:Name="MenuPreviewSub" Style="{StaticResource SubText}" FontSize="11.5" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="MenuPreviewSub" Style="{StaticResource SubText}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
 
                                 <!-- Мини-сцена Windows: фон Проводника/Рабочего стола + выбранный объект + курсор + всплывающее меню -->
                                 <Border x:Name="MenuPreviewStage" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
@@ -1170,32 +1141,31 @@
                                 <Button x:Name="BtnMenuPreviewHidden" Style="{StaticResource Link}" FontSize="12" HorizontalAlignment="Left" Margin="0,5,0,0" Visibility="Collapsed"/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource CardBorder}" Padding="14,12" Margin="0,0,0,12">
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <StackPanel>
+                            <TextBlock Text="ЛИШНИЕ ПУНКТЫ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
+                            <TextBlock x:Name="MenuJunkLabel" Text="Лишних пунктов" Style="{StaticResource SubText}" FontSize="12"/>
+                            <TextBlock x:Name="MenuJunkCount" FontFamily="{DynamicResource Display}" FontSize="26" FontWeight="SemiBold" Foreground="{StaticResource Text}" Margin="0,2,0,0"/>
+                            <Button x:Name="BtnMenuJunk" Content="Убрать лишнее" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,10,0,0" Padding="14,8"
+                                    ToolTip="Скроет «Поделиться», «Изменить в Paint», Copilot и другие бесполезные пункты."/>
+                            <TextBlock x:Name="MenuNote" Style="{StaticResource SubText}" FontSize="12" Margin="0,7,0,0" Text="Пункты ваших программ не трогаем."/>
+                            <TextBlock x:Name="MenuRestartNote" Style="{StaticResource SubText}" Foreground="{StaticResource Warn}" Margin="0,12,0,0" Visibility="Collapsed"
+                                       Text="Чтобы изменения стали видны, перезапустите Проводник. Открытые папки закроются."/>
+                            <Button x:Name="BtnMenuExplorer" Content="Перезапустить Проводник" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Visibility="Collapsed"/>
+                        </StackPanel>
+                        <Border Style="{StaticResource RailDivider}"/>
+                        <Border x:Name="MenuClassicCard" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="0,0,0,18" Margin="0,0,0,18">
                             <StackPanel>
-                                <TextBlock x:Name="MenuJunkLabel" Text="Лишних пунктов" Style="{StaticResource SubText}"/>
-                                <TextBlock x:Name="MenuJunkCount" FontFamily="{DynamicResource Display}" FontSize="26" FontWeight="SemiBold" Foreground="{StaticResource Text}" Margin="0,2,0,0"/>
-                                <Button x:Name="BtnMenuJunk" Content="Убрать лишнее" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,10,0,0" Padding="14,8"
-                                        ToolTip="Скроет «Поделиться», «Изменить в Paint», Copilot и другие бесполезные пункты."/>
-                                <TextBlock x:Name="MenuNote" Style="{StaticResource SubText}" FontSize="12" Margin="0,7,0,0" Text="Пункты ваших программ не трогаем."/>
-                                <TextBlock x:Name="MenuRestartNote" Style="{StaticResource SubText}" Foreground="{StaticResource Warn}" Margin="0,12,0,0" Visibility="Collapsed"
-                                           Text="Чтобы изменения стали видны, перезапустите Проводник. Открытые папки закроются."/>
-                                <Button x:Name="BtnMenuExplorer" Content="Перезапустить Проводник" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Visibility="Collapsed"/>
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="MenuClassicCard" Style="{StaticResource CardBorder}" Padding="14,12" Margin="0,0,0,12">
-                            <StackPanel>
-                                <TextBlock Text="Вид меню" FontWeight="SemiBold" FontSize="14.5" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                <TextBlock Text="ВИД МЕНЮ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
                                 <CheckBox x:Name="MenuClassic" Style="{StaticResource Check}" FontSize="13.5" Content="Меню как в Windows 10"/>
-                                <TextBlock Style="{StaticResource SubText}" FontSize="11.5" Margin="0,6,0,0" Text="Меню без пункта «Показать дополнительные параметры». Проводник перезапустится."/>
+                                <TextBlock Style="{StaticResource SubText}" FontSize="12" Margin="0,6,0,0" Text="Меню без пункта «Показать дополнительные параметры». Проводник перезапустится."/>
                             </StackPanel>
                         </Border>
-                        <Border Style="{StaticResource CardBorder}" Padding="14,12,14,10">
-                            <StackPanel>
-                                <TextBlock Text="Разделы" FontWeight="SemiBold" FontSize="14.5" Margin="0,0,0,8" TextWrapping="Wrap"/>
-                                <StackPanel x:Name="MenuJump"/>
-                                <Button x:Name="BtnMenuReset" Content="Вернуть все пункты" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,10,0,0"/>
-                            </StackPanel>
-                        </Border>
+                        <StackPanel>
+                            <TextBlock Text="РАЗДЕЛЫ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
+                            <StackPanel x:Name="MenuJump"/>
+                            <Button x:Name="BtnMenuReset" Content="Вернуть все пункты" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,10,0,0"/>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </local:PageShell>
