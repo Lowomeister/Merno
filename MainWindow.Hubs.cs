@@ -59,6 +59,8 @@ public partial class MainWindow
     }
 
     /// <summary>Updates the live badge count on the "Обновления" sub-nav item in the Apps hub.</summary>
+    partial void OnAppUpdatesCountChanged(int count) => SetHubUpdatesBadge(count);
+
     internal void SetHubUpdatesBadge(int count)
     {
         if (!Dispatcher.CheckAccess())
