@@ -20,6 +20,7 @@ public partial class MainWindow
         if (pg.Visibility == Visibility.Visible) return;
         if (NavHome.IsChecked != true) { _navSync = true; try { NavHome.IsChecked = true; } finally { _navSync = false; } }
         ShowPage(pg);
+        EnsureIdleStatus();
     }
 
     /// <summary>
@@ -56,6 +57,16 @@ public partial class MainWindow
             page == PageMenu ? NavMenu : page == PageQuick ? NavQuick : page == PageHelp ? NavHelp : page == PageSearch ? NavSearch : null;
         if (nav != null && nav.IsChecked != true) { _navSync = true; try { nav.IsChecked = true; } finally { _navSync = false; } }
         if (page.Visibility != Visibility.Visible) ShowPage(page);
+        EnsureIdleStatus();
+    }
+
+    private void EnsureIdleStatus()
+    {
+        if (!_busy && string.IsNullOrWhiteSpace(Status.Text))
+        {
+            Status.Text = "Готово к работе";
+            Status.Foreground = B("Sub");
+        }
     }
 
     /// <summary>Прокручивает к элементу, обводит его бирюзовой рамкой и показывает подсказку,
