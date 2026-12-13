@@ -11,6 +11,31 @@ namespace Merno;
 // Страница «Приложения Windows».
 public partial class MainWindow
 {
+    private readonly List<(FrameworkElement Header, Border Surface, StackPanel Stack)> _storeGroups = new();
+
+    private void OnStoreFilterChanged(object sender, TextChangedEventArgs e) => FilterStore();
+
+    private void FilterStore()
+    {
+        if (StoreFilter == null || StoreFilterHint == null) return;
+        StoreFilterHint.Visibility = StoreFilter.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        string q = StoreFilter.Text.Trim();
+        foreach (var (head, surface, stack) in _storeGroups)
+        {
+            int vis = 0;
+            foreach (UIElement child in stack.Children)
+            {
+                if (child is not Border row || row.Tag is not string tag) continue;
+                bool show = q.Length == 0 || tag.Contains(q, StringComparison.CurrentCultureIgnoreCase);
+                row.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+                if (show) vis++;
+            }
+            head.Visibility = vis > 0 ? Visibility.Visible : Visibility.Collapsed;
+            surface.Visibility = vis > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (vis > 0) UpdateGroupDividers(stack);
+        }
+    }
+
     // ---------- вернуть встроенные приложения ----------
     private async Task BuildStoreAsync()
     {
@@ -18,6 +43,7 @@ public partial class MainWindow
         try
         {
         StoreList.Children.Clear();
+        _storeGroups.Clear();
         StoreList.Children.Add(new TextBlock { Text = "Проверяю, какие приложения сейчас стоят…", Foreground = B("Sub") });
         var apps = Apps.Load().Where(a => a.tab == "store").ToList();
         HashSet<string> installed = new(); bool? store = true; bool wg = false, appxFailed = false;
@@ -25,6 +51,7 @@ public partial class MainWindow
         if (gen != _genStore) return;
         _wingetOk = wg;
         StoreList.Children.Clear();
+        _storeGroups.Clear();
         if (appxFailed)
         {
             // список приложений не получен: «нет на компьютере» писать нельзя, мы просто не знаем
@@ -75,19 +102,26 @@ public partial class MainWindow
         _storeGrp.All = apps; _storeGrp.Installed = new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase); _storeGrp.Rebuild = BuildStoreAsync;
         BuildGroupCard(StoreSelBar, _storeGrp);
         // по группам; внутри группы сначала удалённые — их и хотят вернуть
+        bool firstCat = true;
         foreach (var grp in apps.GroupBy(a => a.category))
         {
-            int missing = grp.Count(a => !installed.Contains(a.name));
-            StoreList.Children.Add(new TextBlock { Text = grp.Key + (missing > 0 ? $" · нет на компьютере: {missing}" : ""), Style = (Style)FindResource("H2"), FontSize = 18, Margin = new Thickness(0, 22, 0, 6) });
+            string cat = grp.Key ?? "";
+            var head = GroupHeader(cat, grp.Count(), grp.Count(a => installed.Contains(a.name)), firstCat);
+            firstCat = false;
+            var surface = MakeGroupedSurface(out var stack);
+            _storeGroups.Add((head, surface, stack));
+            StoreList.Children.Add(head);
             foreach (var a in grp.OrderBy(a => installed.Contains(a.name)))
             {
                 var r = AppRow(a, installed.Contains(a.name), "В Microsoft Store", installLabel: "Вернуть", showUninstall: true,
-                                selectableSet: _storeGrp.Sel, register: cb => _storeGrp.Checks[a.name] = cb);
+                               selectableSet: _storeGrp.Sel, register: cb => _storeGrp.Checks[a.name] = cb, grouped: true, compactSingleLine: true);
                 r.Tag = a.name + " " + a.desc;
-                StoreList.Children.Add(r);
+                stack.Children.Add(r);
             }
+            UpdateGroupDividers(stack);
+            StoreList.Children.Add(surface);
         }
-        ApplyFilter(StoreFilter, StoreFilterHint, StoreList);
+        FilterStore();
         }
         catch (Exception ex)
         {
