@@ -137,8 +137,16 @@ public partial class MainWindow : Window
         PreviewKeyDown += (_, e) =>
         {
             var k = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+            bool ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
             bool win = System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.LWin) || System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.RWin);
             bool shift = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0;
+            if (ctrl && k == System.Windows.Input.Key.K)
+            {
+                NavSearch.IsChecked = true;
+                if (PageSearch.Visibility != Visibility.Visible) ShowPage(PageSearch);
+                e.Handled = true;
+                return;
+            }
             if (k == System.Windows.Input.Key.Escape && Tour.Visibility == Visibility.Visible) { EndTour(); e.Handled = true; return; }
             if (k == System.Windows.Input.Key.Escape && FeatureHint.Visibility == Visibility.Visible) { ClearHint(); e.Handled = true; return; }
             if (k == System.Windows.Input.Key.Snapshot || (win && shift && k == System.Windows.Input.Key.S))
@@ -205,7 +213,8 @@ public partial class MainWindow : Window
 
         BtnCheck.Click += (_, _) => Fire(CheckAsync, "Проверка");
         SizeChanged += (_, _) => AutoSide();
-        InitNavFit();   // невысокое окно: пункты меню ниже и стрелка «ещё» (MainWindow.NavFit.cs)
+        InitHubs();     // H2 5-Hub header & Concept 3 HubSubNav (MainWindow.Hubs.cs)
+        InitNavFit();   // адаптивная ширина шапки и HubSubNav (MainWindow.NavFit.cs)
         // узкий баннер: картинка меньше, кнопка «Проверить» уходит под текст
         HomeStateCard.SizeChanged += (_, e) =>
         {
@@ -470,6 +479,7 @@ public partial class MainWindow : Window
         }
         if (page == PageHome) Fire(RefreshPendingAsync, "Что осталось сделать");
         if (page == PageStartup && _ready) BuildStartup();
+        SyncHubState(page);
     }
 
     private const int LogKeep = 1500;
