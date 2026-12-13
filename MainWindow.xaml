@@ -762,13 +762,29 @@
             </local:PageShell>
 
             <!-- КОМПОНЕНТЫ -->
-            <local:PageShell x:Name="PageRuntime" Visibility="Collapsed">
+            <local:PageShell x:Name="PageRuntime" Visibility="Collapsed" Loaded="OnRuntimeLoaded">
                 <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
                     <TextBlock Text="Компоненты" Style="{StaticResource H1}"/>
                     <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left"
                                Text="Без них игры сообщают об ошибке вроде «не найден …dll». После переустановки Windows их почти нет." TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
                 </StackPanel>
-                <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
+                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
+                    <Border x:Name="RuntimeFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="RuntimeFilterAll" Style="{StaticResource Seg}" Padding="12,7" GroupName="runtimeFilter" Content="Все" IsChecked="True" Checked="OnRuntimeFilterChanged"/>
+                            <RadioButton x:Name="RuntimeFilterInstalled" Style="{StaticResource Seg}" Padding="12,7" GroupName="runtimeFilter" Content="Установленные" Checked="OnRuntimeFilterChanged"/>
+                            <RadioButton x:Name="RuntimeFilterMissing" Style="{StaticResource Seg}" Padding="12,7" GroupName="runtimeFilter" Content="Отсутствуют" Checked="OnRuntimeFilterChanged"/>
+                        </StackPanel>
+                    </Border>
+                    <Grid>
+                        <TextBox x:Name="RuntimeSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14"
+                                 ToolTip="Поиск по названию компонента или имени DLL (например, MSVCP140.dll)"
+                                 TextChanged="OnRuntimeSearchChanged" PreviewKeyDown="OnRuntimeSearchKeyDown"/>
+                        <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
+                        <TextBlock x:Name="RuntimeSearchHint" Text="Найти компонент или DLL (например, MSVCP140.dll)…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,10,0" TextTrimming="CharacterEllipsis"/>
+                    </Grid>
+                </DockPanel>
+                <ScrollViewer x:Name="RuntimeScroll" local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
                     <local:FlowColumns x:Name="RuntimeList" Margin="0,0,0,20"/>
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
@@ -781,12 +797,18 @@
                                 <Button x:Name="BtnRuntimeAll" Content="Установить всё нужное" Style="{StaticResource Primary}" HorizontalAlignment="Stretch"/>
                             </StackPanel>
                         </Border>
+                        <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="Диагностика ошибок игр (DLL)" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
+                                <TextBlock Style="{StaticResource SubText}" Margin="0,4,0,10"
+                                           Text="Частые ошибки при запуске игр — перейдите к нужному компоненту или сразу поставьте его."/>
+                                <StackPanel x:Name="RuntimeDllList"/>
+                            </StackPanel>
+                        </Border>
                         <!-- выбор нескольких компонентов (MainWindow.Batch.cs) -->
                         <Border Style="{StaticResource CardBorder}" Padding="16" Margin="0,0,0,16">
                             <StackPanel x:Name="RuntimeSelBar"/>
                         </Border>
-                        <TextBlock Style="{StaticResource SubText}" Margin="4,0,4,0"
-                                   Text="Игра пишет «не найден MSVCP140.dll» или «нужен .NET»? Почти всегда хватает кнопки «Установить всё нужное»."/>
                     </StackPanel>
                 </ScrollViewer>
             </local:PageShell>
