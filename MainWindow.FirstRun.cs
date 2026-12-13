@@ -28,23 +28,32 @@ public partial class MainWindow
     private CheckBox? _frRp, _frDrivers, _frSound;
     private RadioButton? _frModeRec, _frModeGame, _frModeMin;
     private TextBlock? _frModeInfo;
-    private StackPanel _frBody = null!, _frNav = null!;
+    private StackPanel _frBody = null!, _frNav = null!, _frStepPills = null!;
+    private Border _frNavWrap = null!;
     private TextBlock _frStepTitle = null!, _frStepSub = null!, _frDots = null!, _frProgress = null!, _frResult = null!;
     private Button _frBack = null!, _frNext = null!, _frGo = null!;
     private bool _frBuilt, _frBuilding;
 
     private void InitFirstRun()
     {
-        // заголовок и подзаголовок — в шапке страницы (MainWindow.xaml, каркас PageShell)
-        _frDots = new TextBlock { Foreground = B("Accent"), FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
+        var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        _frStepPills = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(_frStepPills, Dock.Right);
+        topBar.Children.Add(_frStepPills);
+        _frDots = new TextBlock { Foreground = B("Accent"), FontSize = 11.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        topBar.Children.Add(_frDots);
+        FirstRunPanel.Children.Add(topBar);
+
         _frStepTitle = new TextBlock { Style = (Style)FindResource("H2"), FontSize = 20 };
-        _frStepSub = new TextBlock { Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 4, 0, 10), TextWrapping = TextWrapping.Wrap };
-        FirstRunPanel.Children.Add(_frDots); FirstRunPanel.Children.Add(_frStepTitle); FirstRunPanel.Children.Add(_frStepSub);
+        _frStepSub = new TextBlock { Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 4, 0, 14), TextWrapping = TextWrapping.Wrap };
+        FirstRunPanel.Children.Add(_frStepTitle); FirstRunPanel.Children.Add(_frStepSub);
+        FirstRunPanel.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 0, 0, 14), SnapsToDevicePixels = true });
+
         _frBody = new StackPanel();
         FirstRunPanel.Children.Add(_frBody);
         _frBody.Children.Add(new TextBlock { Text = "Готовлю шаги…", Foreground = B("Sub") });
 
-        _frNav = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 22, 0, 0) };
+        _frNav = new StackPanel { Orientation = Orientation.Horizontal };
         _frBack = new Button { Content = "Назад", Padding = new Thickness(18, 8, 18, 8), Margin = new Thickness(0, 0, 10, 0) };
         _frNext = new Button { Content = "Дальше", Style = (Style)FindResource("Primary"), Padding = new Thickness(22, 8, 22, 8), Margin = new Thickness(0, 0, 10, 0) };
         _frGo = new Button { Content = "Начать", Style = (Style)FindResource("Big"), Visibility = Visibility.Collapsed };
@@ -53,8 +62,13 @@ public partial class MainWindow
         _frGo.Click += (_, _) => Fire(FirstRunGoAsync, "Первый запуск");
         _actionButtons.Add(_frGo);
         _frNav.Children.Add(_frBack); _frNav.Children.Add(_frNext); _frNav.Children.Add(_frGo);
-        _frNav.Visibility = Visibility.Collapsed;
-        FirstRunPanel.Children.Add(_frNav);
+        _frNavWrap = new Border
+        {
+            BorderBrush = B("Line"), BorderThickness = new Thickness(0, 1, 0, 0),
+            Margin = new Thickness(0, 20, 0, 0), Padding = new Thickness(0, 16, 0, 0),
+            SnapsToDevicePixels = true, Visibility = Visibility.Collapsed, Child = _frNav
+        };
+        FirstRunPanel.Children.Add(_frNavWrap);
         _frProgress = new TextBlock { Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
         FirstRunPanel.Children.Add(_frProgress);
         _frResult = new TextBlock { Style = (Style)FindResource("SubText"), Foreground = B("Text"), Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed, LineHeight = 21, TextWrapping = TextWrapping.Wrap };
@@ -83,7 +97,7 @@ public partial class MainWindow
         int gen = ++_genFr;
         try
         {
-            _frNav.Visibility = Visibility.Collapsed;
+            _frNavWrap.Visibility = Visibility.Collapsed;
             _frBody.Children.Clear();
             _frBody.Children.Add(new TextBlock { Text = "Готовлю шаги…", Foreground = B("Sub") });
             var waited = System.Diagnostics.Stopwatch.StartNew();
@@ -123,7 +137,7 @@ public partial class MainWindow
 
             // 1. Оптимизация
             var s1 = Step("Оптимизация Windows", "Выберите режим. Всё, что изменится, можно вернуть в «Настройки» → «Откат изменений».");
-            var seg = new Border { Background = B("Panel"), CornerRadius = new CornerRadius(10), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 10) };
+            var seg = new Border { Background = B("Bg"), BorderBrush = B("Line"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 12), SnapsToDevicePixels = true };
             var segSp = new StackPanel { Orientation = Orientation.Horizontal };
             _frModeRec = new RadioButton { Style = (Style)FindResource("Seg"), GroupName = "frMode", Content = "Обычный", IsChecked = true, ToolTip = "Подойдёт почти всем." };
             _frModeGame = new RadioButton { Style = (Style)FindResource("Seg"), GroupName = "frMode", Content = "Игровой", ToolTip = "Для плавных игр." };
@@ -207,7 +221,7 @@ public partial class MainWindow
             Step("Всё готово к запуску", "Проверьте список и нажмите «Начать». Merno выполнит выбранные действия, дождитесь завершения.", skippable: false);
 
             _frBuilt = true;
-            _frNav.Visibility = Visibility.Visible;
+            _frNavWrap.Visibility = Visibility.Visible;
             FrShow(0);
         }
         catch (Exception ex)
@@ -227,7 +241,23 @@ public partial class MainWindow
         _frIndex = Math.Clamp(i, 0, _frSteps.Count - 1);
         var s = _frSteps[_frIndex];
         bool last = _frIndex == _frSteps.Count - 1;
-        _frDots.Text = last ? "Итог" : $"Шаг {_frIndex + 1} из {_frSteps.Count - 1}";
+        _frDots.Text = last ? "ИТОГ" : $"ШАГ {_frIndex + 1} ИЗ {_frSteps.Count - 1}";
+        _frStepPills.Children.Clear();
+        for (int p = 0; p < _frSteps.Count; p++)
+        {
+            bool cur = p == _frIndex;
+            bool done = p < _frIndex;
+            _frStepPills.Children.Add(new Border
+            {
+                Width = cur ? 22 : 10,
+                Height = 4,
+                CornerRadius = new CornerRadius(2),
+                Margin = new Thickness(p > 0 ? 4 : 0, 0, 0, 0),
+                Background = cur ? B("Accent") : done ? B("Ok") : B("Line"),
+                Opacity = done ? 0.7 : 1.0,
+                SnapsToDevicePixels = true
+            });
+        }
         _frStepTitle.Text = s.Title;
         _frStepSub.Text = Typo.Nbsp(s.Sub);
         _frBody.Children.Clear();
@@ -238,14 +268,8 @@ public partial class MainWindow
         _frNext.Visibility = last ? Visibility.Collapsed : Visibility.Visible;
         _frGo.Visibility = last ? Visibility.Visible : Visibility.Collapsed;
         SetOwn(_frGo, last);
-        // новый шаг — начало карточки «Настройка Windows» на виду (если она ушла выше края)
-        if (PageHome.IsVisible)
-            try
-            {
-                double top = HomeSetup.TransformToAncestor(PageHome).Transform(new Point(0, 0)).Y;
-                if (top < 0) PageHome.ScrollToVerticalOffset(PageHome.VerticalOffset + top - 12);
-            }
-            catch { }
+        if (PageFirstRun.IsVisible)
+            PageFirstRun.ScrollToTop();
     }
 
     private void FrSummary(FrStep s)
@@ -281,7 +305,7 @@ public partial class MainWindow
     /// <summary>Строка программы в мастере — в стиле раздела «Программы»: галочка, значок, название, первая фраза описания (целиком — в подсказке).</summary>
     private CheckBox FrAppRow(AppItem a, out Border row)
     {
-        row = new Border { Style = (Style)FindResource("Row"), ToolTip = string.IsNullOrEmpty(a.desc) ? null : Typo.Nbsp(a.desc) };
+        row = new Border { Style = (Style)FindResource("Row"), CornerRadius = new CornerRadius(0), MinHeight = 46, Padding = new Thickness(10, 9, 10, 9), ToolTip = string.IsNullOrEmpty(a.desc) ? null : Typo.Nbsp(a.desc) };
         var dp = new DockPanel();
         var cb = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = a.rec, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
         DockPanel.SetDock(cb, Dock.Left);
@@ -314,7 +338,7 @@ public partial class MainWindow
 
     private CheckBox FrCheck(string title, string sub, bool on, out Border row)
     {
-        row = new Border { Style = (Style)FindResource("Row") };
+        row = new Border { Style = (Style)FindResource("Row"), CornerRadius = new CornerRadius(0), MinHeight = 44, Padding = new Thickness(10, 10, 10, 10) };
         var dp = new DockPanel();
         // галочка слева: в мастере ничего не меняется сразу — всё выполнится в конце, по кнопке «Начать»
         var cb = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = on, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 12, 0) };

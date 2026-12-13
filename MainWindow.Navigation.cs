@@ -31,7 +31,6 @@ public partial class MainWindow
     {
         if (string.IsNullOrWhiteSpace(name)) return;
         var n = name.Trim();
-        if (n.Equals("FirstRun", StringComparison.OrdinalIgnoreCase) || n.Equals("PageFirstRun", StringComparison.OrdinalIgnoreCase)) n = "PageHome";   // мастер — карточка HomeSetup на «Главной»
         if (n.Equals("Pc", StringComparison.OrdinalIgnoreCase) || n.Equals("System", StringComparison.OrdinalIgnoreCase)) n = "PageSystem";
         // «Монитор» живёт в «Моём компьютере»; «Windows» — пункт меню «Обновления Windows» (та же страница, что «Драйверы»)
         if (n.Equals("Monitor", StringComparison.OrdinalIgnoreCase) || n.Equals("PageMonitor", StringComparison.OrdinalIgnoreCase)) n = "PageSystem";

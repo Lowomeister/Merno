@@ -1112,14 +1112,67 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _sysSplitWired;
+    private int _sysSplitCols;
+
+    private void LayoutSysSplit()
+    {
+        if (SysCards == null || SysLeftCol == null || SysRightCol == null) return;
+        double w = SysCards.ActualWidth;
+        int cols = w > 0 && w < 820 ? 1 : 2;
+        if (_sysSplitCols == cols) return;
+        _sysSplitCols = cols;
+
+        SysCards.ColumnDefinitions.Clear();
+        SysCards.RowDefinitions.Clear();
+        if (cols == 2)
+        {
+            SysCards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            SysCards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+            SysCards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            SysCards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(SysLeftCol, 0); Grid.SetColumn(SysLeftCol, 0);
+            Grid.SetRow(SysRightCol, 0); Grid.SetColumn(SysRightCol, 2);
+        }
+        else
+        {
+            SysCards.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            SysCards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            SysCards.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(SysLeftCol, 0); Grid.SetColumn(SysLeftCol, 0);
+            Grid.SetRow(SysRightCol, 1); Grid.SetColumn(SysRightCol, 0);
+        }
+    }
+
     private void BuildSystem()
     {
         var s = _ctx.S; if (s == null) return;
+        if (!_sysSplitWired && SysCards != null)
+        {
+            _sysSplitWired = true;
+            SysCards.SizeChanged += (_, _) => LayoutSysSplit();
+        }
         BuildSysHero(s);
         SysIssues.Children.Clear(); SysColL.Children.Clear(); SysColR.Children.Clear();
-        int hL = 0, hR = 0;
+
         var visibleIssues = AdvicePolicy.VisibleIssues(_settings, s.Issues).ToList();
-        foreach (var i in visibleIssues)
+        var realIssues = visibleIssues.Where(i => i.Severity > 0).ToList();
+        if (SysHealthDot != null && SysHealthText != null)
+        {
+            if (realIssues.Count == 0)
+            {
+                SysHealthDot.Fill = B("Ok");
+                SysHealthText.Text = "Проблем с железом не найдено";
+            }
+            else
+            {
+                int maxSev = realIssues.Max(i => i.Severity);
+                SysHealthDot.Fill = maxSev >= 2 ? B("Bad") : B("Warn");
+                SysHealthText.Text = $"Найдено {realIssues.Count} {Plural(realIssues.Count, "замечание", "замечания", "замечаний")}";
+            }
+        }
+
+        foreach (var i in realIssues)
         {
             if (SysIssues.Children.Count > 0)
                 SysIssues.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 10), SnapsToDevicePixels = true });
@@ -1134,42 +1187,77 @@ public partial class MainWindow : Window
             dp.Children.Add(ic); dp.Children.Add(sp);
             SysIssues.Children.Add(dp);
         }
-        SysIssuesEmpty.Visibility = visibleIssues.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        void Card(string glyph, string title, params (string k, string v)[] rows)
+        SysIssuesEmpty.Visibility = realIssues.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (SysIssuesCard != null)
+            SysIssuesCard.Visibility = realIssues.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        int sectionIndex = 0;
+        void Section(string glyph, string title, params (string k, string v)[] rows)
         {
-            var b = new Border { Style = (Style)FindResource("CardBorder"), Margin = new Thickness(0, 0, 12, 12) };
+            var validRows = rows.Where(r => !string.IsNullOrWhiteSpace(r.v)).ToArray();
+            if (validRows.Length == 0) return;
+
+            var wrap = new Border
+            {
+                BorderBrush = B("Line"),
+                BorderThickness = sectionIndex++ > 0 ? new Thickness(0, 1, 0, 0) : new Thickness(0),
+                Padding = new Thickness(16, 12, 14, 12),
+                SnapsToDevicePixels = true
+            };
             var sp = new StackPanel();
-            // заголовок карточки переносится, а не уходит за край
-            var hd = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var hdIc = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 18, Foreground = B("Accent"), Margin = new Thickness(0, 3, 10, 0), VerticalAlignment = VerticalAlignment.Top };
+            var hd = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var hdIc = new TextBlock
+            {
+                Text = glyph,
+                FontFamily = (FontFamily)FindResource("Icons"),
+                FontSize = 12.5,
+                Foreground = B("Accent"),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
             DockPanel.SetDock(hdIc, Dock.Left);
             hd.Children.Add(hdIc);
-            // «Скопировать» — вся карточка текстом; отдельная строка — правой кнопкой по ней
-            string cardText = title + "\n" + string.Join("\n", rows.Where(r => !string.IsNullOrWhiteSpace(r.v)).Select(r => $"{r.k}: {(IsSecret(r.k) ? MaskSecret(r.v) : r.v.Replace("\n", "; "))}"));   // карточку целиком вставляют в чаты — секреты в ней скрыты
-            var copyBtn = new Button { Content = "", FontFamily = (FontFamily)FindResource("Icons"), Style = (Style)FindResource("Ghost"), Padding = new Thickness(8, 4, 8, 4),
-                                       ToolTip = "Скопировать", VerticalAlignment = VerticalAlignment.Top };
-            copyBtn.Click += (_, _) => CopyText(cardText);
+
+            string secText = title + "\n" + string.Join("\n", validRows.Select(r => $"{r.k}: {(IsSecret(r.k) ? MaskSecret(r.v) : r.v.Replace("\n", "; "))}"));
+            var copyBtn = new Button
+            {
+                Content = "\uE8C8",
+                FontFamily = (FontFamily)FindResource("Icons"),
+                Style = (Style)FindResource("Ghost"),
+                FontSize = 12,
+                Padding = new Thickness(6, 3, 6, 3),
+                ToolTip = $"Скопировать «{title}»",
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            copyBtn.Click += (_, _) => CopyText(secText);
             DockPanel.SetDock(copyBtn, Dock.Right);
             hd.Children.Add(copyBtn);
-            hd.Children.Add(new TextBlock { Text = title, Style = (Style)FindResource("H2"), TextWrapping = TextWrapping.Wrap });
-            sp.Children.Add(hd);
-            foreach (var (k, v) in rows)
+            hd.Children.Add(new TextBlock
             {
-                if (string.IsNullOrWhiteSpace(v)) continue;
+                Text = title.ToUpperInvariant(),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            });
+            sp.Children.Add(hd);
+
+            foreach (var (k, v) in validRows)
+            {
                 var g = new Grid { Margin = new Thickness(0, 0, 0, 5), Background = Brushes.Transparent, ToolTip = "Щёлкните правой кнопкой мыши, чтобы скопировать" };
                 var cm = new ContextMenu();
                 var miOne = new MenuItem { Header = $"Скопировать «{k}»" }; string val = v; miOne.Click += (_, _) => CopyText(val);
-                var miAll = new MenuItem { Header = "Скопировать карточку" }; miAll.Click += (_, _) => CopyText(cardText);
+                var miAll = new MenuItem { Header = $"Скопировать раздел «{title}»" }; miAll.Click += (_, _) => CopyText(secText);
                 cm.Items.Add(miOne); cm.Items.Add(miAll); g.ContextMenu = cm;
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var kt = new TextBlock { Text = k, Foreground = B("Sub") };
-                var vt = new TextBlock { Text = v, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
+                var kt = new TextBlock { Text = k, FontSize = 12.5, Foreground = B("Sub"), Margin = new Thickness(0, 1, 8, 0) };
+                var vt = new TextBlock { Text = v, FontSize = 13, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
                 Grid.SetColumn(vt, 1);
                 g.Children.Add(kt); g.Children.Add(vt);
                 if (IsSecret(k))
                 {
-                    // скрыто, как пароль: попадёт на скриншот — не выдаст компьютер. В режиме снимков не открывается вовсе
                     vt.Text = MaskSecret(v);
                     if (ShotDir == null)
                     {
@@ -1183,21 +1271,23 @@ public partial class MainWindow : Window
                 }
                 sp.Children.Add(g);
             }
-            b.Child = sp;
-            // кладём в ту колонку, где сейчас меньше строк
-            int h = 3 + rows.Where(r => !string.IsNullOrWhiteSpace(r.v)).Sum(r => r.v.Split('\n').Length);
-            if (hL <= hR) { SysColL.Children.Add(b); hL += h; } else { SysColR.Children.Add(b); hR += h; }
+            wrap.Child = sp;
+            SysColL.Children.Add(wrap);
         }
-        Card("", "Процессор", ("Модель", s.Cpu), ("Ядра", $"{s.Cores} {Plural(s.Cores, "ядро", "ядра", "ядер")}, {s.Threads} {Plural(s.Threads, "поток", "потока", "потоков")}"));
-        Card("", "Оперативная память", ("Объём", $"{s.RamGB} ГБ"), ("Планок", s.RamSticks.ToString()), ("Тип", s.RamType), ("Частота", s.RamSpeed > 0 ? $"{s.RamSpeed} МГц" + (s.RamMaxSpeed > s.RamSpeed ? $" (можно до {s.RamMaxSpeed} МГц)" : "") : "?"),
+
+        Section("\uE950", "Процессор", ("Модель", s.Cpu), ("Ядра", $"{s.Cores} {Plural(s.Cores, "ядро", "ядра", "ядер")}, {s.Threads} {Plural(s.Threads, "поток", "потока", "потоков")}"));
+        Section("\uE7F4", "Видеокарта и экран", ("Видеокарта", s.Gpu), ("Драйвер", s.GpuDriver), ("Экран", s.Screens));
+        Section("\uE964", "Оперативная память", ("Объём", $"{s.RamGB} ГБ"), ("Планок", s.RamSticks.ToString()), ("Тип", s.RamType), ("Частота", s.RamSpeed > 0 ? $"{s.RamSpeed} МГц" + (s.RamMaxSpeed > s.RamSpeed ? $" (можно до {s.RamMaxSpeed} МГц)" : "") : "?"),
              ("Модель", s.RamModels));
-        Card("", "Видеокарта и экран", ("Видеокарта", s.Gpu), ("Драйвер", s.GpuDriver), ("Экран", s.Screens));
-        Card("", "Диски", ("Устройства", s.Disks.Replace("; ", "\n")), ("Место", s.Volumes.Replace("; ", "\n")), ("Системный", $"{s.SysDisk} {s.SysBus}"));
-        Card("", "Windows", ("Версия", System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim()), ("Редакция", s.Edition), ("Установлена", s.InstallDate == DateTime.MinValue ? "?" : s.InstallDate.ToString("dd.MM.yyyy")),
+        Section("\uEDA2", "Диски", ("Устройства", s.Disks.Replace("; ", "\n")), ("Место", s.Volumes.Replace("; ", "\n")), ("Системный", $"{s.SysDisk} {s.SysBus}"));
+        Section("\uE770", "Windows", ("Версия", System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim()), ("Редакция", s.Edition), ("Установлена", s.InstallDate == DateTime.MinValue ? "?" : s.InstallDate.ToString("dd.MM.yyyy")),
              ("Питание", s.PowerPlan), ("Компьютер", (s.Laptop ? "Ноутбук" : "Настольный компьютер") + (s.IsVM ? ", виртуальная машина" : "")));
-        Card("", "Безопасность и плата", ("VBS", s.Vbs), ("Целостность", s.Hvci), ("Secure Boot", s.SecureBoot), ("TPM", s.Tpm), ("Плата", s.Board), ("BIOS", s.Bios));
+        Section("\uE72E", "Безопасность и плата", ("VBS", s.Vbs), ("Целостность", s.Hvci), ("Secure Boot", s.SecureBoot), ("TPM", s.Tpm), ("Плата", s.Board), ("BIOS", s.Bios));
         if (s.Nics.Count > 0)
-            Card("", "Сеть", s.Nics.SelectMany(n => new[] { ("Адаптер", n.Name), ("MAC-адрес", n.Mac), ("IP в сети", n.Ip) }).ToArray());
+            Section("\uE968", "Сеть", s.Nics.SelectMany(n => new[] { ("Адаптер", n.Name), ("MAC-адрес", n.Mac), ("IP в сети", n.Ip) }).ToArray());
+
+        _sysSplitCols = 0;
+        LayoutSysSplit();
     }
 
     private FrameworkElement HomeStart() => PageHome;   // «Настройка Windows» теперь внутри «Главной»
