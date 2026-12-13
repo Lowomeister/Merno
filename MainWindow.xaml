@@ -368,24 +368,17 @@
             </ScrollViewer>
             <!-- ВСЕ НАСТРОЙКИ -->
             <local:PageShell x:Name="PageTweaks" Visibility="Collapsed" SideHidden="True">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                    <DockPanel>
-                        <Button x:Name="TweakMore" DockPanel.Dock="Right" Content="&#xE712;" FontFamily="{StaticResource Icons}" Style="{StaticResource Ghost}"
-                                Padding="10,8" VerticalAlignment="Center" ToolTip="Сохранить или открыть набор">
-                            <Button.ContextMenu>
-                                <ContextMenu>
-                                    <MenuItem x:Name="PSave" Header="Сохранить набор в файл" ToolTip="Чтобы применить те же настройки на другом компьютере."/>
-                                    <MenuItem x:Name="PLoad" Header="Открыть набор из файла"/>
-                                </ContextMenu>
-                            </Button.ContextMenu>
-                        </Button>
-                        <TextBlock Text="Настройки Windows" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               Text="Галочка означает, что настройка включена. Измените нужное и нажмите «Применить»."/>
-                </StackPanel>
-                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
-                    <Border x:Name="TweakFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" Margin="12,0,0,0">
+                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,10" Height="38">
+                    <Button x:Name="TweakMore" DockPanel.Dock="Right" Content="&#xE712;" FontFamily="{StaticResource Icons}" Style="{StaticResource Ghost}"
+                            Padding="10,7" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Сохранить или открыть набор настроек">
+                        <Button.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem x:Name="PSave" Header="Сохранить набор в файл" ToolTip="Чтобы применить те же настройки на другом компьютере."/>
+                                <MenuItem x:Name="PLoad" Header="Открыть набор из файла"/>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Border x:Name="TweakFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" Margin="10,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="TweakFilterAll" Style="{StaticResource Seg}" GroupName="tweakFilter" Content="Все" IsChecked="True"/>
                             <RadioButton x:Name="TweakFilterChanged" Style="{StaticResource Seg}" GroupName="tweakFilter" Content="Изменено"/>
@@ -393,9 +386,9 @@
                         </StackPanel>
                     </Border>
                     <Grid>
-                        <TextBox x:Name="Search" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14" ToolTip="Поиск по названию и описанию"/>
+                        <TextBox x:Name="Search" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="13.5" ToolTip="Поиск по названию и описанию"/>
                         <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                        <TextBlock x:Name="SearchHint" Text="Найти настройку…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,0,0"/>
+                        <TextBlock x:Name="SearchHint" Text="Найти настройку…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13.5" VerticalAlignment="Center" Margin="40,0,0,0"/>
                     </Grid>
                 </DockPanel>
                 <Grid local:PageShell.Part="Main">
@@ -660,20 +653,13 @@
 
             <!-- АВТОЗАГРУЗКА -->
             <local:PageShell x:Name="PageStartup" Visibility="Collapsed" SideHidden="True">
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                            <Button x:Name="StartSort" Style="{StaticResource Ghost}" FontSize="12.5" Padding="10,6" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <Button x:Name="BtnStartRefresh" Content="Обновить" Style="{StaticResource Ghost}" FontSize="12.5" Padding="10,6" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                            <Button x:Name="BtnStartAdd" Content="Добавить программу" Style="{StaticResource Outline}" FontSize="12.5" Padding="12,6" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <TextBlock Text="Автозагрузка" Style="{StaticResource H1}" VerticalAlignment="Center"/>
-                    </DockPanel>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" HorizontalAlignment="Left" TextWrapping="Wrap"
-                               Text="Что запускается вместе с Windows. Выключенная программа не удаляется и больше не запускается сама."/>
-                </StackPanel>
-                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
-                    <Border x:Name="StartFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" Margin="12,0,0,0">
+                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,10" Height="38">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <Button x:Name="StartSort" Style="{StaticResource Ghost}" FontSize="12.5" Padding="9,6" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                        <Button x:Name="BtnStartRefresh" Content="&#xE72C;" FontFamily="{StaticResource Icons}" Style="{StaticResource Ghost}" FontSize="13" Padding="9,7" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="Обновить список автозагрузки"/>
+                        <Button x:Name="BtnStartAdd" Content="+ Добавить" Style="{StaticResource Outline}" FontSize="12.5" Padding="11,6" VerticalAlignment="Center" ToolTip="Добавить программу в автозагрузку"/>
+                    </StackPanel>
+                    <Border x:Name="StartFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" Margin="10,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="StartFilterAll" Style="{StaticResource Seg}" GroupName="startFilter" Content="Все" IsChecked="True"/>
                             <RadioButton x:Name="StartFilterOn" Style="{StaticResource Seg}" GroupName="startFilter" Content="Включены"/>
@@ -681,9 +667,9 @@
                         </StackPanel>
                     </Border>
                     <Grid>
-                        <TextBox x:Name="StartSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14" ToolTip="Поиск по названию, издателю или источнику запуска"/>
+                        <TextBox x:Name="StartSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="13.5" ToolTip="Поиск по названию, издателю или источнику запуска"/>
                         <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                        <TextBlock x:Name="StartSearchHint" Text="Найти программу в автозагрузке…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,12,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="StartSearchHint" Text="Найти программу…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13.5" VerticalAlignment="Center" Margin="40,0,12,0" TextTrimming="CharacterEllipsis"/>
                     </Grid>
                 </DockPanel>
                 <Grid local:PageShell.Part="Main">
@@ -1558,27 +1544,22 @@
                         </Style.Triggers>
                     </Style>
                 </local:PageShell.Resources>
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
-                    <TextBlock Text="Контекстное меню" Style="{StaticResource H1}"/>
-                    <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                               Text="Уберите лишние пункты из меню правой кнопки мыши."/>
-                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,12,0,0">
-                        <WrapPanel x:Name="MenuScopeBar" Orientation="Horizontal">
-                            <RadioButton x:Name="MenuScopeAll" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Все" IsChecked="True"
-                                         ToolTip="Показать пункты меню для всех объектов"/>
-                            <RadioButton x:Name="MenuScopeFiles" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Файлы"
-                                         ToolTip="Пункты меню при правом клике на файлы, картинки, видео и архивы"/>
-                            <RadioButton x:Name="MenuScopeFolders" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Папки"
-                                         ToolTip="Пункты меню при правом клике на папки и фон папки"/>
-                            <RadioButton x:Name="MenuScopeDesktop" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Рабочий стол"
-                                         ToolTip="Пункты меню при правом клике на рабочий стол и фон папки"/>
-                            <RadioButton x:Name="MenuScopeDrives" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Диски" Margin="0"
-                                         ToolTip="Пункты меню при правом клике на диски в Проводнике"/>
-                        </WrapPanel>
-                    </Border>
-                </StackPanel>
-                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="40">
-                    <Border x:Name="MenuFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" CornerRadius="10" VerticalAlignment="Center" Margin="12,0,0,0">
+                <Border local:PageShell.Part="Header" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,10">
+                    <WrapPanel x:Name="MenuScopeBar" Orientation="Horizontal">
+                        <RadioButton x:Name="MenuScopeAll" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Все" IsChecked="True"
+                                     ToolTip="Показать пункты меню для всех объектов"/>
+                        <RadioButton x:Name="MenuScopeFiles" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Файлы"
+                                     ToolTip="Пункты меню при правом клике на файлы, картинки, видео и архивы"/>
+                        <RadioButton x:Name="MenuScopeFolders" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Папки"
+                                     ToolTip="Пункты меню при правом клике на папки и фон папки"/>
+                        <RadioButton x:Name="MenuScopeDesktop" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Рабочий стол"
+                                     ToolTip="Пункты меню при правом клике на рабочий стол и фон папки"/>
+                        <RadioButton x:Name="MenuScopeDrives" Style="{StaticResource SubTab}" GroupName="menuScope" Content="Диски" Margin="0"
+                                     ToolTip="Пункты меню при правом клике на диски в Проводнике"/>
+                    </WrapPanel>
+                </Border>
+                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,10" Height="38">
+                    <Border x:Name="MenuFilter" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" VerticalAlignment="Center" Margin="10,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="MenuFilterAll" Style="{StaticResource Seg}" GroupName="menuFilter" Content="Все" IsChecked="True"/>
                             <RadioButton x:Name="MenuFilterShown" Style="{StaticResource Seg}" GroupName="menuFilter" Content="Включены"/>
@@ -1586,9 +1567,9 @@
                         </StackPanel>
                     </Border>
                     <Grid>
-                        <TextBox x:Name="MenuSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="14"/>
+                        <TextBox x:Name="MenuSearch" Padding="36,0,12,0" VerticalContentAlignment="Center" FontSize="13.5"/>
                         <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                        <TextBlock x:Name="MenuSearchHint" Text="Найти пункт…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="14" VerticalAlignment="Center" Margin="40,0,0,0"/>
+                        <TextBlock x:Name="MenuSearchHint" Text="Найти пункт…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13.5" VerticalAlignment="Center" Margin="40,0,0,0"/>
                     </Grid>
                 </DockPanel>
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
@@ -1783,23 +1764,21 @@
             <!-- ДРАЙВЕРЫ, ОБНОВЛЕНИЯ WINDOWS, МОНИТОР -->
             <local:PageShell x:Name="PageDrivers" Visibility="Collapsed">
                 <!-- «Драйверы» и «Обновления Windows» — одна страница: что показать, выбирает пункт меню (переключатель скрыт) -->
-                <DockPanel local:PageShell.Part="Header" Margin="0,0,0,16">
+                <DockPanel local:PageShell.Part="Header" Margin="0,0,0,10">
                     <Border DockPanel.Dock="Right" Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="DrvTabDrv" Style="{StaticResource Seg}" GroupName="drvTabs" Content="Драйверы" IsChecked="True"/>
                             <RadioButton x:Name="DrvTabWin" Style="{StaticResource Seg}" GroupName="drvTabs" Content="Обновления Windows"/>
                         </StackPanel>
                     </Border>
-                    <Grid Margin="0,0,16,0">
+                    <Grid>
                         <StackPanel x:Name="DrvHead">
-                            <TextBlock Text="Драйверы" Style="{StaticResource H1}"/>
-                            <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" HorizontalAlignment="Left" TextWrapping="Wrap"
-                                       Text="Драйверы видеокарты и звука, программы производителей."/>
+                            <TextBlock Style="{StaticResource SubText}" FontSize="13" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                       Text="Драйверы видеокарты и звука, утилиты производителей."/>
                         </StackPanel>
                         <StackPanel x:Name="WinHead" Visibility="Collapsed">
-                            <TextBlock Text="Обновления Windows" Style="{StaticResource H1}"/>
-                            <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" HorizontalAlignment="Left" TextWrapping="Wrap"
-                                       Text="Обновления Windows и драйверов, проверка активации. Ставятся в фоне, пока вы пользуетесь Merno."/>
+                            <TextBlock Style="{StaticResource SubText}" FontSize="13" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                                       Text="Обновления Windows и драйверов, проверка активации — ставятся в фоне."/>
                         </StackPanel>
                     </Grid>
                 </DockPanel>

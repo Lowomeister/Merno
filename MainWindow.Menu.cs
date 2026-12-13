@@ -576,22 +576,32 @@ public partial class MainWindow
         SetStatus(fail == 0 ? $"Скрыто пунктов: {todo.Count}" : $"Скрыто {todo.Count - fail} из {todo.Count}");
     }
 
-    /// <summary>Строка пункта — как в «Настройках Windows»: галочка выбора, значок, «Название [Лишнее]», ниже «Где · пояснение».
-    /// Состояние показывает только галочка.</summary>
+    /// <summary>Компактная 1-строчная строка пункта меню: [CheckBox] Название [Лишнее] | Область справа, описание в ToolTip.</summary>
     private Border MenuRow(MenuItemInfo it)
     {
-        // значок — по тому, где появляется пункт
-        string w = it.Where ?? "";
-        string glyph = !it.System ? ""
-            : w.Contains("Картин", StringComparison.OrdinalIgnoreCase) ? ""
-            : w.Contains("Папк", StringComparison.OrdinalIgnoreCase) ? ""
-            : w.Contains("Рабоч", StringComparison.OrdinalIgnoreCase) ? ""
-            : "";
-        // название ужимается «…» раньше метки «Лишнее»
-        var title = new TextBlock { Text = it.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
-        var line = it.Junk && !it.Hidden ? new TitleLine(title, TagChip("Лишнее", "Warn")) : new TitleLine(title);
-        string? desc = !string.IsNullOrEmpty(it.Desc) ? it.Desc : it.System ? null : "добавила программа";
-        string sub = string.Join(" · ", new[] { it.Where, desc }.Where(x => !string.IsNullOrEmpty(x)));
+        var title = new TextBlock
+        {
+            Text = it.Name,
+            FontSize = 13.5,
+            FontWeight = FontWeights.Medium,
+            Foreground = B("Text"),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        UIElement left = it.Junk && !it.Hidden
+            ? new TitleLine(title, TagChip("Лишнее", "Warn"))
+            : title;
+
+        UIElement? scopeLabel = !string.IsNullOrWhiteSpace(it.Where)
+            ? new TextBlock
+            {
+                Text = it.Where,
+                FontSize = 12,
+                Foreground = B("Sub"),
+                Opacity = 0.85,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+            : null;
+
         // галочка = пункт есть в меню; изменение — кнопкой «Применить»
         var cb = new CheckBox { IsChecked = !it.Hidden };
         void Changed()
@@ -604,7 +614,15 @@ public partial class MainWindow
         cb.Unchecked += (_, _) => Changed();
         _menuChecks.Add((it, cb));
         _menuCheckMap[it] = cb;
-        return SelRow(QuickIcon(glyph), line, sub, cb);
+
+        var tipParts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(it.Name)) tipParts.Add(it.Name);
+        if (!string.IsNullOrWhiteSpace(it.Where)) tipParts.Add($"Где: {it.Where}");
+        string? desc = !string.IsNullOrEmpty(it.Desc) ? it.Desc : it.System ? null : "Добавила сторонняя программа.";
+        if (!string.IsNullOrWhiteSpace(desc)) tipParts.Add(Typo.Nbsp(desc)!);
+        if (it.Junk) tipParts.Add("Помечено как лишний пункт.");
+
+        return CompactSelRow(cb, left, icon: null, rightMeta: scopeLabel, more: null, minHeight: 42, rowTip: string.Join("\n", tipParts));
     }
 
     /// <summary>«Применить»: вернуть отмеченные пункты, убрать снятые.</summary>
