@@ -12,11 +12,20 @@ public partial class MainWindow
 {
     private void InitTransfer()
     {
-        // карточка справа на вкладке «Настройки»: заголовок, одна строка, две кнопки друг под другом
+        // плоская секция в правом инспекторе на вкладке «Настройки» (без внешней карточки)
         var sp = new StackPanel();
-        sp.Children.Add(new TextBlock { Text = "Перенос на другой компьютер", FontWeight = FontWeights.SemiBold, FontSize = 15, TextWrapping = TextWrapping.Wrap });
-        sp.Children.Add(new TextBlock { Text = Typo.Nbsp("Сохраните настройки и список программ в один файл. Откройте его в Merno на новом компьютере."),
-                                        Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 4, 0, 0) });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "ПЕРЕНОС НА ДРУГОЙ КОМПЬЮТЕР",
+            Style = (Style)FindResource("RailSecTitle"),
+            Margin = new Thickness(0, 0, 0, 8),
+            TextWrapping = TextWrapping.Wrap
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = Typo.Nbsp("Сохраните настройки и список программ в один файл. Откройте его в Merno на новом компьютере."),
+            Style = (Style)FindResource("SubText")
+        });
         var save = new Button { Content = "Сохранить в файл", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 14, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
         var load = new Button { Content = "Загрузить из файла", Style = (Style)FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6, 0, 0) };
         save.Click += (_, _) => Fire(ExportTransferAsync, "Перенос");
