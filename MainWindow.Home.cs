@@ -335,36 +335,11 @@ public partial class MainWindow
         HwTags.Children.Add(more);
     }
 
-    /// <summary>«NVIDIA GeForce RTX 4060: 566.36 (в Windows: 32.0.15.6636) от 03.12.2024» → «драйвер 566.36 от 03.12.2024».</summary>
-    private static string? ShortDriver(string? d)
-    {
-        if (string.IsNullOrWhiteSpace(d)) return null;
-        var m = System.Text.RegularExpressions.Regex.Match(d, @"(\d{3}\.\d{2})(?!\.\d)");
-        var date = System.Text.RegularExpressions.Regex.Match(d, @"\d{2}\.\d{2}\.\d{4}");
-        string ver = m.Success ? m.Value : System.Text.RegularExpressions.Regex.Match(d, @"\d+(\.\d+)+").Value;
-        return string.IsNullOrEmpty(ver) ? null : "драйвер " + ver + (date.Success ? " от " + date.Value : "");
-    }
+    private static string? ShortDriver(string? d) => UI.HomeFormatter.ShortDriver(d);
 
-    /// <summary>Плата без длинных юридических названий: «Micro-Star International Co., Ltd. PRO B550M-P» → «MSI PRO B550M-P».</summary>
-    private static string? ShortBoard(string? b)
-    {
-        if (string.IsNullOrWhiteSpace(b)) return null;
-        foreach (var (from, to) in new[] { ("Micro-Star International Co., Ltd.", "MSI"), ("ASUSTeK COMPUTER INC.", "ASUS"), ("Gigabyte Technology Co., Ltd.", "Gigabyte"), ("ASRock", "ASRock") })
-            b = b.Replace(from, to, StringComparison.OrdinalIgnoreCase);
-        return System.Text.RegularExpressions.Regex.Replace(b, @"\s*\(MS-\w+\)", "").Trim();
-    }
+    private static string? ShortBoard(string? b) => UI.HomeFormatter.ShortBoard(b);
 
-    private static string? FreeOnSystem()
-    {
-        try
-        {
-            var root = Path.GetPathRoot(Environment.SystemDirectory);
-            if (string.IsNullOrEmpty(root)) return null;
-            var d = new DriveInfo(root);
-            return Sh.FreeOf(d.AvailableFreeSpace, d.TotalSize);
-        }
-        catch { return null; }
-    }
+    private static string? FreeOnSystem() => UI.HomeFormatter.FreeOnSystem();
 
     private bool _homeChecked;
 
@@ -376,14 +351,10 @@ public partial class MainWindow
         if (HomeStateText == null) return;
         var w = WorstHealth();
         int bad = _health.Values.Count(x => x.Sev >= 2), tips = _health.Values.Count(x => x.Sev == 1);
-        string text, brush;
-        if (w.Sev >= 2) { text = bad == 1 ? "Есть проблема" : $"Есть проблемы: {bad}"; brush = "Bad"; }
-        else if (w.Sev == 1) { text = tips == 1 ? "Есть совет" : $"Есть советы: {tips}"; brush = "Warn"; }
-        else if (_homeChecked) { text = "Всё в порядке"; brush = "Ok"; }
-        else { text = "Компьютер ещё не проверен"; brush = "Sub"; }
+        var (text, brush) = UI.HomeFormatter.ComputeHomeState(w.Sev, bad, tips, _homeChecked);
         HomeStateText.Text = text;
         // без значка: состояние — цветом самой надписи
-        HomeStateText.Foreground = B(brush == "Sub" ? "Text" : brush);
+        HomeStateText.Foreground = B(brush);
     }
 
     /// <summary>«Последние действия»: последние оптимизации из резервных копий (их же можно отменить в «Откате»).</summary>
@@ -395,9 +366,7 @@ public partial class MainWindow
         var names = _tweaks.ToDictionary(t => t.Id, t => t.Name);
         foreach (var (file, d) in list.Where(x => x.Data != null).Take(4))
         {
-            int n = d.Tweaks.Count;
-            string what = d.Title != null ? d.Title : n == 0 ? "Изменения в Windows" : n == 1 && names.TryGetValue(d.Tweaks[0], out var one) ? one : $"Применено {n} {Plural(n, "настройка", "настройки", "настроек")}";
-            string when = d.Date.Date == DateTime.Today ? $"Сегодня {d.Date:HH:mm}" : d.Date.Date == DateTime.Today.AddDays(-1) ? $"Вчера {d.Date:HH:mm}" : d.Date.ToString("dd.MM.yyyy HH:mm");
+            var (what, when) = UI.HomeFormatter.FormatRecentAction(d, names, DateTime.Today);
             var dp = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
             var ok = new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12, Foreground = B("Ok"), Width = 28, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(ok, Dock.Left);
@@ -430,15 +399,9 @@ public partial class MainWindow
         // переключатель точки восстановления — только когда среди изменений есть «Осторожно»
         HomeRP.Visibility = list.Any(t => t.Risk >= 1) ? Visibility.Visible : Visibility.Collapsed;
         if (preview.Count == 0) PlanExpander.IsExpanded = false;
-        var head = new List<string>();
-        if (list.Count > 0) head.Add($"{list.Count} {Plural(list.Count, "настройка", "настройки", "настроек")}");
-        if (cleanList.Count > 0) head.Add($"очистка ({cleanList.Count})");
-        PlanHeader.Text = head.Count == 0 ? "Что будет изменено" : "Что будет изменено: " + string.Join(" + ", head);
-        var est = new List<string>();
-        if (list.Count > 0) est.Add($"{list.Count} {Plural(list.Count, "настройка", "настройки", "настроек")}");
-        if (doClean) est.Add(_homeJunk > 0 ? $"освободится около {Sh.Size(_homeJunk)}" : "очистка мусора");
-        if (doRp) est.Add("сначала точка восстановления");
-        HomeEstimate.Text = (est.Count > 0 ? char.ToUpper(string.Join(", ", est)[0]) + string.Join(", ", est)[1..] + ". " : "") + "Это займёт до 10 минут. Сохраните документы и закройте игры.";
+        var (header, estimate) = UI.HomeFormatter.BuildPlanSummary(list.Count, cleanList.Count, doClean, _homeJunk, doRp);
+        PlanHeader.Text = header;
+        HomeEstimate.Text = estimate;
         PlanList.Children.Clear();
         PlanList.Children.Add(new TextBlock
         {
