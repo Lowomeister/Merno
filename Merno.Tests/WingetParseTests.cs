@@ -177,6 +177,24 @@ public class WingetParseTests
         Assert.Single(list);
         Assert.Equal(id, list[0].Id);
     }
+
+    [Fact]
+    public void ResolveWinget_NonAdminUsesAlias_AdminNeverUsesAlias()
+    {
+        bool aliasCalled = false;
+        string adminResult = Apps.ResolveWingetForPrivilege(
+            isPrivileged: true,
+            privilegedResolver: () => null,
+            userAliasResolver: () => { aliasCalled = true; return @"C:\Users\Test\AppData\Local\Microsoft\WindowsApps\winget.exe"; });
+        Assert.Null(adminResult);
+        Assert.False(aliasCalled);
+
+        string userResult = Apps.ResolveWingetForPrivilege(
+            isPrivileged: false,
+            privilegedResolver: () => null,
+            userAliasResolver: () => @"C:\Users\Test\AppData\Local\Microsoft\WindowsApps\winget.exe");
+        Assert.Equal(@"C:\Users\Test\AppData\Local\Microsoft\WindowsApps\winget.exe", userResult);
+    }
 }
 
 /// <summary>ID пакета из поиска не должен попадать в --id, если содержит что-то кроме имени пакета.</summary>
