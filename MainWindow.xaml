@@ -22,12 +22,12 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Верхняя шапка и полоска разделов (с адаптивным «Ещё ▾» в MainWindow.NavFit.cs) -->
-        <Border x:Name="SideBar" Grid.Row="0" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+        <!-- H2 однострочная верхняя шапка (48px) с 5 хабами -->
+        <Border x:Name="SideBar" Grid.Row="0" Height="48" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" SnapsToDevicePixels="True">
             <Border.Resources>
                 <ControlTemplate x:Key="NavArrowTpl" TargetType="Button">
                     <Border x:Name="bb" CornerRadius="6" Background="Transparent">
-                        <TextBlock Text="{TemplateBinding Content}" FontFamily="{StaticResource Icons}" FontSize="12.5" Foreground="{StaticResource Sub}"
+                        <TextBlock Text="{TemplateBinding Content}" FontFamily="{StaticResource Icons}" FontSize="12" Foreground="{StaticResource Sub}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -37,13 +37,13 @@
                 </ControlTemplate>
                 <ControlTemplate x:Key="CommandSearchTpl" TargetType="RadioButton">
                     <Border x:Name="bg" CornerRadius="6" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                            Padding="10,4,6,4" SnapsToDevicePixels="True">
+                            Padding="10,0,6,0" SnapsToDevicePixels="True">
                         <DockPanel LastChildFill="True" VerticalAlignment="Center">
-                            <TextBlock x:Name="ic" DockPanel.Dock="Left" Text="{TemplateBinding Tag}" FontFamily="{StaticResource Icons}" FontSize="12.5"
+                            <TextBlock x:Name="ic" DockPanel.Dock="Left" Text="{TemplateBinding Tag}" FontFamily="{StaticResource Icons}" FontSize="12"
                                        VerticalAlignment="Center" Margin="0,1,7,0" Foreground="{TemplateBinding Foreground}"/>
                             <Border x:Name="kbd" DockPanel.Dock="Right" Background="{StaticResource Bg}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                    CornerRadius="4" Padding="5,1" Margin="14,0,0,0" VerticalAlignment="Center" SnapsToDevicePixels="True">
-                                <TextBlock x:Name="kbdText" Text="Ctrl+F" FontSize="10.5" FontFamily="Consolas, Segoe UI" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
+                                    CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center" SnapsToDevicePixels="True">
+                                <TextBlock x:Name="kbdText" Text="Ctrl+K" FontSize="10.5" FontFamily="Consolas, Segoe UI" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
                             </Border>
                             <ContentPresenter VerticalAlignment="Center"/>
                         </DockPanel>
@@ -62,59 +62,86 @@
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
+                <ControlTemplate x:Key="TopIconUtilTpl" TargetType="RadioButton">
+                    <Border x:Name="bg" CornerRadius="6" Background="Transparent" SnapsToDevicePixels="True">
+                        <TextBlock x:Name="ic" Text="{TemplateBinding Tag}" FontFamily="{StaticResource Icons}" FontSize="14"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                            <Setter TargetName="bg" Property="Background" Value="{StaticResource Panel}"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="bg" Property="Background" Value="{StaticResource AccentSoft}"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
             </Border.Resources>
-            <StackPanel>
-                <!-- Строка 1: логотип + Назад/Вперёд слева; Поиск, Справка, Связь, Настройки справа -->
-                <DockPanel Margin="24,8,20,4">
+            <Grid>
+                <DockPanel Margin="16,0,16,0" LastChildFill="True">
+                    <!-- Левая группа: логотип + Назад/Вперёд + разделитель + 5 хабов -->
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="BtnLogo" Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand" ToolTip="На главную" VerticalAlignment="Center">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button"><ContentPresenter/></ControlTemplate>
                             </Button.Template>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Image x:Name="SideLogo" Source="/Assets/logo.png" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality"/>
-                                <TextBlock Text="Merno" FontFamily="{DynamicResource Display}" FontSize="15" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center"/>
+                                <Image x:Name="SideLogo" Source="/Assets/logo.png" Width="20" Height="20" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                <TextBlock Text="Merno" FontFamily="{DynamicResource Display}" FontSize="14" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                 <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                        CornerRadius="4" Padding="6,1" Margin="8,1,0,0" VerticalAlignment="Center" SnapsToDevicePixels="True">
-                                    <TextBlock x:Name="VerText" Text="1.0.1" FontSize="11" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
+                                        CornerRadius="4" Padding="5,1" Margin="7,1,0,0" VerticalAlignment="Center" SnapsToDevicePixels="True">
+                                    <TextBlock x:Name="VerText" Text="1.0.1" FontSize="10.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
                                 </Border>
                             </StackPanel>
                         </Button>
-                        <Button x:Name="BtnBack" Width="26" Height="26" Margin="16,0,2,0" IsEnabled="False" Cursor="Hand"
+                        <Button x:Name="BtnBack" Width="24" Height="24" Margin="10,0,2,0" IsEnabled="False" Cursor="Hand"
                                 ToolTip="Назад (Alt+←)" FocusVisualStyle="{x:Null}" Content="&#xE72B;" Template="{StaticResource NavArrowTpl}"/>
-                        <Button x:Name="BtnForward" Width="26" Height="26" IsEnabled="False" Cursor="Hand"
+                        <Button x:Name="BtnForward" Width="24" Height="24" IsEnabled="False" Cursor="Hand"
                                 ToolTip="Вперёд (Alt+→)" FocusVisualStyle="{x:Null}" Content="&#xE72A;" Template="{StaticResource NavArrowTpl}"/>
+                        <Border Width="1" Height="18" Background="{StaticResource Line}" Margin="10,0,12,0" VerticalAlignment="Center" SnapsToDevicePixels="True"/>
+                        <StackPanel x:Name="HubTabsStrip" Orientation="Horizontal" VerticalAlignment="Center">
+                            <RadioButton x:Name="HubOverview" Style="{StaticResource HubTopTab}" Content="Обзор" ToolTip="Обзор состояния компьютера и быстрая настройка" IsChecked="True"/>
+                            <RadioButton x:Name="HubApps" Style="{StaticResource HubTopTab}" Content="Программы" ToolTip="Каталог программ, обновления, компоненты, установленные и Store"/>
+                            <RadioButton x:Name="HubDisk" Style="{StaticResource HubTopTab}" Content="Диск" ToolTip="Очистка временных файлов, кэша и освобождение места"/>
+                            <RadioButton x:Name="HubSystem" Style="{StaticResource HubTopTab}" Content="Система" ToolTip="Автозагрузка, драйверы, обновления Windows и системные настройки"/>
+                            <RadioButton x:Name="HubTools" Style="{StaticResource HubTopTab}" Content="Инструменты" ToolTip="Восстановление Windows, быстрый доступ, откат и журнал"/>
+                        </StackPanel>
                     </StackPanel>
+
+                    <!-- Правая группа: поиск Ctrl+K + компактные иконки Справка и Настройки -->
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <RadioButton x:Name="NavSearch" Style="{StaticResource TopUtil}" Template="{StaticResource CommandSearchTpl}" Tag="&#xE721;" Content="Поиск" MinWidth="168" Margin="0,0,6,0" ToolTip="Найти раздел, настройку, программу или окно Windows (Ctrl+F)"/>
-                        <RadioButton x:Name="NavHelp" Style="{StaticResource TopUtil}" Tag="&#xE897;" Content="Справка" ToolTip="Частые вопросы и подробная инструкция"/>
-                        <RadioButton x:Name="NavContact" Style="{StaticResource TopUtil}" Tag="&#xE715;" Content="Связь" ToolTip="Написать нам в Telegram или на GitHub"/>
-                        <RadioButton x:Name="NavSettings" Style="{StaticResource TopUtil}" Tag="&#xE713;" Content="Настройки" ToolTip="Настройки программы"/>
+                        <RadioButton x:Name="NavSearch" Style="{StaticResource TopUtil}" Template="{StaticResource CommandSearchTpl}"
+                                     Tag="&#xE721;" Content="Найти…" Width="210" MinWidth="136" Height="30" Margin="0,0,6,0"
+                                     ToolTip="Найти раздел, настройку, программу или окно Windows (Ctrl+K / Ctrl+F)"/>
+                        <RadioButton x:Name="NavHelp" Style="{StaticResource TopUtil}" Template="{StaticResource TopIconUtilTpl}"
+                                     Tag="&#xE897;" Width="32" Height="30" Padding="0" Margin="0,0,2,0" ToolTip="Справка"/>
+                        <RadioButton x:Name="NavSettings" Style="{StaticResource TopUtil}" Template="{StaticResource TopIconUtilTpl}"
+                                     Tag="&#xE713;" Width="32" Height="30" Padding="0" Margin="0" ToolTip="Настройки"/>
                     </StackPanel>
                     <Grid/>
                 </DockPanel>
 
-                <!-- Строка 2: основные разделы + кнопка «Ещё ▾» для узкого окна -->
-                <DockPanel x:Name="TopNavBar" Margin="14,0,20,0" Height="38">
-                    <Button x:Name="NavOverflowBtn" DockPanel.Dock="Right" Content="Ещё ▾" Style="{StaticResource Ghost}"
-                            FontSize="13" Padding="10,4" Margin="4,0,0,0" VerticalAlignment="Center" Visibility="Collapsed" Cursor="Hand"/>
-                    <StackPanel x:Name="TopNavStrip" Orientation="Horizontal" VerticalAlignment="Center">
-                        <RadioButton x:Name="NavHome" Style="{StaticResource TopNav}" Content="Главная" ToolTip="Обзор, состояние и быстрые действия" IsChecked="True"/>
-                        <RadioButton x:Name="NavApps" Style="{StaticResource TopNav}" Content="Программы" ToolTip="Установка и удаление программ, приложения Windows"/>
-                        <RadioButton x:Name="NavRuntime" Style="{StaticResource TopNav}" Content="Компоненты" ToolTip="То, без чего не запускаются игры и программы"/>
-                        <RadioButton x:Name="NavDrivers" Style="{StaticResource TopNav}" Content="Драйверы" ToolTip="Проверить и обновить драйверы"/>
-                        <RadioButton x:Name="NavUpdates" Style="{StaticResource TopNav}" Content="Обновления" ToolTip="Обновления Windows и драйверов, активация"/>
-                        <RadioButton x:Name="NavStartup" Style="{StaticResource TopNav}" Content="Автозагрузка" ToolTip="Что запускается вместе с Windows"/>
-                        <RadioButton x:Name="NavClean" Style="{StaticResource TopNav}" Content="Очистка" ToolTip="Удалить мусорные файлы и кэш"/>
-                        <RadioButton x:Name="NavTools" Style="{StaticResource TopNav}" Content="Инструменты" ToolTip="Починить Windows, интернет и другое"/>
-                        <RadioButton x:Name="NavQuick" Style="{StaticResource TopNav}" Content="Быстрый доступ" ToolTip="Нужные окна Windows в один клик"/>
-                        <RadioButton x:Name="NavTweaks" Style="{StaticResource TopNav}" Content="Настройки Windows" ToolTip="Каждая настройка Windows по отдельности" Visibility="Collapsed"/>
-                        <RadioButton x:Name="NavMenu" Style="{StaticResource TopNav}" Content="Контекстное меню" ToolTip="Убрать лишние пункты из меню правой кнопки мыши" Visibility="Collapsed"/>
-                    </StackPanel>
-                </DockPanel>
-
-                <!-- Скрытые служебные элементы для совместимости навигации и обучения -->
+                <!-- Скрытые служебные элементы для полной обратной совместимости с существующим кодом, обучением и снимками -->
                 <StackPanel Visibility="Collapsed">
+                    <DockPanel x:Name="TopNavBar">
+                        <Button x:Name="NavOverflowBtn"/>
+                        <StackPanel x:Name="TopNavStrip">
+                            <RadioButton x:Name="NavHome" GroupName="nav" Content="Главная" IsChecked="True"/>
+                            <RadioButton x:Name="NavApps" GroupName="nav" Content="Программы"/>
+                            <RadioButton x:Name="NavRuntime" GroupName="nav" Content="Компоненты"/>
+                            <RadioButton x:Name="NavDrivers" GroupName="nav" Content="Драйверы"/>
+                            <RadioButton x:Name="NavUpdates" GroupName="nav" Content="Обновления"/>
+                            <RadioButton x:Name="NavStartup" GroupName="nav" Content="Автозагрузка"/>
+                            <RadioButton x:Name="NavClean" GroupName="nav" Content="Очистка"/>
+                            <RadioButton x:Name="NavTools" GroupName="nav" Content="Инструменты"/>
+                            <RadioButton x:Name="NavQuick" GroupName="nav" Content="Быстрый доступ"/>
+                            <RadioButton x:Name="NavTweaks" GroupName="nav" Content="Настройки Windows"/>
+                            <RadioButton x:Name="NavMenu" GroupName="nav" Content="Контекстное меню"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <RadioButton x:Name="NavContact" GroupName="nav" Content="Связь"/>
                     <Button x:Name="NavToggle"/>
                     <StackPanel x:Name="AdvancedNav"/>
                     <RadioButton x:Name="NavStore" GroupName="nav" Content="Приложения Windows"/>
@@ -122,7 +149,7 @@
                     <RadioButton x:Name="NavRollback" GroupName="nav" Content="Откат изменений"/>
                     <RadioButton x:Name="NavLog" GroupName="nav" Content="Журнал"/>
                 </StackPanel>
-            </StackPanel>
+            </Grid>
         </Border>
 
         <!-- Содержимое -->
@@ -132,6 +159,21 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+
+            <!-- Concept 3: лёгкая левая поднавигация хаба (видна только внутри хабов Программы / Система / Инструменты) + полотно разделов -->
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition x:Name="HubSubNavCol" Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Border x:Name="HubSubNav" Grid.Column="0" Width="220" Background="{StaticResource Side}"
+                        BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Padding="14,20,14,20"
+                        Visibility="Collapsed" SnapsToDevicePixels="True">
+                    <StackPanel x:Name="HubSubNavList"/>
+                </Border>
+
+                <Grid x:Name="PageHost" Grid.Column="1">
 
 
             <!-- ГЛАВНАЯ: открытое рабочее полотно слева + полноразмерный правый инспектор (по макету v4) -->
@@ -1958,6 +2000,8 @@
                 </StackPanel>
                 </local:PageShell>
             </ScrollViewer>
+                </Grid>
+            </Grid>
 
             <!-- Постоянная подсказка «где исправить», пока её не закроют -->
             <Border x:Name="FeatureHint" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource AccentSoft}"
