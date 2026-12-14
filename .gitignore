@@ -1,17 +1,30 @@
 bin/
 obj/
 dist/
+TestResults/
+sbom/
 *.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.trx
 
 # закрытый ключ подписи обновлений — никогда в репозиторий
 *private*.xml
 # прочие ключи и секреты (сертификаты, файлы окружения)
 *.pem
 *.pfx
+*.p12
 *.key
+*.snk
 .env
 *.env
 
 .vs/
 
 __pycache__/
+*.py[cod]
+
+Thumbs.db
+desktop.ini
+.DS_Store
