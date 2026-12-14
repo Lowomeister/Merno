@@ -166,8 +166,14 @@ public class AppSettings
         {
             if (!SafeFs.IsLocalNoLinks(userPath)) return settings;
             var ui = JsonSerializer.Deserialize<UserUiSettings>(File.ReadAllText(userPath));
-            if (ui != null && ui.UiUpdatedUtc != default && ui.UiUpdatedUtc >= settings.UiUpdatedUtc)
-                ui.ApplyTo(settings, includeCustomPaths: !isPrivileged);
+            if (ui != null && ui.UiUpdatedUtc != default)
+            {
+                if (ui.UiUpdatedUtc >= settings.UiUpdatedUtc)
+                    ui.ApplyTo(settings, includeCustomPaths: !isPrivileged);
+                else if (!isPrivileged && ui.QuickCustom is { Count: > 0 })
+                    // Admin saves update system UiUpdatedUtc without loading user QuickCustom; preserve user panels.
+                    settings.QuickCustom = ui.QuickCustom;
+            }
         }
         catch (Exception ex) { detail?.Invoke("Настройки интерфейса пользователя: " + ex.GetType().Name + ": " + ex.Message); }
         return settings;

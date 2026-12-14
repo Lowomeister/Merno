@@ -71,12 +71,9 @@ public static class Cleaner
                         E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Code Cache"),
                         E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\GPUCache"),
                         E(@"%LOCALAPPDATA%\Opera Software\Opera Stable\Cache\Cache_Data"),
-                        E(@"%LOCALAPPDATA%\Opera Software\Opera GX Stable\Cache\Cache_Data"),
-                        E(@"%LOCALAPPDATA%\Yandex\YandexBrowser\User Data\Default\Cache\Cache_Data"),
-                        E(@"%LOCALAPPDATA%\Yandex\YandexBrowser\User Data\Default\Code Cache"),
-                        E(@"%LOCALAPPDATA%\Yandex\YandexBrowser\User Data\Default\GPUCache")
+                        E(@"%LOCALAPPDATA%\Opera Software\Opera GX Stable\Cache\Cache_Data")
                     },
-                    Hint="Только кэш картинок и скриптов Chrome, Edge, Brave, Opera и Яндекс.Браузера. Вкладки, пароли и входы на сайты не трогаются." },
+                    Hint="Только кэш картинок и скриптов Chrome, Edge, Brave и Opera. Вкладки, пароли и входы на сайты не трогаются." },
             new() { Id="app_cache", Name="Кэш Discord и Steam", Default=false, SkipBusy=true,
                     Paths=new[]{
                         E(@"%APPDATA%\discord\Cache\Cache_Data"),
@@ -173,12 +170,26 @@ public static class Cleaner
         if (t.Leftovers) { long s = Leftovers.Measure(out var n); requested.Count = n; return s; }
         if (t.Recycle)
         {
-            var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
-            return SHQueryRecycleBin(null, ref info) == 0 ? info.i64Size : 0;
+            return MeasureRecycleBin();
         }
         long sum = 0;
         foreach (var p in t.Paths) foreach (var f in Files(p, t, catalog.SelectMany(c => c.Paths))) { try { sum += f.Length; } catch { } }
         return sum;
+    }
+
+    /// <summary>Размер корзины на указанном диске (или по всем дискам, если <paramref name="driveRoot"/> не задан).</summary>
+    public static long MeasureRecycleBin(string? driveRoot = null)
+    {
+        try
+        {
+            string? root = string.IsNullOrWhiteSpace(driveRoot) ? null : driveRoot.Trim();
+            var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
+            return SHQueryRecycleBin(root, ref info) == 0 ? Math.Max(0, info.i64Size) : 0;
+        }
+        catch
+        {
+            return 0;
+        }
     }
 
     internal static void CleanFiles(CleanTarget target, IReadOnlyCollection<string> allowedRoots)
@@ -868,10 +879,13 @@ public static class Startup
                     var logo = FileIcons.AppxLogo(dir, m.Groups[1].Value.Trim());
                     if (logo != null) return logo;
                 }
+                var appIdMatch = System.Text.RegularExpressions.Regex.Match(xml, @"<Application\b[^>]*\bId=""([^""]+)""");
+                string appId = appIdMatch.Success ? appIdMatch.Groups[1].Value.Trim() : "App";
+                return $"shell:AppsFolder\\{family}!{appId}";
             }
         }
         catch { }
-        return null;
+        return !string.IsNullOrWhiteSpace(family) && family.Contains('_') ? $"shell:AppsFolder\\{family}!App" : null;
     }
 
     /// <summary>Находит для каждой записи настоящий файл и значок.</summary>
@@ -1066,14 +1080,20 @@ public static class Tools
     public static void OptimizeDisks()
     {
         Log.Head("Ускоряю диски");
-        var (_, o) = Sh.PS(@"
-Get-Volume | Where-Object { $_.DriveLetter -and $_.FileSystem -eq 'NTFS' -and $_.DriveType -eq 'Fixed' } | ForEach-Object {
+        var (code, o) = Sh.PS(@"
+Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -and $_.FileSystem -eq 'NTFS' -and $_.DriveType -eq 'Fixed' } | ForEach-Object {
   $dl = $_.DriveLetter
   # Windows сама выбирает: TRIM для SSD, дефрагментация для HDD
   try { Optimize-Volume -DriveLetter $dl -ErrorAction Stop; ""Диск ${dl}: готово"" }
   catch { ""Диск ${dl}: не удалось оптимизировать"" }
 }", 7_200_000);
-        foreach (var l in o.Split('\n').Where(x => x.Trim().Length > 0))
+        var lines = o.Split('\n').Where(x => x.Trim().Length > 0).ToList();
+        if (code != 0 && lines.Count == 0)
+        {
+            Log.Warn("Не удалось оптимизировать диски: " + (string.IsNullOrWhiteSpace(o) ? $"код {code}" : o));
+            return;
+        }
+        foreach (var l in lines)
         { if (l.Contains("не удалось")) Log.Warn(l.Trim()); else Log.Ok(l.Trim()); }
     }
 

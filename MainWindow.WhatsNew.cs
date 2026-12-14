@@ -91,7 +91,7 @@ public partial class MainWindow
         win.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; win.Close(); } };
 
         var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
-        root.Children.Add(new TextBlock { Text = "Что нового", Style = (Style)FindResource("H2"), FontSize = 22, Margin = new Thickness(0, 0, 0, 12) });
+        root.Children.Add(new TextBlock { Text = "Что нового", Style = (Style)FindResource("H2"), FontSize = 24, Margin = new Thickness(0, 0, 0, 12) });
 
         bool first = true;
         foreach (var v in versions)
@@ -102,7 +102,7 @@ public partial class MainWindow
             string head = v.Version == "next" ? "Готовится к выпуску" : "Версия " + v.Version;
             var exp = new Expander
             {
-                Header = new TextBlock { Text = head, FontSize = 16, FontWeight = FontWeights.SemiBold, Foreground = first ? B("Accent") : B("Text") },
+                Header = new TextBlock { Text = head, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = first ? B("Accent") : B("Text") },
                 Content = list, IsExpanded = first, Margin = new Thickness(0, 0, 0, 6)
             };
             root.Children.Add(exp);

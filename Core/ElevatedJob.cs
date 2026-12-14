@@ -23,11 +23,17 @@ public sealed class ElevatedJob
     public bool? AutostartOn { get; set; }
     /// <summary>Записи автозагрузки, которые нужно убрать (сверяются с новым списком в helper).</summary>
     public List<StartupRemoveCommand> RemoveStartup { get; set; } = new();
+    /// <summary>Startup items to enable/disable (validated against a fresh Startup.List() in helper).</summary>
+    public List<StartupToggleCommand> ToggleStartup { get; set; } = new();
     /// <summary>Файл backup-*.json из папки данных Merno.</summary>
     public string? RollbackFile { get; set; }
     /// <summary>Названия программ из каталога Merno.</summary>
     public List<string> InstallApps { get; set; } = new();
+    /// <summary>ID пакетов winget, найденных через поиск (только проверенный формат Publisher.Package, без Яндекса).</summary>
+    public List<string> InstallWingetIds { get; set; } = new();
     public List<string> UninstallApps { get; set; } = new();
+    /// <summary>Appx package names (BuiltinApp.Pkgs) to remove via Uninstall.Remove after matching against Uninstall.List().</summary>
+    public List<string> UninstallAppxPackages { get; set; } = new();
     public bool InstallStore { get; set; }
     /// <summary>ID обновлений драйверов Windows (GUID).</summary>
     public List<string> InstallDrivers { get; set; } = new();
@@ -35,8 +41,8 @@ public sealed class ElevatedJob
     public List<string> RemoveDrivers { get; set; } = new();
     /// <summary>Установить ожидающие обновления Windows (без драйверов).</summary>
     public bool WindowsUpdates { get; set; }
-    /// <summary>ID выбранных обновлений; пусто — все ожидающие.</summary>
-    public List<string> WindowsUpdateIds { get; set; } = new();
+    /// <summary>Selected update GUIDs; null means install all pending updates, non-null empty/invalid is an error.</summary>
+    public List<string>? WindowsUpdateIds { get; set; }
     /// <summary>Найти и установить обновления драйверов из Windows Update (первый запуск).</summary>
     public bool InstallDriverUpdates { get; set; }
     /// <summary>Выключить звуковые устройства видеокарты, если остался другой звук.</summary>
@@ -82,6 +88,17 @@ public sealed class StartupRemoveCommand
     public string? TaskPath { get; set; }
 }
 
+public sealed class StartupToggleCommand
+{
+    public string? Kind { get; set; }
+    public string? Hive { get; set; }
+    public string? RunKey { get; set; }
+    public string? Name { get; set; }
+    public string? Command { get; set; }
+    public string? TaskPath { get; set; }
+    public bool Enabled { get; set; }
+}
+
 public sealed class ElevatedResult
 {
     public bool Ok { get; set; }
@@ -92,6 +109,7 @@ public sealed class ElevatedResult
     public int DriversInstalled { get; set; }
     public int Removed { get; set; }
     public int StartupRemoved { get; set; }
+    public int StartupChanged { get; set; }
     public int MenuChanged { get; set; }
     public bool Reboot { get; set; }
     public long Freed { get; set; }
@@ -128,26 +146,44 @@ internal static class ElevatedJobRunner
         int pi = Array.FindIndex(args, a => a.Equals(PipeArg, StringComparison.OrdinalIgnoreCase));
         if (pi >= 0)
         {
-            if (pi + 1 < args.Length) RunPipe(args[pi + 1]);
+            if (pi + 1 < args.Length)
+            {
+                try { ProcessEnvironment.Initialize(); }
+                catch { return true; }
+                RunPipe(args[pi + 1]);
+            }
             return true;
         }
         int i = Array.FindIndex(args, a => a.Equals(Arg, StringComparison.OrdinalIgnoreCase));
         if (i < 0) return false;
         if (i + 2 >= args.Length) return true;
-        string jobFile = args[i + 1], resultFile = args[i + 2];
+        try { ProcessEnvironment.Initialize(); }
+        catch { return true; }
+        TryRunLegacyJobFile(args[i + 1], args[i + 2], Environment.IsPrivilegedProcess);
+        return true;
+    }
+
+    /// <summary>
+    /// Legacy file-based elevated job handler. Returns false without writing resultFile if either path is rejected.
+    /// </summary>
+    internal static bool TryRunLegacyJobFile(string jobFile, string resultFile, bool isPrivileged, Func<ElevatedJob, ElevatedResult>? executor = null)
+    {
+        // Validate both paths BEFORE any read/write; never overwrite a rejected resultFile.
+        if (!AllowedPath(jobFile) || !AllowedPath(resultFile))
+            return false;
+        string? resultDir = Path.GetDirectoryName(resultFile);
+        if (string.IsNullOrEmpty(resultDir) || !SafeFs.IsLocalNoLinks(resultDir) || !HasNoReparsePoints(resultDir))
+            return false;
+
         ElevatedResult result;
         try
         {
-            if (!AllowedPath(jobFile) || !AllowedPath(resultFile) ||
-                !SafeFs.IsLocalNoLinks(Path.GetDirectoryName(resultFile)!) ||
-                (File.Exists(resultFile) && !SafeFs.IsLocalNoLinks(resultFile)))
-                result = new() { Ok = false, Message = "Недопустимый путь задания." };
-            else if (!Environment.IsPrivilegedProcess)
+            if (!isPrivileged)
                 result = new() { Ok = false, Message = "Задание требует прав администратора." };
             else
             {
                 var job = DeserializeJob(File.ReadAllText(jobFile));
-                result = Execute(job);
+                result = executor != null ? executor(job) : Execute(job);
             }
         }
         catch (Exception ex) { result = new() { Ok = false, Message = ex.Message }; }
@@ -158,7 +194,8 @@ internal static class ElevatedJobRunner
     internal static ElevatedJob DeserializeJob(string json)
     {
         var job = JsonSerializer.Deserialize<ElevatedJob>(json) ?? throw new InvalidDataException("Пустое задание.");
-        job.Apply ??= new(); job.Revert ??= new(); job.Clean ??= new(); job.InstallApps ??= new(); job.UninstallApps ??= new(); job.InstallDrivers ??= new(); job.RemoveDrivers ??= new(); job.WindowsUpdateIds ??= new(); job.HideMenu ??= new(); job.SoundDevices ??= new(); job.SoundParts ??= new(); job.HideMenuItems ??= new(); job.ShowMenuItems ??= new(); job.RemoveStartup ??= new();
+        job.Apply ??= new(); job.Revert ??= new(); job.Clean ??= new(); job.InstallApps ??= new(); job.InstallWingetIds ??= new(); job.UninstallApps ??= new(); job.UninstallAppxPackages ??= new(); job.InstallDrivers ??= new(); job.RemoveDrivers ??= new(); job.HideMenu ??= new(); job.SoundDevices ??= new(); job.SoundParts ??= new(); job.HideMenuItems ??= new(); job.ShowMenuItems ??= new(); job.RemoveStartup ??= new(); job.ToggleStartup ??= new();
+        // Keep job.WindowsUpdateIds as null when omitted (null = all pending updates; empty/invalid list = error).
         return job;
     }
 
@@ -218,23 +255,67 @@ internal static class ElevatedJobRunner
         Send(ElevatedPipeMessage.Done(result));
     }
 
+    /// <summary>Rejects any reparse point (junction or symlink) on any existing component of path.</summary>
+    internal static bool HasNoReparsePoints(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            string full = Path.GetFullPath(path);
+            string? root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root)) return false;
+            string cur = root.TrimEnd('\\') + "\\";
+            foreach (var part in full[root.Length..].Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                cur = Path.Combine(cur, part);
+                if (File.Exists(cur) || Directory.Exists(cur))
+                {
+                    if ((File.GetAttributes(cur) & FileAttributes.ReparsePoint) != 0)
+                        return false;
+                }
+            }
+            return true;
+        }
+        catch { return false; }
+    }
+
     internal static bool AllowedPath(string path)
     {
         try
         {
+            if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return false;
             string full = Path.GetFullPath(path);
+            if (!SafeFs.IsLocal(full) || !HasNoReparsePoints(full)) return false;
+            if ((File.Exists(full) || Directory.Exists(full)) && !SafeFs.IsLocalNoLinks(full)) return false;
+            string? dir = Path.GetDirectoryName(full);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir) && !SafeFs.IsLocalNoLinks(dir)) return false;
             foreach (var root in new[]
             {
+                ProcessEnvironment.UserTemp,
                 Path.GetTempPath(),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp")
             })
             {
+                if (string.IsNullOrWhiteSpace(root)) continue;
                 string temp = Path.GetFullPath(root).TrimEnd('\\');
+                if (!Directory.Exists(temp) || !SafeFs.IsLocalNoLinks(temp) || !HasNoReparsePoints(temp)) continue;
                 if (full.StartsWith(temp + "\\", StringComparison.OrdinalIgnoreCase)) return true;
             }
             return false;
         }
         catch { return false; }
+    }
+
+    internal static (bool Valid, List<string>? Ids, string? Error) ResolveWindowsUpdateIds(List<string>? requested)
+    {
+        if (requested == null) return (true, null, null);
+        var valid = requested
+            .Where(x => Regex.IsMatch(x ?? "", @"^[0-9a-fA-F-]{36}\z"))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (valid.Count == 0)
+            return (false, null, "Обновления Windows: не указаны корректные ID обновлений");
+        return (true, valid, null);
     }
 
     internal static ElevatedResult Execute(ElevatedJob? job, Action<string>? onProgress = null)
@@ -266,9 +347,41 @@ internal static class ElevatedJobRunner
             {
                 try
                 {
-                    if (!(on ? Autostart.Enable() : Autostart.Disable())) errors.Add("Автозапуск: Windows не подтвердила изменение");
+                    if (!(on ? Autostart.Enable() : Autostart.Disable()))
+                    {
+                        result.Ok = false;
+                        errors.Add("Автозапуск: Windows не подтвердила изменение");
+                    }
                 }
-                catch (Exception ex) { errors.Add("Автозапуск: " + ex.Message); }
+                catch (Exception ex)
+                {
+                    result.Ok = false;
+                    errors.Add("Автозапуск: " + ex.Message);
+                }
+            }
+
+            if (job.ToggleStartup.Count > 0)
+            {
+                try
+                {
+                    var startupItems = Startup.List();
+                    using var session = Backup.Session();
+                    foreach (var cmd in job.ToggleStartup)
+                    {
+                        var it = startupItems.FirstOrDefault(x =>
+                            string.Equals(x.Kind.ToString(), cmd.Kind, StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(x.Name, cmd.Name, StringComparison.Ordinal) &&
+                            string.Equals(x.Hive ?? "", cmd.Hive ?? "", StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(x.RunKey ?? "", cmd.RunKey ?? "", StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(x.TaskPath ?? "", cmd.TaskPath ?? "", StringComparison.OrdinalIgnoreCase) &&
+                            string.Equals(x.Command ?? "", cmd.Command ?? "", StringComparison.Ordinal));
+                        if (it == null) { errors.Add($"Автозагрузка: «{cmd.Name}» не найдена"); continue; }
+                        if (Startup.SetEnabled(it, cmd.Enabled)) result.StartupChanged++;
+                        else errors.Add($"Автозагрузка: «{it.Title ?? it.Name}» — Windows не подтвердила изменение");
+                    }
+                    try { Backup.Save(); } catch (Exception ex) { errors.Add("Копия автозагрузки: " + ex.Message); }
+                }
+                catch (Exception ex) { errors.Add("Автозагрузка: " + ex.Message); }
             }
 
             if (job.RemoveStartup.Count > 0)
@@ -307,6 +420,9 @@ internal static class ElevatedJobRunner
                         case "netreset": Tools.NetReset(); break;
                         case "safemode_on": Tools.SafeMode(true); result.Reboot = true; break;
                         case "safemode_off": Tools.SafeMode(false); result.Reboot = true; break;
+                        case "safeboot_cleanup":
+                            if (!SafeBoot.CleanupStored()) errors.Add("Не удалось убрать запись безопасного режима");
+                            break;
                         case "restorepoint":
                             if (!Backup.CreateRestorePoint()) errors.Add("Точка восстановления не создана");
                             break;
@@ -328,7 +444,7 @@ internal static class ElevatedJobRunner
                 catch (Exception ex) { return new() { Ok = false, Message = "Откат не завершён: " + ex.Message }; }
             }
 
-            if (job.InstallApps.Count > 0)
+            if (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0)
             {
                 if (!Apps.WingetAvailable())
                 {
@@ -351,15 +467,33 @@ internal static class ElevatedJobRunner
                     }
                     catch (Exception ex) { errors.Add(app.name + ": " + ex.Message); }
                 }
+                foreach (var rawId in job.InstallWingetIds.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    var id = (rawId ?? "").Trim();
+                    if (!id.Contains('.') || !Regex.IsMatch(id, @"^[A-Za-z0-9][A-Za-z0-9._-]{1,120}\z") || Apps.IsYandex(id))
+                    {
+                        errors.Add(id + ": недопустимый пакет winget");
+                        continue;
+                    }
+                    var app = catalog.FirstOrDefault(a => string.Equals(a.winget, id, StringComparison.OrdinalIgnoreCase))
+                              ?? new AppItem { name = id, winget = id };
+                    ReportProgress("Устанавливаю " + app.name + "…");
+                    try
+                    {
+                        var (ok, message) = Apps.Install(app);
+                        if (ok) { result.Installed++; result.AppsInstalled++; } else errors.Add(app.name + ": " + message);
+                    }
+                    catch (Exception ex) { errors.Add(app.name + ": " + ex.Message); }
+                }
             }
             if (job.InstallStore)
             {
                 try { if (Apps.InstallStore()) { result.Installed++; result.AppsInstalled++; } else errors.Add("Microsoft Store не установился"); }
                 catch (Exception ex) { errors.Add("Microsoft Store: " + ex.Message); }
             }
-            if (job.UninstallApps.Count > 0)
+            if (job.UninstallApps.Count > 0 || job.UninstallAppxPackages.Count > 0)
             {
-                var catalog = Apps.Load();
+                var catalog = job.UninstallApps.Count > 0 ? Apps.Load() : new List<AppItem>();
                 var installed = Uninstall.List();
                 foreach (var name in job.UninstallApps.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
@@ -378,6 +512,19 @@ internal static class ElevatedJobRunner
                         if (rok) result.Removed++; else errors.Add(item.Name + ": " + rmessage);
                     }
                     catch (Exception ex) { errors.Add(name + ": " + ex.Message); }
+                }
+                foreach (var pkg in job.UninstallAppxPackages.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        var matches = installed.Where(a => a.AppxName != null && string.Equals(a.Pkg, pkg, StringComparison.OrdinalIgnoreCase)).ToList();
+                        foreach (var item in matches)
+                        {
+                            var (rok, rmessage) = Uninstall.Remove(item);
+                            if (rok) result.Removed++; else errors.Add(item.Name + ": " + rmessage);
+                        }
+                    }
+                    catch (Exception ex) { errors.Add(pkg + ": " + ex.Message); }
                 }
             }
             foreach (var inf in job.RemoveDrivers.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -405,22 +552,29 @@ internal static class ElevatedJobRunner
             {
                 try
                 {
-                    ReportProgress("Устанавливаю обновления Windows…");
-                    var ids = job.WindowsUpdateIds.Where(x => System.Text.RegularExpressions.Regex.IsMatch(x ?? "", "^[0-9a-fA-F-]{36}$")).ToList();
-                    var (count, reboot, error) = WinUpdate.InstallAll(p =>
+                    var (validIds, ids, idError) = ResolveWindowsUpdateIds(job.WindowsUpdateIds);
+                    if (!validIds)
                     {
-                        string stage = p.Stage switch
+                        errors.Add(idError!);
+                    }
+                    else
+                    {
+                        ReportProgress("Устанавливаю обновления Windows…");
+                        var (count, reboot, error) = WinUpdate.InstallAll(p =>
                         {
-                            WinStage.Searching => "Ищу обновления Windows…",
-                            WinStage.Downloading => p.Total > 0 ? $"Скачиваю обновление {p.Index}/{p.Total}…" : "Скачиваю обновления Windows…",
-                            WinStage.Installing => p.Total > 0 ? $"Устанавливаю обновление {p.Index}/{p.Total}…" : "Устанавливаю обновления Windows…",
-                            _ => "Обновления Windows завершены"
-                        };
-                        ReportProgress(string.IsNullOrWhiteSpace(p.Title) ? stage : $"{stage} {p.Title}");
-                    }, ids.Count > 0 ? ids : null);
-                    result.Installed += count;
-                    result.Reboot |= reboot;
-                    if (error != null) errors.Add("Обновления Windows: " + error);
+                            string stage = p.Stage switch
+                            {
+                                WinStage.Searching => "Ищу обновления Windows…",
+                                WinStage.Downloading => p.Total > 0 ? $"Скачиваю обновление {p.Index}/{p.Total}…" : "Скачиваю обновления Windows…",
+                                WinStage.Installing => p.Total > 0 ? $"Устанавливаю обновление {p.Index}/{p.Total}…" : "Устанавливаю обновления Windows…",
+                                _ => "Обновления Windows завершены"
+                            };
+                            ReportProgress(string.IsNullOrWhiteSpace(p.Title) ? stage : $"{stage} {p.Title}");
+                        }, ids);
+                        result.Installed += count;
+                        result.Reboot |= reboot;
+                        if (error != null) errors.Add("Обновления Windows: " + error);
+                    }
                 }
                 catch (Exception ex) { errors.Add("Обновления Windows: " + ex.Message); }
             }
@@ -447,7 +601,14 @@ internal static class ElevatedJobRunner
                 {
                     var sounds = Sound.List();
                     if (sounds.Any(d => !d.Video && !d.Disabled && d.Present))
-                        foreach (var d in Sound.VideoDevices(sounds).Where(d => !d.Disabled && d.Present)) Sound.SetEnabled(d, false);
+                    {
+                        foreach (var d in Sound.VideoDevices(sounds).Where(d => !d.Disabled && d.Present))
+                        {
+                            var (ok, reboot, error) = Sound.SetEnabled(d, false);
+                            result.Reboot |= reboot;
+                            if (!ok) errors.Add($"Звук видеокарты ({d.Name}): {error}");
+                        }
+                    }
                     else errors.Add("Звук видеокарты не выключен: другого звука в компьютере нет");
                 }
                 catch (Exception ex) { errors.Add("Звук видеокарты: " + ex.Message); }
@@ -489,8 +650,9 @@ internal static class ElevatedJobRunner
                         {
                             var item = menuItems.FirstOrDefault(x => string.Equals(Transfer.MenuKey(x), key, StringComparison.OrdinalIgnoreCase));
                             if (item == null || item.Hidden == hide) continue;
-                            ShellMenu.SetHidden(item, hide);
-                            changed++;
+                            var (mOk, mErr) = ShellMenu.SetHidden(item, hide);
+                            if (mOk) changed++;
+                            else errors.Add(mErr ?? $"Контекстное меню: не удалось изменить «{item.Name}»");
                         }
                     }
                     Apply(job.HideMenu, true);
@@ -499,8 +661,9 @@ internal static class ElevatedJobRunner
                     if (job.HideMenuJunk)
                         foreach (var item in menuItems.Where(x => x.Junk && !x.Hidden).ToList())
                         {
-                            ShellMenu.SetHidden(item, true);
-                            changed++;
+                            var (mOk, mErr) = ShellMenu.SetHidden(item, true);
+                            if (mOk) changed++;
+                            else errors.Add(mErr ?? $"Контекстное меню: не удалось скрыть «{item.Name}»");
                         }
                     if (job.RestoreMenu) changed += ShellMenu.RestoreAll();
                     if (job.ClassicMenu is bool classic) { ShellMenu.SetClassic(classic); changed++; }

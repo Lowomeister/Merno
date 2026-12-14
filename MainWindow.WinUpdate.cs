@@ -74,7 +74,7 @@ public partial class MainWindow
         {
             Text = Glyph.Sync,
             FontFamily = (FontFamily)FindResource("Icons"),
-            FontSize = 16,
+            FontSize = 18,
             Foreground = B("Accent"),
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center
@@ -92,7 +92,7 @@ public partial class MainWindow
         _winHeroTitle = new TextBlock
         {
             Text = "Проверяю обновления…",
-            FontSize = 16,
+            FontSize = 18,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text"),
             TextWrapping = TextWrapping.Wrap
@@ -101,7 +101,7 @@ public partial class MainWindow
         {
             Text = Typo.Nbsp("Ищу обновления Windows и драйверов · " + WinBuildSummary()),
             Style = (Style)FindResource("SubText"),
-            FontSize = 12.5,
+            FontSize = 12,
             Margin = new Thickness(0, 3, 0, 0)
         };
 
@@ -198,7 +198,7 @@ public partial class MainWindow
         {
             Text = "\uE81C",
             FontFamily = (FontFamily)FindResource("Icons"),
-            FontSize = 12.5,
+            FontSize = 12,
             Foreground = B("Accent"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0)
@@ -214,7 +214,7 @@ public partial class MainWindow
         var countBadge = new TextBlock
         {
             Text = "",
-            FontSize = 11.5,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Accent"),
             Margin = new Thickness(8, 0, 0, 0),
@@ -228,7 +228,7 @@ public partial class MainWindow
         {
             Text = Typo.Nbsp("Последние обновления из журнала Windows. Нажмите на запись, чтобы открыть описание в базе Microsoft."),
             Style = (Style)FindResource("SubText"),
-            FontSize = 12.5,
+            FontSize = 12,
             Margin = new Thickness(2, 0, 2, 10),
             MaxWidth = 720,
             HorizontalAlignment = HorizontalAlignment.Left
@@ -241,7 +241,8 @@ public partial class MainWindow
             BorderBrush = B("Line"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(4, 2, 4, 2),
+            Padding = new Thickness(0),
+            ClipToBounds = true,
             SnapsToDevicePixels = true,
             Child = body
         };
@@ -264,15 +265,14 @@ public partial class MainWindow
         countBadge.Text = $"· {items.Count}";
         countBadge.Visibility = Visibility.Visible;
 
-        var monoFont = new FontFamily("Cascadia Mono, Consolas, Courier New");
         foreach (var item in items)
         {
             string? url = item.SupportUrl;
             var row = new Border
             {
-                Style = (Style)FindResource("Row"),
+                Style = (Style)FindResource("RowStatic"),
                 MinHeight = 46,
-                Padding = new Thickness(12, 9, 12, 9),
+                Padding = new Thickness(16, 9, 16, 9),
                 Cursor = url != null ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow
             };
             if (url != null)
@@ -288,7 +288,7 @@ public partial class MainWindow
                 Background = B("Surface2"),
                 BorderBrush = B("Line"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(8, 3, 8, 3),
                 MinWidth = 96,
                 Margin = new Thickness(0, 0, 14, 0),
@@ -296,7 +296,7 @@ public partial class MainWindow
                 Child = new TextBlock
                 {
                     Text = item.Kb,
-                    FontFamily = monoFont,
+                    FontFamily = MonoFont,
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = B("Accent"),
@@ -319,7 +319,7 @@ public partial class MainWindow
                     right.Children.Add(new TextBlock
                     {
                         Text = item.DateText,
-                        FontSize = 12.5,
+                        FontSize = 12,
                         Foreground = B("Sub"),
                         VerticalAlignment = VerticalAlignment.Center
                     });
@@ -330,7 +330,7 @@ public partial class MainWindow
                     {
                         Text = "\uE8A7",
                         FontFamily = (FontFamily)FindResource("Icons"),
-                        FontSize = 11.5,
+                        FontSize = 11,
                         Foreground = B("Sub"),
                         Opacity = 0.72,
                         VerticalAlignment = VerticalAlignment.Center,
@@ -345,7 +345,7 @@ public partial class MainWindow
             mid.Children.Add(new TextBlock
             {
                 Text = item.Title,
-                FontSize = 13.5,
+                FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
                 TextWrapping = TextWrapping.Wrap
@@ -437,7 +437,7 @@ public partial class MainWindow
             actLine.Children.Add(new TextBlock
             {
                 Text = act.Text,
-                FontSize = 13.5,
+                FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = act.Active == true ? B("Ok") : act.Active == false ? B("Warn") : B("Text"),
                 TextWrapping = TextWrapping.Wrap,
@@ -514,16 +514,16 @@ public partial class MainWindow
             return;
         }
         string win = string.Join(" ", new[] { System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim(), s.Edition }.Where(x => !string.IsNullOrWhiteSpace(x)));
-        body.Children.Add(new TextBlock { Text = win.Length > 0 ? win : "Windows", FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
+        body.Children.Add(new TextBlock { Text = win.Length > 0 ? win : "Windows", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
         string arch = Environment.Is64BitOperatingSystem ? "64-битная система" : "32-битная система";
         string buildInfo = s.Build > 0 ? $"{arch} · {s.Build}.{s.Ubr}" : arch;
-        body.Children.Add(new TextBlock { Text = buildInfo, Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 3, 0, 10) });
+        body.Children.Add(new TextBlock { Text = buildInfo, Style = (Style)FindResource("SubText"), FontSize = 12, Margin = new Thickness(0, 3, 0, 10) });
         var rb = new StackPanel { Orientation = Orientation.Horizontal };
         rb.Children.Add(new TextBlock
         {
             Text = reboot ? Glyph.Warn : Glyph.Check,
             FontFamily = (FontFamily)FindResource("Icons"),
-            FontSize = 12.5,
+            FontSize = 12,
             Foreground = B(reboot ? "Warn" : "Ok"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 1, 8, 0)
@@ -531,7 +531,7 @@ public partial class MainWindow
         rb.Children.Add(new TextBlock
         {
             Text = reboot ? "Требуется перезагрузка" : "Перезагрузка не требуется",
-            FontSize = 12.5,
+            FontSize = 12,
             Foreground = B(reboot ? "Warn" : "Ok"),
             TextWrapping = TextWrapping.Wrap
         });
@@ -545,7 +545,7 @@ public partial class MainWindow
         if (err != null)
         {
             Log.Warn("Обновления Windows: " + err);
-            var retry = new Button { Content = "Повторить" };
+            var retry = new Button { Content = "Повторить", Style = (Style)FindResource("ActionNeutral"), Padding = new Thickness(14, 5, 14, 5) };
             retry.Click += (_, _) => { _winBuilt = false; Fire(BuildWinTabAsync, "Windows"); };
             body.Children.Add(DrvRow("Не удалось проверить обновления Windows", "Проверьте интернет и попробуйте позже.", retry, B("Warn"), Glyph.Warn));
             TrimLastDivider(body);
@@ -561,8 +561,8 @@ public partial class MainWindow
         // список с галочками: по умолчанию отмечены все; можно снять лишнее и поставить только отмеченные
         _winSel.Clear();
         foreach (var u in list) if (!string.IsNullOrEmpty(u.Id)) _winSel.Add(u.Id);
-        var install = new Button { Content = "Установить отмеченные", Style = (Style)FindResource("Primary"), Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 5, 14, 5) };
-        var installAll = new Button { Content = "Установить все", Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 5, 14, 5) };
+        var install = new Button { Content = "Установить отмеченные", Style = (Style)FindResource("ActionInstall"), FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 6, 14, 6) };
+        var installAll = new Button { Content = "Установить все", Style = (Style)FindResource("ActionNeutral"), FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 6, 14, 6) };
         var count = new TextBlock { Foreground = B("Accent"), FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 8) };
         void Upd()
         {
@@ -572,12 +572,12 @@ public partial class MainWindow
         }
         install.Click += (_, _) => StartWinUpdateInstall(install, _winSel.ToList());
         installAll.Click += (_, _) => StartWinUpdateInstall(installAll, null);
-        var bar = new WrapPanel { Margin = new Thickness(12, 8, 12, 4) };
+        var bar = new WrapPanel { Margin = new Thickness(16, 12, 16, 4) };
         bar.Children.Add(count); bar.Children.Add(install); bar.Children.Add(installAll);
         body.Children.Add(bar);
         foreach (var u in list)
         {
-            var row = new Border { Style = (Style)FindResource("Row"), Cursor = System.Windows.Input.Cursors.Hand };
+            var row = new Border { Style = (Style)FindResource("Row"), Padding = new Thickness(16, 10, 16, 10), Cursor = System.Windows.Input.Cursors.Hand };
             var dp = new DockPanel();
             var cb = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = u.Id == null || _winSel.Contains(u.Id), IsEnabled = u.Id != null,
                                     VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
@@ -599,7 +599,7 @@ public partial class MainWindow
         }
         Upd();
 
-        var box = new Border { Style = (Style)FindResource("Row"), Visibility = Visibility.Collapsed };
+        var box = new Border { Style = (Style)FindResource("RowStatic"), Visibility = Visibility.Collapsed };
         var sp = new StackPanel();
         var head = new DockPanel();
         _winPercentText = new TextBlock { Foreground = B("Accent"), FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
@@ -633,7 +633,7 @@ public partial class MainWindow
         if (err != null)
         {
             Log.Warn("Обновления драйверов: " + err);
-            var retry = new Button { Content = "Повторить" };
+            var retry = new Button { Content = "Повторить", Style = (Style)FindResource("ActionNeutral"), Padding = new Thickness(14, 5, 14, 5) };
             retry.Click += (_, _) => { _winBuilt = false; Fire(BuildWinTabAsync, "Windows"); };
             body.Children.Add(DrvRow("Не удалось проверить драйверы", "Проверьте интернет и попробуйте позже.", retry, B("Warn"), Glyph.Warn));
             TrimLastDivider(body);
@@ -646,15 +646,15 @@ public partial class MainWindow
             return;
         }
 
-        var bar = new WrapPanel { Margin = new Thickness(12, 8, 12, 4) };
+        var bar = new WrapPanel { Margin = new Thickness(16, 12, 16, 4) };
         _drvUpdCount = new TextBlock { Foreground = B("Accent"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 8), FontWeight = FontWeights.SemiBold };
-        _drvUpdBtn = new Button { Content = "Установить отмеченные", Style = (Style)FindResource("Primary"), Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 5, 14, 5) };
+        _drvUpdBtn = new Button { Content = "Установить отмеченные", Style = (Style)FindResource("ActionInstall"), FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 6, 14, 6) };
         _drvUpdBtn.Click += (_, _) => StartDriverInstall(_drvUpdSel.ToList());
-        _drvUpdAllBtn = new Button { Content = "Установить все", Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 5, 14, 5) };
+        _drvUpdAllBtn = new Button { Content = "Установить все", Style = (Style)FindResource("ActionNeutral"), FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 6, 14, 6) };
         _drvUpdAllBtn.Click += (_, _) => StartDriverInstall(_drvUpdatesWin.Select(u => u.Id).ToList());
-        var all = new Button { Content = "Отметить все", Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(12, 5, 12, 5) };
+        var all = new Button { Content = "Отметить все", Style = (Style)FindResource("ActionNeutral"), FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(12, 6, 12, 6) };
         all.Click += (_, _) => SetAllDrvSelected(true);
-        var none = new Button { Content = "Снять все", Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(12, 5, 12, 5) };
+        var none = new Button { Content = "Снять все", Style = (Style)FindResource("ActionNeutral"), FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(12, 6, 12, 6) };
         none.Click += (_, _) => SetAllDrvSelected(false);
         bar.Children.Add(_drvUpdCount);
         bar.Children.Add(_drvUpdBtn);
@@ -665,9 +665,9 @@ public partial class MainWindow
 
         foreach (var u in list)
         {
-            var row = new Border { Style = (Style)FindResource("Row") };
+            var row = new Border { Style = (Style)FindResource("Row"), Padding = new Thickness(16, 10, 16, 10) };
             var dp = new DockPanel();
-            var one = new Button { Content = "Установить", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+            var one = new Button { Content = "Установить", Style = (Style)FindResource("ActionInstall"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
             var id = u.Id;
             one.Click += (_, _) => StartDriverInstall(new List<string> { id });
             DockPanel.SetDock(one, Dock.Right);
@@ -728,11 +728,18 @@ public partial class MainWindow
 
         if (!App.IsAdmin)
         {
-            var ids = only ?? _winPending.Select(p => p.Id).OfType<string>().Where(id => id.Length > 0).ToList();
-            var jr = await RunElevatedJobAsync(new ElevatedJob { WindowsUpdates = true, WindowsUpdateIds = ids.ToList() }, "Устанавливаю обновления Windows с правами администратора…");
+            var jr = await RunElevatedJobAsync(new ElevatedJob { WindowsUpdates = true, WindowsUpdateIds = only?.ToList() }, "Устанавливаю обновления Windows с правами администратора…");
             if (jr == null) return;
-            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-            else Info($"Установлено обновлений: {jr.Installed}." + (jr.Reboot ? "\n\nПерезагрузите компьютер." : ""));
+            if (!jr.Ok || !string.IsNullOrEmpty(jr.Message))
+            {
+                Warn(!string.IsNullOrEmpty(jr.Message) ? jr.Message : "Не удалось установить обновления Windows. Попробуйте позже.");
+                if (jr.Reboot) AskReboot();
+            }
+            else
+            {
+                Info($"Установлено обновлений: {jr.Installed}." + (jr.Reboot ? "\n\nПерезагрузите компьютер." : ""));
+                if (jr.Reboot) AskReboot();
+            }
             _winBuilt = false;
             await BuildWinTabAsync();
             return;
@@ -800,11 +807,16 @@ public partial class MainWindow
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
         UpdateDrvSel();
-        QueueSingleDone(_qWinGen, r.Error == null, r.Error);
-        if (r.Error != null) Log.Warn("Установка обновлений Windows: " + r.Error);
-        if (r.Error != null)
+        string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не удалось установить обновления Windows. Попробуйте позже." : null);
+        QueueSingleDone(_qWinGen, err == null, err);
+        if (err != null)
         {
-            Warn("Не удалось установить обновления Windows. Попробуйте позже.");
+            Log.Warn("Установка обновлений Windows: " + err);
+            string warnMsg = r.Installed > 0
+                ? $"Установлено обновлений: {r.Installed} из {count}.\n\n{err}" + (r.Reboot ? "\n\nПерезагрузите компьютер, чтобы завершить установку." : "")
+                : err;
+            Warn(warnMsg);
+            if (r.Reboot) AskReboot();
         }
         else
         {
@@ -814,11 +826,11 @@ public partial class MainWindow
         }
         _winPending = new();   // только что поставлены — старый список обновлений больше не актуален
         await RefreshPendingAsync();
-        if (r.Error == null) ShowPendingHint("Обновления Windows установлены.");
+        if (err == null) ShowPendingHint("Обновления Windows установлены.");
         _winBuilt = false;
         await BuildWinTabAsync();
         await RefreshPendingAsync();   // после поиска: вдруг что-то не установилось
-        SetStatus(r.Error == null ? "Обновления Windows установлены" : "Обновления Windows установились не полностью");
+        SetStatus(err == null ? "Обновления Windows установлены" : (r.Installed == 0 ? "Не удалось установить обновления Windows" : "Обновления Windows установились не полностью"));
     }
 
     // ---------- установка драйверов (тоже без блокировки программы) ----------
@@ -836,8 +848,16 @@ public partial class MainWindow
         {
             var jr = await RunElevatedJobAsync(new ElevatedJob { InstallDrivers = ids, RestorePoint = true }, "Устанавливаю драйверы с правами администратора…");
             if (jr == null) return;
-            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-            else Info($"Установлено драйверов: {jr.Installed}." + (jr.Reboot ? "\n\nПерезагрузите компьютер." : ""));
+            if (!jr.Ok || !string.IsNullOrEmpty(jr.Message))
+            {
+                Warn(!string.IsNullOrEmpty(jr.Message) ? jr.Message : "Не получилось установить драйверы. Проверьте интернет и попробуйте позже.");
+                if (jr.Reboot) AskReboot();
+            }
+            else
+            {
+                Info($"Установлено драйверов: {jr.Installed}." + (jr.Reboot ? "\n\nПерезагрузите компьютер." : ""));
+                if (jr.Reboot) AskReboot();
+            }
             _winBuilt = false;
             await BuildWinTabAsync();
             return;
@@ -861,10 +881,18 @@ public partial class MainWindow
     private async Task FinishDriverInstallAsync((int Installed, bool Reboot, string? Error) r, int count)
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
-        QueueSingleDone(_qDrvGen, r.Error == null, r.Error);
+        string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не получилось установить драйверы. Проверьте интернет и попробуйте позже." : null);
+        QueueSingleDone(_qDrvGen, err == null, err);
         UpdateDrvSel();
-        if (r.Error != null) Log.Warn("Установка драйверов: " + r.Error);
-        if (r.Error != null) Warn("Не получилось установить драйверы. Проверьте интернет и попробуйте позже.");
+        if (err != null)
+        {
+            Log.Warn("Установка драйверов: " + err);
+            string warnMsg = r.Installed > 0
+                ? $"Установлено драйверов: {r.Installed} из {count}.\n\n{err}" + (r.Reboot ? "\n\nПерезагрузите компьютер, чтобы новые драйверы заработали." : "")
+                : err;
+            Warn(warnMsg);
+            if (r.Reboot) AskReboot();
+        }
         else
         {
             string msg = $"Установлено драйверов: {r.Installed} из {count}." + (r.Reboot ? "\n\nПерезагрузите компьютер, чтобы новые драйверы заработали." : "");
@@ -872,9 +900,9 @@ public partial class MainWindow
             if (r.Reboot) AskReboot();
         }
         await RefreshPendingAsync();
-        if (r.Error == null) ShowPendingHint("Драйверы установлены.");
+        if (err == null) ShowPendingHint("Драйверы установлены.");
         _winBuilt = false;
         await BuildWinTabAsync();
-        SetStatus(r.Error == null ? "Драйверы установлены" : "Драйверы установились не полностью");
+        SetStatus(err == null ? "Драйверы установлены" : (r.Installed == 0 ? "Не удалось установить драйверы" : "Драйверы установились не полностью"));
     }
 }

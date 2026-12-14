@@ -23,6 +23,7 @@ public partial class MainWindow
     private bool _homeUpdCheckedOnce;
     private bool _homeInspectorLoaded;
     private TempsResult? _homeTemps;
+    private Dictionary<string, string>? _homeDriveDiskModels;
     private (bool? Active, string Text) _homeActivation;
     private (bool Found, string Name, DateTime When) _homeRestorePoint;
 
@@ -90,19 +91,19 @@ public partial class MainWindow
     private void ApplyHomeResponsiveLayout(double width)
     {
         if (width <= 0) return;
-        double rightW = width < 1050 ? 300 : width >= 1600 ? 400 : 360;
+        double rightW = width < 960 ? 300 : width >= 1440 ? 368 : 336;
         if (Math.Abs(HomeRightCol.Width.Value - rightW) > 1)
             HomeRightCol.Width = new GridLength(rightW);
 
-        var canvasMargin = width < 1050
-            ? new Thickness(24, 14, 24, 24)
-            : width >= 1600 ? new Thickness(40, 18, 40, 32) : new Thickness(32, 14, 32, 28);
+        var canvasMargin = width < 960
+            ? new Thickness(20, 14, 20, 24)
+            : new Thickness(32, 14, 32, 28);
         if (HomeLeftCanvas.Margin != canvasMargin)
             HomeLeftCanvas.Margin = canvasMargin;
 
-        var inspectorPadding = width < 1050
+        var inspectorPadding = width < 960
             ? new Thickness(20, 18, 20, 22)
-            : width >= 1600 ? new Thickness(28, 22, 28, 28) : new Thickness(24, 20, 24, 24);
+            : width >= 1440 ? new Thickness(24, 22, 24, 28) : new Thickness(24, 20, 24, 24);
         if (HomeRightInspector.Padding != inspectorPadding)
             HomeRightInspector.Padding = inspectorPadding;
     }
@@ -240,7 +241,7 @@ public partial class MainWindow
             {
                 Text = glyph,
                 FontFamily = (FontFamily)FindResource("Icons"),
-                FontSize = 15,
+                FontSize = 14,
                 Foreground = glyphBrush,
                 Width = 24,
                 VerticalAlignment = VerticalAlignment.Top,
@@ -253,7 +254,7 @@ public partial class MainWindow
             sp.Children.Add(new TextBlock
             {
                 Text = title,
-                FontSize = 13.5,
+                FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = titleBrush ?? B("Text"),
                 TextWrapping = TextWrapping.Wrap
@@ -263,7 +264,7 @@ public partial class MainWindow
                 {
                     Text = sub,
                     Style = (Style)FindResource("SubText"),
-                    FontSize = 12.5,
+                    FontSize = 12,
                     Margin = new Thickness(0, 2, 0, 0),
                     TextWrapping = TextWrapping.Wrap
                 });
@@ -323,7 +324,7 @@ public partial class MainWindow
             var nameTb = new TextBlock
             {
                 Text = u.Name,
-                FontSize = 13.5,
+                FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -340,7 +341,7 @@ public partial class MainWindow
             };
             var verTb = new TextBlock
             {
-                FontFamily = new FontFamily("Consolas, Segoe UI"),
+                FontFamily = MonoFont,
                 FontSize = 12,
                 MaxWidth = 210,
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -422,8 +423,11 @@ public partial class MainWindow
         {
             var (code, _) = Sh.Run(Sh.Sys32("shutdown.exe"), "/a", 10_000, quiet: true);
             _shutdownMinutes = 0;
+            _toolsLastShutdownMinutes = 0;
+            _toolsShutdownDeadline = null;
             QaShutdownSub.Text = "Выкл";
             QaShutdownSub.Foreground = B("Sub");
+            if (ToolsShutdownStatus != null) UpdateToolsShutdownUi();
             SetStatus(code == 0 ? "Таймер выключения отменён" : "Активного таймера выключения нет");
             return;
         }
@@ -433,8 +437,11 @@ public partial class MainWindow
         if (rc == 0)
         {
             _shutdownMinutes = minutes;
+            _toolsLastShutdownMinutes = minutes;
+            _toolsShutdownDeadline = DateTime.Now.AddMinutes(minutes);
             QaShutdownSub.Text = minutes < 60 ? $"Через {minutes} мин" : $"Через {minutes / 60} ч";
             QaShutdownSub.Foreground = B("Accent");
+            if (ToolsShutdownStatus != null) UpdateToolsShutdownUi();
             SetStatus($"Компьютер выключится через {(minutes < 60 ? $"{minutes} мин" : $"{minutes / 60} ч")}");
             Log.Ok("Таймер выключения: " + QaShutdownSub.Text);
         }
@@ -461,6 +468,7 @@ public partial class MainWindow
             string sysRoot = System.IO.Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
 
             TempsResult? temps = null;
+            Dictionary<string, string>? driveModels = null;
             (bool? Active, string Text) act = (null, "");
             (bool Found, string Name, DateTime When) rp = default;
             long binSize = 0;
@@ -469,6 +477,7 @@ public partial class MainWindow
             {
                 Parallel.Invoke(
                     () => { try { temps = Temps.Read(gpu: true, disks: true); } catch { } },
+                    () => { try { driveModels = QueryDriveDiskModels(); } catch { } },
                     () => { try { act = WinUpdate.Activation(); } catch { } },
                     () => { try { rp = Backup.LastRestorePoint(); } catch { } },
                     () =>
@@ -479,6 +488,7 @@ public partial class MainWindow
             });
 
             _homeTemps = temps;
+            _homeDriveDiskModels = driveModels;
             _homeActivation = act;
             _homeRestorePoint = rp;
             _homeInspectorLoaded = true;
@@ -540,17 +550,17 @@ public partial class MainWindow
             head.Children.Add(titleTb);
             box.Children.Add(head);
 
-            var barGrid = new Grid { Height = 4, Margin = new Thickness(0, 0, 0, 6) };
+            var barGrid = new Grid { Height = 6, Margin = new Thickness(0, 0, 0, 6) };
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(usedRatio, GridUnitType.Star) });
             barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.01, 1.0 - usedRatio), GridUnitType.Star) });
-            var track = new Border { Background = B("Line"), CornerRadius = new CornerRadius(2) };
+            var track = new Border { Background = B("Line"), CornerRadius = new CornerRadius(3) };
             Grid.SetColumnSpan(track, 2);
-            var fill = new Border { Background = usedRatio > 0.9 ? B("Warn") : B("Accent"), CornerRadius = new CornerRadius(2) };
+            var fill = new Border { Background = usedRatio > 0.9 ? B("Warn") : B("Accent"), CornerRadius = new CornerRadius(3) };
             barGrid.Children.Add(track);
             barGrid.Children.Add(fill);
             box.Children.Add(barGrid);
 
-            var reading = idx < diskReadings.Count ? diskReadings[idx] : null;
+            var reading = MatchDiskReading(d.Name, _homeDriveDiskModels, diskReadings);
             if (reading != null)
             {
                 var parts = new List<string> { reading.Name ?? "Диск" };
@@ -559,8 +569,8 @@ public partial class MainWindow
                 box.Children.Add(new TextBlock
                 {
                     Text = string.Join(" · ", parts),
-                    FontSize = 11.5,
-                    FontFamily = new FontFamily("Consolas, Segoe UI"),
+                    FontSize = 12,
+                    FontFamily = MonoFont,
                     Foreground = B("Sub"),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
@@ -570,16 +580,54 @@ public partial class MainWindow
                 box.Children.Add(new TextBlock
                 {
                     Text = $"Всего {Sh.Size(d.TotalSize)}",
-                    FontSize = 11.5,
-                    FontFamily = new FontFamily("Consolas, Segoe UI"),
+                    FontSize = 12,
+                    FontFamily = MonoFont,
                     Foreground = B("Sub"),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
             }
 
-            box.MouseLeftButtonUp += (_, _) => { NavClean.IsChecked = true; Fire(AnalyzeDiskAsync, "Анализ диска"); };
+            string driveRoot = d.Name;
+            box.MouseLeftButtonUp += (_, _) => { NavClean.IsChecked = true; Fire(() => AnalyzeDiskAsync(driveRoot), "Анализ диска"); };
             HomeDisksList.Children.Add(box);
         }
+    }
+
+    private static Dictionary<string, string> QueryDriveDiskModels()
+    {
+        var diskNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Wmi.TryQuery("SELECT DeviceId, FriendlyName FROM MSFT_PhysicalDisk", row =>
+        {
+            string id = Wmi.Str(row, "DeviceId");
+            string name = Wmi.Str(row, "FriendlyName");
+            if (id.Length > 0 && name.Length > 0) diskNames[id] = name;
+        }, @"root\Microsoft\Windows\Storage");
+
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (diskNames.Count == 0) return map;
+
+        Wmi.TryQuery("SELECT DiskNumber, DriveLetter FROM MSFT_Partition", row =>
+        {
+            string diskNum = Wmi.Str(row, "DiskNumber");
+            string letterRaw = Wmi.Str(row, "DriveLetter");
+            if (string.IsNullOrEmpty(diskNum) || string.IsNullOrEmpty(letterRaw)) return;
+            char ch = letterRaw[0];
+            if (!char.IsLetter(ch)) return;
+            if (diskNames.TryGetValue(diskNum, out string? model))
+                map[$"{char.ToUpperInvariant(ch)}:\\"] = model;
+        }, @"root\Microsoft\Windows\Storage");
+        return map;
+    }
+
+    internal static TempReading? MatchDiskReading(string driveRoot, IReadOnlyDictionary<string, string>? driveModels, IReadOnlyList<TempReading> diskReadings)
+    {
+        if (string.IsNullOrWhiteSpace(driveRoot) || driveModels == null || diskReadings.Count == 0) return null;
+        string normalized = driveRoot.EndsWith("\\", StringComparison.Ordinal) ? driveRoot : driveRoot + "\\";
+        if (!driveModels.TryGetValue(normalized, out string? model) &&
+            !driveModels.TryGetValue(normalized.TrimEnd('\\'), out model))
+            return null;
+        if (string.IsNullOrWhiteSpace(model)) return null;
+        return diskReadings.FirstOrDefault(r => string.Equals(r.Name, model, StringComparison.OrdinalIgnoreCase));
     }
 
     private void RenderHomeStatus(TempsResult? temps, (bool? Active, string Text) act, (bool Found, string Name, DateTime When) rp)
@@ -599,7 +647,7 @@ public partial class MainWindow
             var keyTb = new TextBlock
             {
                 Text = key,
-                FontSize = 12.5,
+                FontSize = 12,
                 Foreground = B("Sub"),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 12, 0)
@@ -628,7 +676,7 @@ public partial class MainWindow
             right.Children.Add(new TextBlock
             {
                 Text = value,
-                FontSize = 12.5,
+                FontSize = 12,
                 Foreground = B("Text"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 ToolTip = value

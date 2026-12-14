@@ -77,7 +77,7 @@ public partial class MainWindow
         Background = B("Surface2"),
         BorderBrush = B("Line"),
         BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(5),
+        CornerRadius = new CornerRadius(4),
         Padding = new Thickness(7, 2, 7, 2),
         VerticalAlignment = VerticalAlignment.Center,
         Child = new TextBlock
@@ -141,7 +141,7 @@ public partial class MainWindow
             {
                 Text = query.Length > 0 ? $"По запросу «{query}» ничего не найдено." : "В выбранном фильтре программ нет.",
                 Style = (Style)FindResource("SubText"),
-                FontSize = 13.5
+                FontSize = 13
             });
             var reset = new Button
             {
@@ -228,17 +228,17 @@ public partial class MainWindow
     /// <summary>Компактный 22×22 значок программы для 1-строчной строки автозагрузки.</summary>
     private FrameworkElement CompactStartIcon(string name, string spec)
     {
-        var tones = new[] { "#2F5D57", "#3B4F6B", "#5B4A6E", "#6B4F3A", "#3F5F3F", "#5E3F4A" };
+        var tones = new[] { "Surface2", "AccentSoft", "Panel", "Card" };
         int h = 0; foreach (var c in name ?? "?") h = h * 31 + c;
         var letter = (name ?? "?").TrimStart('.', ' ').FirstOrDefault(char.IsLetterOrDigit);
         var box = new Border
         {
             Width = 22,
             Height = 22,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(4),
             Margin = new Thickness(0, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(tones[Math.Abs(h % tones.Length)])),
+            Background = B(tones[Math.Abs(h % tones.Length)]),
             Child = new TextBlock
             {
                 Text = char.ToUpper(letter == default ? '?' : letter).ToString(),
@@ -269,13 +269,13 @@ public partial class MainWindow
         var meta = StartInlineMeta(it);
         var title = new TextBlock
         {
-            FontSize = 13.5,
+            FontSize = 14,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
         title.Inlines.Add(new Run(name) { FontWeight = FontWeights.Medium, Foreground = B("Text") });
         if (!string.IsNullOrWhiteSpace(meta) && !string.Equals(meta, name, StringComparison.OrdinalIgnoreCase))
-            title.Inlines.Add(new Run("  ·  " + meta) { FontSize = 12.5, Foreground = B("Sub") });
+            title.Inlines.Add(new Run("  ·  " + meta) { FontSize = 12, Foreground = B("Sub") });
 
         UIElement left = AdvicePolicy.StartupIgnored(_settings, it)
             ? new TitleLine(title, TagChip("Нужна", "Sub"))
@@ -338,6 +338,42 @@ public partial class MainWindow
         if (prot.Count > 0 && !Ask("Это нужно драйверам, защите или античиту. Без них что-то может перестать работать:\n\n" +
                                    string.Join("\n", prot.Select(x => "• " + (x.Title ?? x.Name))) + "\n\nВсё равно выключить?",
                                    "Лучше не выключать", MessageBoxImage.Warning, "Выключить")) return;
+        if (!App.IsAdmin)
+        {
+            var job = new ElevatedJob
+            {
+                ToggleStartup = todo.Select(it => new StartupToggleCommand
+                {
+                    Kind = it.Kind.ToString(),
+                    Hive = it.Hive,
+                    RunKey = it.RunKey,
+                    Name = it.Name,
+                    Command = it.Command,
+                    TaskPath = it.TaskPath,
+                    Enabled = !it.Enabled
+                }).ToList()
+            };
+            var jr = await RunElevatedJobAsync(job, "Применяю изменения автозагрузки с правами администратора…");
+            if (jr == null) return;
+            _startSel.Clear();
+            BuildStartup();
+            if (!jr.Ok || !string.IsNullOrEmpty(jr.Message))
+            {
+                SetStatus(!string.IsNullOrEmpty(jr.Message) ? jr.Message : "Не удалось применить изменения автозагрузки.");
+                if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message, "Автозагрузка");
+            }
+            else if (jr.StartupChanged == 0)
+            {
+                SetStatus("Изменения автозагрузки не применились.");
+            }
+            else
+            {
+                SetStatus(jr.StartupChanged < todo.Count
+                    ? $"Применено {jr.StartupChanged} из {todo.Count}"
+                    : "Готово. Сработает при следующем включении компьютера");
+            }
+            return;
+        }
         using var backupSession = Backup.Session();
         var failed = new List<StartupItem>();
         // задачи планировщика переключаются через schtasks — это пара секунд на каждую

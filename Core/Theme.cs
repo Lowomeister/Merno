@@ -43,8 +43,9 @@ public sealed class Theme
         new() { Id = "black", Name = "Чёрная", Hint = "Почти чёрный фон для OLED и тёмных комнат", NeutralSat = 0, NeutralDark = 0.55 },
         new() { Id = "graphite", Name = "Графит", Hint = "Без цвета: серый на сером", NeutralSat = 0, AccentSat = 0, AccentLight = 0.12 },
         new() { Id = "ocean", Name = "Синяя ночь", Hint = "Тёмно-синий фон, голубой акцент", NeutralHue = 215, NeutralSat = 1.25, AccentHue = 210, AccentSat = 1.1, AccentLight = 0.03 },
-        new() { Id = "lavender", Name = "Лаванда", Hint = "Тёмно-фиолетовый фон, сиреневый акцент", NeutralHue = 258, NeutralSat = 1.1, AccentHue = 262, AccentSat = 0.95, AccentLight = 0.06 },
+        new() { Id = "lavender", Name = "Лаванда", Hint = "Тёмно-фиолетовый фон, сиреневый акцент", NeutralHue = 258, NeutralSat = 1.1, AccentHue = 262, AccentSat = 0.95, AccentLight = 0.11 },
         new() { Id = "sakura", Name = "Сакура", Hint = "Тёплый тёмный фон, розовый акцент", NeutralHue = 335, NeutralSat = 0.9, AccentHue = 340, AccentSat = 1.0, AccentLight = 0.06 },
+        new() { Id = "peach", Name = "Персик", Hint = "Глубокий чёрный фон, мягкий персиковый акцент", NeutralSat = 0, NeutralDark = 0.58, AccentHue = 22, AccentSat = 1.40, AccentLight = 0.13 },
     };
 
     public static Theme Get(string id) => All.FirstOrDefault(t => t.Id == id) ?? All[0];

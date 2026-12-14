@@ -153,6 +153,36 @@ public partial class MainWindow
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
     private static extern bool GetMonitorInfoW(IntPtr hMonitor, ref NativeMonitorInfo lpmi);
 
+    /// <summary>Work area of the monitor hosting the window, in WPF device-independent units.</summary>
+    private Rect MonitorWorkAreaDip()
+    {
+        try
+        {
+            var h = new WindowInteropHelper(this).Handle;
+            IntPtr mon = h != IntPtr.Zero ? MonitorFromWindow(h, 2) : MonitorFromWindow(IntPtr.Zero, 1);
+            if (mon != IntPtr.Zero)
+            {
+                var info = new NativeMonitorInfo { cbSize = System.Runtime.InteropServices.Marshal.SizeOf<NativeMonitorInfo>() };
+                if (GetMonitorInfoW(mon, ref info))
+                {
+                    var dpi = VisualTreeHelper.GetDpi(this);
+                    return ConvertWorkAreaToDip(
+                        info.rcWork.Left, info.rcWork.Top, info.rcWork.Right, info.rcWork.Bottom,
+                        dpi.DpiScaleX, dpi.DpiScaleY);
+                }
+            }
+        }
+        catch { }
+        return SystemParameters.WorkArea;
+    }
+
+    internal static Rect ConvertWorkAreaToDip(int left, int top, int right, int bottom, double dpiScaleX, double dpiScaleY)
+    {
+        double dx = dpiScaleX > 0 ? dpiScaleX : 1;
+        double dy = dpiScaleY > 0 ? dpiScaleY : 1;
+        return new Rect(left / dx, top / dy, (right - left) / dx, (bottom - top) / dy);
+    }
+
     private double WantedScale()
     {
         if (_settings.UiScale > 0) return _settings.UiScale / 100.0;
@@ -174,7 +204,7 @@ public partial class MainWindow
         root.LayoutTransform = Math.Abs(s - 1) < 0.001 ? Transform.Identity : new ScaleTransform(s, s);
         // минимальный размер окна растёт с масштабом, но не больше экрана — иначе окно не сузить и правая часть
         // (вместе с ползунком размера) уезжает за край
-        var wa = SystemParameters.WorkArea;
+        var wa = MonitorWorkAreaDip();
         MinWidth = Math.Min(860 * s, wa.Width); MinHeight = Math.Min(540 * s, wa.Height);
         if (WindowState == WindowState.Normal && (Width > wa.Width || Height > wa.Height))
         {
@@ -183,7 +213,7 @@ public partial class MainWindow
         }
         if (resize && WindowState == WindowState.Normal)
         {
-            var area = SystemParameters.WorkArea;
+            var area = wa;
             double k = s / (old > 0 ? old : 1);
             double w = Math.Min(Math.Max(Width * k, MinWidth), area.Width), hgt = Math.Min(Math.Max(Height * k, MinHeight), area.Height);
             Width = w; Height = hgt;

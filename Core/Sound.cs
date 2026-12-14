@@ -63,37 +63,68 @@ public static class Sound
     public static List<SoundDevice> List()
     {
         // Статус «Error» Windows ставит и выключенным устройствам, поэтому смотрим код проблемы:
-        // 22 — выключено, 14 — ждёт перезагрузки, 0 — работает, остальное — ошибка.
-        var (_, o) = Sh.PS(@"Get-PnpDevice -Class MEDIA -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName } |
-            Select-Object @{n='Name';e={$_.FriendlyName}}, InstanceId, @{n='Status';e={[string]$_.Status}},
-                          @{n='Code';e={[int]$_.ConfigManagerErrorCode}}, @{n='Present';e={ if ($null -ne $_.Present) { [bool]$_.Present } else { [string]$_.Status -ne 'Unknown' } }} | ConvertTo-Json -Compress", 60_000);
-        var list = Json(o).Select(e =>
+        // 22 — выключено, 14 — ждёт перезагрузки, 45 — не подключено, 0 — работает, остальное — ошибка.
+        var list = new List<SoundDevice>();
+        bool wmiOk = Wmi.TryQuery("SELECT Name, DeviceID, Status, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE PNPClass = 'MEDIA'", row =>
         {
-            string status = Str(e, "Status");
-            string instance = Str(e, "InstanceId");
-            int code = e.TryGetProperty("Code", out var c) && c.TryGetInt32(out var ci) ? ci : -1;
-            bool present = e.TryGetProperty("Present", out var p) && p.ValueKind is JsonValueKind.True or JsonValueKind.False
-                ? p.GetBoolean() : !status.Equals("Unknown", StringComparison.OrdinalIgnoreCase);
+            string name = Wmi.Str(row, "Name");
+            string instance = Wmi.Str(row, "DeviceID");
+            if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(instance)) return;
+            // SW\{…} — программные заглушки DirectShow, а не звуковые карты
+            if (instance.StartsWith(@"SW\", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("Microsoft Streaming", StringComparison.OrdinalIgnoreCase)) return;
+            string status = Wmi.Str(row, "Status");
+            int code = Wmi.Int(row, "ConfigManagerErrorCode", -1);
+            bool present = code != 45 && !status.Equals("Unknown", StringComparison.OrdinalIgnoreCase);
             bool disabled = code == 22 || status.Equals("Disabled", StringComparison.OrdinalIgnoreCase);
             bool pending = code == 14;
-            return new SoundDevice
+            list.Add(new SoundDevice
             {
-                Name = Str(e, "Name"),
+                Name = name,
                 Instance = instance,
                 Status = status.Length > 0 ? status : "Unknown",
                 Disabled = disabled,
                 Pending = pending,
                 Error = present && !disabled && !pending && (code > 0 || status.Equals("Error", StringComparison.OrdinalIgnoreCase)),
                 Present = present,
-                Video = VideoById(instance) ||
-                        Str(e, "Name").Contains("Display Audio", StringComparison.OrdinalIgnoreCase)
-            };
-        }).Where(d =>
-            !string.IsNullOrEmpty(d.Name) && !string.IsNullOrEmpty(d.Instance)
-            // SW\{…} — программные заглушки DirectShow, а не звуковые карты
-            && !d.Instance.StartsWith(@"SW\", StringComparison.OrdinalIgnoreCase)
-            && !d.Name.StartsWith("Microsoft Streaming", StringComparison.OrdinalIgnoreCase))
-          .ToList();
+                Video = VideoById(instance) || name.Contains("Display Audio", StringComparison.OrdinalIgnoreCase)
+            });
+        });
+
+        if (!wmiOk || list.Count == 0)
+        {
+            var (psCode, o) = Sh.PS("Get-PnpDevice -Class MEDIA -ErrorAction Stop | Where-Object { $_.FriendlyName } | Select-Object @{n='Name';e={$_.FriendlyName}}, InstanceId, @{n='Status';e={[string]$_.Status}}, @{n='Code';e={[int]$_.ConfigManagerErrorCode}}, @{n='Present';e={ if ($null -ne $_.Present) { [bool]$_.Present } else { [string]$_.Status -ne 'Unknown' } }} | ConvertTo-Json -Compress", 60_000);
+            if (psCode != 0) Log.Skip("Звук (PowerShell): " + (string.IsNullOrWhiteSpace(o) ? $"код {psCode}" : o));
+            else
+            {
+                var psList = Json(o).Select(e =>
+            {
+                string status = Str(e, "Status");
+                string instance = Str(e, "InstanceId");
+                int code = e.TryGetProperty("Code", out var c) && c.TryGetInt32(out var ci) ? ci : -1;
+                bool present = e.TryGetProperty("Present", out var p) && p.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? p.GetBoolean() : !status.Equals("Unknown", StringComparison.OrdinalIgnoreCase);
+                bool disabled = code == 22 || status.Equals("Disabled", StringComparison.OrdinalIgnoreCase);
+                bool pending = code == 14;
+                return new SoundDevice
+                {
+                    Name = Str(e, "Name"),
+                    Instance = instance,
+                    Status = status.Length > 0 ? status : "Unknown",
+                    Disabled = disabled,
+                    Pending = pending,
+                    Error = present && !disabled && !pending && (code > 0 || status.Equals("Error", StringComparison.OrdinalIgnoreCase)),
+                    Present = present,
+                    Video = VideoById(instance) || Str(e, "Name").Contains("Display Audio", StringComparison.OrdinalIgnoreCase)
+                };
+            }).Where(d =>
+                !string.IsNullOrEmpty(d.Name) && !string.IsNullOrEmpty(d.Instance)
+                && !d.Instance.StartsWith(@"SW\", StringComparison.OrdinalIgnoreCase)
+                && !d.Name.StartsWith("Microsoft Streaming", StringComparison.OrdinalIgnoreCase))
+              .ToList();
+                if (psList.Count > 0) list = psList;
+            }
+        }
 
         // Входы и выходы из окна «Звук»: устройство может работать, а его «Микрофон» там отключён.
         // Сопоставляем по коду устройства (InstanceId); если его нет — по имени («Logi C270 HD WebCam»).
@@ -117,8 +148,12 @@ public static class Sound
         all.FirstOrDefault(d => d.Video && (d.Instance?.Contains("VEN_10DE", StringComparison.OrdinalIgnoreCase) == true
                                             || d.Name?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true));
 
+    /// <summary>Returns true when an endpoint is physically connected and enabled (excludes State 4 not-present and State 8 unplugged).</summary>
+    public static bool IsActiveEndpoint(AudioEndpoint e) => e != null && e.State != 4 && e.State != 8 && !e.Off;
+
     /// <summary>Сколько звуковых устройств сейчас работает. Ноль — значит звука в системе нет.</summary>
-    public static int EnabledCount(List<SoundDevice> all) => all.Count(d => !d.Disabled && d.Present);
+    public static int EnabledCount(List<SoundDevice> all) =>
+        all.Count(d => !d.Disabled && d.Present && (d.Endpoints.Count == 0 || d.Endpoints.Any(IsActiveEndpoint)));
 
     /// <summary>Выключить или включить звук устройства. Reboot — Windows применит изменение после перезагрузки.
     /// Выключаем, как кнопка «Отключить» в окне «Звук»: входы и выходы устройства. Оно остаётся видно в окне «Звук»
@@ -172,7 +207,7 @@ public static class Sound
 
     /// <summary>Сколько выходов звука (колонки, наушники) сейчас работает на всём компьютере.</summary>
     public static int OutputsOn(List<SoundDevice> all) =>
-        all.Where(d => d.Present && !d.PnpDisabled).SelectMany(d => d.Endpoints).Count(e => !e.Capture && e.State != 4 && !e.Off);
+        all.Where(d => d.Present && !d.PnpDisabled).SelectMany(d => d.Endpoints).Count(e => !e.Capture && IsActiveEndpoint(e));
 
     /// <summary>Включить или отключить один вход/выход (например, только микрофон гарнитуры), как в окне «Звук».</summary>
     public static (bool Ok, string? Error) SetPart(SoundDevice d, AudioEndpoint e, bool enable)
@@ -193,7 +228,7 @@ public static class Sound
     }
 
     /// <summary>Перенести свежее состояние в объект, который держит экран.</summary>
-    static void Refresh(SoundDevice to, SoundDevice from)
+    public static void Refresh(SoundDevice to, SoundDevice from)
     {
         if (ReferenceEquals(to, from)) return;
         to.Status = from.Status; to.Disabled = from.Disabled; to.PnpDisabled = from.PnpDisabled; to.Pending = from.Pending;

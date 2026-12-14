@@ -73,4 +73,45 @@ public class PowerShellScriptTests
         var (errCode, _) = Merno.Core.Sh.PS("Get-Item 'Z:\\definitely_missing_merno_path' -ErrorAction Stop", 15_000);
         Assert.NotEqual(0, errCode);
     }
+
+    [Fact]
+    public void Многострочный_скрипт_и_кириллица_работают_в_PS_и_PSStream()
+    {
+        string script = @"
+$msg = 'Привет, Merno — проверка кириллицы: ёЁ №'
+try {
+    if ($msg.Length -gt 0) {
+
+        Write-Output ""TRY:$msg""
+    }
+} catch {
+    Write-Output 'CATCH'
+}
+Write-Output 'AFTER_BLOCK'
+";
+        var (code, output) = Merno.Core.Sh.PS(script, 15_000);
+        Assert.Equal(0, code);
+        Assert.Contains("TRY:Привет, Merno — проверка кириллицы: ёЁ №", output);
+        Assert.Contains("AFTER_BLOCK", output);
+
+        var streamed = new List<string>();
+        var (streamCode, streamOut) = Merno.Core.Sh.PSStream(script, line => streamed.Add(line), 15_000);
+        Assert.Equal(0, streamCode);
+        Assert.Contains("TRY:Привет, Merno — проверка кириллицы: ёЁ №", streamOut);
+        Assert.Contains(streamed, l => l.Contains("AFTER_BLOCK"));
+    }
+
+    [Fact]
+    public void Ошибки_не_проглатываются_и_exit_возвращает_код()
+    {
+        var (nonTermCode, nonTermOut) = Merno.Core.Sh.PS("Get-Item 'Z:\\definitely_missing_merno_path'", 15_000);
+        Assert.True(nonTermCode != 0 || nonTermOut.Length > 0);
+
+        var (exitCode, exitOut) = Merno.Core.Sh.PS("Write-Output 'до выхода'\nexit 7", 15_000);
+        Assert.Equal(7, exitCode);
+        Assert.Contains("до выхода", exitOut);
+
+        var (streamExitCode, _) = Merno.Core.Sh.PSStream("exit 5", _ => { }, 15_000);
+        Assert.Equal(5, streamExitCode);
+    }
 }

@@ -1,7 +1,7 @@
 ﻿# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright © 2026 Merno contributors
 # Сборка: установщик и комплект обновления в dist\. Ничего не выпускает и не подписывает.
-# Нужны .NET 10 SDK (версия — в global.json), Python 3.9 или новее, Inno Setup 6 и интернет (Zig и пакеты NuGet).
+# Нужны .NET 10 SDK (версия — в global.json), Python 3.9 или новее, Inno Setup 7 и интернет (Zig и пакеты NuGet).
 param([switch]$NoPause)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot

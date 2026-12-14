@@ -48,6 +48,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets\apps.json" LogicalName="apps.json" />
+    <EmbeddedResource Include="Assets\drivers.json" LogicalName="drivers.json" />
     <EmbeddedResource Include="Assets\whatsnew.json" LogicalName="whatsnew.json" />
     <!-- исходник палитры: Core/Theme.cs перекрашивает его под выбранную тему при запуске -->
     <EmbeddedResource Include="Themes\Dark.xaml" LogicalName="theme.xaml" />

@@ -200,7 +200,7 @@ public partial class MainWindow
         if (junk > 0)
         {
             MenuJunkLabel.Visibility = Visibility.Visible;
-            MenuJunkCount.Text = junk.ToString(); MenuJunkCount.FontSize = 28; MenuJunkCount.Foreground = B("Text");
+            MenuJunkCount.Text = junk.ToString(); MenuJunkCount.FontSize = 24; MenuJunkCount.Foreground = B("Text");
             BtnMenuJunk.Style = (Style)FindResource("Outline");   // залитая на странице одна — «Применить»
             BtnMenuJunk.Content = $"Убрать лишнее ({junk})";
         }
@@ -566,14 +566,28 @@ public partial class MainWindow
             return;
         }
         int fail = 0;
+        string? firstErr = null;
         if (!await Busy("Убираю лишние пункты меню…", () =>
         {
-            foreach (var it in todo) { try { ShellMenu.SetHidden(it, true); } catch (Exception ex) { fail++; Log.Warn($"«{it.Name}»: {ex.Message}"); } }
-            ShellMenu.RestartExplorer();
+            foreach (var it in todo)
+            {
+                try
+                {
+                    var (ok, err) = ShellMenu.SetHidden(it, true);
+                    if (!ok) { fail++; firstErr ??= err; }
+                }
+                catch (Exception ex) { fail++; firstErr ??= ex.Message; Log.Warn($"«{it.Name}»: {ex.Message}"); }
+            }
+            if (fail < todo.Count) ShellMenu.RestartExplorer();
         })) return;
         _menuNeedsRestart = false;   // Проводник уже перезапущен
         await BuildMenuAsync();
-        SetStatus(fail == 0 ? $"Скрыто пунктов: {todo.Count}" : $"Скрыто {todo.Count - fail} из {todo.Count}");
+        if (fail > 0)
+        {
+            SetStatus($"Скрыто {todo.Count - fail} из {todo.Count}");
+            Warn(firstErr ?? $"Не удалось скрыть {fail} из {todo.Count} пунктов меню.", "Контекстное меню");
+        }
+        else SetStatus($"Скрыто пунктов: {todo.Count}");
     }
 
     /// <summary>Компактная 1-строчная строка пункта меню: [CheckBox] Название [Лишнее] | Область справа, описание в ToolTip.</summary>
@@ -582,7 +596,7 @@ public partial class MainWindow
         var title = new TextBlock
         {
             Text = it.Name,
-            FontSize = 13.5,
+            FontSize = 14,
             FontWeight = FontWeights.Medium,
             Foreground = B("Text"),
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -647,7 +661,12 @@ public partial class MainWindow
         int fail = 0;
         if (!await QueueRun("Контекстное меню", "Применяю изменения меню…", todo, it => (it.Hidden ? "Вернуть: " : "Убрать: ") + it.Name, it =>
         {
-            try { ShellMenu.SetHidden(it, !it.Hidden); return (true, ""); }
+            try
+            {
+                var (ok, err) = ShellMenu.SetHidden(it, !it.Hidden);
+                if (!ok) { Interlocked.Increment(ref fail); return (false, err ?? "Не получилось изменить"); }
+                return (true, "");
+            }
             catch (Exception ex) { Interlocked.Increment(ref fail); Log.Warn($"Меню «{it.Name}»: {ex.Message}"); return (false, ForPerson(ex, "Не получилось изменить")); }
         })) return;
         // пункты-обработчики Проводник покажет только после перезапуска

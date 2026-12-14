@@ -14,6 +14,10 @@ public enum LogLevel { Info, Ok, Warn, Skip, Head }
 public static class Log
 {
     public static readonly string DataDir;
+    /// <summary>Per-user writable directory (%LOCALAPPDATA%\Merno) used for non-admin logs, crash reports, and update markers.</summary>
+    public static readonly string UserDataDir;
+    /// <summary>Writable data directory for the current process (DataDir when elevated, UserDataDir when non-admin).</summary>
+    public static readonly string WritableDataDir;
     public static readonly string LogFile;
     public static string? DataWarning { get; private set; }
     public static event Action<string, LogLevel>? Written;
@@ -22,9 +26,13 @@ public static class Log
     /// <summary>Что заметили при подготовке папки данных (журнала ещё нет) — запишем, как только он появится.</summary>
     static readonly List<string> _startNotes = new();
 
+    internal static string ResolveWritableDataDir(string commonDir, string userDir, bool isPrivileged) =>
+        isPrivileged ? commonDir : userDir;
+
     static Log()
     {
         string common = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Merno");
+        string user = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Merno");
         // Ошибка защиты — ошибка запуска. В профиль пользователя не переходим.
         try { TrustedDataDirectory.Prepare(common, n => { DataWarning = n; _startNotes.Add(n); }); }
         catch (Exception ex)
@@ -35,8 +43,15 @@ public static class Log
             _startNotes.Add("Папка данных недоступна без прав: " + ex.Message);
         }
         DataDir = common;
-        LogDir = System.IO.Path.Combine(DataDir, "logs");
-        try { Directory.CreateDirectory(LogDir); } catch { LogDir = DataDir; }
+        UserDataDir = user;
+        if (!Environment.IsPrivilegedProcess)
+        {
+            try { TrustedDataDirectory.PrepareUserDirectory(UserDataDir); }
+            catch (Exception ex) { _startNotes.Add("Пользовательская папка данных недоступна: " + ex.Message); }
+        }
+        WritableDataDir = ResolveWritableDataDir(DataDir, UserDataDir, Environment.IsPrivilegedProcess);
+        LogDir = System.IO.Path.Combine(WritableDataDir, "logs");
+        try { Directory.CreateDirectory(LogDir); } catch { LogDir = WritableDataDir; }
         LogFile = System.IO.Path.Combine(LogDir, $"log-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
         TidyLogs();
         foreach (var n in _startNotes) Write(n, LogLevel.Warn);
@@ -45,7 +60,7 @@ public static class Log
 
     static string? _tidyNote;
 
-    /// <summary>Журналы — отдельной папкой: ProgramData\Merno\logs (настройки и копии для отката — в корне).</summary>
+    /// <summary>Журналы — отдельной папкой: logs\ внутри WritableDataDir (ProgramData\Merno для админа, LocalAppData\Merno без прав).</summary>
     public static string LogDir { get; private set; }
     /// <summary>Внутренние ошибки (App.xaml.cs) — рядом с журналами.</summary>
     public static string ErrorsFile => System.IO.Path.Combine(LogDir, "errors.log");
@@ -59,19 +74,20 @@ public static class Log
     {
         try
         {
-            string? root = SafeFs.RootFinal(DataDir);
+            string baseDir = WritableDataDir;
+            string? root = SafeFs.RootFinal(baseDir);
             if (root == null) return;
             // журналы прежних версий лежали прямо в корне папки данных — переносим их в папку logs
-            var old = Directory.GetFiles(DataDir, "log-*.txt").Concat(LogDir != DataDir ? Directory.GetFiles(LogDir, "log-*.txt") : Array.Empty<string>())
+            var old = Directory.GetFiles(baseDir, "log-*.txt").Concat(LogDir != baseDir ? Directory.GetFiles(LogDir, "log-*.txt") : Array.Empty<string>())
                                .Where(f => !string.Equals(f, LogFile, StringComparison.OrdinalIgnoreCase))
                                .OrderByDescending(f => System.IO.Path.GetFileName(f), StringComparer.Ordinal).ToList();
             int keepOld = KeepLogs - 1;   // текущий файл ещё не создан — он третий
             foreach (var f in old.Skip(keepOld)) SafeFs.DeleteUnder(f, root);
-            if (LogDir != DataDir)
+            if (LogDir != baseDir)
             {
-                foreach (var f in old.Take(keepOld).Where(f => string.Equals(System.IO.Path.GetDirectoryName(f), DataDir, StringComparison.OrdinalIgnoreCase)))
+                foreach (var f in old.Take(keepOld).Where(f => string.Equals(System.IO.Path.GetDirectoryName(f), baseDir, StringComparison.OrdinalIgnoreCase)))
                     try { File.Move(f, System.IO.Path.Combine(LogDir, System.IO.Path.GetFileName(f)), true); } catch { }
-                string oldErr = System.IO.Path.Combine(DataDir, "errors.log");
+                string oldErr = System.IO.Path.Combine(baseDir, "errors.log");
                 if (File.Exists(oldErr) && !File.Exists(ErrorsFile)) try { File.Move(oldErr, ErrorsFile); } catch { }
             }
             // errors.log растёт со всех запусков — оставляем свежую половину
@@ -195,7 +211,7 @@ public static class Sh
                 StandardOutputEncoding = enc,
                 StandardErrorEncoding = enc
             };
-            if (stdin != null) psi.StandardInputEncoding = OemEncoding();
+            if (stdin != null) psi.StandardInputEncoding = isPs ? new UTF8Encoding(false) : OemEncoding();
             ProcessEnvironment.Configure(psi);
             using var p = Process.Start(psi);
             if (p == null) return (-1, "не удалось запустить " + file);
@@ -225,7 +241,7 @@ public static class Sh
             stderr = stderr.Trim().TrimStart('\uFEFF');
             int code = p.ExitCode;
             if (!outTask.IsCompletedSuccessfully || !errTask.IsCompletedSuccessfully || outTask.Result.Truncated || errTask.Result.Truncated) return (-1, "Вывод процесса неполный или превышает допустимый размер.");
-            if (code != 0 && stderr.Length > 0)
+            if (stderr.Length > 0 && (code != 0 || isPs))
             {
                 if (!quiet) Log.Write($"    {System.IO.Path.GetFileName(file)}: {(stderr.Length > 300 ? stderr[..300] + "…" : stderr)}");
                 // вызывающему коду нужна причина ошибки, если обычного вывода нет
@@ -236,11 +252,14 @@ public static class Sh
         catch (Exception ex) { return (-1, ex.Message); }
     }
 
-    /// <summary>Выполнить PowerShell-скрипт (вывод в UTF-8, передача через stdin без EncodedCommand).</summary>
+    private const string PsStdinCommand =
+        "-NoProfile -NonInteractive -Command \"& { [Console]::InputEncoding=[Text.Encoding]::UTF8; $s=[Console]::In.ReadToEnd(); & ([ScriptBlock]::Create($s)) }\"";
+
+    /// <summary>Выполнить PowerShell-скрипт (вывод и stdin в UTF-8, без EncodedCommand).</summary>
     public static (int Code, string Output) PS(string script, int timeoutMs = 600_000)
     {
         string full = PowerShellScript(script, stream: false);
-        return RunCore(Resolve("powershell.exe"), "-NoProfile -NonInteractive -Command -", full, timeoutMs, quiet: false);
+        return RunCore(Resolve("powershell.exe"), PsStdinCommand, full, timeoutMs, quiet: false);
     }
 
     /// <summary>
@@ -250,7 +269,7 @@ public static class Sh
     public static (int Code, string Output) PSStream(string script, Action<string> onLine, int timeoutMs = 600_000)
     {
         string full = PowerShellScript(script, stream: true);
-        return RunStreamCore(Resolve("powershell.exe"), "-NoProfile -NonInteractive -Command -", full, onLine, timeoutMs);
+        return RunStreamCore(Resolve("powershell.exe"), PsStdinCommand, full, onLine, timeoutMs);
     }
 
     /// <summary>Запуск программы с построчным выводом (UTF-8): каждая строка сразу уходит в onLine (фон-поток).
@@ -264,6 +283,7 @@ public static class Sh
         if (file == null) return (-1, "Программа недоступна или её путь небезопасен.");
         try
         {
+            bool isPs = file.EndsWith("powershell.exe", StringComparison.OrdinalIgnoreCase);
             var psi = new ProcessStartInfo(file, args ?? "")
             {
                 UseShellExecute = false,
@@ -276,7 +296,7 @@ public static class Sh
                 StandardOutputEncoding = new UTF8Encoding(false),
                 StandardErrorEncoding = new UTF8Encoding(false)
             };
-            if (stdin != null) psi.StandardInputEncoding = OemEncoding();
+            if (stdin != null) psi.StandardInputEncoding = isPs ? new UTF8Encoding(false) : OemEncoding();
             ProcessEnvironment.Configure(psi);
             using var p = Process.Start(psi);
             if (p == null) return (-1, "не удалось запустить " + System.IO.Path.GetFileName(file));
@@ -306,7 +326,7 @@ public static class Sh
 
     internal static string PowerShellScript(string script, bool stream) =>
         "$env:PSModulePath='" + Esc(ProcessEnvironment.ModulePath) + "';" +
-        "$ErrorActionPreference='" + (stream ? "Continue" : "SilentlyContinue") + "';" +
+        "$ErrorActionPreference='Continue';" +
         "$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + script;
 
     public static void Open(string target)

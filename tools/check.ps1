@@ -35,7 +35,7 @@ if (-not $v) { No 'не найдена версия в App.xaml.cs' } else {
 }
 
 # 2. JSON читается
-foreach ($j in 'Assets\whatsnew.json', 'Assets\apps.json') {
+foreach ($j in 'Assets\whatsnew.json', 'Assets\apps.json', 'Assets\drivers.json') {
     try { $null = (Read $j) | ConvertFrom-Json; Ok "$j читается" } catch { No "$j не читается: $($_.Exception.Message)" }
 }
 

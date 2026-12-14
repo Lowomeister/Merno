@@ -24,18 +24,18 @@ public static class Autostart
 
     /// <summary>
     /// Задание запускает Merno с правами администратора без окна UAC. Поэтому оно указывает не туда, где Merno лежит
-    /// (Загрузки, Рабочий стол, папка на диске D: — там файл может подменить другой пользователь или любая программа),
-    /// а на копию в Program Files, которую меняет только администратор.
+    /// случайно (Загрузки, Рабочий стол), а на защищённую папку установки (из HKLM\SOFTWARE\Merno\InstallDir
+    /// или Program Files\Merno по умолчанию), которую меняет только администратор.
     /// </summary>
-    private static string InstallDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Merno");
+    private static string InstallDir => ProtectedCode.ResolveInstallDir();
     public static string InstalledExe => Path.Combine(InstallDir, "Merno.exe");
 
     /// <summary>Непроверенную переносную копию нельзя автоматически переносить в доверенное место.</summary>
     static string? EnsureInstalledCopy()
     {
         if ((string.Equals(Exe, InstalledExe, StringComparison.OrdinalIgnoreCase) || Updater.CanSelfUpdate(Exe)) &&
-            ProtectedCode.IsTrustedFile(InstalledExe, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles))) return InstalledExe;
-        Log.Warn("Автозапуск работает только у Merno, установленного в папку Program Files\\Merno. У копии, запущенной не из установки, его нет.");
+            ProtectedCode.IsTrustedInstalledFile(InstalledExe)) return InstalledExe;
+        Log.Warn("Автозапуск работает только у установленного Merno. У копии, запущенной не из установки, его нет.");
         return null;
     }
 
@@ -270,19 +270,37 @@ public static class Autostart
 
     /// <summary>Задание должно указывать на копию в Program Files, а копия — быть не старше запущенного Merno.
     /// Старые задания (на Загрузки, Рабочий стол…) переводятся на защищённую копию. Возвращает, есть ли задание.</summary>
-    public static bool Sync()
+    public static bool Sync() => SyncDetailed().Enabled;
+
+    /// <summary>Synchronizes the autostart task and reports whether an unsafe task remains (e.g., in non-admin mode).</summary>
+    public static (bool Enabled, bool UnsafeTask) SyncDetailed() =>
+        SyncFrom(
+            TaskCommand(),
+            ProtectedCode.IsTrustedInstalledFile(InstalledExe),
+            Environment.IsPrivilegedProcess,
+            Disable,
+            HardenTaskFile);
+
+    internal static (bool Enabled, bool UnsafeTask) SyncFrom(
+        string? cmd, bool trustedInstall, bool isPrivileged, Func<bool> disable, Action harden)
     {
-        var cmd = TaskCommand();
-        if (cmd == null) return false;
-        if (!string.Equals(cmd, InstalledExe, StringComparison.OrdinalIgnoreCase) ||
-            !ProtectedCode.IsTrustedFile(InstalledExe, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)))
+        if (cmd == null) return (false, false);
+        if (!string.Equals(cmd, InstalledExe, StringComparison.OrdinalIgnoreCase) || !trustedInstall)
         {
-            if (!Environment.IsPrivilegedProcess) return false;   // без прав только показываем состояние
+            if (!isPrivileged)
+            {
+                Log.Warn("Обнаружен небезопасный автозапуск Merno, но для его отключения нужны права администратора.");
+                return (false, true);
+            }
             Log.Warn("Небезопасный автозапуск Merno отключается: путь или разрешения не прошли проверку.");
-            if (!Disable()) Log.Warn("Не удалось отключить небезопасное задание Merno. Удалите его в Планировщике заданий.");
-            return false;
+            if (!disable())
+            {
+                Log.Warn("Не удалось отключить небезопасное задание Merno. Удалите его в Планировщике заданий.");
+                return (false, true);
+            }
+            return (false, false);
         }
-        if (Environment.IsPrivilegedProcess) HardenTaskFile();
-        return true;
+        if (isPrivileged) harden();
+        return (true, false);
     }
 }

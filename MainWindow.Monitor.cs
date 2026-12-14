@@ -27,13 +27,16 @@ public partial class MainWindow
             // «Драйверы» и «Обновления Windows» — одна страница PageDrivers, что показать — выбирает пункт меню
             bool drv = DrvTabDrv.IsChecked == true;
             bool win = DrvTabWin.IsChecked == true;
+            PageDrivers.SideHidden = drv;
             DrvHead.Visibility = drv ? Visibility.Visible : Visibility.Collapsed;
-            DrvScroll.Visibility = drv ? Visibility.Visible : Visibility.Collapsed;
+            bool oemView = drv && DrvViewOem?.IsChecked == true && DrvViewTabs?.Visibility == Visibility.Visible;
+            DrvScroll.Visibility = drv && !oemView ? Visibility.Visible : Visibility.Collapsed;
+            DrvOemScroll.Visibility = oemView ? Visibility.Visible : Visibility.Collapsed;
             WinHead.Visibility = win ? Visibility.Visible : Visibility.Collapsed;
             WinScroll.Visibility = win ? Visibility.Visible : Visibility.Collapsed;
-            // боковая панель каркаса: у каждой части свои карточки
-            DrvCheckCard.Visibility = DrvSide.Visibility = drv ? Visibility.Visible : Visibility.Collapsed;
+            // боковая панель каркаса: только для «Обновлений Windows»
             WinCheckCard.Visibility = WinSide.Visibility = win ? Visibility.Visible : Visibility.Collapsed;
+            UpdateGroupBar(_drvGrp);
             if (win && !_winBuilt && !_winSearching) Fire(BuildWinTabAsync, "Windows");
         }
         DrvTabDrv.Checked += (_, _) => Sync();
@@ -46,11 +49,15 @@ public partial class MainWindow
         var list = Display.Monitors();
         if (list.Count == 0)
         {
-            MonList.Children.Add(DrvRow("Не удалось узнать частоту монитора", "Откройте настройки экрана Windows.", OpenDisplaySettingsButton()));
+            var emptyRow = DrvRow("Не удалось узнать частоту монитора", "Откройте настройки экрана Windows.", OpenDisplaySettingsButton());
+            emptyRow.Padding = new Thickness(0, 10, 0, 10);
+            emptyRow.BorderThickness = new Thickness(0);
+            MonList.Children.Add(emptyRow);
             return;
         }
-        foreach (var m in list)
+        for (int i = 0; i < list.Count; i++)
         {
+            var m = list[i];
             string sub = $"Разрешение {m.Width}×{m.Height}. Сейчас {m.Now}\u00A0Гц" + (m.Rates.Count > 1 ? $", доступно: {string.Join(", ", m.Rates)}\u00A0Гц." : ".");
             FrameworkElement right;
             Brush? title = null;
@@ -65,11 +72,14 @@ public partial class MainWindow
             }
             else right = new TextBlock { Text = "Максимальная частота", Foreground = B("Ok"), VerticalAlignment = VerticalAlignment.Center };
             string rowTitle = $"{m.Name}{(m.Primary && list.Count > 1 ? " (основной)" : "")}: {m.Now}\u00A0Гц";
-            MonList.Children.Add(title != null ? DrvRow(rowTitle, sub, right, title) : DrvRow(rowTitle, sub, right));
+            var row = title != null ? DrvRow(rowTitle, sub, right, title) : DrvRow(rowTitle, sub, right);
+            row.Padding = new Thickness(0, 10, 0, 10);
+            if (i == list.Count - 1) row.BorderThickness = new Thickness(0);
+            MonList.Children.Add(row);
         }
         MonList.Children.Add(new TextBlock
         {
-            Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 14, 0, 0), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left, TextWrapping = TextWrapping.Wrap,
+            Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 8, 0, 0), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left, TextWrapping = TextWrapping.Wrap,
             Text = Typo.Nbsp("Нет нужной частоты? Проверьте кабель: для 144\u00A0Гц и выше нужен DisplayPort или HDMI версии 2.0 или новее. Иногда частоту ограничивает сам монитор: проверьте его настройки кнопками на корпусе.")
         });
         var more = OpenDisplaySettingsButton();

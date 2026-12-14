@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 #nullable enable
@@ -138,14 +138,14 @@ public partial class MainWindow
             // в свёрнутом виде под вопросом — начало ответа одной бледной строкой: плашка не пустая и сразу видно, о чём ответ
             var head = new StackPanel();
             head.Children.Add(new TextBlock { Text = q, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
-            var preview = new TextBlock { Text = Typo.Nbsp(FaqPreview(a)), FontSize = 12.5, Foreground = B("Sub"), Opacity = 0.8,
+            var preview = new TextBlock { Text = Typo.Nbsp(FaqPreview(a)), FontSize = 12, Foreground = B("Sub"), Opacity = 0.8,
                                           TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) };
             head.Children.Add(preview);
             var exp = new Expander { Header = head, Content = answer, VerticalAlignment = VerticalAlignment.Center };
             exp.Expanded += (_, _) => preview.Visibility = Visibility.Collapsed;
             exp.Collapsed += (_, _) => preview.Visibility = Visibility.Visible;
             // раскрывается нажатием на всю плашку, а не только на текст вопроса; высота — по содержимому, без пустоты снизу
-            var row = new Border { Style = (Style)FindResource("Plate"), Child = exp, Cursor = System.Windows.Input.Cursors.Hand, MinHeight = 0 };
+            var row = new Border { Style = (Style)FindResource("Row"), Child = exp, Cursor = System.Windows.Input.Cursors.Hand, MinHeight = 0 };
             row.MouseLeftButtonUp += (_, e) =>
             {
                 if (e.OriginalSource is System.Windows.ContentElement) return;   // ссылка в ответе

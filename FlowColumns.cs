@@ -22,12 +22,13 @@ public class FlowColumns : StackPanel
     /// Для настроек, где строки разной высоты, — иначе кнопки «уезжают» и остаются пустоты.</summary>
     public bool Masonry { get; set; }
 
-    private Style? _row, _plate;
+    private Style? _row, _rowStatic, _plate;
     private bool IsRow(UIElement e)
     {
         _row ??= TryFindResource("Row") as Style;
+        _rowStatic ??= TryFindResource("RowStatic") as Style;
         _plate ??= TryFindResource("Plate") as Style;
-        return e is Border b && b.Style != null && (b.Style == _row || b.Style == _plate) && !GetFull(b);
+        return e is Border b && b.Style != null && (b.Style == _row || b.Style == _rowStatic || b.Style == _plate) && !GetFull(b);
     }
 
     public static readonly DependencyProperty FullProperty =

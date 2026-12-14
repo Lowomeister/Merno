@@ -81,7 +81,7 @@ public static class Uninstall
                 var d = TrustedPaths.FromUser(raw.Trim().Trim('"'))?.TrimEnd('\\');
                 if (d != null && Directory.Exists(d) && !SharedDir(d)) return d;   // путь из реестра: по сети и symlink не считаем
             }
-            catch { }
+            catch (Exception ex) { Log.Warn("Список приложений Windows: " + ex.Message); }
         }
         return null;
     }
@@ -95,6 +95,52 @@ public static class Uninstall
         else { int x = s.IndexOf(".exe", StringComparison.OrdinalIgnoreCase); if (x < 0) return null; p = s[..(x + 4)]; }
         p = p.Split(',')[0];
         return p.Length > 3 && p[1] == ':' ? Path.GetDirectoryName(p) : null;
+    }
+
+    static string? ResolveProgramIcon(string? rawIcon, string cmd, string? dir, string name)
+    {
+        if (!string.IsNullOrWhiteSpace(rawIcon))
+        {
+            var (f, _) = FileIcons.Parse(rawIcon);
+            if (f != null && File.Exists(f)) return rawIcon;
+        }
+        var exe = FindAppExe(dir, name);
+        if (exe != null) return exe;
+        return cmd.Contains("MsiExec", StringComparison.OrdinalIgnoreCase) ? null : cmd;
+    }
+
+    static string? FindAppExe(string? dir, string name)
+    {
+        if (string.IsNullOrEmpty(dir) || !SafeFs.IsLocalNoLinks(dir)) return null;
+        try
+        {
+            var words = name.Split(new[] { ' ', '-', '_', '.', '(', ')' }, StringSplitOptions.RemoveEmptyEntries)
+                            .Where(w => w.Length >= 3).ToArray();
+            var dirs = new[] { dir, Path.Combine(dir, "bin") };
+            string? best = null;
+            int bestScore = int.MaxValue;
+            foreach (var d in dirs)
+            {
+                if (!Directory.Exists(d) || !SafeFs.IsLocalNoLinks(d)) continue;
+                foreach (var f in Directory.EnumerateFiles(d, "*.exe").Take(24))
+                {
+                    if (!SafeFs.IsLocalNoLinks(f)) continue;
+                    var fn = Path.GetFileNameWithoutExtension(f);
+                    if (fn.StartsWith("unins", StringComparison.OrdinalIgnoreCase) ||
+                        fn.Contains("uninstall", StringComparison.OrdinalIgnoreCase) ||
+                        fn.StartsWith("setup", StringComparison.OrdinalIgnoreCase) ||
+                        fn.Contains("updater", StringComparison.OrdinalIgnoreCase) ||
+                        fn.Contains("crash", StringComparison.OrdinalIgnoreCase) ||
+                        fn.StartsWith("vc_redist", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!FileIcons.HasOwnIcon(f)) continue;
+                    int score = words.Any(w => fn.Contains(w, StringComparison.OrdinalIgnoreCase)) ? 0 : 10;
+                    if (d != dir) score += 2;
+                    if (score < bestScore) { bestScore = score; best = f; if (score == 0) return best; }
+                }
+            }
+            return best;
+        }
+        catch { return null; }
     }
 
     /// <summary>Общие папки: корень диска, Program Files, Windows, профиль, кэши установщиков — их размер не программы.</summary>
@@ -135,7 +181,7 @@ public static class Uninstall
             var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
             foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", opts)) { try { sum += f.Length; } catch { } }
         }
-        catch { }
+        catch (Exception ex) { Log.Warn("Список приложений Windows: " + ex.Message); }
         _dirCache[dir] = (sum, DateTime.Now);
         return sum;
     }
@@ -168,31 +214,38 @@ public static class Uninstall
                         System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var dt) ? dt : null;
                     // некоторые установщики (Squirrel: Discord и др.) пишут дату с ошибкой, и она выходит в будущем: такую не показываем
                     if (date > DateTime.Today.AddDays(1)) date = null;
+                    var rawIcon = k.GetValue("DisplayIcon") as string;
+                    var dir = AppDir(k.GetValue("InstallLocation") as string, rawIcon, cmd);
                     res.Add(new InstalledApp
                     {
                         RegistryPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + sub, RegistryHive = hive, RegistryView = view,
                         Name = name.Trim(), Publisher = (k.GetValue("Publisher") as string ?? "").Trim(), Version = k.GetValue("DisplayVersion") as string ?? "",
                         UninstallCmd = cmd, Bytes = bytes, Size = Size(bytes), Source = "Программа", InstallDate = date,
-                        Icon = (k.GetValue("DisplayIcon") as string) is string di && di.Length > 0 ? di
-                             : cmd.Contains("MsiExec", StringComparison.OrdinalIgnoreCase) ? null : cmd,
+                        Icon = ResolveProgramIcon(rawIcon, cmd, dir, name.Trim()),
                         System = name.StartsWith("Merno", StringComparison.OrdinalIgnoreCase) || IsKept(name) || IsKeptDesktop(name),
                         PerUser = hive == RegistryHive.CurrentUser,
-                        Dir = AppDir(k.GetValue("InstallLocation") as string, k.GetValue("DisplayIcon") as string, cmd)
+                        Dir = dir
                     });
                 }
             }
-            catch { }
+            catch (Exception ex) { Log.Warn("Список приложений Windows: " + ex.Message); }
         }
         // 2. Приложения Windows (Store)
         try
         {
-            var (_, o) = Sh.PS(@"Get-AppxPackage | Where-Object { -not $_.IsFramework -and $_.SignatureKind -ne 'System' -and -not $_.NonRemovable } |
-  ForEach-Object { $logo = ''
-    try { $m = Join-Path $_.InstallLocation 'AppxManifest.xml'; if (Test-Path -LiteralPath $m) { $logo = [string]([xml][IO.File]::ReadAllText($m)).Package.Properties.Logo } } catch { }
-    [pscustomobject]@{ Name = $_.Name; PackageFullName = $_.PackageFullName; Publisher = $_.Publisher; Version = [string]$_.Version; Dir = $_.InstallLocation; Logo = $logo } } |
+            var (code, o) = Sh.PS(@"Get-AppxPackage -ErrorAction Stop | Where-Object { -not $_.IsFramework -and $_.SignatureKind -ne 'System' -and -not $_.NonRemovable } |
+  ForEach-Object { $logo = ''; $sq = ''; $appId = 'App'
+    try { $m = Join-Path $_.InstallLocation 'AppxManifest.xml'; if (Test-Path -LiteralPath $m) {
+      $x = [xml][IO.File]::ReadAllText($m); $logo = [string]$x.Package.Properties.Logo
+      $app = $x.Package.Applications.Application | Select-Object -First 1
+      if ($app.Id) { $appId = [string]$app.Id }
+      $sq = [string]$app.VisualElements.Square44x44Logo
+    } } catch { }
+    [pscustomobject]@{ Name = $_.Name; PackageFullName = $_.PackageFullName; Pfn = $_.PackageFamilyName; Publisher = $_.Publisher; Version = [string]$_.Version; Dir = $_.InstallLocation; Logo = $logo; Sq = $sq; AppId = $appId } } |
   ConvertTo-Json -Compress", 180_000);
             o = o.Trim();
-            if (o.StartsWith("[") || o.StartsWith("{"))
+            if (code != 0) Log.Warn("Список приложений Windows (PowerShell): " + (string.IsNullOrWhiteSpace(o) ? $"код {code}" : o));
+            else if (o.StartsWith("[") || o.StartsWith("{"))
             {
                 using var doc = JsonDocument.Parse(o);
                 var arr = doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.EnumerateArray().ToList() : new List<JsonElement> { doc.RootElement };
@@ -206,12 +259,18 @@ public static class Uninstall
                     var pub = g("Publisher"); var cn = Drivers.NiceVendor(System.Text.RegularExpressions.Regex.Match(pub, "CN=([^,]+)").Groups[1].Value.Trim('"'));
                     if (System.Text.RegularExpressions.Regex.IsMatch(pub, "CN=Microsoft", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) cn = "Microsoft";
                     else if (System.Text.RegularExpressions.Regex.IsMatch(cn, @"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-|^[0-9A-Fa-f]{20,}$")) cn = "";
+                    var dir = g("Dir");
+                    var pfn = g("Pfn");
+                    var appId = g("AppId");
+                    var icon = FileIcons.AppxLogo(dir, g("Sq")) ?? FileIcons.AppxLogo(dir, g("Logo"));
+                    if (icon == null && !string.IsNullOrEmpty(pfn) && !string.IsNullOrEmpty(appId))
+                        icon = $"shell:AppsFolder\\{pfn}!{appId}";
                     res.Add(new InstalledApp { Name = nice, Publisher = cn, Version = "", AppxName = g("PackageFullName"), Pkg = n, Source = "Приложение Windows", System = IsKept(n),
-                                              Icon = FileIcons.AppxLogo(g("Dir"), g("Logo")) });
+                                              Icon = icon });
                 }
             }
         }
-        catch { }
+        catch (Exception ex) { Log.Warn("Список приложений Windows: " + ex.Message); }
         return res.OrderBy(a => a.System).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
@@ -278,13 +337,44 @@ public static class Uninstall
         installed.Where(a => a.AppxName != null && a.Pkg != null && !a.System && !IsKept(a.Pkg)
                              && b.Pkgs.Any(p => a.Pkg.Equals(p, StringComparison.OrdinalIgnoreCase))).ToList();
 
-    /// <summary>Удаляет встроенное приложение для текущего пользователя (все его пакеты).</summary>
-    public static (bool Ok, string? Error) RemoveBuiltin(BuiltinApp b, IEnumerable<InstalledApp> installed)
+    /// <summary>Builds a non-admin elevation job for removing builtin Windows apps (tweaks and all Appx package names).</summary>
+    internal static ElevatedJob BuildRemoveBuiltinJob(IEnumerable<BuiltinApp>? items, Func<string, bool>? needsRestorePoint = null)
     {
-        var pk = PackagesOf(b, installed);
+        var list = (items ?? Enumerable.Empty<BuiltinApp>()).ToList();
+        return new ElevatedJob
+        {
+            RestorePoint = list.Any(b => b.TweakId != null && (needsRestorePoint?.Invoke(b.TweakId) ?? false)),
+            Apply = list.Select(b => b.TweakId).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            UninstallAppxPackages = list
+                .Where(b => b.TweakId == null && b.Pkgs != null)
+                .SelectMany(b => b.Pkgs)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList()
+        };
+    }
+
+    /// <summary>Удаляет встроенное приложение для текущего пользователя (все его пакеты).</summary>
+    public static (bool Ok, string? Error) RemoveBuiltin(BuiltinApp b, IEnumerable<InstalledApp> installed) =>
+        RemoveBuiltinPackages(PackagesOf(b, installed), Remove);
+
+    /// <summary>Removes each resolved builtin package and invalidates the Appx cache when at least one succeeds.</summary>
+    internal static (bool Ok, string? Error) RemoveBuiltinPackages(
+        IEnumerable<InstalledApp>? packages,
+        Func<InstalledApp, (bool Ok, string? Error)> remove,
+        Action? invalidateCache = null)
+    {
+        var pk = (packages ?? Enumerable.Empty<InstalledApp>()).ToList();
         if (pk.Count == 0) return (false, "Приложение уже удалено.");
         string? err = null;
-        foreach (var a in pk) { var r = Remove(a); if (!r.Ok) err ??= r.Error; }
+        bool anyRemoved = false;
+        foreach (var a in pk)
+        {
+            var r = remove(a);
+            if (r.Ok) anyRemoved = true;
+            else err ??= r.Error;
+        }
+        if (anyRemoved) (invalidateCache ?? Apps.InvalidateAppxCache)();
         return err == null ? (true, null) : (false, err);
     }
 
@@ -314,15 +404,21 @@ public static class Uninstall
         var res = new List<Process>();
         foreach (var p in Process.GetProcesses())
         {
+            bool keep = false;
             try
             {
                 if (p.Id == Environment.ProcessId) continue;
                 var n = Norm(p.ProcessName);
                 if (n.Length < 3) continue;
-                bool hit = aliases.Contains(n) || tokens.Any(t => n == t);
-                if (hit) res.Add(p); else p.Dispose();
+                keep = aliases.Contains(n) || tokens.Any(t => n == t);
+                if (keep) res.Add(p);
             }
-            catch { try { p.Dispose(); } catch { } }
+            catch { }
+            finally
+            {
+                if (!keep)
+                    try { p.Dispose(); } catch { }
+            }
         }
         return res.OrderBy(p => { try { return p.ProcessName; } catch { return ""; } }, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
@@ -419,7 +515,7 @@ public static class Uninstall
                          || n.StartsWith("uninstall", StringComparison.OrdinalIgnoreCase);
                 if (like && pr.StartTime >= started.AddSeconds(-2)) return true;
             }
-            catch { }
+            catch (Exception ex) { Log.Warn("Список приложений Windows: " + ex.Message); }
             finally { pr.Dispose(); }
         }
         return false;
@@ -453,7 +549,7 @@ public static class Uninstall
                 foreach (var pr in Process.GetProcesses())
                 {
                     try { if (pr.MainModule?.FileName?.StartsWith(pkg + "\\", StringComparison.OrdinalIgnoreCase) == true) { pr.Kill(true); pr.WaitForExit(5000); } }
-                    catch { }
+                    catch (Exception ex) { Log.Warn("Список приложений Windows: " + ex.Message); }
                     finally { pr.Dispose(); }
                 }
                 // папки в профиле доступны пользователю — удаляем через SafeFs (защита от подмены ссылкой)
@@ -513,6 +609,14 @@ public static class Uninstall
     /// Успехом считается только «удалена».</summary>
     internal static (bool Ok, string? Error) ConfirmRemoval(bool? present) => present == false ? (true, null) :
         (false, present == true ? "Программа осталась установленной. Удаление отменено или не завершилось." : "Не удалось подтвердить удаление. Проверьте список приложений Windows.");
+
+    /// <summary>Confirms Appx removal and invalidates the user Appx cache when removal succeeded.</summary>
+    internal static (bool Ok, string? Error) ConfirmAppxRemoval(bool? present, Action? invalidateCache = null)
+    {
+        var removal = ConfirmRemoval(present);
+        if (removal.Ok) (invalidateCache ?? Apps.InvalidateAppxCache)();
+        return removal;
+    }
     private static bool? StillInstalled(InstalledApp app)
     {
         try
@@ -541,14 +645,19 @@ public static class Uninstall
         {
             if (a.AppxName != null)
             {
-                var (_, o) = Sh.PS($"try {{ Remove-AppxPackage -Package '{Sh.Esc(a.AppxName)}' -ErrorAction Stop; 'OK' }} catch {{ 'ERR:' + $_.Exception.Message }}", 300_000);
+                var (code, o) = Sh.PS($"try {{ Remove-AppxPackage -Package '{Sh.Esc(a.AppxName)}' -ErrorAction Stop; 'OK' }} catch {{ 'ERR:' + $_.Exception.Message }}", 300_000);
                 if (o.Contains("ERR:"))
                 {
                     // текст ошибки Windows бывает на английском: в журнал, человеку — понятное сообщение
                     Log.Warn($"{a.Name}: {o[(o.IndexOf("ERR:") + 4)..].Trim()}");
                     return (false, "Windows не дала удалить приложение. Попробуйте через «Параметры» → «Приложения».");
                 }
-                return ConfirmRemoval(StillInstalled(a));
+                if (code != 0 || !o.Split('\n').Any(l => l.Trim() == "OK"))
+                {
+                    Log.Warn($"{a.Name}: код {code}: {o}");
+                    return (false, "Windows не дала удалить приложение. Попробуйте через «Параметры» → «Приложения».");
+                }
+                return ConfirmAppxRemoval(StillInstalled(a));
             }
             string rawCommand = (a.UninstallCmd ?? "").Trim();
             var cmd = a.PerUser ? TrustedPaths.ExpandUserText(rawCommand) : SystemVariables.Expand(rawCommand);

@@ -12,6 +12,7 @@
 #include <shellapi.h>
 #include <bcrypt.h>
 #include <wchar.h>
+#include <wctype.h>
 #include <stdio.h>
 
 static __typeof__(&BCryptGenRandom) rng;
@@ -46,12 +47,16 @@ static int trusted_sid(PSID sid) {
     if(installer) LocalFree(installer);
     return special||IsWellKnownSid(sid,WinBuiltinAdministratorsSid)||IsWellKnownSid(sid,WinLocalSystemSid);
 }
-static int trusted(const WCHAR *path) {
+static int trusted_acl(const WCHAR *path, int require_protected) {
     DWORD attributes=GetFileAttributesW(path);
     if(attributes==INVALID_FILE_ATTRIBUTES || (attributes&FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
     PSID owner=NULL; PACL acl=NULL; PSECURITY_DESCRIPTOR descriptor=NULL;
     if(GetNamedSecurityInfoW((LPWSTR)path,SE_FILE_OBJECT,OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,&owner,NULL,&acl,NULL,&descriptor)!=ERROR_SUCCESS) return 0;
-    int ok=trusted_sid(owner) && acl!=NULL;
+    int ok=trusted_sid(owner) && acl!=NULL && acl->AceCount>0;
+    if(ok && require_protected) {
+        SECURITY_DESCRIPTOR_CONTROL control=0; DWORD revision=0;
+        if(!GetSecurityDescriptorControl(descriptor,&control,&revision) || !(control&SE_DACL_PROTECTED)) ok=0;
+    }
     for(DWORD i=0;ok && i<acl->AceCount;i++) {
         ACE_HEADER *header=NULL; GetAce(acl,i,(void**)&header);
         if(header->AceFlags&INHERIT_ONLY_ACE) continue;
@@ -63,6 +68,7 @@ static int trusted(const WCHAR *path) {
     }
     LocalFree(descriptor); return ok;
 }
+static int trusted(const WCHAR *path) { return trusted_acl(path, 0); }
 static int tree(const WCHAR *path) {
     if(!trusted(path)) return 0;
     WCHAR pattern[MAX_PATH];if(_snwprintf(pattern,MAX_PATH,L"%ls\\*",path)<0)return 0;
@@ -154,6 +160,42 @@ static int digest(HANDLE file,const unsigned char *expected) {
     return ok && !memcmp(result,expected,32);
 }
 #endif
+#ifndef PACKAGE_CHECK
+static void strip_trailing_slashes(WCHAR *s) {
+    size_t len=wcslen(s);
+    while(len>3 && (s[len-1]==L'\\' || s[len-1]==L'/')) s[--len]=0;
+}
+static int is_valid_local_dir(const WCHAR *s) {
+    size_t len=wcslen(s);
+    return len>3 && iswalpha(s[0]) && s[1]==L':' && s[2]==L'\\';
+}
+static int resolve_install_root(WCHAR *out, WCHAR *programFilesOut, int *underPf) {
+    if(FAILED(SHGetFolderPathW(NULL,CSIDL_PROGRAM_FILES,NULL,SHGFP_TYPE_CURRENT,programFilesOut))) return 0;
+    strip_trailing_slashes(programFilesOut);
+    WCHAR regPath[MAX_PATH]={0};
+    HKEY hKey=NULL;
+    int gotReg=0;
+    if(RegOpenKeyExW(HKEY_LOCAL_MACHINE,L"SOFTWARE\\Merno",0,KEY_READ|KEY_WOW64_64KEY,&hKey)==ERROR_SUCCESS) {
+        DWORD type=0, cb=(DWORD)(sizeof(regPath)-sizeof(WCHAR));
+        if(RegQueryValueExW(hKey,L"InstallDir",NULL,&type,(LPBYTE)regPath,&cb)==ERROR_SUCCESS &&
+           type==REG_SZ && regPath[0]) {
+            regPath[MAX_PATH-1]=0;
+            strip_trailing_slashes(regPath);
+            if(is_valid_local_dir(regPath)) { wcscpy(out,regPath); gotReg=1; }
+        }
+        RegCloseKey(hKey);
+    }
+    if(!gotReg) join(out,programFilesOut,L"Merno");
+    size_t pfLen=wcslen(programFilesOut);
+    *underPf = (_wcsnicmp(out,programFilesOut,pfLen)==0 && out[pfLen]==L'\\') ? 1 : 0;
+    return 1;
+}
+static int verify_install_root(const WCHAR *installRoot, const WCHAR *programFiles, int underPf) {
+    if(underPf) return trusted_acl(installRoot,1) || (trusted_acl(programFiles,1) && trusted(installRoot));
+    return trusted_acl(installRoot,1);
+}
+#endif
+
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,LPWSTR unused,int show) {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     HMODULE crypto=LoadLibraryExW(L"bcrypt.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -167,8 +209,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,LPWSTR unused,int show
         WCHAR value[2];
         return GetEnvironmentVariableW(L"DOTNET_STARTUP_HOOKS",value,2)||GetEnvironmentVariableW(L"CORECLR_ENABLE_PROFILING",value,2)||GetEnvironmentVariableW(L"COR_ENABLE_PROFILING",value,2)?1:0;
     }
-    if(!GetModuleFileNameW(NULL,self,MAX_PATH)||FAILED(SHGetFolderPathW(NULL,CSIDL_PROGRAM_FILES,NULL,SHGFP_TYPE_CURRENT,root))) return 1;
+    if(!GetModuleFileNameW(NULL,self,MAX_PATH)) return 1;
 #ifdef PACKAGE_CHECK
+    if(FAILED(SHGetFolderPathW(NULL,CSIDL_PROGRAM_FILES,NULL,SHGFP_TYPE_CURRENT,root))) return 1;
     if(!wcscmp(arguments(),L"--validate-package")) {
         WCHAR source[MAX_PATH];wcscpy(source,self);*wcsrchr(source,L'\\')=0;
         for(unsigned int i=0;i<PAYLOAD_COUNT;i++) {
@@ -181,13 +224,14 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,LPWSTR unused,int show
     }
     return 1; // проверочная сборка ничего не ставит и прав не просит
 #else
-    WCHAR programFiles[MAX_PATH];wcscpy(programFiles,root);join(root,programFiles,L"Merno");
+    WCHAR programFiles[MAX_PATH]; int underPf=0;
+    if(!resolve_install_root(root,programFiles,&underPf)) return 1;
     WCHAR expected[MAX_PATH];join(expected,root,L"Merno.exe");
-    if(_wcsicmp(self,expected)||!trusted(programFiles)||!trusted(root)||!trusted(self)) fail(L"Запускайте установленный Merno.exe из Program Files\\Merno.");
+    if(_wcsicmp(self,expected)||!verify_install_root(root,programFiles,underPf)||!trusted(self)) fail(L"Запускайте установленный Merno.exe из защищённой папки установки.");
     if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)(A;OICI;RC;;;OW)",SDDL_REVISION_1,&sd,NULL)) return 1;
     sa.nLength=sizeof sa;sa.lpSecurityDescriptor=sd;sa.bInheritHandle=FALSE;
     // после повышения прав — ещё раз: между проверкой и запуском файлы могли подменить
-    if(_wcsicmp(self,expected)||!trusted(programFiles)||!trusted(root)||!trusted(self)) fail(L"Запускайте установленный Merno.exe из Program Files\\Merno.");
+    if(_wcsicmp(self,expected)||!verify_install_root(root,programFiles,underPf)||!trusted(self)) fail(L"Запускайте установленный Merno.exe из защищённой папки установки.");
     WCHAR current[MAX_PATH];join(current,root,L"current.txt");if(!trusted(current)) fail(L"Номер версии не прошёл проверку.");
     HANDLE file=CreateFileW(current,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);char version[65]={0};DWORD count;
     if(file==INVALID_HANDLE_VALUE||!ReadFile(file,version,sizeof version-1,&count,NULL)||count==0) fail(L"Не найдена установленная версия.");CloseHandle(file);

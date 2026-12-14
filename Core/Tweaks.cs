@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System.Xml.Linq;
 using Microsoft.Win32;
 
 namespace Merno.Core;
@@ -57,7 +58,9 @@ public class Ctx
     public void RefreshAppx(bool force = false) =>
         RefreshAppxCore(
             force,
-            static () => Sh.PS("Get-AppxPackage -AllUsers -ErrorAction Stop | ForEach-Object { $_.Name }", 120_000),
+            static () => Sh.PS(ProcessEnvironment.Elevated
+                ? "Get-AppxPackage -AllUsers -ErrorAction Stop | ForEach-Object { $_.Name }"
+                : "Get-AppxPackage -ErrorAction Stop | ForEach-Object { $_.Name }", 120_000),
             QueryDefenderStatus,
             static () => Environment.TickCount64);
 
@@ -124,13 +127,40 @@ public class Tweak
 
     public bool Applicable(SysInfo? s) => Cond == null || (s != null && Cond(s));
 
-    public bool IsApplied(Ctx? c)
+    public bool IsApplied(Ctx? c) => IsApplied(c, QueryTaskXml);
+
+    internal static (int Code, string Output) QueryTaskXml(string task) =>
+        Sh.Run(Sh.Sys32("schtasks.exe"), $"/Query /TN \"{task}\" /XML", 20_000, quiet: true);
+
+    internal static bool IsTaskXmlEnabled(string? xml)
+    {
+        if (string.IsNullOrWhiteSpace(xml)) return false;
+        try
+        {
+            var doc = XDocument.Parse(xml);
+            var settings = doc.Root?.Elements().FirstOrDefault(e => e.Name.LocalName == "Settings");
+            if (settings != null)
+            {
+                var enabled = settings.Elements().FirstOrDefault(e => e.Name.LocalName == "Enabled");
+                if (enabled != null)
+                    return !string.Equals(enabled.Value.Trim(), "false", StringComparison.OrdinalIgnoreCase);
+                return true; // Task Scheduler defaults Settings/Enabled to true when omitted.
+            }
+        }
+        catch
+        {
+            // Fall back to substring check if XML is partial or malformed.
+        }
+        return !xml.Contains("<Enabled>false</Enabled>", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal bool IsApplied(Ctx? c, Func<string, (int Code, string Output)> queryTaskXml)
     {
         try
         {
             if (!Applicable(c?.S)) return false;
             if (Test != null) return Test(c!);
-            if (Reg.Count == 0 && Svc.Count == 0) return false;
+            if (Reg.Count == 0 && Svc.Count == 0 && Tasks.Count == 0) return false;
             foreach (var r in Reg.Where(r => r.Applicable(c?.S)))
             {
                 object? current = Core.Reg.Get(r.Hive, r.Path, r.Name);
@@ -140,6 +170,12 @@ public class Tweak
             {
                 var cur = Core.Reg.ServiceStart(svc);
                 if (cur != null && cur != start) return false;
+            }
+            foreach (var task in Tasks)
+            {
+                var (qc, xml) = queryTaskXml(task);
+                if (qc != 0) continue;
+                if (IsTaskXmlEnabled(xml)) return false;
             }
             return true;
         }
@@ -166,10 +202,9 @@ public class Tweak
         foreach (var t in Tasks)
         {
             // XML-вид не зависит от языка Windows: запоминаем только задачи, которые были включены
-            var (qc, xml) = Sh.Run(Sh.Sys32("schtasks.exe"), $"/Query /TN \"{t}\" /XML", 20_000, quiet: true);
+            var (qc, xml) = QueryTaskXml(t);
             if (qc != 0) continue;
-            bool wasEnabled = !xml.Contains("<Enabled>false</Enabled>", StringComparison.OrdinalIgnoreCase);
-            if (!wasEnabled) continue;
+            if (!IsTaskXmlEnabled(xml)) continue;
             Backup.AddTask(t);
             var (code, _) = Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{t}\" /Disable", 20_000);
             if (code != 0) failed++;
@@ -630,7 +665,8 @@ foreach ($a in @({list})) {{
                     D(LM, @"SOFTWARE\Policies\Microsoft\Windows Defender\Spynet", "SubmitSamplesConsent", 2) })
                     if (!Reg.Set(r.Hive, r.Path, r.Name, r.Value, r.Kind)) throw new IOException("Не удалось сохранить политику Защитника. Исходное состояние сохранено для отката.");
                 if (wasOff) { c.DefenderDisabled = true; Log.Ok("Защитник Windows уже выключен."); return; }
-                Sh.PS("Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -MAPSReporting 0 -SubmitSamplesConsent 2 -ErrorAction SilentlyContinue", 60_000);
+                var (defCode, defOut) = Sh.PS("Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -MAPSReporting 0 -SubmitSamplesConsent 2 -ErrorAction Stop", 60_000);
+                if (defCode != 0) Log.Skip("Set-MpPreference: " + (string.IsNullOrWhiteSpace(defOut) ? $"код {defCode}" : defOut));
                 var after = Ctx.QueryDefenderStatus();
                 c.DefenderDisabled = after.Ok && !after.RealTimeEnabled;
                 if (c.DefenderDisabled) Log.Ok("Защитник Windows выключен.");

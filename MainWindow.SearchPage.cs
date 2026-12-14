@@ -210,7 +210,7 @@ public partial class MainWindow
         }
         foreach (var h in hits)
         {
-            var row = new Border { Style = (Style)FindResource("Plate"), Cursor = Cursors.Hand };
+            var row = new Border { Style = (Style)FindResource("Row"), Cursor = Cursors.Hand };
             var dp = new DockPanel();
             var kind = Chip(h.Kind, "Sub");
             DockPanel.SetDock(kind, Dock.Right);
@@ -218,7 +218,7 @@ public partial class MainWindow
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             sp.Children.Add(new TextBlock { Text = h.Title, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
             if (!string.IsNullOrEmpty(h.Sub))
-                sp.Children.Add(new TextBlock { Text = h.Sub, Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+                sp.Children.Add(new TextBlock { Text = h.Sub, Style = (Style)FindResource("SubText"), FontSize = 12, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
             dp.Children.Add(sp);
             row.Child = dp;
             var hit = h;
@@ -241,7 +241,7 @@ public partial class MainWindow
             // подсвечиваем всю строку: ближайшую рамку-строку над названием
             FrameworkElement target = tb;
             for (DependencyObject el = tb; el != null && el != page; el = VisualTreeHelper.GetParent(el))
-                if (el is Border b && b.Style != null && (b.Style == TryFindResource("Row") || b.Style == TryFindResource("Plate") || b.Style == TryFindResource("CardBorder"))) { target = b; break; }
+                if (el is Border b && b.Style != null && (b.Style == TryFindResource("Row") || b.Style == TryFindResource("RowStatic"))) { target = b; break; }
             Highlight(target);
         };
         timer.Start();

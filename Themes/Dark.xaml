@@ -38,6 +38,7 @@
 
     <FontFamily x:Key="UiFont">Segoe UI</FontFamily>
     <FontFamily x:Key="Display">Segoe UI</FontFamily>
+    <FontFamily x:Key="MonoFont">Consolas, Segoe UI</FontFamily>
     <FontFamily x:Key="Icons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
     <!-- Фокус с клавиатуры: акцентная рамка 2px -->
@@ -72,10 +73,10 @@
         </Setter>
     </Style>
 
-    <!-- Текст -->
+    <!-- Текст: единая шкала 11 / 12 / 13 / 14 / 18 / 24 -->
     <Style x:Key="H1" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{DynamicResource Display}"/>
-        <Setter Property="FontSize" Value="26"/>
+        <Setter Property="FontSize" Value="24"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
     </Style>
@@ -98,96 +99,123 @@
         <Setter Property="Margin" Value="0,0,0,10"/>
     </Style>
 
-    <!-- Тонкий горизонтальный разделитель секций в правом инспекторе -->
-    <Style x:Key="RailDivider" TargetType="Border">
+    <!-- Единый горизонтальный разделитель секций -->
+    <Style x:Key="Divider" TargetType="Border">
         <Setter Property="Height" Value="1"/>
         <Setter Property="Background" Value="{StaticResource Line}"/>
-        <Setter Property="Margin" Value="0,18,0,18"/>
+        <Setter Property="Margin" Value="0,16,0,16"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
     </Style>
+    <Style x:Key="RailDivider" TargetType="Border" BasedOn="{StaticResource Divider}"/>
 
-    <!-- Групповая таблица настроек/сводок: единая поверхность + строки с 1px разделителем -->
+    <!-- Единая поверхность логической группы/таблицы: фон Panel, рамка 1px Line, скругление 8px -->
     <Style x:Key="GroupedSurface" TargetType="Border">
         <Setter Property="Background" Value="{StaticResource Panel}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="8"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
-    </Style>
-    <Style x:Key="GroupedRow" TargetType="Border">
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
-        <Setter Property="BorderThickness" Value="0,0,0,1"/>
-        <Setter Property="Padding" Value="16,13"/>
-        <Setter Property="SnapsToDevicePixels" Value="True"/>
-        <Style.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="{StaticResource CardHover}"/>
-            </Trigger>
-        </Style.Triggers>
+        <Setter Property="ClipToBounds" Value="True"/>
     </Style>
 
-    <!-- Панель: для блоков-сводок, не для каждой строки -->
+    <!-- Панель: для блоков-сводок с внутренним отступом -->
     <Style x:Key="CardBorder" TargetType="Border">
         <Setter Property="Background" Value="{StaticResource Panel}"/>
         <Setter Property="CornerRadius" Value="8"/>
         <Setter Property="Padding" Value="16"/>
         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
         <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="ClipToBounds" Value="True"/>
     </Style>
 
-    <!-- Строка списка: тихий 1px разделитель снизу, аккуратная подсветка при наведении -->
-    <Style x:Key="Row" TargetType="Border">
+    <!-- Статическая строка: информационная или с контролами внутри, где клик по фону ничего не делает.
+         CornerRadius=0 обязателен при BorderThickness="0,0,0,1", иначе WPF загибает края полоски вверх. -->
+    <Style x:Key="RowStatic" TargetType="Border">
         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
         <Setter Property="BorderThickness" Value="0,0,0,1"/>
-        <Setter Property="Padding" Value="12,10,12,10"/>
-        <Setter Property="MinHeight" Value="56"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="CornerRadius" Value="6"/>
-        <Setter Property="SnapsToDevicePixels" Value="True"/>
-        <Style.Triggers>
-            <!-- еле заметное чередование фона через строку: FlowColumns ставит Uid="alt" чётным рядам -->
-            <Trigger Property="Uid" Value="alt">
-                <Setter Property="Background" Value="#171E21"/>
-            </Trigger>
-            <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Background" Value="{StaticResource CardHover}"/>
-            </Trigger>
-        </Style.Triggers>
-    </Style>
-
-    <!-- Плашка: спокойная плоская строка с деликатной рамкой и компактным зазором. FlowColumns считает её такой же строкой, как Row. -->
-    <Style x:Key="Plate" TargetType="Border" BasedOn="{StaticResource Row}">
-        <Setter Property="Background" Value="{StaticResource Panel}"/>
-        <Setter Property="BorderBrush" Value="#232C2F"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="6"/>
-        <Setter Property="Margin" Value="0,0,0,5"/>
         <Setter Property="Padding" Value="14,10,14,10"/>
-        <Setter Property="MinHeight" Value="54"/>
+        <Setter Property="MinHeight" Value="52"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="CornerRadius" Value="0"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+    </Style>
+
+    <!-- Интерактивная строка списка: ТОЛЬКО там, где клик по самой строке выполняет действие (чекбокс, выбор, переход). -->
+    <Style x:Key="Row" TargetType="Border" BasedOn="{StaticResource RowStatic}">
+        <Setter Property="Cursor" Value="Hand"/>
         <Style.Triggers>
-            <Trigger Property="Uid" Value="alt">
-                <Setter Property="Background" Value="{StaticResource Panel}"/>
-            </Trigger>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Background" Value="{StaticResource CardHover}"/>
-                <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
             </Trigger>
         </Style.Triggers>
     </Style>
 
-    <!-- Плитка со значком слева в строке (как в «Быстром доступе»): Border IconTile + TextBlock IconGlyph -->
+    <!-- Алиасы на интерактивную строку Row -->
+    <Style x:Key="GroupedRow" TargetType="Border" BasedOn="{StaticResource Row}"/>
+    <Style x:Key="Plate" TargetType="Border" BasedOn="{StaticResource Row}"/>
+
+    <!-- Кликабельная строка-кнопка внутри GroupedSurface: ровный 1px разделитель без скруглений на краях -->
+    <Style x:Key="RowButton" TargetType="Button">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+        <Setter Property="Foreground" Value="{StaticResource Text}"/>
+        <Setter Property="Padding" Value="14,10"/>
+        <Setter Property="MinHeight" Value="52"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRingInset}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="0" Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource CardHover}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Side}"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Контейнер сегментного фильтра: одна высота (38px) с SearchBox -->
+    <Style x:Key="SegBox" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource Panel}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="Padding" Value="2"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+    </Style>
+
+    <!-- Плитка со значком слева в строке -->
     <Style x:Key="IconTile" TargetType="Border">
         <Setter Property="Width" Value="32"/>
         <Setter Property="Height" Value="32"/>
-        <Setter Property="CornerRadius" Value="8"/>
+        <Setter Property="CornerRadius" Value="6"/>
         <Setter Property="Margin" Value="0,0,14,0"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="Background" Value="{StaticResource AccentSoft}"/>
     </Style>
     <Style x:Key="IconGlyph" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource Icons}"/>
-        <Setter Property="FontSize" Value="16"/>
+        <Setter Property="FontSize" Value="14"/>
         <Setter Property="Foreground" Value="{StaticResource Accent}"/>
         <Setter Property="HorizontalAlignment" Value="Center"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
@@ -200,33 +228,170 @@
         <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
     </Style>
     <Style x:Key="RowSub" TargetType="TextBlock" BasedOn="{StaticResource SubText}">
-        <Setter Property="FontSize" Value="12.5"/>
-        <Setter Property="Margin" Value="0,3,0,0"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Margin" Value="0,2,0,0"/>
     </Style>
 
-    <!-- Кнопки -->
+    <!-- Кнопки: единая иерархия (Secondary / Outline / Primary / Danger / Ghost / Link) в 2 размерах: 32px обычный, 26px строковый -->
     <Style TargetType="Button">
-        <Setter Property="Foreground" Value="{StaticResource Text}"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="BorderBrush" Value="#4A585B"/>
-        <Setter Property="Padding" Value="14,7"/>
-        <Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="Foreground" Value="#D6DFDD"/>
+        <Setter Property="Background" Value="#0CE7EDEB"/>
+        <Setter Property="BorderBrush" Value="#34E7EDEB"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="Padding" Value="14,0"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="b" Property="Background" Value="#18E7EDEB"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="#60E7EDEB"/>
+                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="b" Property="BorderBrush" Value="#60E7EDEB"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="b" Property="Background" Value="#24E7EDEB"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="#7CE7EDEB"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="b" Property="Opacity" Value="0.4"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="Secondary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}"/>
+
+    <!-- Акцентная контурная кнопка (обычный размер 32px) -->
+    <Style x:Key="Outline" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Foreground" Value="#73C4B5"/>
+        <Setter Property="Background" Value="#105CB8A7"/>
+        <Setter Property="BorderBrush" Value="#485CB8A7"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="14,0"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="b" Property="Background" Value="#205CB8A7"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="#825CB8A7"/>
+                            <Setter Property="Foreground" Value="#92DBD0"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="b" Property="Background" Value="#2E5CB8A7"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="#9E5CB8A7"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="b" Property="Opacity" Value="0.4"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Опасное / деструктивное действие (обычный размер 32px) -->
+    <Style x:Key="Danger" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Foreground" Value="#D49A92"/>
+        <Setter Property="Background" Value="#0EE58376"/>
+        <Setter Property="BorderBrush" Value="#45E58376"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="14,0"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="b" Property="Background" Value="#20E58376"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="#82E58376"/>
+                            <Setter Property="Foreground" Value="#EEAFA6"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="b" Property="BorderBrush" Value="#82E58376"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="b" Property="Background" Value="#2EE58376"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="#9EE58376"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="b" Property="Opacity" Value="0.4"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Компактные строковые кнопки (26px, 12px): единые цвета с Outline / Danger / Secondary -->
+    <Style x:Key="ActionInstall" TargetType="Button" BasedOn="{StaticResource Outline}">
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="MinWidth" Value="80"/>
+        <Setter Property="MinHeight" Value="26"/>
+    </Style>
+    <Style x:Key="ActionRemove" TargetType="Button" BasedOn="{StaticResource Danger}">
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="MinWidth" Value="80"/>
+        <Setter Property="MinHeight" Value="26"/>
+    </Style>
+    <Style x:Key="ActionNeutral" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="FontWeight" Value="Normal"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="Padding" Value="10,0"/>
+        <Setter Property="MinWidth" Value="80"/>
+        <Setter Property="MinHeight" Value="26"/>
+    </Style>
+    <!-- Тихая кнопка: «⋯», второстепенные действия без рамки -->
+    <Style x:Key="Ghost" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+        <Setter Property="Foreground" Value="{StaticResource Sub}"/>
+        <Setter Property="BorderBrush" Value="Transparent"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="12,0"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="b" Property="Background" Value="#1F282B"/>
-                            <Setter TargetName="b" Property="BorderBrush" Value="#5B6A6D"/>
-                        </Trigger>
-                        <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="b" Property="BorderBrush" Value="#3F7A6F"/>
+                            <Setter TargetName="b" Property="BorderBrush" Value="#3A4649"/>
+                            <Setter Property="Foreground" Value="{StaticResource Text}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="b" Property="Background" Value="#2B3538"/>
@@ -239,31 +404,23 @@
             </Setter.Value>
         </Setter>
     </Style>
-
-    <!-- Кнопка действия в строке списка: контур акцентного цвета, не заливка (заливка — одна на страницу) -->
-    <Style x:Key="Outline" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="Foreground" Value="{StaticResource Accent}"/>
-        <Setter Property="BorderBrush" Value="#3F7A6F"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
-        <Setter Property="FontSize" Value="13"/>
-        <Setter Property="Padding" Value="14,6"/>
-    </Style>
-    <!-- Тихая кнопка: «Удалить» у установленного, «⋯» -->
-    <Style x:Key="Ghost" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="Foreground" Value="{StaticResource Sub}"/>
-        <Setter Property="BorderBrush" Value="Transparent"/>
-        <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="FontSize" Value="13"/>
-        <Setter Property="Padding" Value="12,6"/>
+    <Style x:Key="GhostCompact" TargetType="Button" BasedOn="{StaticResource Ghost}">
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="MinHeight" Value="26"/>
+        <Setter Property="Padding" Value="8,0"/>
     </Style>
 
     <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="Foreground" Value="{StaticResource OnAccent}"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="MinHeight" Value="32"/>
+        <Setter Property="Padding" Value="16,0"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="b" Background="{StaticResource Accent}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                    <Border x:Name="b" Background="{StaticResource Accent}" BorderBrush="#33FFFFFF" BorderThickness="1"
+                            CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -315,8 +472,9 @@
 
     <Style x:Key="Big" TargetType="Button" BasedOn="{StaticResource Primary}">
         <Setter Property="FontFamily" Value="{DynamicResource Display}"/>
-        <Setter Property="FontSize" Value="17"/>
-        <Setter Property="Padding" Value="30,13"/>
+        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="MinHeight" Value="38"/>
+        <Setter Property="Padding" Value="24,0"/>
     </Style>
 
     <Style x:Key="Link" TargetType="Button">
@@ -342,17 +500,18 @@
     </Style>
 
     <!-- Навигация -->
-    <!-- Вкладки-сегменты (Оптимизация / Мой компьютер) -->
+    <!-- Сегментный переключатель (внутри SegBox): единый шрифт 13px и скругление 6px -->
     <Style x:Key="Seg" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{StaticResource Sub}"/>
-        <Setter Property="FontSize" Value="14"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="Padding" Value="16,7"/>
+        <Setter Property="Padding" Value="12,5"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="b" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}" Margin="3">
+                    <Border x:Name="b" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}" Margin="1" SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -360,6 +519,7 @@
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="b" Property="Background" Value="#22302F"/>
                             <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -492,13 +652,15 @@
         <Setter Property="Background" Value="{StaticResource Panel}"/>
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+        <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CaretBrush" Value="{StaticResource Text}"/>
         <Setter Property="SelectionBrush" Value="{StaticResource Accent}"/>
         <Setter Property="Padding" Value="8,6"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="TextBox">
-                    <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="6">
+                    <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" SnapsToDevicePixels="True">
                         <!-- ВАЖНО: Padding у Border НЕ ставить. WPF сам применяет Padding поля к тексту; второй раз — и курсор уезжает вправо. -->
                         <ScrollViewer x:Name="PART_ContentHost" Margin="0" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                     </Border>
@@ -516,6 +678,14 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+
+    <!-- Поисковая строка: единые высота, шрифт и внутренние отступы под значок лупы -->
+    <Style x:Key="SearchBox" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+        <Setter Property="Height" Value="38"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Padding" Value="36,0,12,0"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
 
     <!-- Контекстное меню (тёмное), в том числе в полях ввода -->
@@ -741,12 +911,6 @@
         </Setter>
     </Style>
 
-    <Style x:Key="BigSecondary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-        <Setter Property="FontSize" Value="16"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
-        <Setter Property="Padding" Value="28,12"/>
-    </Style>
-
     <!-- Раскрывающийся блок -->
     <Style TargetType="Expander">
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
@@ -787,41 +951,47 @@
         </Setter>
     </Style>
 
-    <!-- Плитка-кнопка («Инструменты»): вся карточка нажимается, при наведении чуть светлеет и подсвечивается рамка -->
-    <Style x:Key="Tile" TargetType="Button">
-        <Setter Property="Cursor" Value="Hand"/>
+    <!-- Плитка-кнопка: единый стиль для «Быстрых действий», «Инструментов», «Быстрого доступа» и «Внешнего вида» -->
+    <Style x:Key="QuickTile" TargetType="Button">
         <Setter Property="Background" Value="{StaticResource Panel}"/>
         <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+        <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Foreground" Value="{StaticResource Text}"/>
-        <Setter Property="Padding" Value="18,16,16,14"/>
+        <Setter Property="Padding" Value="14,12"/>
+        <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"
-                            CornerRadius="8" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                    <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}"
+                            SnapsToDevicePixels="True" ClipToBounds="True">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="b" Property="Background" Value="{StaticResource CardHover}"/>
-                            <Setter TargetName="b" Property="BorderBrush" Value="#3F7A6F"/>
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource CardHover}"/>
+                            <Setter TargetName="bd" Property="BorderBrush" Value="#3F7A6F"/>
                         </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True">
-                            <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="b" Property="Opacity" Value="0.85"/>
+                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Side}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="b" Property="Opacity" Value="0.5"/>
+                            <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+    </Style>
+    <Style x:Key="Tile" TargetType="Button" BasedOn="{StaticResource QuickTile}">
+        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
     </Style>
 
     <!-- Ползунок («Размер интерфейса»): тонкая дорожка, пройденная часть акцентом, круглая ручка -->
@@ -985,48 +1155,11 @@
     <SolidColorBrush x:Key="MoonRefl6" Color="#40D6ECE7"/>
     <SolidColorBrush x:Key="MoonRefl7" Color="#28D6ECE7"/>
 
-    <!-- Верхняя полоска навигации: чистая вкладка с тонкой 2px акцентной полоской снизу -->
-    <Style x:Key="TopNav" TargetType="RadioButton">
-        <Setter Property="GroupName" Value="nav"/>
-        <Setter Property="Foreground" Value="{StaticResource Sub}"/>
-        <Setter Property="FontSize" Value="13.5"/>
-        <Setter Property="FontWeight" Value="Normal"/>
-        <Setter Property="Height" Value="38"/>
-        <Setter Property="Padding" Value="12,0"/>
-        <Setter Property="Margin" Value="0,0,2,0"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="RadioButton">
-                    <Grid Background="Transparent">
-                        <Border x:Name="bg" CornerRadius="6" Margin="0,4" Background="Transparent" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                        </Border>
-                        <Border x:Name="bar" Height="2" VerticalAlignment="Bottom" Margin="8,0" CornerRadius="1" Background="Transparent"/>
-                    </Grid>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                            <Setter TargetName="bg" Property="Background" Value="{StaticResource Panel}"/>
-                        </Trigger>
-                        <Trigger Property="IsChecked" Value="True">
-                            <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                            <Setter Property="FontWeight" Value="SemiBold"/>
-                            <Setter TargetName="bar" Property="Background" Value="{StaticResource Accent}"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <!-- Компактные утилитарные кнопки справа в шапке (Поиск, Справка, Связь, Настройки) -->
+    <!-- Компактные утилитарные кнопки справа в шапке (Поиск, Справка, Настройки) -->
     <Style x:Key="TopUtil" TargetType="RadioButton">
         <Setter Property="GroupName" Value="nav"/>
         <Setter Property="Foreground" Value="{StaticResource Sub}"/>
-        <Setter Property="FontSize" Value="12.5"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="Height" Value="30"/>
         <Setter Property="Padding" Value="10,0"/>
         <Setter Property="Margin" Value="2,0,0,0"/>
@@ -1060,7 +1193,7 @@
     <!-- Текстовые подвкладки внутри страницы (Обзор / Мой компьютер / Мастер настройки) -->
     <Style x:Key="SubTab" TargetType="RadioButton">
         <Setter Property="Foreground" Value="{StaticResource Sub}"/>
-        <Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="Padding" Value="0,6,0,8"/>
         <Setter Property="Margin" Value="0,0,20,0"/>
@@ -1091,50 +1224,14 @@
         </Setter>
     </Style>
 
-    <!-- Тактильная плитка для «Быстрых действий» на Главной -->
-    <Style x:Key="QuickTile" TargetType="Button">
-        <Setter Property="Background" Value="{StaticResource Panel}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
-        <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Foreground" Value="{StaticResource Text}"/>
-        <Setter Property="Padding" Value="14,12"/>
-        <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-        <Setter Property="VerticalContentAlignment" Value="Center"/>
-        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
-                    </Border>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="{StaticResource CardHover}"/>
-                            <Setter TargetName="bd" Property="BorderBrush" Value="{StaticResource Accent}"/>
-                        </Trigger>
-                        <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="bd" Property="Background" Value="{StaticResource Side}"/>
-                        </Trigger>
-                        <Trigger Property="IsEnabled" Value="False">
-                            <Setter TargetName="bd" Property="Opacity" Value="0.45"/>
-                        </Trigger>
-                    </ControlTemplate.Triggers>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
     <!-- H2 однострочная шапка (48px): 5 верхних хабов с акцентной полоской 2px снизу -->
     <Style x:Key="HubTopTab" TargetType="RadioButton">
         <Setter Property="GroupName" Value="hubNav"/>
         <Setter Property="Foreground" Value="{StaticResource Sub}"/>
-        <Setter Property="FontSize" Value="13.5"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="FontWeight" Value="Normal"/>
         <Setter Property="Height" Value="48"/>
-        <Setter Property="Padding" Value="9,0"/>
+        <Setter Property="Padding" Value="10,0"/>
         <Setter Property="Margin" Value="0,0,2,0"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -1180,7 +1277,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="bg" CornerRadius="7" Background="Transparent" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                    <Border x:Name="bg" CornerRadius="6" Background="Transparent" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                         <ContentPresenter VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                           HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
                     </Border>
@@ -1200,13 +1297,21 @@
         </Setter>
     </Style>
 
-    <!-- Плавающая нижняя панель действий для табличных и рабочих разделов -->
+    <!-- Плавающая нижняя панель действий для всех разделов с массовым выбором -->
     <Style x:Key="FloatingDock" TargetType="Border">
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="VerticalAlignment" Value="Bottom"/>
+        <Setter Property="Margin" Value="0,0,0,18"/>
         <Setter Property="Background" Value="{StaticResource Panel}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="CornerRadius" Value="8"/>
         <Setter Property="Padding" Value="16,10"/>
         <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Effect">
+            <Setter.Value>
+                <DropShadowEffect Color="{StaticResource SideColor}" BlurRadius="20" Opacity="0.55" ShadowDepth="6" Direction="270"/>
+            </Setter.Value>
+        </Setter>
     </Style>
 </ResourceDictionary>

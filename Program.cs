@@ -12,6 +12,8 @@ public static class Program
 {
     /// <summary>Одна копия Merno: пока держим мьютекс, повторный запуск только показывает окно уже запущенной.</summary>
     private static Mutex? _instance;
+    /// <summary>Companion Local\ mutex so elevated Inno Setup detects a running instance via CheckForMutexes.</summary>
+    private static Mutex? _installerMutex;
     /// <summary>Сигнал «покажи окно» от повторного запуска.</summary>
     internal static EventWaitHandle? ShowSignal;
     private const string ShowName = "Local\\Merno.ShowWindow";
@@ -48,7 +50,20 @@ public static class Program
         {
             // До настроек, отчётов, заданий и любых изменений Windows.
             Merno.Core.ProcessEnvironment.Initialize();
-            try { Merno.Core.SafeBoot.CleanupStored(); }
+            try
+            {
+                if (App.IsAdmin)
+                {
+                    if (!Merno.Core.SafeBoot.CleanupStored() && Merno.Core.SafeBoot.NormalBoot)
+                        Merno.Core.Log.Warn("Не удалось убрать прежнюю запись безопасного режима.");
+                }
+                else if (Merno.Core.SafeBoot.HasPending && Merno.Core.SafeBoot.NormalBoot && !App.StartInTray)
+                {
+                    var sbRes = Elevation.Run(new Merno.Core.ElevatedJob { Tool = "safeboot_cleanup" });
+                    if (!sbRes.Ok || !string.IsNullOrEmpty(sbRes.Message))
+                        Merno.Core.Log.Warn("Не удалось убрать прежнюю запись безопасного режима: " + (sbRes.Message ?? "отменено"));
+                }
+            }
             catch (Exception ex) { Merno.Core.Log.Warn("Не удалось убрать прежнюю запись безопасного режима: " + ex.Message); }
             if (Merno.Core.Log.DataWarning != null)
                 MessageBox.Show(Merno.Core.Log.DataWarning + "\n\nMerno начнёт с новыми настройками. Старые копии отката автоматически не загружаются.",
@@ -66,28 +81,23 @@ public static class Program
         bool owned = false;
         try
         {
-            // старый выпуск держит Local-мьютекс; после обновления его нужно дождаться даже при новом имени
+            // старый выпуск держит Local-мьютекс; после обновления/перезапуска его нужно дождаться по PID
             if (updated) Merno.Core.SingleInstance.WaitForOldProcess(args);
-            _instance = Merno.Core.SingleInstance.Create(out bool created, out _);
+            _instance = Merno.Core.SingleInstance.Create(out bool created, out bool isGlobal);
             owned = created;
             if (!created)
             {
                 if (updated)
                 {
-                    // после обновления старая копия ещё закрывается. --updated <PID>: ждём именно её до 30 с;
-                    // подвисла при выходе — закрываем сами, иначе работали бы две копии (обе в трее, обе пишут settings.json)
-                    int ui = Array.FindIndex(args, a => a.Equals("--updated", StringComparison.OrdinalIgnoreCase));
-                    if (ui >= 0 && ui + 1 < args.Length && int.TryParse(args[ui + 1], out int pid) && pid != Environment.ProcessId)
-                    {
-                        try
-                        {
-                            using var oldProc = System.Diagnostics.Process.GetProcessById(pid);
-                            if (oldProc.ProcessName.Equals("Merno", StringComparison.OrdinalIgnoreCase) && !oldProc.WaitForExit(30_000))
-                            { oldProc.Kill(); oldProc.WaitForExit(5_000); }
-                        }
-                        catch { /* процесса уже нет */ }
-                    }
+                    // после обновления или --restart старая копия ещё закрывается: ждём и при зависании завершаем по PID
+                    Merno.Core.SingleInstance.WaitForOldProcess(args);
                     try { owned = _instance!.WaitOne(10_000); } catch (AbandonedMutexException) { owned = true; }
+                    if (!owned)
+                    {
+                        if (!App.StartInTray)
+                            try { using var ev = EventWaitHandle.OpenExisting(ShowName); ev.Set(); } catch { }
+                        return;
+                    }
                 }
                 else
                 {
@@ -97,13 +107,14 @@ public static class Program
                     return;
                 }
             }
+            if (owned && isGlobal) _installerMutex = Merno.Core.SingleInstance.CreateInstallerSignal();
             ShowSignal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowName);
         }
         catch { /* без защиты от второй копии программа всё равно работает */ }
 
-        // Рабочие папки прошлых запусков (установщики, TEMP дочерних программ): только когда мы единственная копия,
+        // Рабочие папки прошлых запусков (установщики, TEMP дочерних программ): только когда мы единственная копия и админ,
         // в фоне, чтобы не задерживать окно.
-        if (owned)
+        if (owned && App.IsAdmin)
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
@@ -120,6 +131,7 @@ public static class Program
             app.InitializeComponent();
             app.Run();
             GC.KeepAlive(_instance);
+            GC.KeepAlive(_installerMutex);
         }
         catch (Exception ex)
         {

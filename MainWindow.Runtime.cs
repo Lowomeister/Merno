@@ -112,8 +112,7 @@ public partial class MainWindow
             RuntimeList.Children.Add(_runtimeEmptyNote);
 
             UpdateSelBars();
-            int need = _runtimeRows.Count(r => r.App.rec && r.MarkDone != null);
-            UpdateRuntimeAll(need);
+            UpdateRuntimeAll();
             UpdateRuntimeFilterCounts();
             FilterRuntime();
             BuildRuntimeDllCard();
@@ -214,7 +213,7 @@ public partial class MainWindow
                 Background = B("Panel"),
                 BorderBrush = B("Line"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(7),
+                CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(10, 7, 10, 7),
                 Margin = new Thickness(0, 0, i < hints.Count - 1 ? 8 : 0, 0),
                 Cursor = hasCatalog ? Cursors.Hand : null,
@@ -230,7 +229,7 @@ public partial class MainWindow
             var dot = new TextBlock
             {
                 Text = "●",
-                FontSize = 9,
+                FontSize = 11,
                 Foreground = hasCatalog ? B(isInst ? "Ok" : "Warn") : B("Sub"),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(6, 0, 0, 0)
@@ -259,7 +258,7 @@ public partial class MainWindow
                 {
                     Content = "Поставить",
                     Style = (Style)FindResource("Link"),
-                    FontSize = 11.5,
+                    FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
                     Padding = new Thickness(0),
                     Margin = new Thickness(6, 0, 0, 0),
@@ -277,7 +276,7 @@ public partial class MainWindow
             bottom.Children.Add(new TextBlock
             {
                 Text = hasCatalog ? target!.name : hint.TargetAppName,
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = B("Sub"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
@@ -324,7 +323,7 @@ public partial class MainWindow
             {
                 icon.Width = 24;
                 icon.Height = 24;
-                icon.CornerRadius = new CornerRadius(5);
+                icon.CornerRadius = new CornerRadius(6);
                 icon.Margin = new Thickness(0, 0, 12, 0);
             }
             else if (child is StackPanel btns && DockPanel.GetDock(btns) == Dock.Right)
@@ -336,11 +335,6 @@ public partial class MainWindow
                     {
                         if (btn.Content as string == "\uE712")
                             btn.Padding = new Thickness(7, 4, 7, 4);
-                        else
-                        {
-                            btn.Padding = new Thickness(11, 4, 11, 4);
-                            btn.FontSize = 12.5;
-                        }
                     }
                 }
             }
@@ -353,7 +347,7 @@ public partial class MainWindow
                         tl.MinTitle = 220;
                         if (tl.Children.Count > 0 && tl.Children[0] is TextBlock title)
                         {
-                            title.FontSize = 13.5;
+                            title.FontSize = 14;
                             title.ToolTip = a.name;
                         }
                     }
@@ -494,8 +488,7 @@ public partial class MainWindow
         var newRow = BuildRuntimeRow(a, still);
         host.Children.Insert(idx, newRow);
         UpdateGroupDividers(host);
-        int need = _runtimeRows.Count(x => x.App.rec && x.MarkDone != null);
-        UpdateRuntimeAll(need);
+        UpdateRuntimeAll();
         UpdateRuntimeFilterCounts();
         FilterRuntime();
         BuildRuntimeDllCard();
@@ -507,7 +500,7 @@ public partial class MainWindow
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
         if (BlockedByWinInstall("Установите компоненты")) return;
         var todo = _runtimeRows.Where(r => r.App.rec && r.MarkDone != null).ToList();
-        if (todo.Count == 0) { UpdateRuntimeAll(0); return; }
+        if (todo.Count == 0) { UpdateRuntimeAll(); return; }
         if (!App.IsAdmin)
         {
             var jr = await RunElevatedJobAsync(new ElevatedJob { InstallApps = todo.Select(t => t.App.name).ToList() }, "Устанавливаю компоненты с правами администратора…");
@@ -544,24 +537,16 @@ public partial class MainWindow
         SetStatus(failed.Count == 0 ? "Компоненты установлены" : "Часть компонентов не установилась");
     }
 
+    private void UpdateRuntimeAll() => UpdateRuntimeAll(Apps.CountMissingRecommended(_runtimeAll, _runtimeInstalled));
+
     /// <summary>Карточка «Всё нужное разом»: сколько не хватает и кнопка; если всё стоит — кнопка гаснет и меняет надпись.</summary>
     private void UpdateRuntimeAll(int need)
     {
-        if (need == 0)
-        {
-            RuntimeAllNote.Text = "Всё нужное уже установлено.";
-            RuntimeAllNote.Foreground = B("Ok");
-            BtnRuntimeAll.Content = "Всё установлено";
-            BtnRuntimeAll.Style = (Style)FindResource(typeof(Button));
-            SetOwn(BtnRuntimeAll, false);
-        }
-        else
-        {
-            RuntimeAllNote.Text = $"Не хватает {need} {Plural(need, "компонента", "компонентов", "компонентов")}. Займёт несколько минут.";
-            RuntimeAllNote.Foreground = B("Sub");
-            BtnRuntimeAll.Content = "Установить всё нужное";
-            BtnRuntimeAll.Style = (Style)FindResource("Primary");
-            SetOwn(BtnRuntimeAll, _wingetOk);
-        }
+        var summary = Apps.SummarizeRuntimeCount(need, _wingetOk);
+        RuntimeAllNote.Text = summary.NoteText;
+        RuntimeAllNote.Foreground = B(need <= 0 ? "Ok" : _wingetOk ? "Sub" : "Warn");
+        BtnRuntimeAll.Content = summary.ButtonText;
+        BtnRuntimeAll.Style = summary.ButtonEnabled ? (Style)FindResource("Primary") : (Style)FindResource(typeof(Button));
+        SetOwn(BtnRuntimeAll, summary.ButtonEnabled);
     }
 }

@@ -95,14 +95,14 @@ public partial class MainWindow
             var jr = await RunElevatedJobAsync(job, "Переношу настройки с правами администратора…");
             if (jr == null) return;
             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message, "Перенос");
-            else Info($"Применено настроек: {jr.Applied}.\nУстановлено программ: {jr.AppsInstalled}.\nСкрыто пунктов меню: {menu.Count}.", "Перенос");
+            else Info($"Применено настроек: {jr.Applied}.\nУстановлено программ: {jr.AppsInstalled}.\nСкрыто пунктов меню: {jr.MenuChanged}.", "Перенос");
             _appsBuilt = false;
             await BuildTweaksAsync();
             UpdatePlan();
             return;
         }
 
-        int tOk = 0, hidden = 0; var aOk = new List<string>(); var aFail = new List<string>(); bool noWinget = false;
+        int tOk = 0, hidden = 0, menuFail = 0; var aOk = new List<string>(); var aFail = new List<string>(); bool noWinget = false;
         int total = 1 + tweaks.Count + apps.Count + (menu.Count > 0 ? 1 : 0), step = 0;
         void Step(string text) { step++; Dispatcher.Invoke(() => SetStatus($"{step} из {total}: {text}")); }
         // полоска внизу: точка, настройки одним пунктом, программы по одной, меню
@@ -156,12 +156,17 @@ public partial class MainWindow
                 {
                     foreach (var it in ShellMenu.Scan().Where(i => !i.Hidden && menu.Contains(Transfer.MenuKey(i))))
                     {
-                        try { ShellMenu.SetHidden(it, true); hidden++; } catch (Exception ex) { Log.Warn($"Меню «{it.Name}»: {ex.Message}"); }
+                        try
+                        {
+                            var (ok, _) = ShellMenu.SetHidden(it, true);
+                            if (ok) hidden++; else menuFail++;
+                        }
+                        catch (Exception ex) { menuFail++; Log.Warn($"Меню «{it.Name}»: {ex.Message}"); }
                     }
                     if (hidden > 0) ShellMenu.RestartExplorer();
                 }
-                catch (Exception ex) { Log.Warn("Контекстное меню: " + ex.Message); }
-                QueueSet(qMenu, QState.Done);
+                catch (Exception ex) { menuFail++; Log.Warn("Контекстное меню: " + ex.Message); }
+                QueueSet(qMenu, menuFail == 0 ? QState.Done : QState.Fail);
             }
             Log.Head("Готово");
         });
@@ -171,8 +176,8 @@ public partial class MainWindow
 
         var msg = $"Применено настроек: {tOk} из {tweaks.Count}.\n" +
                   (noWinget ? "Программы не установлены. Скачайте «Установщик приложения» из Microsoft Store.\n" : $"Установлено программ: {aOk.Count}." + (aFail.Count > 0 ? " Не удалось: " + string.Join(", ", aFail) + "." : "") + "\n") +
-                  $"Скрыто пунктов меню: {hidden}.\n\nПерезагрузите компьютер, чтобы всё заработало.";
-        if (aFail.Count > 0) Warn(msg, "Перенос"); else Info(msg, "Перенос");
+                  $"Скрыто пунктов меню: {hidden}." + (menuFail > 0 ? $" Не удалось скрыть: {menuFail}." : "") + "\n\nПерезагрузите компьютер, чтобы всё заработало.";
+        if (aFail.Count > 0 || menuFail > 0) Warn(msg, "Перенос"); else Info(msg, "Перенос");
         _appsBuilt = false;
         await BuildTweaksAsync();
         UpdatePlan();

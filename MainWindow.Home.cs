@@ -21,7 +21,7 @@ public partial class MainWindow
         {
             Text = glyph,
             FontFamily = (FontFamily)FindResource("Icons"),
-            FontSize = 15,
+            FontSize = 14,
             Foreground = color,
             Width = 24,
             Margin = new Thickness(0, 2, 8, 0),
@@ -53,9 +53,9 @@ public partial class MainWindow
         }
 
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        sp.Children.Add(new TextBlock { Text = title.Replace('\n', ' '), FontSize = 13.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = B("Text") });
+        sp.Children.Add(new TextBlock { Text = title.Replace('\n', ' '), FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = B("Text") });
         if (!string.IsNullOrEmpty(text))
-            sp.Children.Add(new TextBlock { Text = text, Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap });
+            sp.Children.Add(new TextBlock { Text = text, Style = (Style)FindResource("SubText"), FontSize = 12, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap });
         dp.Children.Add(sp);
         CheckResults.Children.Add(dp);
     }
@@ -83,7 +83,7 @@ public partial class MainWindow
         var bin = _clean.FirstOrDefault(c => c.Recycle);
         if (bin != null && AdvicePolicy.SuggestRecycle(_adviceRecycle))
         {
-            var empty = new Button { Content = "Очистить корзину", Style = (Style)FindResource("Outline"), Padding = new Thickness(12, 5, 12, 5) };
+            var empty = new Button { Content = "Очистить корзину", Style = (Style)FindResource("Outline") };
             empty.Click += (_, _) => Fire(() => CleanSelectedAsync(bin), "Корзина");
             AddResult("", B("Warn"), $"В корзине: {Sh.Size(_adviceRecycle)}", "Перед очисткой проверьте, нет ли там нужных файлов.", action: empty);
         }
@@ -209,7 +209,7 @@ public partial class MainWindow
         if (CheckResults.Children.Count > 0)
             CheckResults.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 12, 0, 10) });
         var row = new DockPanel();
-        var ok = new Button { Content = "Понятно", Style = (Style)FindResource("Ghost"), Padding = new Thickness(12, 5, 12, 5), VerticalAlignment = VerticalAlignment.Center };
+        var ok = new Button { Content = "Понятно", Style = (Style)FindResource("Ghost"), VerticalAlignment = VerticalAlignment.Center };
         ok.Click += (_, _) =>
         {
             _settings.CheckDismissed = true; _settings.Save();
@@ -254,7 +254,7 @@ public partial class MainWindow
                 {
                     Text = "Нажмите «Проверить», чтобы также оценить объём мусора, автозагрузку и настройки Windows.",
                     Style = (Style)FindResource("SubText"),
-                    FontSize = 12.5,
+                    FontSize = 13,
                     TextWrapping = TextWrapping.Wrap
                 });
                 CheckResults.Visibility = Visibility.Visible;
@@ -280,7 +280,7 @@ public partial class MainWindow
         string profile = ProfGame.IsChecked == true ? "gaming" : ProfMin.IsChecked == true ? "minimal" : "recommended";
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         // необратимое (удаление приложений: debloat, widgets…) — только вручную, как в мастере первого запуска
-        var list = _tweaks.Where(t => ids.Contains(t.Id) && t.Applicable(_ctx.S) && t.Risk < 2 && t.CanRevert).ToList();
+        var list = _tweaks.Where(t => ids.Contains(t.Id) && t.Applicable(_ctx.S) && t.Risk < 2 && t.CanRevert && !t.IsApplied(_ctx)).ToList();
         // точка восстановления — только если будут включены настройки «Осторожно»: обычные Merno откатывает сам
         bool doClean = HomeClean.IsChecked == true,
              doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && list.Any(t => t.Risk >= 1 && !t.IsApplied(_ctx));
@@ -421,15 +421,15 @@ public partial class MainWindow
         {
             if (string.IsNullOrWhiteSpace(value) || value == "Unknown") continue;
             var dp = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var ic = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 15, Foreground = B("Accent"), Width = 28, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
+            var ic = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 14, Foreground = B("Accent"), Width = 28, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
             DockPanel.SetDock(ic, Dock.Left);
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = name, FontSize = 12.5, Foreground = B("Sub") });
+            sp.Children.Add(new TextBlock { Text = name, FontSize = 12, Foreground = B("Sub") });
             // длинное значение — «…», нажатие раскрывает его целиком (без всплывающей подсказки)
             var val = new ExpandText(value);
             val.Inner.FontSize = 14; val.Inner.Foreground = B("Text");
             sp.Children.Add(val);
-            if (!string.IsNullOrWhiteSpace(sub)) { var st = new ExpandText(sub); st.Inner.FontSize = 12.5; sp.Children.Add(st); }
+            if (!string.IsNullOrWhiteSpace(sub)) { var st = new ExpandText(sub); st.Inner.FontSize = 12; sp.Children.Add(st); }
             dp.Children.Add(ic); dp.Children.Add(sp);
             HwTags.Children.Add(dp);
         }
@@ -475,11 +475,11 @@ public partial class MainWindow
             var dp = new DockPanel { Margin = new Thickness(0, 0, 0, 9) };
             var ok = new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12, Foreground = B("Ok"), Width = 28, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(ok, Dock.Left);
-            var t = new TextBlock { Text = when, FontSize = 12.5, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+            var t = new TextBlock { Text = when, FontSize = 12, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
             DockPanel.SetDock(t, Dock.Right);
             dp.Children.Add(ok); dp.Children.Add(t);
             var whatTb = new ExpandText(what) { VerticalAlignment = VerticalAlignment.Center };
-            whatTb.Inner.FontSize = 13.5; whatTb.Inner.Foreground = B("Text");
+            whatTb.Inner.FontSize = 14; whatTb.Inner.Foreground = B("Text");
             dp.Children.Add(whatTb);
             HomeRecent.Children.Add(dp);
         }
@@ -513,7 +513,7 @@ public partial class MainWindow
         PlanList.Children.Add(new TextBlock
         {
             Text = "Пока ничего не изменено. Это предварительный список.",
-            Foreground = B("Sub"), FontSize = 12.5, Margin = new Thickness(18, 0, 0, 8), TextWrapping = TextWrapping.Wrap
+            Foreground = B("Sub"), FontSize = 12, Margin = new Thickness(18, 0, 0, 8), TextWrapping = TextWrapping.Wrap
         });
         foreach (var p in preview)
             PlanList.Children.Add(new TextBlock

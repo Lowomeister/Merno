@@ -218,7 +218,7 @@ public partial class MainWindow
             var dp = new DockPanel { LastChildFill = true };
             var badgeText = new TextBlock
             {
-                FontSize = 11.5,
+                FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Accent"),
                 VerticalAlignment = VerticalAlignment.Center
@@ -226,7 +226,7 @@ public partial class MainWindow
             var badge = new Border
             {
                 Background = B("AccentSoft"),
-                CornerRadius = new CornerRadius(9),
+                CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(7, 1, 7, 1),
                 Margin = new Thickness(8, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,

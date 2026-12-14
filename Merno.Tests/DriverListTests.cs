@@ -23,4 +23,46 @@ public class DriverListTests
     [InlineData(1, "Get-CimInstance : Отказано в доступе", false)]
     public void Ответ_со_списком_драйверов(int code, string output, bool ok) =>
         Assert.Equal(ok, Drivers.ListAnswerOk(code, output));
+
+    [Fact]
+    public void Каталог_драйверов_загружается_и_проверяет_хорошие_и_проблемные_версии()
+    {
+        Assert.True(Drivers.IsGood("617.42"));
+        Assert.True(Drivers.IsGood("591.86"));
+        Assert.False(Drivers.IsGood("566.36"));
+
+        Assert.NotNull(Drivers.BadFor("621.01", "NVIDIA GeForce RTX 5080"));
+        Assert.Null(Drivers.BadFor("621.01", "NVIDIA GeForce RTX 4070"));
+        Assert.NotNull(Drivers.BadFor("595.59", "NVIDIA GeForce RTX 3060"));
+    }
+
+    [Fact]
+    public void Подбор_игровых_драйверов_учитывает_серию_и_расширенный_режим()
+    {
+        var rtx30Basic = Drivers.GameDrivers("NVIDIA GeForce RTX 3060", laptop: false, expert: false);
+        Assert.Contains(rtx30Basic, d => d.Version == "581.94");
+        Assert.DoesNotContain(rtx30Basic, d => d.Version == "566.36");
+
+        var rtx30Expert = Drivers.GameDrivers("NVIDIA GeForce RTX 3060", laptop: false, expert: true);
+        Assert.Contains(rtx30Expert, d => d.Version == "566.36");
+
+        var rtx50Expert = Drivers.GameDrivers("NVIDIA GeForce RTX 5080", laptop: false, expert: true);
+        Assert.DoesNotContain(rtx50Expert, d => d.Version == "566.36");
+        Assert.DoesNotContain(rtx50Expert, d => d.Version == "581.94");
+
+        var amdBasic = Drivers.AmdGameDrivers("AMD Radeon RX 7800 XT", expert: false);
+        Assert.Contains(amdBasic, d => d.Version == "26.8.1");
+        Assert.DoesNotContain(amdBasic, d => d.Version == "26.3.1");
+
+        var amdExpert = Drivers.AmdGameDrivers("AMD Radeon RX 7800 XT", expert: true);
+        Assert.Contains(amdExpert, d => d.Version == "26.3.1");
+    }
+
+    [Theory]
+    [InlineData("https://www.amd.com/ru/support/download/drivers.html", true)]
+    [InlineData("https://us.download.nvidia.com/Windows/566.36/566.36-desktop.exe", true)]
+    [InlineData("http://www.amd.com/drivers", false)]
+    [InlineData("https://evil.example/driver.exe", false)]
+    public void Проверка_доверенных_ссылок_драйверов(string url, bool expected) =>
+        Assert.Equal(expected, Drivers.IsTrustedDriverUrl(url));
 }

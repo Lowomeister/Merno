@@ -70,7 +70,7 @@ public partial class MainWindow : Window
         {
             var row = new Border
             {
-                Style = (Style)FindResource("GroupedRow"),
+                Style = (Style)FindResource("RowStatic"),
                 BorderThickness = last ? new Thickness(0) : new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(14, 10, 14, 10)
             };
@@ -82,7 +82,7 @@ public partial class MainWindow : Window
             {
                 Text = t.Name,
                 FontWeight = FontWeights.SemiBold,
-                FontSize = 13.5,
+                FontSize = 14,
                 Foreground = B("Text"),
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
@@ -100,7 +100,7 @@ public partial class MainWindow : Window
             var value = new TextBlock
             {
                 Text = Temps.Text(t.C),
-                FontSize = t.C.HasValue ? 15 : 12.5,
+                FontSize = t.C.HasValue ? 14 : 12,
                 FontWeight = t.C.HasValue ? FontWeights.SemiBold : FontWeights.Normal,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 TextAlignment = TextAlignment.Right,
@@ -127,7 +127,7 @@ public partial class MainWindow : Window
                     if (values.TryGetValue(i.ToString(), out var v) && all[i] is var t)
                     {
                         v.Value.Text = Temps.Text(t.C); v.Value.Foreground = TempPaint(t.C);
-                        v.Value.FontSize = t.C.HasValue ? 15 : 12.5;
+                        v.Value.FontSize = t.C.HasValue ? 14 : 12;
                         v.Value.FontWeight = t.C.HasValue ? FontWeights.SemiBold : FontWeights.Normal;
                         v.Sub.Text = Sub(t); v.Sub.Visibility = v.Sub.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
                     }

@@ -13,12 +13,17 @@ internal static class SafeBoot
     private static extern int GetSystemMetrics(int index);
     internal static bool NormalBoot => GetSystemMetrics(67) == 0;
     internal static string PendingFile => Path.Combine(Log.DataDir, "safe-boot-entry.txt");
+    internal static bool HasPending => File.Exists(PendingFile);
     internal static void Remember(string id) => AtomicFile.Write(PendingFile, id);
-    internal static bool CleanupStored()
+    internal static bool CleanupStored() => CleanupStored(PendingFile, Environment.IsPrivilegedProcess, NormalBoot,
+        command => Sh.Run(Sh.Sys32("bcdedit.exe"), command, 20_000));
+
+    internal static bool CleanupStored(string pendingFile, bool isPrivileged, bool normalBoot, Func<string, (int Code, string Output)> run)
     {
-        if (!File.Exists(PendingFile)) return true;
-        bool removed = Cleanup(command => Sh.Run(Sh.Sys32("bcdedit.exe"), command, 20_000), File.ReadAllText(PendingFile).Trim(), NormalBoot);
-        if (removed) File.Delete(PendingFile);
+        if (!File.Exists(pendingFile)) return true;
+        if (!isPrivileged) return false;
+        bool removed = Cleanup(run, File.ReadAllText(pendingFile).Trim(), normalBoot);
+        if (removed) File.Delete(pendingFile);
         return removed;
     }
     internal static bool Cleanup(Func<string, (int Code, string Output)> run, string? id, bool normal)
