@@ -45,11 +45,10 @@ public partial class MainWindow
             firstCat = false;
             AppsList.Children.Add(head);
             AppsCats.Children.Add(CategoryLink(cat, grp.Count(), head));
-            var surface = MakeGroupedSurface(out var stack);
-            foreach (var a in grp) stack.Children.Add(AppRow(a, installed.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
-                register: cb => _appChecks[a.name] = cb, grouped: true));
-            UpdateGroupDividers(stack);
-            AppsList.Children.Add(surface);
+            var grid = MakeShowcaseGrid();
+            foreach (var a in grp) grid.Children.Add(AppRow(a, installed.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
+                register: cb => _appChecks[a.name] = cb, grouped: true, card: true));
+            AppsList.Children.Add(grid);
         }
         UpdateSelBars();
         _appsBuilt = true;
@@ -639,42 +638,78 @@ public partial class MainWindow
             SetStatus("Не получилось обновить: " + string.Join(", ", failed.Concat(stuckNow)));
     }
 
-    private FrameworkElement AppIcon(AppItem a)
+    /// <summary>Адаптивная витрина карточек программ: 3 колонки на широком экране, 2 на 1366px, 1 на узком.</summary>
+    private static System.Windows.Controls.Primitives.UniformGrid MakeShowcaseGrid()
+    {
+        var g = new System.Windows.Controls.Primitives.UniformGrid
+        {
+            Columns = 3,
+            Margin = new Thickness(0, 0, -10, 6)
+        };
+        g.SizeChanged += (_, e) =>
+        {
+            int cols = e.NewSize.Width >= 960 ? 3 : e.NewSize.Width >= 580 ? 2 : 1;
+            if (g.Columns != cols) g.Columns = cols;
+        };
+        return g;
+    }
+
+    private FrameworkElement AppIcon(AppItem a, double size = 24)
     {
         var tones = new[] { "#2F5D57", "#3B4F6B", "#5B4A6E", "#6B4F3A", "#3F5F3F", "#5E3F4A" };
         var nm = a.name ?? "?";
         int h = 0; foreach (var c in nm) h = h * 31 + c;
         var letter = nm.TrimStart('.', ' ').FirstOrDefault(char.IsLetterOrDigit);
-        var box = new Border { Width = 24, Height = 24, CornerRadius = new CornerRadius(5), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center,
+        var box = new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size >= 30 ? 7 : 5), Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center,
                                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(tones[Math.Abs(h % tones.Length)])),
-                               Child = new TextBlock { Text = char.ToUpper(letter == default ? '?' : letter).ToString(), FontWeight = FontWeights.SemiBold, FontSize = 12,
+                               Child = new TextBlock { Text = char.ToUpper(letter == default ? '?' : letter).ToString(), FontWeight = FontWeights.SemiBold, FontSize = size >= 30 ? 14 : 12,
                                                        Foreground = B("Text"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
         Fire(() => LoadIcon(a, box), "Значок программы");
         return box;
     }
 
     private Border AppRow(AppItem a, bool isInst, string siteLabel, List<(AppItem App, Action? MarkDone)>? track = null, string installLabel = "Установить", bool removable = false, bool showUninstall = false,
-                          HashSet<string>? selectableSet = null, Action<CheckBox>? register = null, bool grouped = false, bool compactSingleLine = false)
+                          HashSet<string>? selectableSet = null, Action<CheckBox>? register = null, bool grouped = false, bool compactSingleLine = false, bool card = false)
     {
-        var row = grouped
-            ? new Border
+        Border row;
+        if (card)
+        {
+            row = new Border
+            {
+                Background = B("Panel"),
+                BorderBrush = B("Line"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14, 12, 14, 11),
+                Margin = new Thickness(0, 0, 10, 10)
+            };
+            row.MouseEnter += (_, _) => row.Background = B("CardHover");
+            row.MouseLeave += (_, _) => row.Background = B("Panel");
+        }
+        else if (grouped)
+        {
+            row = new Border
             {
                 Style = (Style)FindResource("GroupedRow"),
                 Padding = compactSingleLine ? new Thickness(14, 8, 14, 8) : new Thickness(14, 9, 14, 9),
                 MinHeight = compactSingleLine ? 44 : 46
-            }
-            : new Border { Style = (Style)FindResource("Row") };
+            };
+        }
+        else
+        {
+            row = new Border { Style = (Style)FindResource("Row") };
+        }
         var dp = new DockPanel();
-        var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = card ? new Thickness(0) : new Thickness(12, 0, 0, 0) };
         DockPanel.SetDock(btns, Dock.Right);
         // в табличном режиме: отдельная спокойная колонка статуса «● Установлена» перед кнопкой действия
         var state = new TextBlock { Foreground = B("Sub"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, grouped && isInst ? 12 : 8, 0) };
-        if (grouped && isInst)
+        if (grouped && isInst && !card)
         {
             state.Inlines.Add(new System.Windows.Documents.Run("●") { FontSize = 9, Foreground = B("Ok") });
             state.Inlines.Add(new System.Windows.Documents.Run(" Установлена"));
         }
-        btns.Children.Add(state);
+        if (!card) btns.Children.Add(state);
         // Spotify ставится своим установщиком, поэтому кнопка есть даже без winget
         bool canAuto = a.loader == "spotify" || (_wingetOk && !string.IsNullOrEmpty(a.winget));
         if (canAuto && !isInst)
@@ -704,8 +739,8 @@ public partial class MainWindow
                         if (showUninstall || removable)
                         {
                             track?.RemoveAll(x => x.App == a);
-                            var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine);
-                            next.BorderThickness = row.BorderThickness;
+                            var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
+                            if (!card) next.BorderThickness = row.BorderThickness;
                             SwapRow(row, next);
                         }
                         else { state.Text = "Установлено"; inst.Visibility = Visibility.Collapsed; track?.RemoveAll(x => x.App == a); }
@@ -730,8 +765,8 @@ public partial class MainWindow
                     if (showUninstall || removable)
                     {
                         track?.RemoveAll(x => x.App == a);
-                        var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine);
-                        next.BorderThickness = row.BorderThickness;
+                        var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
+                        if (!card) next.BorderThickness = row.BorderThickness;
                         SwapRow(row, next);
                     }
                     else { state.Text = "Установлено"; inst.Visibility = Visibility.Collapsed; track?.RemoveAll(x => x.App == a); }
@@ -773,8 +808,8 @@ public partial class MainWindow
                         UpdateSelBars();
                         SetStatus($"Удалено: {a.name}");
                     }
-                    var next = AppRow(a, !gone, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine);
-                    next.BorderThickness = row.BorderThickness;
+                    var next = AppRow(a, !gone, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
+                    if (!card) next.BorderThickness = row.BorderThickness;
                     SwapRow(row, next);
                     return;
                 }
@@ -791,8 +826,8 @@ public partial class MainWindow
                     UpdateSelBars();
                     SetStatus($"Удалено: {a.name}");
                 }
-                var swapped = AppRow(a, still, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine);
-                swapped.BorderThickness = row.BorderThickness;
+                var swapped = AppRow(a, still, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
+                if (!card) swapped.BorderThickness = row.BorderThickness;
                 SwapRow(row, swapped);
             };
             btns.Children.Add(del);
@@ -819,6 +854,122 @@ public partial class MainWindow
                 more.Click += (_, _) => { menu.PlacementTarget = more; menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom; menu.IsOpen = true; };
                 btns.Children.Add(more);
             }
+        }
+        if (card)
+        {
+            var cardGrid = new Grid();
+            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var head = new DockPanel();
+            if (selectableSet != null)
+            {
+                var cb = new CheckBox
+                {
+                    Style = (Style)FindResource("Check"),
+                    IsChecked = selectableSet.Contains(a.name),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(8, 2, 0, 0)
+                };
+                DockPanel.SetDock(cb, Dock.Right);
+                if (!isInst && !canAuto) cb.Visibility = Visibility.Hidden;
+                else
+                {
+                    cb.Checked += (_, _) => OnSelChanged(a.name, selectableSet, true);
+                    cb.Unchecked += (_, _) => OnSelChanged(a.name, selectableSet, false);
+                    register?.Invoke(cb);
+                }
+                head.Children.Add(cb);
+            }
+
+            var cardIcon = AppIcon(a, size: 32);
+            DockPanel.SetDock(cardIcon, Dock.Left);
+            head.Children.Add(cardIcon);
+
+            var titleBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            titleBox.Children.Add(new TextBlock
+            {
+                Text = a.name ?? "",
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 14,
+                Foreground = B("Text"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap,
+                ToolTip = a.name
+            });
+            var statusLine = new TextBlock { FontSize = 11.5, Foreground = B("Sub"), Margin = new Thickness(0, 2, 0, 0) };
+            if (isInst)
+            {
+                statusLine.Inlines.Add(new System.Windows.Documents.Run("● ") { FontSize = 8.5, Foreground = B("Ok") });
+                statusLine.Inlines.Add(new System.Windows.Documents.Run("Установлена") { Foreground = B("Ok") });
+            }
+            else if (a.trusted)
+            {
+                statusLine.Inlines.Add(new System.Windows.Documents.Run("★ Проверено") { Foreground = B("Accent") });
+            }
+            else if (!string.IsNullOrEmpty(a.author))
+            {
+                statusLine.Text = a.author;
+            }
+            else
+            {
+                statusLine.Text = "Не установлена";
+                statusLine.Opacity = 0.7;
+            }
+            titleBox.Children.Add(statusLine);
+            head.Children.Add(titleBox);
+            Grid.SetRow(head, 0);
+            cardGrid.Children.Add(head);
+
+            string cardSub = !string.IsNullOrEmpty(a.desc) ? a.desc : (!string.IsNullOrEmpty(a.version) ? "Версия " + a.version : "");
+            if (cardSub.Length > 0)
+            {
+                var descBlock = new TextBlock
+                {
+                    Text = Typo.Nbsp(cardSub) ?? cardSub,
+                    FontSize = 12,
+                    Foreground = B("Sub"),
+                    Opacity = 0.85,
+                    Margin = new Thickness(0, 10, 0, 12),
+                    TextWrapping = TextWrapping.Wrap,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxHeight = 34,
+                    ToolTip = cardSub
+                };
+                Grid.SetRow(descBlock, 1);
+                cardGrid.Children.Add(descBlock);
+            }
+
+            var foot = new Border
+            {
+                BorderBrush = B("Line"),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Padding = new Thickness(0, 9, 0, 0)
+            };
+            var footDp = new DockPanel();
+            DockPanel.SetDock(btns, Dock.Right);
+            footDp.Children.Add(btns);
+            if (!string.IsNullOrEmpty(a.winget))
+            {
+                footDp.Children.Add(new TextBlock
+                {
+                    Text = a.winget,
+                    FontFamily = MonoFont,
+                    FontSize = 10.5,
+                    Foreground = B("Sub"),
+                    Opacity = 0.55,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 0, 8, 0)
+                });
+            }
+            foot.Child = footDp;
+            Grid.SetRow(foot, 2);
+            cardGrid.Children.Add(foot);
+
+            row.Child = cardGrid;
+            return row;
         }
         if (selectableSet != null)
         {
