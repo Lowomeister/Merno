@@ -34,7 +34,8 @@ public static class CrashReport
     private static readonly NativeFilterDelegate _nativeFilter = NativeFilter;
     private static readonly IntPtr _nativeFilterPtr = Marshal.GetFunctionPointerForDelegate(_nativeFilter);
 
-    private static string MarkerFile => Path.Combine(Log.DataDir, "crash-last.txt");
+    private static string StorageDir => Log.WritableDataDir;
+    private static string MarkerFile => Path.Combine(StorageDir, "crash-last.txt");
 
     /// <summary>Можно ли писать файлы. Читается при запуске — в момент сбоя настройки не читаем. В режиме снимков выключено.</summary>
     private static volatile bool _enabled;
@@ -94,7 +95,8 @@ public static class CrashReport
             }
 
             string module = ModuleAt(address);
-            File.WriteAllText(Path.Combine(Log.DataDir, "crash-pending-" + DateTime.UtcNow.Ticks + ".txt"),
+            Directory.CreateDirectory(StorageDir);
+            File.WriteAllText(Path.Combine(StorageDir, "crash-pending-" + DateTime.UtcNow.Ticks + ".txt"),
                 "NATIVE|" + code.ToString("X8") + "|" + address.ToString("X") + "|" + module);
         }
         catch { /* отчёт о сбое не должен мешать Windows закрыть процесс */ }
@@ -169,10 +171,23 @@ public static class CrashReport
         catch { /* отчёт о сбое не должен ронять программу */ }
     }
 
-    private static string[] PendingFiles()
+    private static string[] PendingFiles() => PendingFilesIn(StorageDir, Log.DataDir);
+
+    internal static string[] PendingFilesIn(params string[] dirs)
     {
-        try { return Directory.GetFiles(Log.DataDir, "crash-pending-*.txt"); }
-        catch { return Array.Empty<string>(); }
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>();
+        foreach (var dir in dirs)
+        {
+            if (string.IsNullOrWhiteSpace(dir) || !seen.Add(dir)) continue;
+            try
+            {
+                if (Directory.Exists(dir))
+                    result.AddRange(Directory.GetFiles(dir, "crash-pending-*.txt"));
+            }
+            catch { }
+        }
+        return result.ToArray();
     }
 
     /// <summary>Текст отчёта: без журнала и без путей пользователя.</summary>
@@ -244,12 +259,14 @@ public static class CrashReport
     }
 
     /// <summary>Отчёт — на диск до следующего запуска: тогда Merno предложит его скопировать.</summary>
-    private static string? WritePending(string signature, string text)
+    private static string? WritePending(string signature, string text) => WritePendingTo(StorageDir, signature, text);
+
+    internal static string? WritePendingTo(string dir, string signature, string text)
     {
         try
         {
-            Directory.CreateDirectory(Log.DataDir);
-            string path = Path.Combine(Log.DataDir, "crash-pending-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".txt");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "crash-pending-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + ".txt");
             File.WriteAllText(path, "SIG:" + signature + "\n" + text, new UTF8Encoding(false));
             return path;
         }
@@ -302,7 +319,16 @@ public static class CrashReport
         try
         {
             if (AppSettings.ReadOnly || MainWindow.ShotDir != null) return null;
-            string[] files = PendingFiles();
+            return TakePendingFrom(MarkerFile, StorageDir, Log.DataDir);
+        }
+        catch { return null; }
+    }
+
+    internal static string? TakePendingFrom(string markerFile, params string[] dirs)
+    {
+        try
+        {
+            string[] files = PendingFilesIn(dirs);
             if (files.Length == 0) return null;
             string? offer = null;
             // самый свежий первым
@@ -313,7 +339,7 @@ public static class CrashReport
                     if (offer == null)
                     {
                         var (signature, text) = ReadPending(File.ReadAllText(f, Encoding.UTF8));
-                        if (ShouldOffer(signature)) { Remember(signature); offer = text; }
+                        if (ShouldOffer(signature, markerFile)) { Remember(signature, markerFile); offer = text; }
                     }
                 }
                 catch { }
@@ -330,12 +356,12 @@ public static class CrashReport
     private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
 
     /// <summary>Ту же ошибку не предлагаем чаще раза в сутки (защита от цикла падений при запуске).</summary>
-    private static bool ShouldOffer(string signature)
+    private static bool ShouldOffer(string signature, string markerFile)
     {
         try
         {
-            if (!File.Exists(MarkerFile)) return true;
-            var parts = File.ReadAllText(MarkerFile).Split('|');
+            if (!File.Exists(markerFile)) return true;
+            var parts = File.ReadAllText(markerFile).Split('|');
             if (parts.Length == 2 && parts[0] == signature && long.TryParse(parts[1], out long ticks))
                 return DateTime.UtcNow.Ticks - ticks > TimeSpan.FromHours(24).Ticks;
         }
@@ -343,8 +369,14 @@ public static class CrashReport
         return true;
     }
 
-    private static void Remember(string signature)
+    private static void Remember(string signature, string markerFile)
     {
-        try { File.WriteAllText(MarkerFile, signature + "|" + DateTime.UtcNow.Ticks); } catch { }
+        try
+        {
+            var dir = Path.GetDirectoryName(markerFile);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(markerFile, signature + "|" + DateTime.UtcNow.Ticks);
+        }
+        catch { }
     }
 }

@@ -167,7 +167,7 @@ public partial class MainWindow
         }
         else
         {
-            box.Child = new TextBlock { Text = glyph, Style = (Style)FindResource("IconGlyph"), FontSize = 15.5 };
+            box.Child = new TextBlock { Text = glyph, Style = (Style)FindResource("IconGlyph"), FontSize = 14 };
         }
         return box;
     }
@@ -245,7 +245,7 @@ public partial class MainWindow
     {
         var tile = new Button
         {
-            Style = (Style)PageQuick.FindResource("QuickLauncherTile"),
+            Style = (Style)PageQuick.FindResource("QuickTile"),
             ToolTip = string.IsNullOrWhiteSpace(it.Info) ? it.Name : $"{it.Name}\n{it.Info}"
         };
 
@@ -263,7 +263,7 @@ public partial class MainWindow
         sp.Children.Add(new TextBlock
         {
             Text = it.Name,
-            FontSize = 13.5,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text"),
             TextTrimming = TextTrimming.CharacterEllipsis,
@@ -287,7 +287,7 @@ public partial class MainWindow
         {
             Text = "\uE8A7",
             FontFamily = (FontFamily)FindResource("Icons"),
-            FontSize = 11.5,
+            FontSize = 11,
             Foreground = B("Sub"),
             Opacity = 0.55,
             VerticalAlignment = VerticalAlignment.Center,
@@ -312,7 +312,7 @@ public partial class MainWindow
         {
             Content = "\uE712",
             FontFamily = (FontFamily)FindResource("Icons"),
-            Style = (Style)PageQuick.FindResource("QuickTileMoreBtn"),
+            Style = (Style)PageQuick.FindResource("GhostCompact"),
             Margin = new Thickness(2, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
             ToolTip = "Ещё"
@@ -352,7 +352,7 @@ public partial class MainWindow
         // «Меню как в Windows 10» — то же, что в «Контекстном меню», чтобы включать в один клик
         if (ShowMenuToggleInQuick)   // переключатель вида меню живёт в «Контекстном меню» — здесь не дублируем
         {
-            var row = new Border { Style = (Style)FindResource("Plate") };
+            var row = new Border { Style = (Style)FindResource("RowStatic") };
             var dp = new DockPanel();
             var sw = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = ShellMenu.ClassicEnabled(), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
             DockPanel.SetDock(sw, Dock.Left);
@@ -642,7 +642,7 @@ public partial class MainWindow
         var list = new StackPanel { Margin = new Thickness(24, 0, 24, 12) };
         foreach (var grp in QuickCatalog.GroupBy(p => p.Group))
         {
-            list.Children.Add(new TextBlock { Text = grp.Key, Style = (Style)FindResource("H2"), FontSize = 16, Margin = new Thickness(0, 16, 0, 6) });
+            list.Children.Add(new TextBlock { Text = grp.Key, Style = (Style)FindResource("H2"), FontSize = 18, Margin = new Thickness(0, 16, 0, 6) });
             var wrap = new WrapPanel();
             foreach (var p in grp)
             {
@@ -656,7 +656,7 @@ public partial class MainWindow
 
         var root = new DockPanel { Background = B("Bg") };
         var headPanel = new StackPanel { Margin = new Thickness(24, 20, 24, 8) };
-        headPanel.Children.Add(new TextBlock { Text = "Мои окна Windows", Style = (Style)FindResource("H2"), FontSize = 20 });
+        headPanel.Children.Add(new TextBlock { Text = "Мои окна Windows", Style = (Style)FindResource("H2"), FontSize = 18 });
         headPanel.Children.Add(new TextBlock { Text = "Отметьте, что показывать в «Быстром доступе». Свои программы и сайты добавляются справа на странице.",
                                                Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 4, 0, 0) });
         DockPanel.SetDock(headPanel, Dock.Top);

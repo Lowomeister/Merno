@@ -37,6 +37,41 @@ internal static class TrustedDataDirectory
         return security;
     }
 
+    /// <summary>Protected per-user DACL for writable non-admin data (logs, crash reports, update markers).</summary>
+    internal static DirectorySecurity UserSecurity()
+    {
+        var security = new DirectorySecurity();
+        security.SetAccessRuleProtection(true, false);
+        var inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+        var me = WindowsIdentity.GetCurrent().User;
+        if (me != null)
+        {
+            security.SetOwner(me);
+            security.AddAccessRule(new FileSystemAccessRule(me, FileSystemRights.FullControl,
+                inherit, PropagationFlags.None, AccessControlType.Allow));
+        }
+        foreach (var sid in new[] { Admins, SystemSid })
+            security.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
+                inherit, PropagationFlags.None, AccessControlType.Allow));
+        return security;
+    }
+
+    /// <summary>Prepares a per-user writable data directory, rejecting reparse points on the path or ancestors.</summary>
+    internal static void PrepareUserDirectory(string path)
+    {
+        path = Path.GetFullPath(path);
+        RejectReparseAncestors(path);
+        if (File.Exists(path))
+            throw new IOException("Путь пользовательской папки данных занят файлом: " + path);
+        if (Directory.Exists(path))
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Пользовательская папка данных является ссылкой: " + path);
+            return;
+        }
+        new DirectoryInfo(path).Create(UserSecurity());
+    }
+
     internal static bool TrustedSecurity(FileSystemSecurity security, bool root)
     {
         if (security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner) return false;

@@ -66,20 +66,40 @@ public partial class MainWindow
 
     /// <summary>Массовое действие целиком: очередь внизу, работа в фоне (Busy), пункт за пунктом.
     /// work — для одного пункта, возвращает успех и причину неудачи. false — не запущено (Merno занят).</summary>
-    private async Task<bool> QueueRun<T>(string title, string busyText, IList<T> items, Func<T, string> name, Func<T, (bool Ok, string? Note)> work)
+    private async Task<bool> QueueRun<T>(string title, string busyText, IList<T> items, Func<T, string> name, Func<T, (bool Ok, string? Note)> work,
+                                         List<string>? failed = null, List<string>? incomplete = null)
     {
         if (_busy) { SetStatus("Дождитесь завершения текущего действия"); return false; }
         QueueStart(title, items.Select(name));
+        var states = new QState[items.Count];
         bool ran = await Busy(busyText, () =>
         {
             for (int i = 0; i < items.Count; i++)
             {
                 if (_qStop) break;
+                states[i] = QState.Now;
                 QueueSet(i, QState.Now);
-                try { var (ok, note) = work(items[i]); QueueSet(i, ok ? QState.Done : QState.Fail, note); }
-                catch (Exception ex) { Log.Warn($"{name(items[i])}: {ex.Message}"); QueueSet(i, QState.Fail, ForPerson(ex)); }
+                try
+                {
+                    var (ok, note) = work(items[i]);
+                    states[i] = ok ? QState.Done : QState.Fail;
+                    if (!ok && failed != null) lock (failed) failed.Add(name(items[i]));
+                    QueueSet(i, states[i], note);
+                }
+                catch (Exception ex)
+                {
+                    states[i] = QState.Fail;
+                    if (failed != null) lock (failed) failed.Add(name(items[i]));
+                    Log.Warn($"{name(items[i])}: {ex.Message}");
+                    QueueSet(i, QState.Fail, ForPerson(ex));
+                }
             }
         });
+        if (incomplete != null)
+        {
+            for (int i = 0; i < items.Count; i++)
+                if (states[i] == QState.Wait || states[i] == QState.Now) incomplete.Add(name(items[i]));
+        }
         await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);   // дождаться последних QueueSet
         QueueFinish();
         return ran;
@@ -177,34 +197,68 @@ public partial class MainWindow
     // ---------- А: карточка в «Программах» ----------
     private TextBlock? _instNowText;
 
+    internal static (string Title, double ProgressPercent, bool IsFullSuccess, string Summary) SummarizeQueueCard(
+        string queueTitle, bool running, int done, int fails, int wait, int currentIndex,
+        string nowLine, IReadOnlyList<string> failedNames, IReadOnlyList<string> waitNames)
+    {
+        int n = Math.Max(1, done + fails + wait);
+        if (running)
+        {
+            double pctRun = Math.Min(99, (done + fails + (currentIndex >= 0 ? 0.35 : 0)) * 100.0 / n);
+            return (queueTitle, pctRun, false, nowLine);
+        }
+
+        double pct = (done + fails) * 100.0 / n;
+        bool fullSuccess = fails == 0 && wait == 0 && done > 0;
+        string title = fails > 0
+            ? queueTitle + ": есть ошибки"
+            : wait > 0
+                ? queueTitle + ": остановлено"
+                : (queueTitle == "Удаление" ? "Всё удалено" : "Всё установлено");
+
+        string summary;
+        if (fails > 0 && wait > 0)
+            summary = "Не получилось: " + string.Join(", ", failedNames) + ". Остановлено: " + string.Join(", ", waitNames);
+        else if (fails > 0)
+            summary = "Не получилось: " + string.Join(", ", failedNames);
+        else if (wait > 0)
+            summary = "Остановлено. Остались в очереди: " + string.Join(", ", waitNames);
+        else
+            summary = "Можно пользоваться.";
+
+        return (title, pct, fullSuccess, summary);
+    }
+
     private void RenderInstCard()
     {
         if (_q == null || _q.Count == 0 || !_qCard) { InstCard.Visibility = Visibility.Collapsed; _instNowText = null; return; }
         InstCard.Visibility = Visibility.Visible;
         InstCardBody.Children.Clear();
-        int n = _q.Count, done = _q.Count(x => x.State == QState.Done), fails = _q.Count(x => x.State == QState.Fail), idx = _q.FindIndex(x => x.State == QState.Now);
+        int n = _q.Count, done = _q.Count(x => x.State == QState.Done), fails = _q.Count(x => x.State == QState.Fail),
+            wait = _q.Count(x => x.State == QState.Wait), idx = _q.FindIndex(x => x.State == QState.Now);
+
+        var card = SummarizeQueueCard(_qTitle, _qRunning, done, fails, wait, idx, NowLine(),
+            _q.Where(x => x.State == QState.Fail).Select(x => x.Name).ToList(),
+            _q.Where(x => x.State == QState.Wait).Select(x => x.Name).ToList());
 
         var head = new DockPanel();
         var cnt = new TextBlock { Text = _qRunning ? $"{(idx >= 0 ? idx + 1 : done)} из {n}" : $"{done} из {n}", Style = (Style)FindResource("SubText"), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(cnt, Dock.Right); head.Children.Add(cnt);
-        string title = _qRunning ? _qTitle : fails > 0 ? _qTitle + ": есть ошибки" : (_qTitle == "Удаление" ? "Всё удалено" : "Всё установлено");
-        head.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 15, Foreground = B("Text") });
+        head.Children.Add(new TextBlock { Text = card.Title, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text") });
         InstCardBody.Children.Add(head);
 
-        double pct = _qRunning ? Math.Min(99, (done + fails + (idx >= 0 ? 0.35 : 0)) * 100.0 / n) : 100;
-        var bar = new ProgressBar { Minimum = 0, Maximum = 100, Value = pct, Height = 6, Margin = new Thickness(0, 10, 0, 0) };
-        if (!_qRunning) bar.Foreground = fails > 0 ? B("Warn") : B("Ok");
+        var bar = new ProgressBar { Minimum = 0, Maximum = 100, Value = card.ProgressPercent, Height = 6, Margin = new Thickness(0, 10, 0, 0) };
+        if (!_qRunning) bar.Foreground = card.IsFullSuccess ? B("Ok") : B("Warn");
         InstCardBody.Children.Add(bar);
 
-        _instNowText = new TextBlock { Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 8, 0, 4), TextWrapping = TextWrapping.Wrap,
-                                       Text = _qRunning ? NowLine() : fails > 0 ? "Не получилось: " + string.Join(", ", _q.Where(x => x.State == QState.Fail).Select(x => x.Name)) : "Можно пользоваться." };
+        _instNowText = new TextBlock { Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 8, 0, 4), TextWrapping = TextWrapping.Wrap, Text = card.Summary };
         InstCardBody.Children.Add(_instNowText);
         foreach (var it in _q) InstCardBody.Children.Add(QRow(it));
 
         var btns = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         if (_qRunning)
         {
-            var stop = new Button { Content = _qStop ? "Остановлю после текущей" : "Остановить после текущей", IsEnabled = !_qStop, Margin = new Thickness(0, 0, 8, 0) };
+            var stop = new Button { Content = _qStop ? "Остановлю после текущей" : "Остановить после текущей", Style = (Style)FindResource("ActionNeutral"), IsEnabled = !_qStop, Margin = new Thickness(0, 0, 8, 0) };
             stop.Click += (_, _) => { _qStop = true; RenderInstCard(); };
             btns.Children.Add(stop);
         }
@@ -213,12 +267,12 @@ public partial class MainWindow
             var failed = _q.Where(x => x.State == QState.Fail || x.State == QState.Wait).Select(x => x.Name).ToList();
             if (failed.Count > 0 && _qRetry != null)
             {
-                var again = new Button { Content = "Повторить для неудавшихся", Style = (Style)FindResource("Outline"), Margin = new Thickness(0, 0, 8, 0) };
+                var again = new Button { Content = "Повторить для неудавшихся", Style = (Style)FindResource("ActionInstall"), Margin = new Thickness(0, 0, 8, 0) };
                 var retry = _qRetry;
                 again.Click += (_, _) => Fire(() => retry(failed), "Повтор установки");
                 btns.Children.Add(again);
             }
-            var hide = new Button { Content = "Скрыть" };
+            var hide = new Button { Content = "Скрыть", Style = (Style)FindResource("ActionNeutral") };
             hide.Click += (_, _) => { _q = null; RenderInstAll(); };
             btns.Children.Add(hide);
         }

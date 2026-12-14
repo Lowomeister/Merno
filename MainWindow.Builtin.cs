@@ -33,7 +33,7 @@ public partial class MainWindow
             var sp = new StackPanel { Orientation = Orientation.Horizontal };
             sp.Children.Add(new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 8, 0) });
             sp.Children.Add(new TextBlock { Text = "Сортировка: " + opts[Cur()], VerticalAlignment = VerticalAlignment.Center });
-            sp.Children.Add(new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 9, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 2, 0, 0) });
+            sp.Children.Add(new TextBlock { Text = "", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 11, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 2, 0, 0) });
             btn.Content = sp;
         }
         Label();
@@ -99,9 +99,9 @@ public partial class MainWindow
         foreach (var b in list.OrderBy(x => x.TweakId != null).ThenBy(x => x.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             var app = b;
-            var row = new Border { Style = (Style)FindResource("Row"), Tag = b.Name + " " + string.Join(" ", b.Pkgs) };
+            var row = new Border { Style = (Style)FindResource("RowStatic"), Tag = b.Name + " " + string.Join(" ", b.Pkgs) };
             var dp = new DockPanel();
-            var del = new Button { Content = "Удалить", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+            var del = new Button { Content = "Удалить", Style = (Style)FindResource("ActionRemove"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
             del.Click += (_, _) => Fire(() => RemoveBuiltinAsync(new List<BuiltinApp> { app }), "Встроенные приложения");
             DockPanel.SetDock(del, Dock.Right);
             var cb = new CheckBox { Style = (Style)FindResource("Check"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
@@ -113,7 +113,7 @@ public partial class MainWindow
             sp.Children.Add(b.Danger != null ? new TitleLine(name, Chip("Для опытных", "Bad")) : new TitleLine(name));
             sp.Children.Add(new ExpandText(Typo.Nbsp(b.Desc) ?? "") { Margin = new Thickness(0, 3, 0, 0) });
             if (b.Danger != null)
-                sp.Children.Add(new TextBlock { Text = Typo.Nbsp(b.Danger), Foreground = B("Bad"), FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+                sp.Children.Add(new TextBlock { Text = Typo.Nbsp(b.Danger), Foreground = B("Bad"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             dp.Children.Add(del); dp.Children.Add(cb); dp.Children.Add(sp);
             row.Child = dp;
             UnList.Children.Add(row);
@@ -135,15 +135,10 @@ public partial class MainWindow
         if (!ok) return;
         if (!App.IsAdmin)
         {
-            bool needPoint = items.Any(b => b.TweakId != null && TweakById(b.TweakId)?.CanRevert == false);
-            var job = new ElevatedJob
-            {
-                RestorePoint = needPoint,
-                Apply = items.Select(b => b.TweakId).OfType<string>().Distinct().ToList(),
-                UninstallApps = items.Where(b => b.TweakId == null).Select(b => b.Name).ToList()
-            };
+            var job = Uninstall.BuildRemoveBuiltinJob(items, id => TweakById(id)?.CanRevert == false);
             var jr = await RunElevatedJobAsync(job, "Удаляю приложения с правами администратора…");
             if (jr == null) return;
+            if (jr.Removed > 0 || jr.Applied > 0) Apps.InvalidateAppxCache();
             await BuildUninstallAsync();
             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
             else SetStatus(items.Count == 1 ? $"«{items[0].Name}» удалено" : $"Удалено приложений: {items.Count}");

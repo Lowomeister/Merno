@@ -79,7 +79,7 @@ public partial class MainWindow
         var cnt = new TextBlock
         {
             FontFamily = MonoFont,
-            FontSize = 11.5,
+            FontSize = 11,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(12, 0, 0, 0)
@@ -89,7 +89,7 @@ public partial class MainWindow
         dp.Children.Add(new TextBlock
         {
             Text = (title ?? "").ToUpperInvariant(),
-            FontSize = 11.5,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
@@ -231,14 +231,14 @@ public partial class MainWindow
     }
 
     /// <summary>Короткая надпись рядом с названием: состояние («● Установлена»).</summary>
-    private TextBlock TagText(string text, string brush = "Sub", double size = 12.5) =>
+    private TextBlock TagText(string text, string brush = "Sub", double size = 12) =>
         new() { Text = text, FontSize = size, Foreground = B(brush), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
 
     /// <summary>Метка «● Включено» у названия — как «● Установлена» у программ.</summary>
     private TextBlock OnTag(string text = "Включено")
     {
         var tb = TagText("");
-        tb.Inlines.Add(new Run("●") { FontSize = 9, Foreground = B("Ok") });
+        tb.Inlines.Add(new Run("●") { FontSize = 11, Foreground = B("Ok") });
         tb.Inlines.Add(new Run(" " + text));
         return tb;
     }
@@ -256,7 +256,7 @@ public partial class MainWindow
     {
         var row = new Border
         {
-            Style = (Style)FindResource("GroupedRow"),
+            Style = (Style)FindResource("Row"),
             Padding = new Thickness(14, 9, 14, 9),
             MinHeight = minHeight,
             ToolTip = rowTip
@@ -387,7 +387,7 @@ public partial class MainWindow
         var title = new TextBlock
         {
             Text = t.Name,
-            FontSize = 13.5,
+            FontSize = 14,
             FontWeight = FontWeights.Medium,
             Foreground = B("Text"),
             TextTrimming = TextTrimming.CharacterEllipsis
@@ -514,12 +514,12 @@ public partial class MainWindow
             if (add != null)
             {
                 var right = new TextBlock { Text = add > 0 ? $"+{add}" : "✓", Foreground = add > 0 ? B("Accent") : B("Ok"), FontWeight = FontWeights.SemiBold,
-                                            FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+                                            FontSize = 14, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
                 DockPanel.SetDock(right, Dock.Right);
                 dp.Children.Add(right);
             }
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, FontSize = 13.5, Foreground = B("Text") });
+            sp.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text") });
             sp.Children.Add(new TextBlock { Text = allOn ? "Уже всё включено" : add == 0 ? "Уже отмечено" : desc, FontSize = 12, Foreground = B("Sub"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) });
             dp.Children.Add(sp);
             b.Content = dp;
@@ -630,6 +630,68 @@ public partial class MainWindow
         catch (Exception ex) { Log.Warn("Загрузка набора: " + ex.Message); Warn("Не получилось открыть файл. Похоже, это не набор Merno."); }
     }
 
+    internal static bool NeedsAppxRefresh(IEnumerable<Tweak> sel, IEnumerable<Tweak>? undo = null) =>
+        (undo == null ? sel : sel.Concat(undo)).Any(t => t.Id is "widgets" or "xbox_bar");
+
+    internal static (string? DialogMessage, string StatusText, bool ShouldAskReboot) SummarizeApplyResult(
+        int selectedCount,
+        int appliedCount,
+        int revertedCount,
+        IReadOnlyList<string> failedApply,
+        IReadOnlyList<string> failedRevert,
+        bool anyReboot)
+    {
+        var allFailed = failedRevert.Concat(failedApply).ToList();
+        int totalSuccess = appliedCount + revertedCount;
+        bool hasFailure = allFailed.Count > 0 || (selectedCount > 0 && appliedCount == 0);
+
+        string? dialogMessage = null;
+        if (allFailed.Count > 0)
+        {
+            string header = (failedApply.Count > 0, failedRevert.Count > 0) switch
+            {
+                (true, true) => "Не всё получилось изменить:\n\n",
+                (true, false) => "Не всё получилось включить:\n\n",
+                _ => "Не всё получилось выключить:\n\n"
+            };
+            dialogMessage = header + string.Join("\n", allFailed);
+        }
+        else if (selectedCount > 0 && appliedCount == 0)
+        {
+            dialogMessage = "Не удалось применить выбранные настройки.";
+        }
+
+        string statusText = hasFailure
+            ? (totalSuccess > 0
+                ? $"Не удалось изменить часть настроек (выполнено: {totalSuccess}, ошибок: {allFailed.Count})."
+                : "Не удалось применить выбранные настройки.")
+            : (totalSuccess > 0
+                ? "Готово. Часть изменений заработает после перезагрузки."
+                : "Изменений нет.");
+
+        return (dialogMessage, statusText, anyReboot || totalSuccess > 3);
+    }
+
+    internal static (string? DialogMessage, string StatusText) SummarizeElevatedApplyResult(
+        int selectedCount,
+        int undoCount,
+        ElevatedResult result)
+    {
+        bool hasMsg = !string.IsNullOrEmpty(result.Message);
+        if (!result.Ok || hasMsg)
+        {
+            string dialog = hasMsg ? result.Message! : "Не удалось применить выбранные настройки.";
+            string status = (result.Applied > 0 || undoCount > 0) && result.Ok
+                ? $"Не удалось изменить часть настроек: {result.Message}"
+                : "Не удалось применить выбранные настройки.";
+            return (dialog, status);
+        }
+        if (selectedCount > 0 && result.Applied == 0)
+            return ("Выбранные настройки не были применены.", "Не удалось применить выбранные настройки.");
+
+        return (null, "Готово. Часть изменений заработает после перезагрузки.");
+    }
+
     /// <summary>«Применить»: включить новые галочки, выключить снятые.</summary>
     private async Task ApplyTweaksAsync()
     {
@@ -652,13 +714,18 @@ public partial class MainWindow
             var r = await RunElevatedJobAsync(job, "Применяю настройки с правами администратора…");
             if (r == null) return;
             foreach (var t in sel.Concat(undo)) _tweakSel.Remove(t.Id);
+            if (NeedsAppxRefresh(sel, undo))
+                await Task.Run(() => _ctx.RefreshAppx(force: true));
             await BuildTweaksAsync();
             UpdatePlan();
             if (_ready) BuildStartup();
-            SetStatus(r.Message is { Length: > 0 } ? "Готово, но: " + r.Message : "Готово. Часть изменений заработает после перезагрузки.");
+            var (dlg, status) = SummarizeElevatedApplyResult(sel.Count, undo.Count, r);
+            if (dlg != null) Warn(dlg);
+            SetStatus(status);
             return;
         }
-        var applied = new List<Tweak>(); var reverted = new List<string>(); var failed = new List<string>();
+        var applied = new List<Tweak>(); var reverted = new List<string>();
+        var failedApply = new List<string>(); var failedRevert = new List<string>();
         // полоска внизу: сначала то, что выключается, потом то, что включается
         QueueStart("Настройки Windows", undo.Select(t => "Выключить: " + t.Name).Concat(sel.Select(t => t.Name)));
         bool started = await Busy("Применяю изменения…", () =>
@@ -670,7 +737,7 @@ public partial class MainWindow
                 QueueSet(qi, QState.Now);
                 var (ok, msg) = Backup.RevertTweak(t, _ctx);
                 QueueSet(qi++, ok ? QState.Done : QState.Fail, msg);
-                if (ok) reverted.Add(t.Name); else failed.Add($"{t.Name}: {msg}");
+                if (ok) reverted.Add(t.Name); else failedRevert.Add($"{t.Name}: {msg}");
             }
             if (sel.Count > 0)
             {
@@ -680,14 +747,20 @@ public partial class MainWindow
                 {
                     QueueSet(qi, QState.Now);
                     try { t.Apply(_ctx); applied.Add(t); Log.Ok(t.Name); QueueSet(qi, QState.Done); }
-                    catch (Exception ex) { Log.Warn($"{t.Name}: {ex.Message}"); QueueSet(qi, QState.Fail, ForPerson(ex, "Не получилось включить")); }
+                    catch (Exception ex)
+                    {
+                        string reason = ForPerson(ex, "Не получилось включить");
+                        Log.Warn($"{t.Name}: {ex.Message}");
+                        QueueSet(qi, QState.Fail, reason);
+                        failedApply.Add($"{t.Name}: {reason}");
+                    }
                     qi++;
                 }
                 Backup.Save();
-                _ctx.RefreshAppx();
+                _ctx.RefreshAppx(force: NeedsAppxRefresh(sel, undo));
                 if (rep && _ctx.S != null) _lastReport = Report.Write(_ctx.S, applied, 0);
             }
-            Log.Head("Готово");
+            Log.Head(failedApply.Count + failedRevert.Count > 0 ? "Завершено с ошибками" : "Готово");
         });
         await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         QueueFinish();
@@ -699,9 +772,9 @@ public partial class MainWindow
         _ = Dispatcher.BeginInvoke(() => TweakScroll.ScrollToVerticalOffset(offset), System.Windows.Threading.DispatcherPriority.Loaded);
         UpdatePlan();
         if (_ready) BuildStartup();
-        if (failed.Count > 0)
-            Info("Не всё получилось выключить:\n\n" + string.Join("\n", failed));
-        if (applied.Any(t => t.Reboot) || applied.Count + reverted.Count > 3) AskReboot();
-        else if (applied.Count + reverted.Count > 0) SetStatus("Готово. Часть изменений заработает после перезагрузки.");
+        var summary = SummarizeApplyResult(sel.Count, applied.Count, reverted.Count, failedApply, failedRevert, applied.Any(t => t.Reboot));
+        if (summary.DialogMessage != null) Warn(summary.DialogMessage);
+        SetStatus(summary.StatusText);
+        if (summary.ShouldAskReboot) AskReboot();
     }
 }

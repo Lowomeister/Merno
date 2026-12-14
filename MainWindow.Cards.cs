@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -20,61 +20,55 @@ public partial class MainWindow
                             Sync = "\uE895", Key = "\uE8D7", Check = "\uE73E", Download = "\uE896",
                             Info = "\uE783";
     }
-    /// <summary>Карточка раздела: заголовок со значком и место для строк.</summary>
+    /// <summary>Открытая секция списка: заголовок в стиле RailSecTitle и контейнер для строк.</summary>
     private (Border Card, StackPanel Body) DrvCard(string title, string glyph, string? hint = null, Brush? glyphBrush = null)
     {
-        // заголовок переносится в узкой карточке, а не уходит за край
-        var head = new DockPanel { Margin = new Thickness(18, 15, 18, 6) };
+        // заголовок переносится в узкой секции, а не уходит за край
+        var head = new DockPanel { Margin = new Thickness(2, 0, 0, 8) };
         TextBlock? hic = null;
         if (!string.IsNullOrEmpty(glyph))
         {
             hic = new TextBlock
             {
-                Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 15,
-                Foreground = glyphBrush ?? B("Accent"), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 3, 10, 0)
+                Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12,
+                Foreground = glyphBrush ?? B("Accent"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0)
             };
             DockPanel.SetDock(hic, Dock.Left);
             head.Children.Add(hic);
         }
         var titleBlock = new TextBlock
         {
-            Text = title, Style = (Style)FindResource("H2"), FontSize = 15.5,
-            FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
+            Text = (title ?? "").ToUpperInvariant(), Style = (Style)FindResource("RailSecTitle"),
+            Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
         };
         head.Children.Add(titleBlock);
 
-        var body = new StackPanel { Margin = new Thickness(8, 0, 8, 8) };
+        var body = new StackPanel();
+        var surface = new Border
+        {
+            Style = (Style)FindResource("GroupedSurface"),
+            Child = body
+        };
         var root = new StackPanel();
         root.Children.Add(head);
         if (!string.IsNullOrEmpty(hint))
             root.Children.Add(new TextBlock
             {
-                Text = Typo.Nbsp(hint), Style = (Style)FindResource("SubText"),
-                Margin = new Thickness(18, 0, 18, 8), MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left
+                Text = Typo.Nbsp(hint), Style = (Style)FindResource("SubText"), FontSize = 12,
+                Margin = new Thickness(2, 0, 0, 8), MaxWidth = 640, HorizontalAlignment = HorizontalAlignment.Left
             });
-        root.Children.Add(body);
+        root.Children.Add(surface);
         var card = new Border
         {
-            Style = (Style)FindResource("CardBorder"), CornerRadius = new CornerRadius(8), Padding = new Thickness(0),
-            Margin = new Thickness(0, 0, 0, 12), Child = root
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(0),
+            Margin = new Thickness(0, 0, 0, 16), Child = root
         };
-        // В плоском правом инспекторе («Мой компьютер» → Температура) убираем лишнюю внешнюю рамку и выравниваем стиль заголовка под RailSecTitle
+        // В плоском правом инспекторе («Мой компьютер» → Температура) убираем лишний отступ и значок
         card.Loaded += (_, _) =>
         {
             if (card.Parent is not FrameworkElement host || host.Name != "SysTemps") return;
-            card.Background = Brushes.Transparent;
-            card.BorderThickness = new Thickness(0);
-            card.CornerRadius = new CornerRadius(0);
             card.Margin = new Thickness(0);
-            head.Margin = new Thickness(0, 0, 0, 8);
             if (hic != null) hic.Visibility = Visibility.Collapsed;
-            titleBlock.ClearValue(TextBlock.FontSizeProperty);
-            titleBlock.ClearValue(TextBlock.FontWeightProperty);
-            titleBlock.ClearValue(TextBlock.ForegroundProperty);
-            titleBlock.Style = (Style)FindResource("RailSecTitle");
-            titleBlock.Text = title.ToUpperInvariant();
-            titleBlock.Margin = new Thickness(0);
-            body.Margin = new Thickness(-12, 0, -12, 0);
         };
         return (card, body);
     }
@@ -82,14 +76,14 @@ public partial class MainWindow
     /// <summary>Строка списка: текст слева, значение справа, значок — перед текстом.</summary>
     private Border DrvRow(string title, string? sub, FrameworkElement? right = null, Brush? titleBrush = null, string? glyph = null)
     {
-        var row = new Border { Style = (Style)FindResource("Row") };
+        var row = new Border { Style = (Style)FindResource("RowStatic"), Padding = new Thickness(12, 10, 12, 10) };
         var dp = new DockPanel();
         if (right != null) { right.VerticalAlignment = VerticalAlignment.Center; right.Margin = new Thickness(16, 0, 0, 0); DockPanel.SetDock(right, Dock.Right); dp.Children.Add(right); }
         if (!string.IsNullOrEmpty(glyph))
         {
             var ic = new TextBlock
             {
-                Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 15,
+                Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 14,
                 Foreground = titleBrush ?? B("Sub"), Width = 20, TextAlignment = TextAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0)
             };
@@ -99,7 +93,7 @@ public partial class MainWindow
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         // длинное название в узкой колонке переносится на следующую строку, а не прячется за «…»
         sp.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = titleBrush ?? B("Text"), TextWrapping = TextWrapping.Wrap });
-        if (!string.IsNullOrEmpty(sub)) sp.Children.Add(new TextBlock { Text = Typo.Nbsp(sub), Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0) });
+        if (!string.IsNullOrEmpty(sub)) sp.Children.Add(new TextBlock { Text = Typo.Nbsp(sub), Style = (Style)FindResource("SubText"), FontSize = 12, Margin = new Thickness(0, 3, 0, 0) });
         dp.Children.Add(sp); row.Child = dp;
         // узкая колонка (1024×768, боковая панель): кнопка справа сжимала текст до буквы в строке — переносим её под текст
         if (right != null)
@@ -130,7 +124,7 @@ public partial class MainWindow
             dp.Children.Add(ic);
         }
         var sp = new StackPanel();
-        sp.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 13.5, Foreground = B("Text") });
+        sp.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text") });
         if (!string.IsNullOrEmpty(sub))
             sp.Children.Add(new TextBlock { Text = Typo.Nbsp(sub), Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0) });
         dp.Children.Add(sp);
@@ -151,7 +145,7 @@ public partial class MainWindow
     private Border Chip(string text, string brush) => new Border
     {
         Background = new SolidColorBrush(Color.FromArgb(0x26, ((SolidColorBrush)B(brush)).Color.R, ((SolidColorBrush)B(brush)).Color.G, ((SolidColorBrush)B(brush)).Color.B)),
-        CornerRadius = new CornerRadius(5), Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+        CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
         Child = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = B(brush) }
     };
 

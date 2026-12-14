@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -66,17 +66,17 @@ public partial class MainWindow
 
     private FrameworkElement CompactFileIcon(string name, string spec)
     {
-        var tones = new[] { "#2F5D57", "#3B4F6B", "#5B4A6E", "#6B4F3A", "#3F5F3F", "#5E3F4A" };
+        var tones = new[] { "AccentSoft", "Surface2", "Panel" };
         int h = 0; foreach (var c in name ?? "?") h = h * 31 + c;
         var letter = (name ?? "?").TrimStart('.', ' ').FirstOrDefault(char.IsLetterOrDigit);
         var box = new Border
         {
             Width = 24,
             Height = 24,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(6),
             Margin = new Thickness(0, 0, 12, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(tones[Math.Abs(h % tones.Length)])),
+            Background = B(tones[Math.Abs(h % tones.Length)]),
             Child = new TextBlock
             {
                 Text = char.ToUpper(letter == default ? '?' : letter).ToString(),
@@ -106,7 +106,7 @@ public partial class MainWindow
         {
             Text = count.ToString(),
             FontFamily = MonoFont,
-            FontSize = 11.5,
+            FontSize = 11,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(12, 0, 0, 0)
@@ -116,7 +116,7 @@ public partial class MainWindow
         dp.Children.Add(new TextBlock
         {
             Text = title.ToUpperInvariant(),
-            FontSize = 11.5,
+            FontSize = 11,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
@@ -186,7 +186,7 @@ public partial class MainWindow
                 string aName = string.IsNullOrEmpty(a.Name) ? "Без названия" : a.Name;
                 var row = new Border
                 {
-                    Style = (Style)FindResource("GroupedRow"),
+                    Style = (Style)FindResource(a.System ? "RowStatic" : "Row"),
                     Padding = new Thickness(14, 8, 14, 8),
                     MinHeight = 44,
                     Tag = aName + " " + (a.Publisher ?? "")
@@ -233,9 +233,7 @@ public partial class MainWindow
                     var del = new Button
                     {
                         Content = "Удалить",
-                        Style = (Style)FindResource("Ghost"),
-                        Padding = new Thickness(10, 4, 10, 4),
-                        FontSize = 12.5,
+                        Style = (Style)FindResource("ActionRemove"),
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     var item = a;
@@ -272,7 +270,7 @@ public partial class MainWindow
                 var nameTb = new TextBlock
                 {
                     FontWeight = FontWeights.SemiBold,
-                    FontSize = 13.5,
+                    FontSize = 14,
                     Foreground = a.System ? B("Sub") : B("Text"),
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,

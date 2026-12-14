@@ -35,7 +35,7 @@ public partial class MainWindow
         sp.Children.Add(new TextBlock
         {
             Text = title,
-            FontSize = 14.5,
+            FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text"),
             TextWrapping = TextWrapping.Wrap
@@ -66,11 +66,11 @@ public partial class MainWindow
     /// <summary>Значок программы из её файла; пока грузится (или если его нет) — плашка с первой буквой.</summary>
     private FrameworkElement FileIconBox(string name, string spec)
     {
-        var tones = new[] { "#2F5D57", "#3B4F6B", "#5B4A6E", "#6B4F3A", "#3F5F3F", "#5E3F4A" };
+        var tones = new[] { "Surface2", "AccentSoft", "Panel", "Card" };
         int h = 0; foreach (var c in name ?? "?") h = h * 31 + c;
         var letter = (name ?? "?").TrimStart('.', ' ').FirstOrDefault(char.IsLetterOrDigit);
         var box = new Border { Width = 32, Height = 32, CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center,
-                               Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(tones[Math.Abs(h % tones.Length)])),
+                               Background = B(tones[Math.Abs(h % tones.Length)]),
                                Child = new TextBlock { Text = char.ToUpper(letter == default ? '?' : letter).ToString(), FontWeight = FontWeights.SemiBold, FontSize = 14,
                                                        Foreground = B("Text"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
         if (!string.IsNullOrWhiteSpace(spec))
@@ -93,7 +93,7 @@ public partial class MainWindow
             if (file == null) return;
             var bmp = new System.Windows.Media.Imaging.BitmapImage();
             bmp.BeginInit(); bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bmp.UriSource = new Uri(file); bmp.EndInit(); bmp.Freeze();
-            box.Background = new SolidColorBrush(Color.FromRgb(0x2A, 0x35, 0x38));   // светлая подложка: тёмные значки (Ubisoft, Epic) не тонут в фоне
+            box.Background = B("Surface2");   // светлая подложка: тёмные значки (Ubisoft, Epic) не тонут в фоне
             box.Child = new Image { Source = bmp, Width = 24, Height = 24, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             RenderOptions.SetBitmapScalingMode(box.Child, BitmapScalingMode.HighQuality);
         }

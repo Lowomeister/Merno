@@ -61,14 +61,28 @@ public partial class MainWindow
         _autostartGuard = true; SetAutostart.IsChecked = _settings.Autostart; _autostartGuard = false;
         SetAutostart.Checked += (_, _) => ToggleAutostart(true);
         SetAutostart.Unchecked += (_, _) => ToggleAutostart(false);
-        Task.Run(Autostart.Sync).ContinueWith(t =>
+        Task.Run(Autostart.SyncDetailed).ContinueWith(t =>
         {
             if (t.IsFaulted) { _ = t.Exception; return; }
-            Dispatcher.BeginInvoke(new Action(() =>
+            Dispatcher.BeginInvoke(new Action(async () =>
             {
-                bool on = t.Result;
+                var (on, unsafeTask) = t.Result;
                 if (_settings.Autostart != on) { _settings.Autostart = on; _settings.Save(); }
                 _autostartGuard = true; SetAutostart.IsChecked = on; _autostartGuard = false;
+                if (unsafeTask && !App.IsAdmin)
+                {
+                    if (Ask("Обнаружено устаревшее или небезопасное задание автозапуска Merno в Планировщике заданий.\n\nОтключить его с правами администратора?",
+                            "Автозапуск Merno", MessageBoxImage.Warning, "Отключить", "Позже"))
+                    {
+                        var r = await RunElevatedJobAsync(new ElevatedJob { AutostartOn = false }, "Отключаю небезопасный автозапуск с правами администратора…");
+                        if (r != null && r.Ok) SetStatus("Небезопасный автозапуск Merno отключён");
+                        else SetStatus(!string.IsNullOrEmpty(r?.Message) ? r.Message : "Не удалось отключить небезопасный автозапуск. Удалите задание «Merno» в Планировщике заданий.");
+                    }
+                    else
+                    {
+                        SetStatus("Внимание: небезопасное задание автозапуска «Merno» всё ещё активно.");
+                    }
+                }
             }));
         });
     }
@@ -251,9 +265,25 @@ public partial class MainWindow
         try
         {
             if (_busy) { Balloon("Merno занят. Подождите немного.", title); return; }
+            if (adminRequired && !App.IsAdmin) { Elevation.Ensure(status.TrimEnd('…', ':')); return; }
             Log.Head("Трей: " + title);
             string? msg = null;
-            if (!await Busy(status, () => msg = work(), adminRequired: adminRequired)) { Balloon("Merno занят. Подождите немного.", title); return; }
+            Exception? workErr = null;
+            bool started = await Busy(status, () =>
+            {
+                try { msg = work(); }
+                catch (Exception ex) { workErr = ex; }
+            }, adminRequired: adminRequired);
+            if (!started) { Balloon("Merno занят. Подождите немного.", title); return; }
+            if (workErr != null)
+            {
+                Log.Warn($"Трей ({title}): {workErr.Message}");
+                Log.Skip(workErr.ToString());
+                string errText = ForPerson(workErr, "Не получилось. Попробуйте ещё раз.");
+                SetStatus(errText);
+                Balloon(errText, title);
+                return;
+            }
             SetStatus(msg ?? "Готово");
             Balloon(msg ?? "Не получилось. Попробуйте ещё раз.", title);
         }
@@ -330,13 +360,15 @@ public partial class MainWindow
         var r = await RunElevatedJobAsync(new ElevatedJob { AutostartOn = on },
             on ? "Включаю автозапуск с правами администратора…" : "Выключаю автозапуск с правами администратора…");
         SetAutostart.IsEnabled = true;
-        if (r == null)
+        if (r == null || !r.Ok)
         {
             _autostartGuard = true; SetAutostart.IsChecked = _settings.Autostart; _autostartGuard = false;
+            if (r != null) SetStatus(!string.IsNullOrEmpty(r.Message) ? r.Message : (on ? "Не удалось включить автозапуск." : "Не удалось выключить автозапуск."));
             return;
         }
         _settings.Autostart = on;
-        SetAutostart.IsChecked = on;
+        _settings.Save();
+        _autostartGuard = true; SetAutostart.IsChecked = on; _autostartGuard = false;
         SetStatus(on ? "Merno будет запускаться вместе с компьютером" : "Автозапуск Merno выключен");
     }
 }

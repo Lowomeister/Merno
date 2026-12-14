@@ -3,7 +3,7 @@
 
 #nullable enable
 
-using System.Text.Json;
+using System.Management;
 
 namespace Merno.Core;
 
@@ -86,42 +86,33 @@ public static class Temps
 
     static void Disks(TempsResult r)
     {
-        var (_, o) = Sh.PS(@"$d = @()
-try {
-  $d = @(Get-PhysicalDisk -ErrorAction Stop | ForEach-Object {
-    $n = $_.FriendlyName
-    try {
-      $c = $_ | Get-StorageReliabilityCounter -ErrorAction Stop
-      if ($null -ne $c) {
-        $t = if ($null -ne $c.Temperature -and $c.Temperature -gt 0 -and $c.Temperature -lt 100) { [int]$c.Temperature } else { $null }
-        $w = if ($null -ne $c.Wear -and $c.Wear -ge 0 -and $c.Wear -le 100) { [int]$c.Wear } else { $null }
-        $re = if ($null -ne $c.ReadErrorsTotal -and $c.ReadErrorsTotal -ge 0 -and $c.ReadErrorsTotal -le [long]::MaxValue) { [long]$c.ReadErrorsTotal } else { $null }
-        $we = if ($null -ne $c.WriteErrorsTotal -and $c.WriteErrorsTotal -ge 0 -and $c.WriteErrorsTotal -le [long]::MaxValue) { [long]$c.WriteErrorsTotal } else { $null }
-        $poh = if ($null -ne $c.PowerOnHours -and $c.PowerOnHours -gt 0 -and $c.PowerOnHours -le [int]::MaxValue) { [int]$c.PowerOnHours } else { $null }
-        $hasErr = ($null -ne $re -and $re -gt 0) -or ($null -ne $we -and $we -gt 0)
-        if ($null -ne $t -or $null -ne $w -or $hasErr) {
-          [pscustomobject]@{ n = $n; t = $t; w = $w; re = $re; we = $we; poh = $poh }
-        }
-      }
-    } catch {}
-  })
-} catch {}
-[pscustomobject]@{ disks = $d } | ConvertTo-Json -Compress -Depth 4", 60_000);
-        var s = o?.Trim();
-        if (string.IsNullOrEmpty(s) || s[0] != '{') return;
-        using var doc = JsonDocument.Parse(s);
-        var root = doc.RootElement;
+        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        bool diskOk = Wmi.TryQuery("SELECT DeviceId, FriendlyName FROM MSFT_PhysicalDisk", row =>
+        {
+            string id = Wmi.Str(row, "DeviceId");
+            string name = Wmi.Str(row, "FriendlyName");
+            if (id.Length > 0 && name.Length > 0) names[id] = name;
+        }, @"root\Microsoft\Windows\Storage");
+        if (!diskOk) return;
 
-        if (root.TryGetProperty("disks", out var disks) && disks.ValueKind == JsonValueKind.Array)
-            foreach (var d in disks.EnumerateArray())
+        bool cntOk = Wmi.TryQuery(
+            "SELECT DeviceId, Temperature, Wear, ReadErrorsTotal, WriteErrorsTotal, PowerOnHours FROM MSFT_StorageReliabilityCounter",
+            row =>
             {
-                string name = d.TryGetProperty("n", out var n) ? n.ToString() ?? "Диск" : "Диск";
-                int? t = TryInt(d, "t");
-                int? wear = TryInt(d, "w");
-                long? readErrors = TryLong(d, "re");
-                long? writeErrors = TryLong(d, "we");
-                int? powerOnHours = TryInt(d, "poh");
-                string health = FormatDiskHealth(wear, readErrors, writeErrors, powerOnHours);
+                string id = Wmi.Str(row, "DeviceId");
+                string name = names.TryGetValue(id, out var n) ? n : "Диск";
+                long? rawT = TryUInt(row, "Temperature");
+                int? t = rawT is > 0 and < 100 ? (int)rawT.Value : null;
+                long? rawWear = TryUInt(row, "Wear");
+                int? wear = rawWear is >= 0 and <= 100 ? (int)rawWear.Value : null;
+                long? re = TryUInt(row, "ReadErrorsTotal");
+                long? we = TryUInt(row, "WriteErrorsTotal");
+                long? rawPoh = TryUInt(row, "PowerOnHours");
+                int? poh = rawPoh is > 0 and <= int.MaxValue ? (int)rawPoh.Value : null;
+                bool hasErr = (re is > 0) || (we is > 0);
+                if (t == null && wear == null && !hasErr) return;
+
+                string health = FormatDiskHealth(wear, re, we, poh);
                 r.Items.Add(new TempReading
                 {
                     Name = name,
@@ -129,14 +120,21 @@ try {
                     Extra = string.IsNullOrEmpty(health) ? null : health,
                     Why = t == null ? "накопитель не отдаёт температуру" : null
                 });
-            }
+            }, @"root\Microsoft\Windows\Storage");
+        if (!cntOk) Log.Skip("Счётчики надёжности дисков (Storage WMI) недоступны.");
     }
 
-    static int? TryInt(JsonElement obj, string prop) =>
-        obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var v) ? v : null;
-
-    static long? TryLong(JsonElement obj, string prop) =>
-        obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out var v) ? v : null;
+    static long? TryUInt(ManagementBaseObject row, string prop)
+    {
+        try
+        {
+            var v = row[prop];
+            if (v == null) return null;
+            ulong u = Convert.ToUInt64(v, System.Globalization.CultureInfo.InvariantCulture);
+            return u <= long.MaxValue ? (long)u : null;
+        }
+        catch { return null; }
+    }
 
     /// <summary>Краткая строка состояния диска (износ, ошибки SMART, наработка) для поля Extra.</summary>
     internal static string FormatDiskHealth(int? wear, long? readErrors, long? writeErrors, int? powerOnHours)

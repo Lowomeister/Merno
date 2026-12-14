@@ -422,10 +422,37 @@ public static class ShellMenu
         return any && all;
     }
 
-    /// <summary>Показать или скрыть пункт. Ничего не удаляет.</summary>
-    public static void SetHidden(MenuItemInfo it, bool hide)
+    /// <summary>Показать или скрыть пункт. Ничего не удаляет. Возвращает результат и сообщение об ошибке.</summary>
+    public static (bool Ok, string? Error) SetHidden(MenuItemInfo it, bool hide) =>
+        SetHiddenCore(it, hide, ApplyRegistryHide, (item, h) =>
+        {
+            try { Remember(item, h); }
+            catch (Exception ex) { Log.Warn($"Меню, сохранение состояния «{item.Name}»: {ex.Message}"); }
+        });
+
+    internal static (bool Ok, string? Error) SetHiddenCore(
+        MenuItemInfo it,
+        bool hide,
+        Func<MenuItemInfo, bool, (int Failed, string? LastError)> applyRegistry,
+        Action<MenuItemInfo, bool> remember)
+    {
+        var (failed, lastError) = applyRegistry(it, hide);
+        it.Hidden = failed == 0 ? hide : StateHidden(it);
+        if (failed == 0 || hide) remember(it, hide);
+        if (failed > 0)
+        {
+            string err = $"Пункт «{it.Name}» изменён не до конца: часть записей Windows защищает от изменений ({lastError ?? "нет доступа"}).";
+            Log.Warn("Меню: " + err);
+            return (false, err);
+        }
+        Log.Write($"Меню: «{it.Name}»: {(hide ? "убран" : "возвращён")}");
+        return (true, null);
+    }
+
+    static (int Failed, string? LastError) ApplyRegistryHide(MenuItemInfo it, bool hide)
     {
         int failed = 0;
+        string? lastError = null;
         if (it.Clsid != null)
             // и для всех пользователей, и для текущего: часть обработчиков смотрит только один из списков
             foreach (var root in new[] { Registry.LocalMachine, Registry.CurrentUser })
@@ -436,7 +463,7 @@ public static class ShellMenu
                     if (hide) k.SetValue(it.Clsid, it.Name ?? "", RegistryValueKind.String);
                     else foreach (var n in k.GetValueNames().Where(n => n.Equals(it.Clsid, StringComparison.OrdinalIgnoreCase))) k.DeleteValue(n, false);
                 }
-                catch (Exception ex) { failed++; Log.Warn($"Меню: «{it.Name}»: не получилось изменить ({ex.Message})"); }
+                catch (Exception ex) { failed++; lastError = ex.Message; Log.Warn($"Меню: «{it.Name}»: не получилось изменить ({ex.Message})"); }
             }
         foreach (var p in it.VerbKeys)
         {
@@ -447,12 +474,9 @@ public static class ShellMenu
                 if (hide) k.SetValue(HideValue, "", RegistryValueKind.String);
                 else { k.DeleteValue(HideValue, false); k.DeleteValue("LegacyDisable", false); }
             }
-            catch (Exception ex) { failed++; Log.Warn($"Меню: «{it.Name}»: не получилось изменить ({ex.Message})"); }
+            catch (Exception ex) { failed++; lastError = ex.Message; Log.Warn($"Меню: «{it.Name}»: не получилось изменить ({ex.Message})"); }
         }
-        it.Hidden = failed == 0 ? hide : StateHidden(it);
-        if (failed == 0 || hide) Remember(it, hide);
-        if (failed > 0) Log.Warn($"Меню: пункт «{it.Name}» изменён не до конца: часть записей Windows защищает от изменений (или их блокирует антивирус)");
-        Log.Write($"Меню: «{it.Name}»: {(hide ? "убран" : "возвращён")}");
+        return (failed, lastError);
     }
 
     // Что именно скрыл Merno — чтобы «Вернуть как было» не трогал то, что было скрыто до него

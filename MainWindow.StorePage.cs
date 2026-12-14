@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -65,7 +65,7 @@ public partial class MainWindow
         {
             // без Магазина приложения не вернуть — сначала предлагаем поставить его
             // как плашка «Программы не ставятся автоматически»: жёлтая полоса слева
-            var warn = new Border { Style = (Style)FindResource("Row"), BorderThickness = new Thickness(2, 0, 0, 0), BorderBrush = B("Warn"), Margin = new Thickness(0, 0, 0, 12) };
+            var warn = new Border { Style = (Style)FindResource("RowStatic"), BorderThickness = new Thickness(2, 0, 0, 0), BorderBrush = B("Warn"), Margin = new Thickness(0, 0, 0, 12) };
             var dp = new DockPanel();
             var btn = new Button { Content = "Установить Microsoft Store", Style = (Style)FindResource(wg ? "Primary" : "Outline"), VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(btn, Dock.Right);
@@ -90,7 +90,7 @@ public partial class MainWindow
                        Info("Microsoft Store не установился. Перезагрузите компьютер и попробуйте ещё раз."); }
             }, "Microsoft Store");
             var sp = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
-            sp.Children.Add(new TextBlock { Text = "Microsoft Store не найден", FontWeight = FontWeights.SemiBold, FontSize = 14.5, Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap });
+            sp.Children.Add(new TextBlock { Text = "Microsoft Store не найден", FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap });
             sp.Children.Add(new TextBlock { Text = "Без него приложения не вернуть. Нажмите кнопку и подождите пару минут.", Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
             dp.Children.Add(btn); dp.Children.Add(sp);
             warn.Child = dp;

@@ -89,11 +89,31 @@ internal static class SingleInstance
         catch { return false; }
     }
 
-    /// <summary>PID из <c>--updated &lt;pid&gt;</c>; 0 — аргумента нет или он некорректный.</summary>
+    /// <summary>
+    /// Companion Local\ mutex held only while this process owns the primary Global\ single-instance mutex.
+    /// Allows Inno Setup (running elevated in the same session) to detect a running Merno instance via
+    /// CheckForMutexes('Local\Merno.SingleInstance') without weakening single-instance DoS protection.
+    /// </summary>
+    internal static Mutex? CreateInstallerSignal()
+    {
+        try
+        {
+            return MutexAcl.Create(false, LocalName, out _, Security());
+        }
+        catch
+        {
+            try { return new Mutex(false, LocalName); }
+            catch { return null; }
+        }
+    }
+
+    /// <summary>PID из <c>--updated &lt;pid&gt;</c> или <c>--restart &lt;pid&gt;</c>; 0 — аргумента нет или он некорректный.</summary>
     internal static int UpdatedPid(string[]? args)
     {
         var list = args ?? Array.Empty<string>();
-        int i = Array.FindIndex(list, a => a.Equals("--updated", StringComparison.OrdinalIgnoreCase));
+        int i = Array.FindIndex(list, a =>
+            a.Equals("--updated", StringComparison.OrdinalIgnoreCase) ||
+            a.Equals("--restart", StringComparison.OrdinalIgnoreCase));
         if (i < 0 || i + 1 >= list.Length || !int.TryParse(list[i + 1], out int pid) || pid <= 0) return 0;
         return pid;
     }

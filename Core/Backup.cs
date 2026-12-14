@@ -388,6 +388,26 @@ public static class Backup
             }
             d.Extras.RemoveAll(x => x.Tweak == id);
             d.Tweaks.RemoveAll(t => t == id);
+
+            // If all tweaks in a legacy backup have been reverted, clean up remaining untagged entries.
+            if (d.Tweaks.Count == 0 && string.IsNullOrEmpty(d.Title))
+            {
+                if (ReferenceEquals(d, Current))
+                    lock (_seen)
+                        foreach (var e in d.Reg.Where(e => string.IsNullOrEmpty(e.Tweak))) _seen.Remove(SeenId(e.Hive, e.Path, e.Name));
+                d.Reg.RemoveAll(e => string.IsNullOrEmpty(e.Tweak));
+                foreach (var x in d.Extras.Where(x => string.IsNullOrEmpty(x.Tweak)).ToList())
+                {
+                    switch (x.Kind)
+                    {
+                        case "task": d.Tasks.Remove(x.Value!); break;
+                        case "powerundo": d.PowerUndo.Remove(x.Value!); break;
+                        case "powerscheme": if (d.PowerScheme == x.Value) d.PowerScheme = null; break;
+                        case "hibernate": d.HibernateWasOn = false; break;
+                    }
+                }
+                d.Extras.RemoveAll(x => string.IsNullOrEmpty(x.Tweak));
+            }
         }
     }
 
@@ -502,15 +522,16 @@ public static class Backup
         foreach (var source in all)
         {
             var data = Normalize(source);
+            bool includeUntagged = data.Tweaks.Contains(id);
             // с конца, как при полном откате: первая запись ключа (KeyExisted=false) восстанавливается последней,
             // когда ключ уже пуст, и он удаляется, а не остаётся пустым
-            foreach (var entry in Enumerable.Reverse(data.Reg.Where(e => e.Tweak == id).ToList()))
+            foreach (var entry in Enumerable.Reverse(data.Reg.Where(e => e.Tweak == id || (includeUntagged && string.IsNullOrEmpty(e.Tweak))).ToList()))
                 if (registry.Add(SeenId(entry.Hive, entry.Path, entry.Name)))
                     try { if (!restoreRegistry(entry)) failed++; } catch { failed++; }
-            foreach (var extra in Enumerable.Reverse(data.Extras.Where(x => x.Tweak == id).ToList()))
+            foreach (var extra in Enumerable.Reverse(data.Extras.Where(x => x.Tweak == id || (includeUntagged && string.IsNullOrEmpty(x.Tweak))).ToList()))
                 if (extras.Add(ExtraId(extra)))
                     try { if (!restoreExtra(extra)) failed++; } catch { failed++; }
-            if (data.Tweaks.Contains(id) && NeedsMissingSnapshot(data, id))
+            if (includeUntagged && NeedsMissingSnapshot(data, id))
             {
                 // прежний способ отката достаточно выполнить один раз, даже если старых копий несколько
                 if (legacyDone) continue;
@@ -548,10 +569,18 @@ public static class Backup
         }
     }
 
-    private static bool NeedsMissingSnapshot(BackupData data, string id) =>
-        !data.Reg.Any(x => x.Tweak == id) && !data.Extras.Any(x => x.Tweak == id) ||
-        id == "defender_off" && !data.Extras.Any(x => x.Kind == "defender" && x.Tweak == id) ||
-        id == "classic_menu" && !data.Reg.Any(x => x.Tweak == id);
+    private static bool NeedsMissingSnapshot(BackupData data, string id)
+    {
+        bool hasUntaggedFallback = data.Tweaks.Contains(id) &&
+            (data.Reg.Any(x => string.IsNullOrEmpty(x.Tweak)) || data.Extras.Any(x => string.IsNullOrEmpty(x.Tweak)));
+        if (!data.Reg.Any(x => x.Tweak == id) && !data.Extras.Any(x => x.Tweak == id) && !hasUntaggedFallback)
+            return true;
+        if (id == "defender_off" && !data.Extras.Any(x => x.Kind == "defender" && x.Tweak == id))
+            return true;
+        if (id == "classic_menu" && !data.Reg.Any(x => x.Tweak == id))
+            return true;
+        return false;
+    }
 
     private static string ExtraId(TweakExtra x) => x.Kind is "powerscheme" or "hibernate" or "defender" ? x.Kind :
         x.Kind == "powerundo" ? System.Text.RegularExpressions.Regex.Replace(x.Value ?? "", @"\s\d+$", "") : x.Kind + "|" + x.Value;
@@ -585,15 +614,93 @@ public static class Backup
     internal static BackupData ReadData(string file) => Normalize(JsonSerializer.Deserialize<BackupData>(File.ReadAllText(file))
         ?? throw new InvalidDataException("Запись отката повреждена."));
 
+    private static readonly Lazy<(Dictionary<string, List<string>> RegMap, Dictionary<string, List<string>> TaskMap)> LegacyCatalogMaps = new(() =>
+    {
+        var regMap = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        var taskMap = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+        static void AddMap(Dictionary<string, List<string>> map, string key, string tweakId)
+        {
+            if (!map.TryGetValue(key, out var list))
+            {
+                list = new List<string>();
+                map[key] = list;
+            }
+            if (!list.Contains(tweakId, StringComparer.Ordinal))
+                list.Add(tweakId);
+        }
+
+        foreach (var tweak in Catalog.All())
+        {
+            foreach (var r in tweak.Reg)
+                AddMap(regMap, SeenId(r.Hive, r.Path, r.Name), tweak.Id);
+            foreach (var (svc, _) in tweak.Svc)
+                AddMap(regMap, SeenId("HKLM", @"SYSTEM\CurrentControlSet\Services\" + svc, "Start"), tweak.Id);
+            foreach (var task in tweak.Tasks)
+                AddMap(taskMap, task, tweak.Id);
+        }
+
+        // Known Do-based tweaks that modify registry without declaring RegOp entries.
+        AddMap(regMap, SeenId("HKCU", @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32", ""), "classic_menu");
+        AddMap(regMap, SeenId("HKCU", @"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings"), "windowed_opt");
+        foreach (var name in new[] { "DisableRealtimeMonitoring", "DisableBehaviorMonitoring", "DisableOnAccessProtection", "DisableScanOnRealtimeEnable", "DisableIOAVProtection" })
+            AddMap(regMap, SeenId("HKLM", @"SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection", name), "defender_off");
+        foreach (var name in new[] { "SpynetReporting", "SubmitSamplesConsent" })
+            AddMap(regMap, SeenId("HKLM", @"SOFTWARE\Policies\Microsoft\Windows Defender\Spynet", name), "defender_off");
+
+        return (regMap, taskMap);
+    });
+
+    private static string? PickCandidate(IReadOnlyList<string>? candidates, List<string> backupTweaks)
+    {
+        if (candidates != null && candidates.Count > 0)
+        {
+            if (backupTweaks.Count > 0)
+            {
+                var inBackup = candidates.Where(c => backupTweaks.Contains(c, StringComparer.Ordinal)).ToList();
+                if (inBackup.Count == 1) return inBackup[0];
+            }
+            if (candidates.Count == 1) return candidates[0];
+        }
+        return backupTweaks.Count == 1 ? backupTweaks[0] : null;
+    }
+
     internal static BackupData Normalize(BackupData data)
     {
         data.Reg ??= new(); data.Tasks ??= new(); data.Tweaks ??= new(); data.PowerUndo ??= new(); data.Extras ??= new();
+        var (regMap, taskMap) = LegacyCatalogMaps.Value;
+
+        foreach (var entry in data.Reg)
+        {
+            if (!string.IsNullOrEmpty(entry.Tweak)) continue;
+            regMap.TryGetValue(SeenId(entry.Hive, entry.Path, entry.Name), out var candidates);
+            entry.Tweak = PickCandidate(candidates, data.Tweaks);
+        }
+
         foreach (var task in data.Tasks.Where(t => !data.Extras.Any(e => e.Kind == "task" && e.Value == t)))
-            data.Extras.Add(new TweakExtra { Kind = "task", Value = task, Tweak = data.Tweaks.Count == 1 ? data.Tweaks[0] : null });
+        {
+            taskMap.TryGetValue(task, out var candidates);
+            data.Extras.Add(new TweakExtra { Kind = "task", Value = task, Tweak = PickCandidate(candidates, data.Tweaks) });
+        }
         foreach (var undo in data.PowerUndo.Where(t => !data.Extras.Any(e => e.Kind == "powerundo" && e.Value == t)))
             data.Extras.Add(new TweakExtra { Kind = "powerundo", Value = undo, Tweak = "usb_pcie_power" });
         if (data.PowerScheme != null && !data.Extras.Any(e => e.Kind == "powerscheme")) data.Extras.Add(new TweakExtra { Kind = "powerscheme", Tweak = "power_high", Value = data.PowerScheme });
         if (data.HibernateWasOn && !data.Extras.Any(e => e.Kind == "hibernate")) data.Extras.Add(new TweakExtra { Kind = "hibernate", Tweak = "hibernate_off", Value = "on" });
+
+        foreach (var extra in data.Extras)
+        {
+            if (!string.IsNullOrEmpty(extra.Tweak)) continue;
+            extra.Tweak = extra.Kind switch
+            {
+                "task" or "taskoff" => PickCandidate(extra.Value != null && taskMap.TryGetValue(extra.Value, out var c) ? c : null, data.Tweaks),
+                "powerundo" => "usb_pcie_power",
+                "powerscheme" => "power_high",
+                "hibernate" => "hibernate_off",
+                "defender" => "defender_off",
+                _ => data.Tweaks.Count == 1 ? data.Tweaks[0] : null
+            };
+        }
+
         return data;
     }
 

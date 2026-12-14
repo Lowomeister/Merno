@@ -152,11 +152,14 @@ if STAGE in ("all", "installer"):
     # Полноценный установщик — Inno Setup (tools/installer/Merno.iss). Имя Merno.Setup.exe внутри комплекта
     # обновления не менять: Core/Updater.cs (ExtractKit) ищет именно его и запускает с --wait-pid.
     (OUT / "current.txt").write_bytes(VERSION.encode("ascii"))
-    ISCC = next((p for p in (Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Inno Setup 6/ISCC.exe",
+    ISCC = next((p for p in (Path(os.environ.get("ProgramFiles", "")) / "Inno Setup 7/ISCC.exe",
+                             Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Inno Setup 7/ISCC.exe",
+                             Path(os.environ.get("ProgramFiles(x86)", "")) / "Inno Setup 7/ISCC.exe",
+                             Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Inno Setup 6/ISCC.exe",
                              Path(os.environ.get("ProgramFiles(x86)", "")) / "Inno Setup 6/ISCC.exe",
                              Path(os.environ.get("ProgramFiles", "")) / "Inno Setup 6/ISCC.exe") if p.is_file()), None)
     if not ISCC:
-        raise SystemExit("Inno Setup 6 не найден. Установите: winget install JRSoftware.InnoSetup")
+        raise SystemExit("Inno Setup 7 не найден. Установите: winget install JRSoftware.InnoSetup.7")
     (OUT / "Merno.Setup.exe").unlink(missing_ok=True)
     subprocess.run([str(ISCC), "/Q", "/DMernoVer=" + VERSION, "/DKit=" + str(OUT), "/DRoot=" + str(ROOT), "/O" + str(OUT),
                     str(ROOT / "tools" / "installer" / "Merno.iss")], check=True)

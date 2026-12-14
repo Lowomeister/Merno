@@ -336,10 +336,33 @@ public static class Drivers
     /// <summary>Фирменные программы для подключённых мышей, клавиатур, наушников и рулей.</summary>
     public static List<GearApp> Gear()
     {
-        var (_, o) = Sh.PS(@"Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match '^(USB|HID)\\' -or $_.Class -in 'Mouse','Keyboard','HIDClass','AudioEndpoint','MEDIA' } |
-  ForEach-Object { $_.InstanceId + '|' + $_.FriendlyName }", 60_000);
+        var lines = new List<string>();
+        bool wmiOk = Wmi.TryQuery("SELECT DeviceID, Name, PNPClass, ConfigManagerErrorCode FROM Win32_PnPEntity", row =>
+        {
+            int code = Wmi.Int(row, "ConfigManagerErrorCode", 0);
+            if (code == 45) return; // устройство сейчас не подключено
+            string id = Wmi.Str(row, "DeviceID");
+            string cls = Wmi.Str(row, "PNPClass");
+            if (!(id.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase)
+                  || id.StartsWith(@"HID\", StringComparison.OrdinalIgnoreCase)
+                  || cls.Equals("Mouse", StringComparison.OrdinalIgnoreCase)
+                  || cls.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)
+                  || cls.Equals("HIDClass", StringComparison.OrdinalIgnoreCase)
+                  || cls.Equals("AudioEndpoint", StringComparison.OrdinalIgnoreCase)
+                  || cls.Equals("MEDIA", StringComparison.OrdinalIgnoreCase)))
+                return;
+            lines.Add(id + "|" + Wmi.Str(row, "Name"));
+        });
+
+        if (!wmiOk || lines.Count == 0)
+        {
+            var (psCode, o) = Sh.PS("Get-PnpDevice -PresentOnly -ErrorAction Stop | Where-Object { $_.InstanceId -match '^(USB|HID)\\\\' -or $_.Class -in 'Mouse','Keyboard','HIDClass','AudioEndpoint','MEDIA' } | ForEach-Object { $_.InstanceId + '|' + $_.FriendlyName }", 60_000);
+            if (psCode != 0) Log.Skip("Периферия (PowerShell): " + (string.IsNullOrWhiteSpace(o) ? $"код {psCode}" : o));
+            else lines.AddRange(o.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0));
+        }
+
         var res = new List<GearApp>();
-        foreach (var line in o.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
+        foreach (var line in lines)
         {
             var m = System.Text.RegularExpressions.Regex.Match(line, @"VID_([0-9A-F]{4})&PID_([0-9A-F]{4})", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
             if (m.Success)
@@ -392,35 +415,87 @@ public static class Drivers
         return (list, null);
     }
 
+    /// <summary>Parses PowerShell driver installation output, validating ResultCode and installed counts.</summary>
+    internal static (int Installed, bool Reboot, string? Error) ParseInstallOutput(string? output, int psCode, int requestedCount)
+    {
+        var raw = output ?? "";
+        var line = raw.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("RES:") || l.StartsWith("ERR:")) ?? "";
+        if (line.Length == 0)
+            line = "ERR:" + (raw == Sh.TimedOut ? "Windows долго не отвечает. Попробуйте позже" : (psCode != 0 && !string.IsNullOrWhiteSpace(raw) ? raw : "Не удалось установить драйверы. Попробуйте позже"));
+        if (line.StartsWith("ERR:"))
+        {
+            var err = line[4..].Trim();
+            Log.Warn("Драйверы: " + err);
+            return (0, false, err);
+        }
+
+        var p = line.Split(':');
+        int n = p.Length > 1 && int.TryParse(p[1], out var x) ? x : 0;
+        bool reboot = p.Length > 2 && p[2] == "1";
+        int total = p.Length > 3 && int.TryParse(p[3], out var tot) ? tot : requestedCount;
+        int overallRc = p.Length > 4 && int.TryParse(p[4], out var rc) ? rc : (n > 0 ? 2 : 4);
+        string badCodes = p.Length > 5 ? p[5].Trim() : "";
+
+        if (total == 0)
+        {
+            if (requestedCount > 0)
+            {
+                Log.Warn("Драйверы: выбранные драйверы не найдены среди доступных обновлений");
+                return (0, false, "Выбранные драйверы не найдены среди доступных обновлений");
+            }
+            return (0, false, null);
+        }
+
+        if (n == 0)
+        {
+            Log.Warn($"Драйверы: установлено 0 из {total} (ResultCode={overallRc}, itemCodes={badCodes})");
+            return (0, reboot, "Не получилось установить драйверы. Проверьте интернет и попробуйте позже");
+        }
+
+        if (n < total || overallRc != 2 || !string.IsNullOrEmpty(badCodes))
+        {
+            Log.Warn($"Драйверы: установлено {n} из {total} (ResultCode={overallRc}, itemCodes={badCodes})");
+            return (n, reboot, $"Установлено драйверов: {n} из {total}, остальные не установились");
+        }
+
+        Log.Ok($"Установлено драйверов: {n}" + (reboot ? ", нужна перезагрузка" : ""));
+        return (n, reboot, null);
+    }
+
     /// <summary>Скачать и установить выбранные обновления драйверов. Возвращает (сколько установлено, нужна ли перезагрузка, ошибка).</summary>
     public static (int Installed, bool Reboot, string? Error) Install(IEnumerable<string> ids)
     {
         using var operation = SystemOperation.TryEnter();
         if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
+        var rawIds = (ids ?? Array.Empty<string>()).Where(i => !string.IsNullOrWhiteSpace(i)).ToList();
+        if (rawIds.Count == 0) return (0, false, null);
         // номера обновлений Windows — GUID; всё остальное в скрипт не пускаем (как в WinUpdate.InstallAll)
-        var idList = string.Join(",", ids.Where(i => i != null && System.Text.RegularExpressions.Regex.IsMatch(i, "^[0-9a-fA-F-]{36}$")).Select(i => "'" + i + "'"));
-        if (idList.Length == 0) return (0, false, null);
+        var validIds = rawIds.Select(i => i.Trim())
+                             .Where(i => Guid.TryParseExact(i, "D", out _))
+                             .Distinct(StringComparer.OrdinalIgnoreCase)
+                             .ToList();
+        if (validIds.Count == 0) return (0, false, "Не выбрано ни одного корректного драйвера");
+        var idList = string.Join(",", validIds.Select(i => "'" + i + "'"));
         Log.Write("Устанавливаю драйверы…");
-        var (_, o) = Sh.PS($@"try {{
+        var (psCode, o) = Sh.PS($@"try {{
   $want = @({idList})
   $s = New-Object -ComObject Microsoft.Update.Session
   $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and Type='Driver' and IsHidden=0"")
   $c = New-Object -ComObject Microsoft.Update.UpdateColl
   foreach ($u in $r.Updates) {{ if ($want -contains $u.Identity.UpdateID) {{ if (-not $u.EulaAccepted) {{ $u.AcceptEula() }}; [void]$c.Add($u) }} }}
-  if ($c.Count -eq 0) {{ 'RES:0:0'; return }}
-  $d = $s.CreateUpdateDownloader(); $d.Updates = $c; [void]$d.Download()
+  $total = $c.Count
+  if ($total -eq 0) {{ 'RES:0:0:0:0:'; return }}
+  $d = $s.CreateUpdateDownloader(); $d.Updates = $c; $dr = $d.Download()
+  if ($dr.ResultCode -ne 2 -and $dr.ResultCode -ne 3) {{ 'ERR:Не удалось скачать драйверы (код ' + $dr.ResultCode + ')'; return }}
   $i = $s.CreateUpdateInstaller(); $i.Updates = $c; $res = $i.Install()
-  $ok = 0; for ($k = 0; $k -lt $c.Count; $k++) {{ if ($res.GetUpdateResult($k).ResultCode -eq 2) {{ $ok++ }} }}
-  'RES:' + $ok + ':' + [int]$res.RebootRequired
+  $ok = 0; $bad = @()
+  for ($k = 0; $k -lt $total; $k++) {{
+    $rc = $res.GetUpdateResult($k).ResultCode
+    if ($rc -eq 2) {{ $ok++ }} else {{ $bad += $rc }}
+  }}
+  'RES:' + $ok + ':' + [int]$res.RebootRequired + ':' + $total + ':' + [int]$res.ResultCode + ':' + ($bad -join ',')
 }} catch {{ 'ERR:' + $_.Exception.Message }}", 3_600_000);
-        var line = o.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("RES:") || l.StartsWith("ERR:")) ?? "";
-        if (line.Length == 0) line = "ERR:" + (o == Sh.TimedOut ? "Windows долго не отвечает. Попробуйте позже" : "Не удалось установить драйверы. Попробуйте позже");
-        if (line.StartsWith("ERR:")) { Log.Warn("Драйверы: " + line[4..]); return (0, false, line[4..].Trim()); }
-        var p = line.Split(':');
-        int n = p.Length > 1 && int.TryParse(p[1], out var x) ? x : 0;
-        bool reboot = p.Length > 2 && p[2] == "1";
-        Log.Ok($"Установлено драйверов: {n}" + (reboot ? ", нужна перезагрузка" : ""));
-        return (n, reboot, null);
+        return ParseInstallOutput(o, psCode, validIds.Count);
     }
 
     /// <summary>Сайт драйверов производителя видеокарты.</summary>
@@ -434,41 +509,225 @@ public static class Drivers
         return (null, null);
     }
 
-    // ---------- драйвер NVIDIA под игры ----------
+    // ---------- каталог игровых и проблемных драйверов (Assets/drivers.json + онлайн-обновление) ----------
     // Политика: по умолчанию советуем СВЕЖИЙ стабильный драйвер. Старый 566.36 «ради FPS» —
     // только в расширенном режиме, последним и с честными минусами: нет исправлений безопасности, новые игры
     // и программы (OBS и др.) перестают с ним работать, прибавка FPS — по отзывам, не по замерам.
-    // Самое полезное — список проблемных версий Bad: о нём предупреждаем всегда.
-    // Версии:
-    //  • 566.36 (декабрь 2024) — по отзывам игроков даёт больше FPS в CS2/Dota 2; поддерживает GTX 900 и новее, кроме RTX 50;
-    //  • 617.42 (октябрь 2026, WHQL) — стабильный для новых игр;
-    //  • 582.78 (октябрь 2026) — самый свежий для GTX 900/10 (Maxwell, Pascal): игровые драйверы для них больше не выходят,
-    //    только исправления безопасности (последний игровой — 581.80).
-    // С ноября 2026 новые игровые драйверы NVIDIA только для Windows 11 — 617.42 работает и на Windows 10.
-    // Рекомендуемый берётся у NVIDIA сам (RefreshNvidia, LatestFor): самый свежий, вышедший не меньше StableAfterDays дней назад,
-    // кроме проблемных для этой карты. NvNew — запасной, если NVIDIA не ответила и сохранённого списка нет.
-    // Обновлять руками — 566.36 (FPS), 582.78 (GTX 900/10) и список проблемных версий Bad.
+    // Самое полезное — обновляемый список проблемных версий (bad) и проверенных игровых веток (gaming).
     public const string NvFps = "566.36", NvNew = "617.42", NvLegacyLast = "582.78";
+    const string AmdFallbackUrl = "https://www.amd.com/ru/support/download/drivers.html";
+    const string CatalogUrl = "https://raw.githubusercontent.com/" + Updater.Repo + "/main/Assets/drivers.json";
+
+    /// <summary>Версия с известными проблемами. Gpus — для каких карт (regex), null — для всех.</summary>
+    public sealed record BadDriver(string Version, string? Gpus, string Why);
+    public sealed record GamingPick(string Version, string? Gpus, string Title, string Text, string? Url, bool ExpertOnly);
+    internal sealed class DriverCatalogData
+    {
+        public string FallbackNew = NvNew;
+        public DateTime FallbackNewDate = new(2026, 10, 6);
+        public string LegacyLast = NvLegacyLast;
+        public string Fps = NvFps;
+        public int StableAfterDays = 14;
+        public HashSet<string> NvGood = new(StringComparer.OrdinalIgnoreCase) { NvNew, NvLegacyLast, "581.80", "581.94", "591.86", "610.88" };
+        public List<BadDriver> NvBad = new()
+        {
+            new("621.01", @"RTX\s*50\d\d", "С RTX 50 этот драйвер даёт чёрный экран и зависания видео. NVIDIA признала ошибку. Поставьте другой из списка ниже."),
+            new("595.59", null, "NVIDIA отозвала этот драйвер из-за ошибок. Поставьте другой из списка ниже."),
+        };
+        public List<GamingPick> NvGaming = new();
+        public HashSet<string> AmdGood = new(StringComparer.OrdinalIgnoreCase) { "26.8.1", "26.3.1", "25.12.1" };
+        public List<BadDriver> AmdBad = new();
+        public List<GamingPick> AmdGaming = new();
+    }
+
+    static DriverCatalogData? _catalog;
+    static DateTime _catAt, _catFailAt = DateTime.MinValue;
+    static readonly object _catLock = new();
+
+    static DriverCatalogData Catalog
+    {
+        get
+        {
+            lock (_catLock) return _catalog ??= LoadInitialCatalog();
+        }
+    }
 
     /// <summary>Проверенные драйверы: если стоит один из них, совет «драйвер старше года» не показываем.
     /// 566.36 сюда не входит: он старый, и честно сказать об этом лучше, чем молчать.
     /// Свежие драйверы, которые вернула NVIDIA (RefreshNvidia), тоже считаются проверенными.</summary>
-    public static readonly HashSet<string> GoodDrivers = new() { NvNew, NvLegacyLast, "581.80", "591.86" };
-    public static bool IsGood(string? nvVersion) => nvVersion != null && (GoodDrivers.Contains(nvVersion) || (_nvLatest?.Any(r => r.Version == nvVersion) ?? false));
+    public static HashSet<string> GoodDrivers => Catalog.NvGood;
+    public static List<BadDriver> Bad => Catalog.NvBad;
+    public static bool IsGood(string? nvVersion) => nvVersion != null && (Catalog.NvGood.Contains(nvVersion) || (_nvLatest?.Any(r => r.Version == nvVersion) ?? false));
 
-    /// <summary>Версии с известными проблемами. Gpus — для каких карт (regex), null — для всех.</summary>
-    public sealed record BadDriver(string Version, string? Gpus, string Why);
-    public static readonly List<BadDriver> Bad = new()
+    static DriverCatalogData LoadInitialCatalog()
     {
-        // чёрный экран и зависания видео на RTX 50 (NVIDIA исправила это в бета-версии 621.12)
-        new("621.01", @"RTX\s*50\d\d", "С RTX 50 этот драйвер даёт чёрный экран и зависания видео. NVIDIA признала ошибку. Поставьте другой из списка ниже."),
-        new("595.59", null, "NVIDIA отозвала этот драйвер из-за ошибок. Поставьте другой из списка ниже."),
-    };
+        try
+        {
+            string cache = Path.Combine(Log.DataDir, "drivers-catalog.json");
+            if (File.Exists(cache))
+            {
+                var cached = ParseCatalog(File.ReadAllText(cache));
+                if (cached != null) return cached;
+            }
+        }
+        catch { }
+        try
+        {
+            using var st = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("drivers.json");
+            if (st != null)
+            {
+                using var sr = new StreamReader(st);
+                var embedded = ParseCatalog(sr.ReadToEnd());
+                if (embedded != null) return embedded;
+            }
+        }
+        catch { }
+        return new DriverCatalogData();
+    }
+
+    internal static DriverCatalogData? ParseCatalog(string json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            var data = new DriverCatalogData();
+
+            if (root.TryGetProperty("nvidia", out var nv) && nv.ValueKind == JsonValueKind.Object)
+            {
+                if (nv.TryGetProperty("fallbackNew", out var fn) && fn.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(fn.GetString()))
+                    data.FallbackNew = fn.GetString()!.Trim();
+                if (nv.TryGetProperty("fallbackNewDate", out var fnd) && DateTime.TryParseExact(fnd.GetString(), "yyyy-MM-dd",
+                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var parsedDate))
+                    data.FallbackNewDate = parsedDate;
+                if (nv.TryGetProperty("legacyLast", out var ll) && ll.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(ll.GetString()))
+                    data.LegacyLast = ll.GetString()!.Trim();
+                if (nv.TryGetProperty("fps", out var fp) && fp.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(fp.GetString()))
+                    data.Fps = fp.GetString()!.Trim();
+                if (nv.TryGetProperty("stableAfterDays", out var sad) && sad.TryGetInt32(out int days) && days >= 0 && days <= 90)
+                    data.StableAfterDays = days;
+
+                if (nv.TryGetProperty("good", out var good) && good.ValueKind == JsonValueKind.Array)
+                {
+                    var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var g in good.EnumerateArray())
+                        if (g.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(g.GetString()))
+                            set.Add(g.GetString()!.Trim());
+                    if (set.Count > 0) data.NvGood = set;
+                }
+                if (nv.TryGetProperty("bad", out var bad) && bad.ValueKind == JsonValueKind.Array)
+                    data.NvBad = ParseBadList(bad);
+                if (nv.TryGetProperty("gaming", out var gaming) && gaming.ValueKind == JsonValueKind.Array)
+                    data.NvGaming = ParseGamingList(gaming);
+            }
+
+            if (root.TryGetProperty("amd", out var amd) && amd.ValueKind == JsonValueKind.Object)
+            {
+                if (amd.TryGetProperty("good", out var good) && good.ValueKind == JsonValueKind.Array)
+                {
+                    var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var g in good.EnumerateArray())
+                        if (g.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(g.GetString()))
+                            set.Add(g.GetString()!.Trim());
+                    if (set.Count > 0) data.AmdGood = set;
+                }
+                if (amd.TryGetProperty("bad", out var bad) && bad.ValueKind == JsonValueKind.Array)
+                    data.AmdBad = ParseBadList(bad);
+                if (amd.TryGetProperty("gaming", out var gaming) && gaming.ValueKind == JsonValueKind.Array)
+                    data.AmdGaming = ParseGamingList(gaming);
+            }
+            return data;
+        }
+        catch { return null; }
+    }
+
+    static List<BadDriver> ParseBadList(JsonElement arr)
+    {
+        var list = new List<BadDriver>();
+        foreach (var el in arr.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.Object) continue;
+            string v = Str(el, "version").Trim();
+            string why = Str(el, "why").Trim();
+            if (v.Length == 0 || why.Length == 0) continue;
+            string? gpus = el.TryGetProperty("gpus", out var g) && g.ValueKind == JsonValueKind.String ? g.GetString() : null;
+            list.Add(new BadDriver(v, string.IsNullOrWhiteSpace(gpus) ? null : gpus, why));
+        }
+        return list;
+    }
+
+    static List<GamingPick> ParseGamingList(JsonElement arr)
+    {
+        var list = new List<GamingPick>();
+        foreach (var el in arr.EnumerateArray())
+        {
+            if (el.ValueKind != JsonValueKind.Object) continue;
+            string v = Str(el, "version").Trim();
+            string title = Str(el, "title").Trim();
+            string text = Str(el, "text").Trim();
+            if (v.Length == 0 || title.Length == 0) continue;
+            string? gpus = el.TryGetProperty("gpus", out var g) && g.ValueKind == JsonValueKind.String ? g.GetString() : null;
+            string? rawUrl = el.TryGetProperty("url", out var u) && u.ValueKind == JsonValueKind.String ? u.GetString()?.Trim() : null;
+            string? safeUrl = IsTrustedDriverUrl(rawUrl) ? rawUrl : null;
+            bool expertOnly = el.TryGetProperty("expertOnly", out var eo) && eo.ValueKind == JsonValueKind.True;
+            list.Add(new GamingPick(v, string.IsNullOrWhiteSpace(gpus) ? null : gpus, title, text, safeUrl, expertOnly));
+        }
+        return list;
+    }
+
+    internal static bool IsTrustedDriverUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri)) return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+        var host = uri.Host.ToLowerInvariant();
+        return host == "nvidia.com" || host.EndsWith(".nvidia.com")
+            || host == "amd.com" || host.EndsWith(".amd.com")
+            || host == "intel.com" || host.EndsWith(".intel.com");
+    }
+
+    static bool GpuMatches(string gpu, string? pattern)
+    {
+        if (string.IsNullOrWhiteSpace(pattern)) return true;
+        try
+        {
+            return System.Text.RegularExpressions.Regex.IsMatch(gpu ?? "", pattern,
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromMilliseconds(100));
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Обновить базу игровых и проблемных драйверов с GitHub (раз в 6 часов). Нет сети — используем кэш или встроенную базу.</summary>
+    public static void RefreshCatalog()
+    {
+        if (DateTime.Now - _catAt < TimeSpan.FromHours(6)) return;
+        if (DateTime.Now - _catFailAt < TimeSpan.FromMinutes(15)) return;
+        try
+        {
+            var json = NvHttp.GetStringAsync(CatalogUrl).GetAwaiter().GetResult();
+            var parsed = ParseCatalog(json);
+            if (parsed != null)
+            {
+                lock (_catLock) _catalog = parsed;
+                _catAt = DateTime.Now;
+                string cache = Path.Combine(Log.DataDir, "drivers-catalog.json");
+                try { Directory.CreateDirectory(Log.DataDir); File.WriteAllText(cache, json); } catch { }
+                Log.Skip($"Каталог драйверов обновлён (NVIDIA good: {parsed.NvGood.Count}, bad: {parsed.NvBad.Count}, AMD gaming: {parsed.AmdGaming.Count})");
+                return;
+            }
+        }
+        catch (Exception ex) { _catFailAt = DateTime.Now; Log.Skip("Каталог драйверов: не удалось обновить: " + ex.Message); }
+    }
 
     /// <summary>Чем плох этот драйвер для этой видеокарты (null — всё в порядке).</summary>
-    public static string? BadFor(string version, string gpu) =>
-        Bad.FirstOrDefault(b => b.Version == version &&
-            (b.Gpus == null || System.Text.RegularExpressions.Regex.IsMatch(gpu ?? "", b.Gpus, System.Text.RegularExpressions.RegexOptions.IgnoreCase)))?.Why;
+    public static string? BadFor(string version, string gpu)
+    {
+        var list = (gpu ?? "").Contains("AMD", StringComparison.OrdinalIgnoreCase) || (gpu ?? "").Contains("Radeon", StringComparison.OrdinalIgnoreCase)
+            ? Catalog.AmdBad
+            : Catalog.NvBad;
+        return list.FirstOrDefault(b => string.Equals(b.Version, version, StringComparison.OrdinalIgnoreCase) && GpuMatches(gpu ?? "", b.Gpus))?.Why;
+    }
 
     // ---------- свежие драйверы от NVIDIA ----------
     public sealed record NvRelease(string Version, DateTime Date);
@@ -523,21 +782,16 @@ public static class Drivers
         return res;
     }
 
-    /// <summary>Сколько дней драйвер должен «отлежаться», чтобы мы назвали его стабильным: ошибки свежих выпусков
-    /// обычно всплывают в первые недели (так было с 621.01 — чёрный экран нашли через 3 дня).</summary>
-    const int StableAfterDays = 14;
-
-    /// <summary>Рекомендуемый драйвер для этой карты: самый свежий от NVIDIA, вышедший не меньше 2 недель назад
-    /// и не из списка проблемных; таких нет — самый свежий непроблемный; NVIDIA не ответила — NvNew.</summary>
+    /// <summary>Рекомендуемый драйвер для этой карты: самый свежий от NVIDIA, вышедший не меньше StableAfterDays дней назад
+    /// и не из списка проблемных; таких нет — самый свежий непроблемный; NVIDIA не ответила — FallbackNew из каталога.</summary>
     static NvRelease LatestFor(string gpu)
     {
+        var cat = Catalog;
         var ok = _nvLatest?.Where(r => BadFor(r.Version, gpu) == null).ToList();
-        return ok?.FirstOrDefault(r => r.Date != default && r.Date <= DateTime.Today.AddDays(-StableAfterDays))
+        return ok?.FirstOrDefault(r => r.Date != default && r.Date <= DateTime.Today.AddDays(-cat.StableAfterDays))
             ?? ok?.FirstOrDefault()
-            ?? new NvRelease(NvNew, new DateTime(2026, 10, 6));
+            ?? new NvRelease(cat.FallbackNew, cat.FallbackNewDate);
     }
-
-
 
     public sealed record GameDriver(string Version, string Title, string Text, string Url);
 
@@ -553,18 +807,18 @@ public static class Drivers
     static string NvUrl(string v, bool laptop) =>
         $"https://us.download.nvidia.com/Windows/{v}/{v}-{(laptop ? "notebook" : "desktop")}-win10-win11-64bit-international-dch-whql.exe";
 
-    /// <summary>Что сказать тому, у кого стоит старый 566.36 (null — у вас не он).</summary>
+    /// <summary>Что сказать тому, у кого стоит старый FPS-драйвер (null — у вас не он).</summary>
     public static string? OldFpsNote(string? current, string gpu)
     {
-        if (current != NvFps) return null;
+        if (current != Catalog.Fps) return null;
         var nw = LatestFor(gpu ?? "");
         return "Драйвер декабря 2024 года: с тех пор для него нет исправлений безопасности, а новые игры и программы (например, свежие версии OBS) " +
                $"могут с ним не работать. Если ставили его ради FPS в CS2 или Dota 2 и всё устраивает, его можно оставить. Иначе обновитесь до {nw.Version}.";
     }
 
     /// <summary>
-    /// Игровые драйверы для видеокарты NVIDIA, первым — рекомендуемый (свежий стабильный).
-    /// expert — расширенный режим: тогда последним ещё и старый 566.36 «ради FPS» с честными минусами.
+    /// Игровые драйверы для видеокарты NVIDIA, первым — рекомендуемый (свежий стабильный),
+    /// далее — проверенные игровые ветки из каталога (включая старый FPS-драйвер в расширенном режиме).
     /// Пусто — карта не NVIDIA или слишком старая/неизвестная.
     /// </summary>
     public static List<GameDriver> GameDrivers(string gpu, bool laptop, bool expert = false)
@@ -572,27 +826,52 @@ public static class Drivers
         var res = new List<GameDriver>();
         gpu ??= "";
         if (!gpu.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) && !gpu.Contains("GeForce", StringComparison.OrdinalIgnoreCase)) return res;
-        bool M(string re) => System.Text.RegularExpressions.Regex.IsMatch(gpu, re, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        var fps = new GameDriver(NvFps, "Для опытных: старый драйвер ради FPS",
-            "Декабрь 2024 года. Часть игроков отмечает больше кадров в CS2 и Dota 2 (по отзывам, не по замерам). " +
-            "Минусы: с тех пор для него нет исправлений безопасности, новые игры и программы (например, свежие версии OBS) могут не работать. Ставьте, только если знаете зачем.",
-            NvUrl(NvFps, laptop));
+        var cat = Catalog;
+        bool M(string re) => GpuMatches(gpu, re);
         var nw = LatestFor(gpu);
         string when = nw.Date == default ? "" : nw.Date.ToString("dd.MM.yyyy");
+        bool isModern = false;
         if (M(@"RTX\s*50\d\d"))
         {   // RTX 50 вышли позже 566.36 — со старым драйвером не работают
             res.Add(new GameDriver(nw.Version, "Рекомендуем: свежий стабильный", $"Свежий драйвер NVIDIA{(when != "" ? " от " + when : "")}: поддерживает новые игры и программы.", NvUrl(nw.Version, laptop)));
+            isModern = true;
         }
         else if (M(@"RTX\s*[234]0\d\d|GTX\s*16\d\d|TITAN\s*RTX"))
         {
             res.Add(new GameDriver(nw.Version, "Рекомендуем: свежий стабильный", $"Свежий драйвер NVIDIA{(when != "" ? " от " + when : "")}: поддерживает новые игры и программы, есть исправления безопасности.", NvUrl(nw.Version, laptop)));
-            if (expert) res.Add(fps);
+            isModern = true;
         }
         else if (M(@"GTX\s*(9[5-8]0|10[5-8]0)|GT\s*10[13]0|TITAN\s*X|TITAN\s*V\b|GTX\s*745|GTX\s*750"))
         {
-            res.Add(new GameDriver(NvLegacyLast, "Рекомендуем: самый свежий для вашей видеокарты",
-                "NVIDIA больше не выпускает игровые драйверы для GTX 900 и GTX 10, только исправления безопасности. Это самый свежий из них, с которым запускаются новые игры.", NvUrl(NvLegacyLast, laptop)));
-            if (expert) res.Add(fps);
+            res.Add(new GameDriver(cat.LegacyLast, "Рекомендуем: самый свежий для вашей видеокарты",
+                "NVIDIA больше не выпускает игровые драйверы для GTX 900 и GTX 10, только исправления безопасности. Это самый свежий из них, с которым запускаются новые игры.", NvUrl(cat.LegacyLast, laptop)));
+            isModern = true;
+        }
+
+        if (!isModern) return res;
+
+        foreach (var pick in cat.NvGaming)
+        {
+            if (pick.ExpertOnly && !expert) continue;
+            if (!GpuMatches(gpu, pick.Gpus)) continue;
+            if (res.Any(r => string.Equals(r.Version, pick.Version, StringComparison.OrdinalIgnoreCase))) continue;
+            res.Add(new GameDriver(pick.Version, pick.Title, pick.Text, pick.Url ?? NvUrl(pick.Version, laptop)));
+        }
+        return res;
+    }
+
+    /// <summary>Проверенные игровые драйверы AMD Adrenalin из каталога для этой видеокарты.</summary>
+    public static List<GameDriver> AmdGameDrivers(string gpu, bool expert = false)
+    {
+        var res = new List<GameDriver>();
+        gpu ??= "";
+        if (!gpu.Contains("AMD", StringComparison.OrdinalIgnoreCase) && !gpu.Contains("Radeon", StringComparison.OrdinalIgnoreCase)) return res;
+        foreach (var pick in Catalog.AmdGaming)
+        {
+            if (pick.ExpertOnly && !expert) continue;
+            if (!GpuMatches(gpu, pick.Gpus)) continue;
+            if (res.Any(r => string.Equals(r.Version, pick.Version, StringComparison.OrdinalIgnoreCase))) continue;
+            res.Add(new GameDriver(pick.Version, pick.Title, pick.Text, pick.Url ?? AmdFallbackUrl));
         }
         return res;
     }

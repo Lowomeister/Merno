@@ -272,7 +272,7 @@ public static class Updater
     {
         string? install = Path.GetDirectoryName(Autostart.InstalledExe);
         return install != null && file != null && file.StartsWith(Path.Combine(install, "versions") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
-            ProtectedCode.IsTrustedFile(file, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles));
+            ProtectedCode.IsTrustedInstalledFile(file);
     }
     internal const string ManualUpdateMessage = "Сам обновляется только установленный Merno. Скачайте Merno-Setup.exe с GitHub: он установит новую версию, и дальше обновления будут приходить сами.";
 
@@ -322,32 +322,39 @@ public static class Updater
             using var process = Process.Start(start);
             if (process == null || process.WaitForExit(1000)) return "Установщик обновления не запустился. Прежняя версия сохранена.";
             // след для следующего запуска (TakeFailedUpdate). Установщик ждёт, пока мы закроемся, так что успеваем
-            try { AtomicFile.Write(PendingFile, info.Version!); }
+            try
+            {
+                TrustedDataDirectory.PrepareUserDirectory(Log.UserDataDir);
+                AtomicFile.Write(PendingFile, info.Version!);
+            }
             catch (Exception ex) { Log.Skip("Не удалось запомнить ставящееся обновление: " + ex.Message); }
             return null;
         }
         catch (Exception ex) { Log.Warn("Обновление не установлено: " + ex.Message); return "Не удалось установить комплект. Прежняя версия сохранена."; }
     }
 
-    /// <summary>Какую версию ставило обновление. Пишет только Merno (Apply), в защищённую папку данных; установщик сюда не пишет.</summary>
-    private static string PendingFile => Path.Combine(Log.DataDir, "update-pending.txt");
+    /// <summary>Pending update marker stored in the per-user writable data directory so both elevated Apply and non-admin startup can read/delete it.</summary>
+    internal static string PendingFile => Path.Combine(Log.UserDataDir, "update-pending.txt");
+    private static string LegacyPendingFile => Path.Combine(Log.DataDir, "update-pending.txt");
 
     /// <summary>
     /// При запуске: прошлый запуск ставил обновление (Apply). Если работает версия старше той, что ставили, обновление
     /// не встало: вернёт текст для строки состояния, иначе null. След удаляется в любом случае.
     /// Причину не называем: здесь её не узнать (Merno не закрылся, отмена, ошибка установщика).
     /// </summary>
-    internal static string? TakeFailedUpdate()
+    internal static string? TakeFailedUpdate() => TakeFailedUpdateFrom(Current, PendingFile, LegacyPendingFile);
+
+    internal static string? TakeFailedUpdateFrom(System.Version current, params string[] files)
     {
         try
         {
-            string file = PendingFile;
-            if (!File.Exists(file)) return null;
+            string? file = files.FirstOrDefault(f => !string.IsNullOrWhiteSpace(f) && File.Exists(f));
+            if (file == null) return null;
             string text = File.ReadAllText(file).Trim();
             TryDelete(file);
-            var failed = FailedUpdate(text, Current);
-            if (failed == null) { if (PendingVersion(text) != null) Log.Ok($"Merno обновлён до версии {App.Version}"); return null; }
-            Log.Warn($"Обновление до версии {text} не установилось. Работает версия {App.Version}");
+            var failed = FailedUpdate(text, current);
+            if (failed == null) { if (PendingVersion(text) != null) Log.Ok($"Merno обновлён до версии {current}"); return null; }
+            Log.Warn($"Обновление до версии {text} не установилось. Работает версия {current}");
             return failed;
         }
         catch (Exception ex) { Log.Skip("Проверка прошлого обновления: " + ex.Message); return null; }

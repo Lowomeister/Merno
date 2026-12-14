@@ -13,9 +13,10 @@ internal static class HomeFormatter
     public static string? ShortDriver(string? d)
     {
         if (string.IsNullOrWhiteSpace(d)) return null;
-        var m = Regex.Match(d, @"(\d{3}\.\d{2})(?!\.\d)");
+        var m = Regex.Match(d, @"(?<![\d.])(\d{3}\.\d{2})(?![\d.])");
         var date = Regex.Match(d, @"\d{2}\.\d{2}\.\d{4}");
-        string ver = m.Success ? m.Value : Regex.Match(d, @"\d+(\.\d+)+").Value;
+        string withoutDate = date.Success ? d.Replace(date.Value, "") : d;
+        string ver = m.Success ? m.Value : Regex.Match(withoutDate, @"\d+(\.\d+)+").Value;
         return string.IsNullOrEmpty(ver) ? null : "драйвер " + ver + (date.Success ? " от " + date.Value : "");
     }
 

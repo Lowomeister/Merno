@@ -35,19 +35,20 @@ public partial class MainWindow : Window
     private AppSettings _settings = new();
     private bool _appsBuilt;
     private int _tourStep;
-    // Обучение: «Главная» с «Настройкой Windows», «Поиск» и полоска хода. Цели — TourTarget, что открыть — TourOpen.
+    // Обучение: главная (проверка, мастер, мой компьютер), верхние хабы, поиск, строка состояния, справка/настройки и откат. Цели — TourTarget, что открыть — TourOpen.
     private static readonly (string Title, string Text)[] TourSteps =
     {
-        ("Проверьте компьютер", "Merno проверит компьютер, оценит объём мусора и найдёт устройства без драйверов. Настройки и файлы не изменятся."),
-        ("Настройка Windows", "Настройте режим, программы, внешний вид и драйверы по шагам. Отметьте нужное и нажмите «Начать». Лишний шаг можно пропустить."),
-        ("Мой компьютер", "Что внутри компьютера, мониторы и температура. Любую карточку можно скопировать."),
-        ("Поиск", "Не помните, где что лежит? Введите несколько букв, чтобы открыть нужный раздел. Поиск также открывается сочетанием Ctrl+F."),
-        ("Программы и компоненты", "Поставить нужное после переустановки Windows. Отметьте несколько программ, чтобы установить их по очереди. В «Компонентах» находятся библиотеки, необходимые для запуска игр."),
-        ("Драйверы и обновления", "Драйверы видеокарты и других устройств, обновления Windows."),
+        ("Проверьте компьютер", "Merno проверит компьютер, оценит объём мусора, автозагрузку и найдёт устройства без драйверов. Настройки и файлы не изменятся."),
+        ("Мастер настройки", "Пошаговая настройка Windows после переустановки: режим оптимизации, внешний вид, базовые программы и драйверы. Лишний шаг можно пропустить."),
+        ("Мой компьютер", "Характеристики железа, мониторы, частота экрана и температуры датчиков. Сводку можно скопировать одной кнопкой."),
+        ("Верхнее меню и хабы", "Все разделы собраны в пяти вкладках сверху, а внутри «Программ», «Системы» и «Инструментов» слева открывается подменю. Стрелки рядом с логотипом (Alt+← / Alt+→) возвращают назад."),
+        ("Программы и компоненты", "Каталог популярных программ, обновления, библиотеки для игр (DirectX, Visual C++), установленные приложения и Microsoft Store — в меню слева."),
+        ("Диск и очистка", "Очистка временных файлов, кэша браузеров и системного мусора, а также анализ самых тяжёлых папок на диске."),
+        ("Драйверы и система", "Автозагрузка, драйверы видеокарты и устройств, обновления Windows. Расширенный режим в «Настройках» открывает тонкие твики и контекстное меню."),
+        ("Быстрый поиск", "Не помните, где что лежит? Нажмите сюда или Ctrl+K (Ctrl+F), чтобы найти нужный раздел, настройку, программу или окно Windows."),
         ("Строка внизу", "Что Merno делает сейчас. Во время установки, очистки или обновления появляется полоска с делениями; нажмите на неё, чтобы увидеть список."),
-        ("Меню", "Эту кнопку можно нажать, чтобы свернуть меню в значки. Рядом находятся кнопки «Назад» и «Вперёд» для перехода между разделами."),
-        ("Вопросы и связь", "В «Частых вопросах» описано, как начать и что делать при проблемах. Если не нашли ответ, напишите через «Связаться с нами»."),
-        ("Откат изменений", "Настройки, записи автозагрузки из реестра и Store, лимит скорости можно вернуть. Ярлыки из папки автозагрузки, очистку файлов и удалённые приложения — нельзя. Контекстное меню возвращается в своём разделе."),
+        ("Справка и настройки", "В «Справке» собраны частые вопросы и связь с автором. Рядом в «Настройках» — тема оформления, расширенный режим и повтор этого обучения."),
+        ("Откат изменений", "Настройки, записи автозагрузки из реестра и лимит скорости можно вернуть как было. Очистку файлов и удалённые приложения вернуть нельзя."),
     };
     private Dictionary<string, (bool ok, bool applied)> _state = new();
     private bool _navSync;
@@ -181,7 +182,7 @@ public partial class MainWindow : Window
         InitUiScale(); Loaded += (_, _) => ApplyUiScale(resize: false);
         InitNetLimit();   // «Ограничить скорость скачивания» — MainWindow.NetLimit.cs
         InitBanner();   // живой баннер Главной (луна и вода) — MainWindow.Banner.cs
-        SetAdvancedMode(_settings.Advanced);
+        SetAdvancedMode(_settings.Advanced, save: false);
         SetAdvanced.IsChecked = _settings.Advanced; SetSideOpen.IsChecked = _settings.SideOpen;
         SetAdvanced.Checked += (_, _) =>
         {
@@ -432,7 +433,7 @@ public partial class MainWindow : Window
         {
             _history.Add(pages[from] == PageDrivers && DrvTabWin.IsChecked == true ? "Windows" : pages[from].Name);
             if (_history.Count > 30) _history.RemoveAt(0);
-            if (!_goingForward) _forward.Clear();   // новый переход — «Вперёд» больше некуда
+            if (!_goingForward && !_goingBack) _forward.Clear();   // новый переход — «Вперёд» больше некуда
         }
         UpdateNavButtons();
         foreach (var p in pages)
@@ -806,18 +807,21 @@ public partial class MainWindow : Window
         UpdateNavFit();
     }
 
-    private void SetAdvancedMode(bool on)
+    private void SetAdvancedMode(bool on, bool save = true)
     {
         _settings.Advanced = on;
         if (SetAdvanced.IsChecked != on) SetAdvanced.IsChecked = on;
         if (!on && (NavTweaks.IsChecked == true || NavMenu.IsChecked == true)) NavHome.IsChecked = true;
         UpdateNavFit();
-        _settings.Save();
+        if (save) _settings.Save();
     }
 
     private void StartTour()
     {
-        _tourStep = 0; NavHome.IsChecked = true; ShowPage(PageHome);
+        _tourStep = 0;
+        HomeTabOpt.IsChecked = true;
+        NavHome.IsChecked = true;
+        ShowPage(PageHome);
         PageHome.ScrollToTop();   // «Главная» могла быть прокручена вниз — тогда подсвечивать было бы нечего
         Tour.Visibility = Visibility.Visible;
         LayoutUpdated -= TourFollow; LayoutUpdated += TourFollow;
@@ -827,21 +831,30 @@ public partial class MainWindow : Window
     private FrameworkElement TourTarget() => _tourStep switch
     {
         0 => BtnCheck,
-        1 => HomeSetup,
-        2 => SysTabPc,   // «Мой компьютер» уже открыт — подсвечиваем переключатель на нём
-        3 => NavSearch, 4 => NavApps, 5 => NavDrivers, 6 => StatusBar, 7 => NavToggle, 8 => NavHelp, _ => BtnRollback
+        1 => HomeTabFirst,
+        2 => SysTabPc,   // «Мой компьютер» уже открыт — подсвечиваем вкладку на нём
+        3 => BtnBack,
+        4 => HubApps,
+        5 => HubDisk,
+        6 => HubSystem,
+        7 => NavSearch,
+        8 => StatusBar,
+        9 => NavHelp,
+        _ => BtnRollback
     };
 
-    // Что открыть на шаге обучения: сначала подсвечиваем кнопку, через пару секунд открываем сам раздел
+    // Что открыть на шаге обучения: сразу открываем нужный раздел, чтобы интерфейс под шапкой соответствовал подсказке
     private Action? TourOpen() => _tourStep switch
     {
-        0 or 1 => () => { if (PageHome.Visibility != Visibility.Visible) { NavHome.IsChecked = true; ShowPage(PageHome); } },
+        0 or 1 => () => { HomeTabOpt.IsChecked = true; if (PageHome.Visibility != Visibility.Visible) { NavHome.IsChecked = true; ShowPage(PageHome); } },
         2 => () => HomeTabPc.IsChecked = true,
-        3 => () => NavSearch.IsChecked = true,
-        4 => () => NavApps.IsChecked = true,
-        5 => () => NavDrivers.IsChecked = true,
-        8 => () => NavHelp.IsChecked = true,
-        9 => () => NavRollback.IsChecked = true,
+        3 => () => { HomeTabOpt.IsChecked = true; if (PageHome.Visibility != Visibility.Visible) { NavHome.IsChecked = true; ShowPage(PageHome); } },
+        4 => () => ShowPage(PageApps),
+        5 => () => ShowPage(PageClean),
+        6 => () => { DrvTabDrv.IsChecked = true; ShowPage(PageDrivers); },
+        7 => () => ShowPage(PageSearch),
+        9 => () => ShowPage(PageHelp),
+        10 => () => ShowPage(PageRollback),
         _ => null
     };
     private int _tourToken;
@@ -852,7 +865,7 @@ public partial class MainWindow : Window
         try
         {
             var t = TourTarget();
-            if (t.IsDescendantOf(SideBar)) return;
+            if (t.IsDescendantOf(SideBar) || t.IsDescendantOf(HubSubNav)) return;
             for (DependencyObject p = VisualTreeHelper.GetParent(t); p != null; p = VisualTreeHelper.GetParent(p))
             {
                 if (p is not ScrollViewer sv) continue;
@@ -875,7 +888,7 @@ public partial class MainWindow : Window
         Rect now;
         try { var t = TourTarget(); now = t.TransformToVisual(Tour).TransformBounds(new Rect(0, 0, t.ActualWidth, t.ActualHeight)); }
         catch { return; }
-        if (Math.Abs(now.X - _tourLast.X) < 1 && Math.Abs(now.Y - _tourLast.Y) < 1 && Math.Abs(now.Height - _tourLast.Height) < 1) return;
+        if (Math.Abs(now.X - _tourLast.X) < 1 && Math.Abs(now.Y - _tourLast.Y) < 1 && Math.Abs(now.Width - _tourLast.Width) < 1 && Math.Abs(now.Height - _tourLast.Height) < 1) return;
         _tourMovePending = true;
         Dispatcher.BeginInvoke(() => { _tourMovePending = false; if (Tour.Visibility == Visibility.Visible) ShowTour(); }, System.Windows.Threading.DispatcherPriority.Background);
     }
@@ -922,33 +935,51 @@ public partial class MainWindow : Window
         try { r = t.TransformToVisual(Tour).TransformBounds(new Rect(0, 0, t.ActualWidth, t.ActualHeight)); }
         catch { r = new Rect(W / 2, H / 2, 0, 0); }
         _tourLast = r;
-        // группы пунктов меню подсвечиваем вместе
-        FrameworkElement? until = t == NavStartup ? NavClean : t == NavApps ? NavRuntime : t == NavDrivers ? NavUpdates : t == NavHelp ? NavContact : null;
+        // соседние элементы шапки можно объединять в одну рамку
+        FrameworkElement? until = t == BtnBack ? HubTabsStrip : t == NavHelp ? NavSettings : null;
         if (until != null)
             try { r.Union(until.TransformToVisual(Tour).TransformBounds(new Rect(0, 0, until.ActualWidth, until.ActualHeight))); } catch { }
-        // элементы меню шире видимой полосы (свёрнутое меню обрезает их) — подсвечиваем только видимую часть
-        if (t != SideBar && t.IsDescendantOf(SideBar))
+        bool inTopBar = t != SideBar && t.IsDescendantOf(SideBar);
+        bool inSubNav = HubSubNav.Visibility == Visibility.Visible && t != HubSubNav && t.IsDescendantOf(HubSubNav);
+        Rect topRect = default, subRect = default;
+        if (inTopBar)
         {
-            var side = SideBar.TransformToVisual(Tour).TransformBounds(new Rect(0, 0, SideBar.ActualWidth, SideBar.ActualHeight));
-            r.Intersect(side);
-            if (r.IsEmpty) r = side;
+            topRect = SideBar.TransformToVisual(Tour).TransformBounds(new Rect(0, 0, SideBar.ActualWidth, SideBar.ActualHeight));
+            r.Intersect(topRect);
+            if (r.IsEmpty) r = topRect;
         }
-        r.Inflate(6, 6);
+        else if (inSubNav)
+        {
+            subRect = HubSubNav.TransformToVisual(Tour).TransformBounds(new Rect(0, 0, HubSubNav.ActualWidth, HubSubNav.ActualHeight));
+            r.Intersect(subRect);
+            if (r.IsEmpty) r = subRect;
+        }
+        r.Inflate(6, inTopBar ? 4 : 6);
         r.Intersect(new Rect(0, 0, W, H));
         if (r.IsEmpty) r = new Rect(W / 2, H / 2, 0, 0);
-        bool inSide = t.IsDescendantOf(SideBar);
-        var sideRect = SideBar.TransformToVisual(Tour).TransformBounds(new Rect(0, 0, SideBar.ActualWidth, SideBar.ActualHeight));
-        // пункт меню: затемняем только меню — открытый раздел остаётся ярким и читаемым
-        TourShade.Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(inSide ? sideRect : new Rect(0, 0, W, H)), new RectangleGeometry(r, 10, 10));
+        // верхняя шапка или левое подменю: затемняем только панель навигации — открытый раздел остаётся ярким и читаемым
+        var shadeArea = inTopBar ? topRect : inSubNav ? subRect : new Rect(0, 0, W, H);
+        TourShade.Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(shadeArea), new RectangleGeometry(r, 10, 10));
         Canvas.SetLeft(TourRing, r.X); Canvas.SetTop(TourRing, r.Y); TourRing.Width = r.Width; TourRing.Height = r.Height;
         TourCard.Measure(new Size(400, double.PositiveInfinity));
         double cw = 400, ch = TourCard.DesiredSize.Height, x, y;
         TourArrow.Visibility = Visibility.Collapsed;
-        if (inSide)
-        {   // пункт меню: карточка сразу справа от меню, на высоте пункта, со стрелкой на него — взгляд не прыгает
+        if (inTopBar)
+        {   // элемент верхней шапки: карточка сразу под шапкой, по центру подсвеченного элемента, со стрелкой вверх
+            double cx = r.X + r.Width / 2;
+            x = Math.Min(Math.Max(16, cx - cw / 2), W - cw - 16);
+            y = Math.Min(topRect.Bottom + 18, H - ch - 16);
+            TourArrow.Data = Geometry.Parse("M 0,10 L 9,0 L 18,10 Z");
+            Canvas.SetLeft(TourArrow, Math.Min(Math.Max(cx - 9, x + 14), x + cw - 32));
+            Canvas.SetTop(TourArrow, y - 9);
+            TourArrow.Visibility = Visibility.Visible;
+        }
+        else if (inSubNav)
+        {   // пункт левого подменю: карточка сразу справа от подменю, на высоте пункта, со стрелкой влево
             double cy = r.Y + r.Height / 2;
-            x = sideRect.Right + 18;
+            x = subRect.Right + 18;
             y = Math.Min(Math.Max(16, cy - 40), H - ch - 16);
+            TourArrow.Data = Geometry.Parse("M 10,0 L 0,9 L 10,18 Z");
             Canvas.SetLeft(TourArrow, x - 9);
             Canvas.SetTop(TourArrow, Math.Min(Math.Max(cy - 9, y + 14), y + ch - 32));
             TourArrow.Visibility = Visibility.Visible;
@@ -960,7 +991,19 @@ public partial class MainWindow : Window
         Canvas.SetLeft(TourCard, x); Canvas.SetTop(TourCard, y);
     }
     private void NextTour() { if (++_tourStep >= TourSteps.Length) EndTour(); else ShowTourStep(); }
-    private void EndTour() { _tourToken++; LayoutUpdated -= TourFollow; Tour.Visibility = Visibility.Collapsed; NavHome.IsChecked = true; ShowPage(HomeStart()); _settings.Onboarded = true; _settings.Save(); HelpLine.Visibility = Visibility.Collapsed; }
+    private void EndTour()
+    {
+        _tourToken++;
+        LayoutUpdated -= TourFollow;
+        Tour.Visibility = Visibility.Collapsed;
+        var start = HomeStart();
+        if (start == PageHome) HomeTabOpt.IsChecked = true;
+        NavHome.IsChecked = true;
+        ShowPage(start);
+        _settings.Onboarded = true;
+        _settings.Save();
+        HelpLine.Visibility = Visibility.Collapsed;
+    }
 
 
 
@@ -1041,7 +1084,7 @@ public partial class MainWindow : Window
             {
                 Text = glyph,
                 FontFamily = (FontFamily)FindResource("Icons"),
-                FontSize = 11.5,
+                FontSize = 12,
                 Foreground = B("Accent"),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 0)
@@ -1049,7 +1092,7 @@ public partial class MainWindow : Window
             head.Children.Add(new TextBlock
             {
                 Text = label,
-                FontSize = 10.5,
+                FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Sub"),
                 VerticalAlignment = VerticalAlignment.Center
@@ -1059,7 +1102,7 @@ public partial class MainWindow : Window
             {
                 Text = value,
                 FontFamily = (FontFamily)FindResource("Display"),
-                FontSize = 14.5,
+                FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
                 TextTrimming = TextTrimming.CharacterEllipsis,
@@ -1178,12 +1221,12 @@ public partial class MainWindow : Window
                 SysIssues.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 10), SnapsToDevicePixels = true });
             var color = i.Severity == 2 ? B("Bad") : i.Severity == 1 ? B("Warn") : B("Ok");
             var dp = new DockPanel();
-            var ic = new TextBlock { Text = i.Severity == 0 ? "\uE73E" : "\uE7BA", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 15, Foreground = color, Width = 22, Margin = new Thickness(0, 2, 10, 0), VerticalAlignment = VerticalAlignment.Top };
+            var ic = new TextBlock { Text = i.Severity == 0 ? "\uE73E" : "\uE7BA", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 14, Foreground = color, Width = 22, Margin = new Thickness(0, 2, 10, 0), VerticalAlignment = VerticalAlignment.Top };
             DockPanel.SetDock(ic, Dock.Left);
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = i.Text, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
+            sp.Children.Add(new TextBlock { Text = i.Text, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
             if (!string.IsNullOrEmpty(i.Advice))
-                sp.Children.Add(new TextBlock { Text = i.Advice, Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 3, 0, 0) });
+                sp.Children.Add(new TextBlock { Text = i.Advice, Style = (Style)FindResource("SubText"), FontSize = 12, Margin = new Thickness(0, 3, 0, 0) });
             dp.Children.Add(ic); dp.Children.Add(sp);
             SysIssues.Children.Add(dp);
         }
@@ -1210,7 +1253,7 @@ public partial class MainWindow : Window
             {
                 Text = glyph,
                 FontFamily = (FontFamily)FindResource("Icons"),
-                FontSize = 12.5,
+                FontSize = 12,
                 Foreground = B("Accent"),
                 Margin = new Thickness(0, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center
@@ -1223,9 +1266,7 @@ public partial class MainWindow : Window
             {
                 Content = "\uE8C8",
                 FontFamily = (FontFamily)FindResource("Icons"),
-                Style = (Style)FindResource("Ghost"),
-                FontSize = 12,
-                Padding = new Thickness(6, 3, 6, 3),
+                Style = (Style)FindResource("GhostCompact"),
                 ToolTip = $"Скопировать «{title}»",
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -1252,7 +1293,7 @@ public partial class MainWindow : Window
                 cm.Items.Add(miOne); cm.Items.Add(miAll); g.ContextMenu = cm;
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var kt = new TextBlock { Text = k, FontSize = 12.5, Foreground = B("Sub"), Margin = new Thickness(0, 1, 8, 0) };
+                var kt = new TextBlock { Text = k, FontSize = 12, Foreground = B("Sub"), Margin = new Thickness(0, 1, 8, 0) };
                 var vt = new TextBlock { Text = v, FontSize = 13, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
                 Grid.SetColumn(vt, 1);
                 g.Children.Add(kt); g.Children.Add(vt);
@@ -1262,7 +1303,7 @@ public partial class MainWindow : Window
                     if (ShotDir == null)
                     {
                         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                        var show = new Button { Content = "Показать", Style = (Style)FindResource("Link"), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top, FontSize = 12.5 };
+                        var show = new Button { Content = "Показать", Style = (Style)FindResource("Link"), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top, FontSize = 12 };
                         bool open = false;
                         show.Click += (_, _) => { open = !open; vt.Text = open ? val : MaskSecret(val); show.Content = open ? "Скрыть" : "Показать"; };
                         Grid.SetColumn(show, 2);
@@ -1325,13 +1366,13 @@ public partial class MainWindow : Window
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var ic = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 18, Foreground = B("Accent"), Margin = new Thickness(0, 0, 0, 8) };
-            var t = new TextBlock { Text = title, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
-            var d = new TextBlock { Text = Typo.Nbsp(desc), Style = (Style)FindResource("SubText"), FontSize = 12.5, Margin = new Thickness(0, 4, 12, 0), TextWrapping = TextWrapping.Wrap };
-            var arrow = new TextBlock { Text = "\uE72A", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12.5, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 2) };
+            var t = new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
+            var d = new TextBlock { Text = Typo.Nbsp(desc), Style = (Style)FindResource("SubText"), FontSize = 12, Margin = new Thickness(0, 4, 12, 0), TextWrapping = TextWrapping.Wrap };
+            var arrow = new TextBlock { Text = "\uE72A", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 2) };
             Grid.SetRow(t, 1); Grid.SetRow(d, 2); Grid.SetColumn(arrow, 1); Grid.SetRow(arrow, 2);
             Grid.SetColumnSpan(ic, 2); Grid.SetColumnSpan(t, 2);
             g.Children.Add(ic); g.Children.Add(t); g.Children.Add(d); g.Children.Add(arrow);
-            var tile = new Button { Style = (Style)FindResource("Tile"), Content = g, Padding = new Thickness(16, 14, 14, 13), Margin = new Thickness(0, 0, 10, 10) };
+            var tile = new Button { Style = (Style)FindResource("QuickTile"), Content = g, Padding = new Thickness(16, 14, 14, 13), Margin = new Thickness(0, 0, 10, 10) };
             tile.Click += (_, _) =>
             {
                 if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
@@ -1423,7 +1464,7 @@ public partial class MainWindow : Window
                 ? $"{what.Count} {Plural(what.Count, "настройка", "настройки", "настроек")}: " + string.Join(", ", what.Take(4)) + (what.Count > 4 ? " и др." : "")
                 : d.Reg.Any(r => r.Path?.Contains("StartupApproved") == true) ? "Изменения автозагрузки" : $"Изменений: {d.Reg.Count}";
             var sumTb = new ExpandText(sum) { Margin = new Thickness(0, 3, 0, 0) };
-            sumTb.Inner.FontSize = 13.5;
+            sumTb.Inner.FontSize = 13;
             sp.Children.Add(sumTb);
             BakList.Items.Add(new ListBoxItem { Content = sp, Tag = file });
         }
@@ -1533,7 +1574,7 @@ public partial class MainWindow : Window
         {
             var h = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run(link + " →")) { Foreground = B("Accent"), TextDecorations = null };
             h.Click += (_, _) => open?.Invoke();
-            var lt = new TextBlock(h) { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 0, 0), FontSize = 13.5 };
+            var lt = new TextBlock(h) { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 0, 0), FontSize = 13 };
             DockPanel.SetDock(lt, Dock.Right);
             dp.Children.Add(lt);
         }
@@ -1541,6 +1582,6 @@ public partial class MainWindow : Window
         text.Children.Add(new TextBlock { Style = (Style)FindResource("RowTitle"), Text = Typo.Nbsp(title) });
         text.Children.Add(new TextBlock { Style = (Style)FindResource("RowSub"), Text = Typo.Nbsp(sub) });
         dp.Children.Add(text);
-        return new Border { Style = (Style)FindResource("Plate"), Child = dp };
+        return new Border { Style = (Style)FindResource("RowStatic"), Child = dp };
     }
 }

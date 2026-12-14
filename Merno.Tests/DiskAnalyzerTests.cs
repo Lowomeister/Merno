@@ -131,6 +131,31 @@ public class DiskAnalyzerTests
 
         Assert.ThrowsAny<OperationCanceledException>(() => DiskAnalyzer.MeasureFolder(area.Root, cts.Token));
         Assert.ThrowsAny<OperationCanceledException>(() => DiskAnalyzer.ScanTopFolders(area.Root, 10, cts.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => DiskAnalyzer.AnalyzeDriveBreakdown(area.Root, cts.Token));
+    }
+
+    [Fact]
+    public void AnalyzeDriveBreakdown_SeparatesSystemAndAppsFromUserData()
+    {
+        using var area = new TestArea();
+        area.WriteBytes("pagefile.sys", 500);
+        area.WriteBytes(Path.Combine("Windows", "System32", "kernel.bin"), 700);
+        area.WriteBytes(Path.Combine("Program Files", "App", "app.bin"), 1200);
+        area.WriteBytes(Path.Combine("MySteam", "steamapps", "game.bin"), 800);
+        area.WriteBytes(Path.Combine("Photos", "vacation.jpg"), 950);
+
+        DriveStorageBreakdown breakdown = DiskAnalyzer.AnalyzeDriveBreakdown(area.Root);
+
+        Assert.Equal(1200, breakdown.SystemBytes);
+        Assert.Equal(2000, breakdown.AppsBytes);
+    }
+
+    [Fact]
+    public void AnalyzeDriveBreakdown_ReturnsZeroForMissingOrInvalidInput()
+    {
+        using var area = new TestArea();
+        Assert.Equal(new DriveStorageBreakdown(0, 0), DiskAnalyzer.AnalyzeDriveBreakdown("  "));
+        Assert.Equal(new DriveStorageBreakdown(0, 0), DiskAnalyzer.AnalyzeDriveBreakdown(Path.Combine(area.Root, "missing")));
     }
 
     private sealed class TestArea : IDisposable

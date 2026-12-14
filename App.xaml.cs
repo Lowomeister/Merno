@@ -73,7 +73,8 @@ public partial class App : Application
         base.OnStartup(e);
         // WPF мог поставить свой фильтр поверх нашего — ставим снова уже после его запуска
         CrashReport.InstallNativeHandler(force: true);
-        Theme.Apply(this, AppSettings.Load().Theme);   // тема оформления — до создания окна (Core/Theme.cs)
+        var themeId = Merno.MainWindow.ShotDir != null ? Environment.GetEnvironmentVariable("MERNO_SHOT_THEME") ?? AppSettings.Load().Theme : AppSettings.Load().Theme;
+        Theme.Apply(this, themeId);   // тема оформления — до создания окна (Core/Theme.cs)
         var w = new MainWindow();
         MainWindow = w;
         if (StartInTray) w.StartHidden(); else w.Show();

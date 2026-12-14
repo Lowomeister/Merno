@@ -15,6 +15,7 @@ internal static class ProcessEnvironment
     internal static readonly string UserTemp = Path.GetTempPath();
     private static readonly object Gate = new();
     private static string? _temp;
+    private static int _initialized;
 
     internal static string TempDirectory
     {
@@ -53,10 +54,12 @@ internal static class ProcessEnvironment
     internal static void Initialize()
     {
         _ = UserTemp;
-        if (!Elevated) return;   // UI без прав: окружение пользователя, защищённый TEMP не нужен
+        if (Interlocked.Exchange(ref _initialized, 1) != 0) return;
+        // Strip runtime injection overrides even in non-elevated helper modes.
         var env = Environment.GetEnvironmentVariables().Cast<System.Collections.DictionaryEntry>()
             .ToDictionary(e => (string)e.Key!, e => (string)e.Value!, StringComparer.OrdinalIgnoreCase);
         foreach (var key in env.Keys.Where(IsRuntimeOverride)) Environment.SetEnvironmentVariable(key, null);
+        if (!Elevated) return;   // UI без прав: окружение пользователя, защищённый TEMP не нужен
         Environment.SetEnvironmentVariable("TEMP", TempDirectory);
         Environment.SetEnvironmentVariable("TMP", TempDirectory);
         Environment.SetEnvironmentVariable("PSModulePath", ModulePath);

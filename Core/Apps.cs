@@ -7,6 +7,7 @@ using System.Reflection;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Windows.Media.Imaging;
 
 namespace Merno.Core;
 
@@ -91,7 +92,7 @@ public static class Apps
             }
         }
 
-        queryAppx ??= static () => Sh.PS("try { Get-AppxPackage | ForEach-Object { $_.Name }; 'MERNO_APPX_OK' } catch { 'MERNO_APPX_FAIL' }", 120_000);
+        queryAppx ??= static () => Sh.PS("try { Get-AppxPackage -ErrorAction Stop | ForEach-Object { $_.Name }; 'MERNO_APPX_OK' } catch { 'MERNO_APPX_FAIL' }", 120_000);
         var (code, o) = queryAppx();
         var names = AppxNames(code, o, out appxOk);
         lock (AppxCacheLock)
@@ -829,6 +830,67 @@ public static class Apps
         return ok;
     }
 
+    /// <summary>Result of summarizing recommended runtime components for the UI header card.</summary>
+    internal sealed record RuntimeSummary(int MissingRecommended, bool CanAutoInstall, string NoteText, string ButtonText, bool ButtonEnabled);
+
+    /// <summary>Counts missing recommended runtime components regardless of winget availability.</summary>
+    internal static int CountMissingRecommended(IEnumerable<AppItem>? runtimeAll, IReadOnlySet<string>? installed) =>
+        (runtimeAll ?? Enumerable.Empty<AppItem>())
+            .Count(a => a.rec && (installed == null || !installed.Contains(a.name)));
+
+    /// <summary>Summarizes missing recommended runtime components and whether winget is available to install them.</summary>
+    internal static RuntimeSummary SummarizeRuntime(IEnumerable<AppItem>? runtimeAll, IReadOnlySet<string>? installed, bool wingetOk) =>
+        SummarizeRuntimeCount(CountMissingRecommended(runtimeAll, installed), wingetOk);
+
+    /// <summary>Formats the runtime header summary for a known missing component count.</summary>
+    internal static RuntimeSummary SummarizeRuntimeCount(int need, bool wingetOk)
+    {
+        if (need <= 0)
+            return new RuntimeSummary(0, wingetOk, "Всё нужное уже установлено.", "Всё установлено", false);
+
+        int mod100 = Math.Abs(need) % 100;
+        int mod10 = mod100 % 10;
+        string unit = mod10 == 1 && mod100 != 11 ? "компонента" : "компонентов";
+        if (!wingetOk)
+            return new RuntimeSummary(need, false, $"Не хватает {need} {unit}. Для установки нужен winget.", "Нужен winget", false);
+
+        return new RuntimeSummary(need, true, $"Не хватает {need} {unit}. Займёт несколько минут.", "Установить всё нужное", true);
+    }
+
+    /// <summary>Builds a non-admin elevation job for installing an item from the catalog, topics, or search results.</summary>
+    internal static ElevatedJob BuildNonAdminInstallJob(AppItem a, IEnumerable<AppItem>? catalog = null)
+    {
+        var list = catalog ?? Load();
+        bool inCatalog = list.Any(c =>
+            string.Equals(c.name, a.name, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(c.winget ?? "", a.winget ?? "", StringComparison.OrdinalIgnoreCase));
+        var trimmedId = (a.winget ?? "").Trim();
+        if (!inCatalog && trimmedId.Contains('.') && !trimmedId.Contains(';') && IsWingetId(trimmedId))
+            return new ElevatedJob { InstallWingetIds = new() { trimmedId } };
+        return new ElevatedJob { InstallApps = new() { a.name } };
+    }
+
+    /// <summary>True only when the uninstaller reported success and the app is no longer detected.</summary>
+    internal static bool IsUninstallConfirmed(bool uninstallOk, bool stillInstalled) => uninstallOk && !stillInstalled;
+
+    /// <summary>Matches a Programs &amp; Features registry entry against an AppItem for fallback uninstallation.</summary>
+    internal static bool UninstallRegistryMatches(AppItem? a, string? displayName, string? displayVersion = null)
+    {
+        if (a == null || string.IsNullOrWhiteSpace(displayName)) return false;
+        var clean = displayName.Replace("®", "").Replace("™", "");
+        if (!string.IsNullOrEmpty(a.match) && !a.match.Contains(':'))
+        {
+            if (NameMatches(new[] { clean }, a.match) &&
+                (string.IsNullOrEmpty(a.detectVersion) || VersionMatches(displayVersion, a.detectVersion)))
+                return true;
+        }
+        if (string.Equals(a.winget, "Nvidia.PhysX", StringComparison.OrdinalIgnoreCase) &&
+            PhysXDetected(new[] { clean }, loader64: false, loader32: false))
+            return true;
+        int javaMajor = JavaMajorFromWinget(a.winget);
+        return javaMajor > 0 && JavaMajorsFromNames(new[] { clean }).Contains(javaMajor);
+    }
+
     /// <summary>Установить или удалить — для пакетных действий.</summary>
     public static (bool Ok, string? Message) InstallOrUninstall(AppItem? a, bool install) =>
         install ? Install(a) : Uninstall(a);
@@ -847,9 +909,9 @@ public static class Apps
                                      .Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^[A-Za-z0-9.\-]+$")).ToList();
             if (names.Count == 0) return (false, "Удалите это в «Параметры» → «Приложения».");
             var list = string.Join(",", names.Select(n => "'" + n + "'"));
-            var (_, o) = Sh.PS($"$ok=$true; foreach ($n in @({list})) {{ Get-AppxPackage -Name $n | ForEach-Object {{ try {{ Remove-AppxPackage -Package $_.PackageFullName -ErrorAction Stop }} catch {{ $ok=$false }} }} }}; if ($ok) {{ 'OK' }} else {{ 'ERR' }}", 300_000);
+            var (code, o) = Sh.PS($"$ok=$true; foreach ($n in @({list})) {{ try {{ Get-AppxPackage -Name $n -ErrorAction Stop | ForEach-Object {{ Remove-AppxPackage -Package $_.PackageFullName -ErrorAction Stop }} }} catch {{ $ok=$false }} }}; if ($ok) {{ 'OK' }} else {{ 'ERR' }}", 300_000);
             InvalidateAppxCache();
-            if (o.Contains("OK")) { Log.Ok($"Удалено: {a.name}."); return (true, null); }
+            if (code == 0 && o.Split('\n').Any(l => l.Trim() == "OK")) { Log.Ok($"Удалено: {a.name}."); return (true, null); }
             return (false, $"Не удалось удалить {a.name}. Удалите его в «Параметры» → «Приложения».");
         }
         if (!string.IsNullOrEmpty(a.winget) && WingetAvailable())
@@ -873,7 +935,6 @@ public static class Apps
         }
         // без winget или winget его не знает — ищем запись в «Программах и компонентах»
         if (string.IsNullOrEmpty(a.match) || a.match.Contains(':')) return (false, "Удалите это в «Параметры» → «Приложения».");
-        var marks = a.match.Split('|');
         foreach (var hive in new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser })
         foreach (var view in new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 })
         {
@@ -885,7 +946,8 @@ public static class Apps
                 foreach (var sub in un.GetSubKeyNames())
                 {
                     using var k = un.OpenSubKey(sub);
-                    if (k?.GetValue("DisplayName") is not string dn || !marks.Any(m => dn.StartsWith(m, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (k?.GetValue("DisplayName") is not string dn ||
+                        !UninstallRegistryMatches(a, dn, k.GetValue("DisplayVersion") as string)) continue;
                     var cmd = (k.GetValue("QuietUninstallString") as string) ?? (k.GetValue("UninstallString") as string);
                     if (string.IsNullOrWhiteSpace(cmd)) continue;
                     // System = false: компонент удаляется осознанно, после предупреждения
@@ -1109,27 +1171,178 @@ public static class Apps
     {
         if (a == null || string.IsNullOrEmpty(a.url)) return null;
         // встроенных значков программ нет: берём из Microsoft Store или с сайта программы
-        // и кладём в кэш C:\ProgramData\Merno\icons
+        // и кладём в кэш C:\ProgramData\Merno\icons (или LocalAppData при запуске без прав)
         if (a.url.StartsWith("ms-windows-store:")) return await StoreIconAsync(a);
         if (!a.url.StartsWith("http")) return null;
         try
         {
-            var dir = Path.Combine(Log.DataDir, "icons"); Directory.CreateDirectory(dir);
             bool fromSearch = a.url.Contains("winstall.app");
-            var file = Path.Combine(dir, Regex.Replace(fromSearch ? a.winget ?? a.name : a.name, @"[^\w]+", "_") + ".png");
-            if (File.Exists(file) && new FileInfo(file).Length > 100) return file;
+            var fileName = Regex.Replace(fromSearch ? a.winget ?? a.name : a.name, @"[^\w]+", "_") + ".png";
+            var cached = FindCachedIcon(fileName);
+            if (cached != null) return cached;
+
             string? site = a.url;
             if (fromSearch)
             {
                 // для найденных программ узнаём сайт через winget show (не больше 3 одновременно)
                 await ShowGate.WaitAsync();
                 try { site = await Task.Run(() => Homepage(a.winget)); } finally { ShowGate.Release(); }
-                if (string.IsNullOrEmpty(site) || site.Contains("github.com")) return null;   // у GitHub-проектов значок был бы общий
+                if (string.IsNullOrEmpty(site)) return null;
             }
-            var bytes = await Http.GetByteArrayAsync("https://www.google.com/s2/favicons?sz=64&domain_url=" + Uri.EscapeDataString(site));
-            if (bytes.Length < 100) return null;
-            await File.WriteAllBytesAsync(file, bytes);
-            return file;
+
+            var png = await FetchBestWebIconPngAsync(site);
+            if (png == null) return null;
+            return await SaveCachedIconAsync(fileName, png);
+        }
+        catch { return null; }
+    }
+
+    static string? FindCachedIcon(string fileName)
+    {
+        foreach (var root in new[] { Log.DataDir, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Merno") })
+        {
+            if (string.IsNullOrEmpty(root)) continue;
+            var path = Path.Combine(root, "icons", fileName);
+            if (IsCachedIconValid(path)) return path;
+        }
+        return null;
+    }
+
+    static async Task<string?> SaveCachedIconAsync(string fileName, byte[] png)
+    {
+        foreach (var root in new[] { Log.DataDir, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Merno") })
+        {
+            if (string.IsNullOrEmpty(root)) continue;
+            try
+            {
+                var dir = Path.Combine(root, "icons");
+                Directory.CreateDirectory(dir);
+                var path = Path.Combine(dir, fileName);
+                await File.WriteAllBytesAsync(path, png);
+                return path;
+            }
+            catch { }
+        }
+        return null;
+    }
+
+    internal static bool IsCachedIconValid(string file)
+    {
+        try
+        {
+            if (!File.Exists(file) || new FileInfo(file).Length <= 100) return false;
+            var bytes = File.ReadAllBytes(file);
+            return ToHighResPng(bytes, minSize: 32) != null;
+        }
+        catch { return false; }
+    }
+
+    static async Task<byte[]?> FetchBestWebIconPngAsync(string site)
+    {
+        if (!Uri.TryCreate(site, UriKind.Absolute, out var uri)) return null;
+        var candidates = new List<string>();
+
+        if (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.EndsWith(".github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            var owner = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            if (!string.IsNullOrEmpty(owner) && owner is not ("sponsors" or "orgs" or "topics" or "explore" or "features" or "apps" or "marketplace"))
+                candidates.Add($"https://github.com/{Uri.EscapeDataString(owner)}.png?size=128");
+            else
+                return null;
+        }
+        else
+        {
+            candidates.Add("https://www.google.com/s2/favicons?sz=128&domain_url=" + Uri.EscapeDataString(site));
+            candidates.Add("https://icon.horse/icon/" + Uri.EscapeDataString(uri.Host));
+            candidates.Add("https://icons.duckduckgo.com/ip3/" + Uri.EscapeDataString(uri.Host) + ".ico");
+        }
+
+        foreach (var url in candidates)
+        {
+            try
+            {
+                var bytes = await Http.GetByteArrayAsync(url);
+                if (bytes.Length < 100) continue;
+                var png = ToHighResPng(bytes, minSize: 32);
+                if (png != null) return png;
+            }
+            catch { }
+        }
+
+        // Если агрегаторы отдали только 16x16 или ошибку — пробуем вытащить apple-touch-icon / icon из <head> самого сайта
+        if (!uri.Host.Contains("github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var pageIconUrl in await ScrapeHtmlIconUrlsAsync(uri))
+            {
+                try
+                {
+                    var bytes = await Http.GetByteArrayAsync(pageIconUrl);
+                    if (bytes.Length < 100) continue;
+                    var png = ToHighResPng(bytes, minSize: 32);
+                    if (png != null) return png;
+                }
+                catch { }
+            }
+        }
+        return null;
+    }
+
+    static readonly Regex HtmlLinkRx = new(@"<link\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex RelAttrRx = new(@"\brel\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex HrefAttrRx = new(@"\bhref\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    static async Task<List<string>> ScrapeHtmlIconUrlsAsync(Uri baseUri)
+    {
+        var urls = new List<(int Rank, string Url)>();
+        try
+        {
+            using var resp = await Http.GetAsync(baseUri, HttpCompletionOption.ResponseHeadersRead);
+            if (!resp.IsSuccessStatusCode) return new();
+            var html = await resp.Content.ReadAsStringAsync();
+            if (html.Length > 80_000) html = html[..80_000];
+            foreach (Match m in HtmlLinkRx.Matches(html))
+            {
+                var tag = m.Value;
+                var rel = RelAttrRx.Match(tag).Groups[1].Value;
+                if (string.IsNullOrEmpty(rel)) continue;
+                int rank = rel.Contains("apple-touch-icon", StringComparison.OrdinalIgnoreCase) ? 0
+                         : rel.Contains("icon", StringComparison.OrdinalIgnoreCase) ? 1 : -1;
+                if (rank < 0) continue;
+                var href = HrefAttrRx.Match(tag).Groups[1].Value.Trim();
+                if (string.IsNullOrEmpty(href) || href.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
+                if (Uri.TryCreate(baseUri, href, out var abs) && abs.Scheme == Uri.UriSchemeHttps)
+                {
+                    if ((abs.Host.EndsWith("google.com", StringComparison.OrdinalIgnoreCase) || abs.Host.EndsWith("gstatic.com", StringComparison.OrdinalIgnoreCase)) &&
+                        !baseUri.Host.EndsWith("google.com", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    urls.Add((rank, abs.ToString()));
+                }
+            }
+        }
+        catch { }
+        return urls.OrderBy(u => u.Rank).Select(u => u.Url).Distinct().Take(4).ToList();
+    }
+
+    /// <summary>Выбирает лучший кадр (для .ico — максимального разрешения, не меньше minSize×minSize) и сохраняет в PNG.</summary>
+    internal static byte[]? ToHighResPng(byte[] raw, int minSize = 32)
+    {
+        try
+        {
+            using var ms = new MemoryStream(raw, writable: false);
+            var decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            var best = decoder.Frames
+                .Where(f => f.PixelWidth >= minSize && f.PixelHeight >= minSize)
+                .OrderByDescending(f => Math.Min(f.PixelWidth, f.PixelHeight) <= 128 ? Math.Min(f.PixelWidth, f.PixelHeight) : 128)
+                .ThenByDescending(f => f.Format.BitsPerPixel)
+                .FirstOrDefault();
+            if (best == null) return null;
+            if (decoder is PngBitmapDecoder && decoder.Frames.Count == 1) return raw;
+            var enc = new PngBitmapEncoder();
+            enc.Frames.Add(BitmapFrame.Create(best));
+            using var outMs = new MemoryStream();
+            enc.Save(outMs);
+            return outMs.ToArray();
         }
         catch { return null; }
     }

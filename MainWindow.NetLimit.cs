@@ -73,7 +73,19 @@ public partial class MainWindow
         NetLimitCustom.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyCustom(); e.Handled = true; } };
         NetLimitCustom.LostKeyboardFocus += (_, _) => ApplyCustom();
         // сохранённый лимит должен действовать и после перезапуска Windows/самой Merno, а не только после клика
-        if (!AppSettings.ReadOnly && App.IsAdmin) _ = SyncNetLimitAsync();
+        if (!AppSettings.ReadOnly && App.IsAdmin)
+        {
+            int? pending = NetLimit.ConsumePending();
+            bool hasPending = false;
+            if (pending.HasValue)
+            {
+                _settings.DownloadLimitMbps = pending.Value;
+                NetLimit.Mbps = pending.Value;
+                SelectNetLimit(pending.Value);
+                hasPending = true;
+            }
+            _ = SyncNetLimitAsync(hasPending);
+        }
     }
 
     /// <summary>Показать в radio-кнопках фактическое значение, не запуская применение.</summary>
@@ -94,7 +106,7 @@ public partial class MainWindow
     }
 
     /// <summary>При запуске вернуть сохранённый лимит в политику Windows (BUG-04). При ошибке — честное «выключено».</summary>
-    private async Task SyncNetLimitAsync()
+    private async Task SyncNetLimitAsync(bool notifyApplied = false)
     {
         if (_netLimitApplying) return;
         _netLimitApplying = true;
@@ -116,6 +128,8 @@ public partial class MainWindow
                 return;
             }
             _settings.Save();
+            if (notifyApplied)
+                SetStatus(want == 0 ? "Скорость скачивания больше не ограничена" : $"Скорость скачивания ограничена: {want} Мбит/с");
         }
         finally { _netLimitApplying = false; }
     }
@@ -138,7 +152,9 @@ public partial class MainWindow
         if (!App.IsAdmin)
         {
             SelectNetLimit(old);
+            NetLimit.SavePending(val);
             Elevation.Ensure("Ограничение скорости скачивания");
+            if (!App.ForceExit) NetLimit.ClearPending();
             return;
         }
         _netLimitApplying = true;

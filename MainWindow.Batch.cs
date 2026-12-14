@@ -36,15 +36,15 @@ public partial class MainWindow
         var count = new TextBlock { Style = (Style)FindResource("SubText"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0), Text = Typo.Nbsp(hint) };
         host.Children.Add(count);
         var actions = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Visibility = Visibility.Collapsed };
-        var inst = new Button { Content = "Установить отмеченные", Style = (Style)FindResource("Primary"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8) };
+        var inst = new Button { Content = "Установить отмеченные", Style = (Style)FindResource("ActionInstall"), FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8) };
         inst.Click += (_, _) => Fire(install, "Установка " + what);
-        var rm = new Button { Content = "Удалить отмеченные", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8) };
+        var rm = new Button { Content = "Удалить отмеченные", Style = (Style)FindResource("ActionRemove"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8) };
         rm.Click += (_, _) => Fire(remove, "Удаление " + what);
         actions.Children.Add(inst); actions.Children.Add(rm);
         var two = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
-        var all = new Button { Content = "Отметить все", Margin = new Thickness(0, 0, 4, 0) };
+        var all = new Button { Content = "Отметить все", Style = (Style)FindResource("ActionNeutral"), Margin = new Thickness(0, 0, 4, 0) };
         all.Click += (_, _) => SetAllSelected(checks, sel, true);
-        var none = new Button { Content = "Снять все", Margin = new Thickness(4, 0, 0, 0) };
+        var none = new Button { Content = "Снять все", Style = (Style)FindResource("ActionNeutral"), Margin = new Thickness(4, 0, 0, 0) };
         none.Click += (_, _) => SetAllSelected(checks, sel, false);
         two.Children.Add(all); two.Children.Add(none);
         actions.Children.Add(two);
@@ -124,12 +124,18 @@ public partial class MainWindow
             return;
         }
         var failed = new List<string>();
+        var stopped = new List<string>();
         int i = 0;
         QueueStart("Удаление", todo.Select(a => string.IsNullOrEmpty(a.Name) ? "Без названия" : a.Name));
         foreach (var a in todo)
         {
+            if (_qStop)
+            {
+                for (int j = i; j < todo.Count; j++)
+                    stopped.Add(string.IsNullOrEmpty(todo[j].Name) ? "Без названия" : todo[j].Name);
+                break;
+            }
             i++;
-            if (_qStop) break;
             string n = string.IsNullOrEmpty(a.Name) ? "Без названия" : a.Name;
             (bool Ok, string? Error) r = (false, null);
             QueueSet(i - 1, QState.Now);
@@ -142,7 +148,7 @@ public partial class MainWindow
         _unSel.Clear();
         await BuildUninstallAsync();
         if (failed.Count > 0) Warn("Не получилось удалить: " + string.Join(", ", failed) + ".");
-        else SetStatus($"Удалено программ: {todo.Count}");
+        SetStatus(FormatBatchStatus($"Удалено программ: {todo.Count}", todo.Count, failed, stopped));
     }
 
     private void BuildRuntimeSelBar()
@@ -286,12 +292,17 @@ public partial class MainWindow
         }
 
         var failed = new List<string>();
+        var incomplete = new List<string>();
         QueueStart(install ? "Установка" : "Удаление", todo.Select(a => a.name), install ? RetryInstallAsync : null, card: true);
         bool ran = await Busy(install ? $"Устанавливаю отмеченные программы ({todo.Count})…" : $"Удаляю отмеченные программы ({todo.Count})…", () =>
         {
             for (int i = 0; i < todo.Count; i++)
             {
-                if (_qStop) break;   // «Остановить после текущей»
+                if (_qStop)
+                {
+                    for (int j = i; j < todo.Count; j++) incomplete.Add(todo[j].name);
+                    break;   // «Остановить после текущей»
+                }
                 var a = todo[i];
                 QueueSet(i, QState.Now);
                 try
@@ -310,8 +321,7 @@ public partial class MainWindow
         _appSel.Clear();
         _appsBuilt = false;
         await BuildAppsAsync();
-        SetStatus(failed.Count == 0 ? (install ? "Отмеченные программы установлены" : "Отмеченные программы удалены")
-                                    : "Не получилось: " + string.Join(", ", failed));
+        SetStatus(FormatBatchStatus(install ? "Отмеченные программы установлены" : "Отмеченные программы удалены", todo.Count, failed, incomplete));
     }
 
     /// <summary>«Повторить для неудавшихся» из карточки «Установка»: отмечаем их и ставим заново тем же путём.</summary>
@@ -357,20 +367,19 @@ public partial class MainWindow
         }
 
         var failed = new List<string>();
+        var incomplete = new List<string>();
         if (!await QueueRun(install ? "Установка компонентов" : "Удаление компонентов",
                             install ? $"Устанавливаю отмеченные компоненты ({todo.Count})…" : $"Удаляю отмеченные компоненты ({todo.Count})…",
                             todo, a => a.name, a =>
                             {
                                 var r = Apps.InstallOrUninstall(a, install);
-                                if (!r.Ok) lock (failed) failed.Add(a.name);
                                 return (r.Ok, r.Message);
-                            })) return;
+                            }, failed, incomplete)) return;
 
         _runtimeSel.Clear();
         _runtimeBuilt = false;
         await BuildRuntimeAsync();
-        SetStatus(failed.Count == 0 ? (install ? "Отмеченные компоненты установлены" : "Отмеченные компоненты удалены")
-                                    : "Не получилось: " + string.Join(", ", failed));
+        SetStatus(FormatBatchStatus(install ? "Отмеченные компоненты установлены" : "Отмеченные компоненты удалены", todo.Count, failed, incomplete));
     }
 
     // ---------- общий выбор для других списков программ ----------
@@ -419,7 +428,25 @@ public partial class MainWindow
             BtnStoreDockRemove.Visibility = toRemove > 0 ? Visibility.Visible : Visibility.Collapsed;
             BtnStoreDockRemove.Content = $"Удалить ({toRemove})";
         }
+        if (g == _drvGrp && DrvSelDock != null)
+        {
+            bool showDock = g.Sel.Count > 0
+                && DrvTabDrv?.IsChecked == true
+                && !(DrvViewOem?.IsChecked == true && DrvViewTabs?.Visibility == Visibility.Visible);
+            DrvSelDock.Visibility = showDock ? Visibility.Visible : Visibility.Collapsed;
+            DrvDockCount.Text = $"Отмечено: {g.Sel.Count}";
+            int toInstall = g.All.Count(a => g.Sel.Contains(a.name) && !g.Installed.Contains(a.name) && AutoInstallable(a));
+            int toRemove = g.All.Count(a => g.Sel.Contains(a.name) && g.Installed.Contains(a.name));
+            BtnDrvDockInstall.Visibility = toInstall > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BtnDrvDockInstall.Content = $"Установить ({toInstall})";
+            BtnDrvDockRemove.Visibility = toRemove > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BtnDrvDockRemove.Content = $"Удалить ({toRemove})";
+        }
     }
+
+    private void OnDrvDockClearClick(object sender, RoutedEventArgs e) => SetAllSelected(_drvGrp.Checks, _drvGrp.Sel, false);
+    private void OnDrvDockInstallClick(object sender, RoutedEventArgs e) => Fire(() => BatchGroupAsync(_drvGrp, true), "Установка программ");
+    private void OnDrvDockRemoveClick(object sender, RoutedEventArgs e) => Fire(() => BatchGroupAsync(_drvGrp, false), "Удаление программ");
 
     private async Task BatchGroupAsync(AppSelGroup g, bool install)
     {
@@ -464,24 +491,56 @@ public partial class MainWindow
         SetStatus(failed.Count == 0 ? "Готово" : "Не получилось: " + string.Join(", ", failed));
     }
 
+    internal static string FormatBatchStatus(string successMessage, int total, IReadOnlyList<string> failed, IReadOnlyList<string> incomplete)
+    {
+        if (failed.Count == 0 && incomplete.Count == 0) return successMessage;
+        if (failed.Count > 0 && incomplete.Count > 0)
+            return "Не получилось: " + string.Join(", ", failed) + ". Остановлено: " + string.Join(", ", incomplete);
+        if (failed.Count > 0)
+            return "Не получилось: " + string.Join(", ", failed);
+        int done = Math.Max(0, total - failed.Count - incomplete.Count);
+        return $"Остановлено (выполнено {done} из {total}): " + string.Join(", ", incomplete);
+    }
+
+    internal static void DisposeProcesses(IEnumerable<Process?>? processes)
+    {
+        if (processes == null) return;
+        var seen = new HashSet<Process>(ReferenceEqualityComparer.Instance);
+        foreach (var p in processes)
+        {
+            if (p == null || !seen.Add(p)) continue;
+            try { p.Dispose(); } catch { }
+        }
+    }
+
     /// <summary>Перед удалением предлагает закрыть запущенную программу — иначе удаление может пройти впустую.</summary>
     private async Task<bool> ConfirmCloseProcessesAsync(IEnumerable<Process> processes, string what)
     {
-        var list = (processes ?? Enumerable.Empty<Process>()).ToList();
-        if (list.Count == 0) return true;
-        var names = string.Join(", ", list.Select(p => { try { return p.ProcessName; } catch { return "программа"; } })
-                                          .Distinct(StringComparer.CurrentCultureIgnoreCase));
-        if (!MernoDialog($"Сейчас запущено: {names}.\n\nЕсли не закрыть, {what} могут не удалиться. Закрыть и продолжить?",
-                "Программа запущена", "Закрыть и продолжить", "Отмена", true, B("Warn"))) return false;
-        // ожидание закрытия (до 10 с на программу) не на потоке окна, иначе Merno подвисает
-        bool closed = false;
-        if (!await Busy("Закрываю программы…", () => { closed = Uninstall.CloseAll(list); Thread.Sleep(700); }, adminRequired: false)) return false;
-        if (!closed)
+        var list = new List<Process>();
+        try
         {
-            Warn("Программа не закрылась. Если она спрашивает о сохранении, ответьте ей и повторите удаление.");
-            return false;
+            if (processes != null)
+                foreach (var p in processes)
+                    if (p != null) list.Add(p);
+            if (list.Count == 0) return true;
+            var names = string.Join(", ", list.Select(p => { try { return p.ProcessName; } catch { return "программа"; } })
+                                              .Distinct(StringComparer.CurrentCultureIgnoreCase));
+            if (!MernoDialog($"Сейчас запущено: {names}.\n\nЕсли не закрыть, {what} могут не удалиться. Закрыть и продолжить?",
+                    "Программа запущена", "Закрыть и продолжить", "Отмена", true, B("Warn"))) return false;
+            // ожидание закрытия (до 10 с на программу) не на потоке окна, иначе Merno подвисает
+            bool closed = false;
+            if (!await Busy("Закрываю программы…", () => { closed = Uninstall.CloseAll(list); Thread.Sleep(700); }, adminRequired: false)) return false;
+            if (!closed)
+            {
+                Warn("Программа не закрылась. Если она спрашивает о сохранении, ответьте ей и повторите удаление.");
+                return false;
+            }
+            return true;
         }
-        return true;
+        finally
+        {
+            DisposeProcesses(list);
+        }
     }
 
     private Task<bool> ConfirmCloseRunningAsync(AppItem a) => ConfirmCloseProcessesAsync(Uninstall.RunningFor(a), a.name);

@@ -117,19 +117,97 @@ public static class WinUpdate
         _ => "обновление не установилось"
     };
 
+    /// <summary>Checks whether the update ID is a valid D-format GUID (8-4-4-4-12).</summary>
+    private static bool IsValidGuid(string? id) =>
+        !string.IsNullOrWhiteSpace(id) && Guid.TryParseExact(id.Trim(), "D", out _);
+
+    /// <summary>
+    /// Validates update selection: null means install all pending updates; non-null means install only those GUIDs.
+    /// An explicit empty/invalid collection returns an error instead of falling back to installing everything.
+    /// </summary>
+    internal static (bool HasSelection, List<string> ValidIds, string? Error) ValidateUpdateSelection(ICollection<string>? only)
+    {
+        if (only == null) return (false, new List<string>(), null);
+        var valid = only
+            .Where(IsValidGuid)
+            .Select(x => x.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (valid.Count == 0)
+            return (true, valid, "Не выбрано ни одного корректного обновления Windows");
+        return (true, valid, null);
+    }
+
+    /// <summary>Parses streaming PowerShell output from Windows Update installation.</summary>
+    internal static (int Installed, bool Reboot, string? Error) ParseInstallOutput(string? output, bool hasSelection)
+    {
+        var lines = (output ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        int? parsedTotal = null;
+        var notes = new List<string>();
+        foreach (var l in lines)
+        {
+            if (l.StartsWith("TOTAL:") && int.TryParse(l[6..], out var t)) parsedTotal = t;
+            else if (l.StartsWith("NOTE:")) notes.Add(l[5..]);
+        }
+
+        var line = lines.LastOrDefault(l => l.StartsWith("RES:") || l.StartsWith("ERR:")) ?? "";
+        if (line.Length == 0 || line.StartsWith("ERR:"))
+        {
+            // текст ошибки Windows (часто на английском) — в журнал, человеку — понятная фраза
+            bool slow = output == Sh.TimedOut;
+            Log.Warn("Обновления Windows: " + (line.Length > 0 ? line[4..].Trim() : slow ? "нет ответа" : (string.IsNullOrWhiteSpace(output) ? "нет итога установки" : output)));
+            return (0, false, slow ? "Windows долго не отвечает. Попробуйте позже" : "Не удалось установить обновления. Попробуйте позже");
+        }
+
+        var p = line.Split(':');
+        int n = p.Length > 1 && int.TryParse(p[1], out var x) ? x : 0;
+        bool reboot = p.Length > 2 && p[2] == "1";
+
+        if (parsedTotal == 0)
+        {
+            if (!hasSelection)
+            {
+                Log.Ok("Новых обновлений Windows нет");
+                return (0, false, null);
+            }
+            Log.Warn("Обновления Windows: выбранные обновления не найдены среди ожидающих");
+            return (0, false, "Выбранные обновления не найдены среди ожидающих");
+        }
+
+        bool hasPartialOrFailure = notes.Count > 0 || (parsedTotal is int tot && tot > 0 && n < tot) || n == 0;
+        if (hasPartialOrFailure)
+        {
+            Log.Warn($"Обновления Windows: установлено {n} из {parsedTotal?.ToString() ?? "?"}, замечаний: {notes.Count}" +
+                     (notes.Count > 0 ? " (" + string.Join("; ", notes.Take(5)) + ")" : ""));
+            if (n == 0)
+                return (0, reboot, "Не удалось установить обновления Windows. Попробуйте позже");
+            int expected = parsedTotal is int t && t > 0 ? t : n + notes.Count;
+            return (n, reboot, $"Установлено обновлений: {n} из {expected}, остальные не установились");
+        }
+
+        Log.Ok($"Установлено обновлений Windows: {n}" + (reboot ? ", нужна перезагрузка" : ""));
+        return (n, reboot, null);
+    }
+
     /// <summary>
     /// Скачать и установить все ожидающие обновления Windows по одному.
     /// report получает поиск, скачивание и установку каждого обновления — интерфейс показывает это как есть.
     /// </summary>
     public static (int Installed, bool Reboot, string? Error) InstallAll(Action<WinProgress>? report, ICollection<string>? only = null)
     {
+        var (hasSelection, ids, selectionError) = ValidateUpdateSelection(only);
+        if (selectionError != null)
+        {
+            Log.Warn("Обновления Windows: " + selectionError);
+            return (0, false, selectionError);
+        }
+
         using var operation = SystemOperation.TryEnter();
         if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
         Log.Write("Устанавливаю обновления Windows…");
         report?.Invoke(new WinProgress(WinStage.Searching, 0, 0, null));
         int total = 0, current = 0;
-        // какие обновления ставить: только отмеченные (пусто — все). В скрипт попадают только GUID — проверяем вид
-        var ids = (only ?? Array.Empty<string>()).Where(x => System.Text.RegularExpressions.Regex.IsMatch(x ?? "", "^[0-9a-fA-F-]{36}$")).ToList();
+        // какие обновления ставить: только отмеченные (пусто при only == null — все). В скрипт попадают только проверенные GUID
         string onlyPs = "$only = @(" + string.Join(",", ids.Select(x => "'" + x + "'")) + ")\n";
         var (_, o) = Sh.PSStream(onlyPs + @"try {
   $s = New-Object -ComObject Microsoft.Update.Session
@@ -156,7 +234,7 @@ public static class WinUpdate
       try { $i = $s.CreateUpdateInstaller(); $i.Updates = $c; $ir = $i.Install() } catch { $skip = $true; 'NOTE:' + $k + '|установка' }
       if (-not $skip) {
         if ($ir.RebootRequired) { $reboot = $true }
-        if ($ir.ResultCode -eq 2 -and $ir.GetUpdateResult(0).ResultCode -eq 2) { $ok++ } else { 'NOTE:' + $k + '|не установилось' }
+        if ($ir.ResultCode -eq 2 -and $ir.GetUpdateResult(0).ResultCode -eq 2) { $ok++ } else { 'NOTE:' + $k + '|не установилось|' + $ir.ResultCode + ':' + $ir.GetUpdateResult(0).ResultCode }
       }
     }
     'DONE:' + $k + '|' + $total
@@ -193,19 +271,7 @@ public static class WinUpdate
                 report?.Invoke(new WinProgress(WinStage.Done, idx, all, null));
             }
         }, 7_200_000);
-        var line = (o ?? "").Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("RES:") || l.StartsWith("ERR:")) ?? "";
-        if (line.Length == 0 || line.StartsWith("ERR:"))
-        {
-            // текст ошибки Windows (часто на английском) — в журнал, человеку — понятная фраза
-            bool slow = o == Sh.TimedOut;
-            Log.Warn("Обновления Windows: " + (line.Length > 0 ? line[4..].Trim() : slow ? "нет ответа" : "нет итога установки"));
-            return (0, false, slow ? "Windows долго не отвечает. Попробуйте позже" : "Не удалось установить обновления. Попробуйте позже");
-        }
-        var p = line.Split(':');
-        int n = p.Length > 1 && int.TryParse(p[1], out var x) ? x : 0;
-        bool reboot = p.Length > 2 && p[2] == "1";
-        Log.Ok($"Установлено обновлений Windows: {n}" + (reboot ? ", нужна перезагрузка" : ""));
-        return (n, reboot, null);
+        return ParseInstallOutput(o, hasSelection);
     }
 
     private static readonly Regex KbExtractRegex = new(@"\bKB\s*(\d{5,9})\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);

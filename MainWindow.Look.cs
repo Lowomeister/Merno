@@ -92,7 +92,7 @@ public partial class MainWindow
             Text = "\uE73E",
             FontFamily = (FontFamily)FindResource("Icons"),
             Foreground = B("Accent"),
-            FontSize = 10.5,
+            FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 1, 4, 0)
         });
@@ -180,13 +180,13 @@ public partial class MainWindow
                 DockPanel.SetDock(badge, Dock.Right);
                 title.Children.Add(badge);
             }
-            title.Children.Add(new TextBlock { Text = name, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center });
+            title.Children.Add(new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center });
             sp.Children.Add(title);
             sp.Children.Add(new TextBlock { Text = hint, Style = (Style)FindResource("SubText"), FontSize = 12, Margin = new Thickness(0, 3, 0, 0) });
 
             var tile = new Button
             {
-                Style = (Style)FindResource("Tile"),
+                Style = (Style)FindResource("QuickTile"),
                 Content = sp,
                 Width = 228,
                 Margin = new Thickness(0, 0, 14, 12),
@@ -378,7 +378,7 @@ public partial class MainWindow
                 DockPanel.SetDock(badge, Dock.Right);
                 title.Children.Add(badge);
             }
-            title.Children.Add(new TextBlock { Text = t.Name, FontSize = 14.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center });
+            title.Children.Add(new TextBlock { Text = t.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center });
             sp.Children.Add(title);
             sp.Children.Add(new TextBlock { Text = Typo.Nbsp(t.Hint), Style = (Style)FindResource("SubText"), FontSize = 12, Margin = new Thickness(0, 4, 0, 0), MinHeight = 32, TextWrapping = TextWrapping.Wrap });
 
@@ -400,7 +400,7 @@ public partial class MainWindow
 
             var tile = new Button
             {
-                Style = (Style)FindResource("Tile"),
+                Style = (Style)FindResource("QuickTile"),
                 Content = sp,
                 Width = 252,
                 Margin = new Thickness(0, 0, 14, 14),
@@ -465,14 +465,16 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Перезапуск Merno: новая копия дождётся, пока закроется эта (Program.cs, --restart).</summary>
+    /// <summary>Перезапуск Merno: новая копия дождётся, пока закроется эта (Program.cs, --restart &lt;pid&gt;).</summary>
     private void RestartMerno()
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
         if (BlockedByWinInstall("Перезапустите Merno")) return;
         try
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, "--restart") { UseShellExecute = true, Verb = "runas" });
+            var psi = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, $"--restart {Environment.ProcessId}") { UseShellExecute = true };
+            if (App.IsAdmin) psi.Verb = "runas";
+            System.Diagnostics.Process.Start(psi);
         }
         catch (Exception ex) { Log.Warn("Перезапуск: " + ex.Message); SetStatus("Не удалось перезапустить. Закройте и откройте Merno сами."); return; }
         App.ForceExit = true;

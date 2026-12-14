@@ -24,16 +24,53 @@ internal static class Helper
 {
     const string Arg = "--helper";
     const int Size = 48, Stride = Size * 4, Bytes = Size * Size * 4;
-    static volatile bool _unavailable;
+    private const int TransientFailureThreshold = 3;
+    private static readonly long CooldownTicks = TimeSpan.FromSeconds(30).Ticks;
+    static volatile bool _untrustedBuild;
+    static int _consecutiveFailures;
+    static long _cooldownUntilTicks;
     static string? _exe;
 
-    /// <summary>Путь из защищённой системной папки — его можно разбирать и администратору.</summary>
-    internal static bool IsSystemPath(string path)
+    internal static bool IsInCooldown(long cooldownUntilTicks, long nowTicks) => nowTicks < cooldownUntilTicks;
+
+    internal static bool RecordTransientFailure(ref int consecutiveFailures, ref long cooldownUntilTicks, long nowTicks,
+        int threshold = TransientFailureThreshold, long cooldownTicks = 0)
+    {
+        if (cooldownTicks <= 0) cooldownTicks = CooldownTicks;
+        int count = Interlocked.Increment(ref consecutiveFailures);
+        if (count >= threshold)
+        {
+            Volatile.Write(ref cooldownUntilTicks, nowTicks + cooldownTicks);
+            Interlocked.Exchange(ref consecutiveFailures, 0);
+            return true;
+        }
+        return false;
+    }
+
+    internal static void RecordSuccess(ref int consecutiveFailures, ref long cooldownUntilTicks)
+    {
+        Interlocked.Exchange(ref consecutiveFailures, 0);
+        Volatile.Write(ref cooldownUntilTicks, 0);
+    }
+
+    /// <summary>true — текущий процесс запущен из защищённой папки установки, где разрешён запуск --helper.</summary>
+    internal static bool IsInstalledBuild
+    {
+        get
+        {
+            string? exe = _exe ??= Environment.ProcessPath;
+            return !string.IsNullOrEmpty(exe) && ProtectedCode.IsTrustedInstalledFile(exe);
+        }
+    }
+
+    /// <summary>Путь из защищённой системной папки — проверяет реальный ACL и отсутствие reparse point, а не только префикс.</summary>
+    internal static bool IsSystemPath(string? path)
     {
         try
         {
             if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path)) return false;
             string full = Path.GetFullPath(path);
+            if (!SafeFs.IsLocal(full)) return false;
             foreach (var folder in new[]
             {
                 Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86,
@@ -41,8 +78,21 @@ internal static class Helper
             })
             {
                 string root = Environment.GetFolderPath(folder).TrimEnd('\\');
-                if (root.Length > 0 && full.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+                if (root.Length == 0 || !full.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) continue;
+                if (File.Exists(full)) return SafeFs.IsLocalNoLinks(full) && ProtectedCode.IsTrustedFile(full, root);
+                if (Directory.Exists(full)) return SafeFs.IsLocalNoLinks(full) && ProtectedCode.IsTrustedDirectory(full, root);
+                // Non-existent path: walk up to the deepest existing ancestor inside root and verify its ACL & no reparse points.
+                string? cur = Path.GetDirectoryName(full);
+                while (!string.IsNullOrEmpty(cur) &&
+                       (string.Equals(cur.TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase) ||
+                        cur.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (Directory.Exists(cur)) return SafeFs.IsLocalNoLinks(cur) && ProtectedCode.IsTrustedDirectory(cur, root);
+                    cur = Path.GetDirectoryName(cur);
+                }
+                return false;
             }
+            if (File.Exists(full) && ProtectedCode.IsTrustedInstalledFile(full)) return true;
         }
         catch { }
         return false;
@@ -75,17 +125,23 @@ internal static class Helper
         var list = args ?? Array.Empty<string>();
         int i = Array.FindIndex(list, a => a.Equals(Arg, StringComparison.OrdinalIgnoreCase));
         if (i < 0 || i + 1 >= list.Length) return false;
-        try { Client(list[i + 1]); } catch { }
+        try
+        {
+            ProcessEnvironment.Initialize();
+            Client(list[i + 1]);
+        }
+        catch { }
         return true;
     }
 
     static (bool Ok, byte[]? Icon, string? Text) Exchange(byte kind, string path, int index)
     {
-        if (_unavailable || string.IsNullOrWhiteSpace(path)) return default;
+        if (_untrustedBuild || string.IsNullOrWhiteSpace(path)) return default;
+        if (IsInCooldown(Volatile.Read(ref _cooldownUntilTicks), DateTime.UtcNow.Ticks)) return default;
         string? exe = _exe ??= Environment.ProcessPath;
-        if (string.IsNullOrEmpty(exe) || !ProtectedCode.IsTrustedFile(exe, Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)))
+        if (string.IsNullOrEmpty(exe) || !ProtectedCode.IsTrustedInstalledFile(exe))
         {
-            _unavailable = true;
+            _untrustedBuild = true;
             return default;
         }
         string pipe = "Merno.Helper." + Guid.NewGuid().ToString("N");
@@ -97,11 +153,16 @@ internal static class Helper
             using var cts = new CancellationTokenSource(10_000);
             var wait = server.WaitForConnectionAsync(cts.Token);
             var first = Task.WhenAny(wait, launch).GetAwaiter().GetResult();
-            if (launch != null && first == launch && !launch.GetAwaiter().GetResult()) { _unavailable = true; return default; }
+            if (launch != null && first == launch && !launch.GetAwaiter().GetResult())
+            {
+                RecordTransientFailure(ref _consecutiveFailures, ref _cooldownUntilTicks, DateTime.UtcNow.Ticks);
+                return default;
+            }
             wait.GetAwaiter().GetResult();
             using var w = new BinaryWriter(server, Encoding.UTF8, true);
             using var r = new BinaryReader(server, Encoding.UTF8, true);
             w.Write(kind); w.Write(index); w.Write(path); w.Flush();
+            RecordSuccess(ref _consecutiveFailures, ref _cooldownUntilTicks);
             if (r.ReadByte() == 0) return default;
             if (kind == 1)
             {
@@ -112,7 +173,11 @@ internal static class Helper
             }
             return (true, null, r.ReadString());
         }
-        catch (OperationCanceledException) { _unavailable = true; return default; }
+        catch (OperationCanceledException)
+        {
+            RecordTransientFailure(ref _consecutiveFailures, ref _cooldownUntilTicks, DateTime.UtcNow.Ticks);
+            return default;
+        }
         catch { return default; }
         finally
         {
@@ -176,30 +241,7 @@ internal static class Helper
     {
         try
         {
-            BitmapSource? src = null;
-            string ext = Path.GetExtension(file).ToLowerInvariant();
-            if (ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".ico")
-            {
-                var bmp = new BitmapImage();
-                bmp.BeginInit();
-                bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.UriSource = new Uri(file);
-                bmp.DecodePixelWidth = Size;
-                bmp.EndInit();
-                bmp.Freeze();
-                src = bmp;
-            }
-            else
-            {
-                IntPtr hIcon = ExtractHIcon(file, index);
-                if (hIcon == IntPtr.Zero) return null;
-                try
-                {
-                    src = Imaging.CreateBitmapSourceFromHIcon(hIcon, Int32Rect.Empty, BitmapSizeOptions.FromWidthAndHeight(Size, Size));
-                    src.Freeze();
-                }
-                finally { DestroyIcon(hIcon); }
-            }
+            var src = FileIcons.ExtractBitmap(file, index, Size);
             if (src == null || src.PixelWidth <= 0 || src.PixelHeight <= 0) return null;
             BitmapSource resized = src.PixelWidth == Size && src.PixelHeight == Size
                 ? src
@@ -212,33 +254,6 @@ internal static class Helper
         catch { return null; }
     }
 
-    static IntPtr ExtractHIcon(string file, int index)
-    {
-        var large = new IntPtr[1];
-        if (ExtractIconEx(file, index, large, null, 1) > 0 && large[0] != IntPtr.Zero) return large[0];
-        var shfi = new ShFileInfo();
-        const uint ShgfiIcon = 0x000000100;
-        if (SHGetFileInfoW(file, 0, ref shfi, (uint)Marshal.SizeOf<ShFileInfo>(), ShgfiIcon) != IntPtr.Zero)
-            return shfi.hIcon;
-        return IntPtr.Zero;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct ShFileInfo
-    {
-        public IntPtr hIcon;
-        public int iIcon;
-        public uint dwAttributes;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szDisplayName;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string szTypeName;
-    }
-
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[]? small, uint count);
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-    static extern IntPtr SHGetFileInfoW(string path, uint attrs, ref ShFileInfo info, uint size, uint flags);
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
     static extern int SHLoadIndirectString(string src, StringBuilder buf, int size, IntPtr reserved);
-    [DllImport("user32.dll")]
-    static extern bool DestroyIcon(IntPtr icon);
 }

@@ -59,16 +59,17 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/inno
-          key: innosetup-6.7.3
+          key: innosetup-7.1.1-x64
 
       - name: Inno Setup
         shell: pwsh
         run: |
-          # закреплённая версия с проверкой SHA-256 (та же, что на ПК сборки); хеш сверяется и у файла из кэша
-          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe'
-          $sha = '9C73C3BAE7ED48D44112A0F48E66742C00090BDB5BEF71D9D3C056C66E97B732'
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          $dir = Join-Path $env:RUNNER_TEMP 'inno'; $exe = Join-Path $dir 'innosetup-6.7.3.exe'
+          # закреплённая версия с проверкой SHA-256; хеш сверяется и у файла из кэша
+          $url = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
+          $sha = '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0'
+          $iscc = "${env:ProgramFiles}\Inno Setup 7\ISCC.exe"
+          $fallbackIscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $dir = Join-Path $env:RUNNER_TEMP 'inno'; $exe = Join-Path $dir 'innosetup-7.1.1-x64.exe'
           if ((Test-Path $exe) -and (Get-FileHash $exe -Algorithm SHA256).Hash -ne $sha) { Remove-Item $exe }
           for ($i = 1; -not (Test-Path $exe) -and $i -le 6; $i++) {
             New-Item -ItemType Directory -Force $dir | Out-Null
@@ -76,10 +77,11 @@ jobs:
             catch { Remove-Item $exe -ErrorAction SilentlyContinue; Write-Host "Inno Setup: попытка $i не удалась ($($_.Exception.Message))"; if ($i -lt 6) { Start-Sleep (10 * $i) } }
           }
           if (-not (Test-Path $exe)) {
-            # пустую папку в кэш не кладём; запасной путь — Inno Setup 6 из образа GitHub (как до закрепления версии)
+            # пустую папку в кэш не кладём; запасной путь — Inno Setup из образа GitHub
             Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
-            if (-not (Test-Path $iscc)) { throw 'Inno Setup: не скачался, и в образе его нет' }
-            Write-Host "::warning::Inno Setup 6.7.3 не скачался (GitHub не ответил), собираю Inno Setup из образа: $((Get-Item $iscc).VersionInfo.ProductVersion)"
+            $existing = if (Test-Path $iscc) { $iscc } elseif (Test-Path $fallbackIscc) { $fallbackIscc } else { $null }
+            if (-not $existing) { throw 'Inno Setup: не скачался, и в образе его нет' }
+            Write-Host "::warning::Inno Setup 7.1.1 не скачался (GitHub не ответил), собираю Inno Setup из образа: $((Get-Item $existing).VersionInfo.ProductVersion)"
             exit 0
           }
           if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $sha) { throw 'Inno Setup: SHA-256 не совпал' }

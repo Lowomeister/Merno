@@ -97,7 +97,7 @@ public partial class MainWindow
         {
             Text = "Осталось доделать",
             Style = (Style)FindResource("H2"),
-            FontSize = 17,
+            FontSize = 18,
             Margin = new Thickness(0, 0, 0, 10)
         });
         foreach (var card in cards) PendingBox.Children.Add(card);
@@ -127,7 +127,7 @@ public partial class MainWindow
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var stripe = new Border { Background = tone, CornerRadius = new CornerRadius(10, 0, 0, 10) };
+        var stripe = new Border { Background = tone, CornerRadius = new CornerRadius(8, 0, 0, 8) };
         Grid.SetColumn(stripe, 0);
         grid.Children.Add(stripe);
 
@@ -144,7 +144,7 @@ public partial class MainWindow
         {
             Text = glyph,
             FontFamily = (FontFamily)FindResource("Icons"),
-            FontSize = 17,
+            FontSize = 18,
             Foreground = tone,
             Width = 24,
             TextAlignment = TextAlignment.Center,
@@ -159,7 +159,7 @@ public partial class MainWindow
         {
             Text = title,
             FontWeight = FontWeights.SemiBold,
-            FontSize = 14.5,
+            FontSize = 14,
             Foreground = B("Text"),
             TextWrapping = TextWrapping.Wrap
         });
@@ -182,7 +182,7 @@ public partial class MainWindow
             Background = B("Panel"),
             BorderBrush = B("Line"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             Margin = new Thickness(0, 0, 0, 10),
             Child = grid
         };
@@ -192,8 +192,7 @@ public partial class MainWindow
     {
         var b = new Button
         {
-            Content = text,
-            Padding = new Thickness(14, 6, 14, 6)
+            Content = text
         };
         b.Style = (Style)FindResource("Outline");   // залитая кнопка на Главной одна — «Оптимизировать»
         b.Click += click;

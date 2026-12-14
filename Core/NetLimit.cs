@@ -70,6 +70,43 @@ public static class NetLimit
     }
 
     static string StatePath => Path.Combine(Log.DataDir, "netlimit.json");
+    static string PendingPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Merno", "pending-netlimit.txt");
+
+    internal static void SavePending(int mbps) => SavePendingTo(PendingPath, mbps);
+    internal static int? ConsumePending() => ConsumePendingFrom(PendingPath);
+    internal static void ClearPending() => ClearPendingAt(PendingPath);
+
+    internal static void SavePendingTo(string path, int mbps)
+    {
+        if (mbps < 0 || mbps > 1000) return;
+        try
+        {
+            string? dir = Path.GetDirectoryName(path);
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            Directory.CreateDirectory(dir);
+            if (!SafeFs.IsLocalNoLinks(dir) || (File.Exists(path) && !SafeFs.IsLocalNoLinks(path))) return;
+            AtomicFile.Write(path, mbps.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch (Exception ex) { Log.Skip("NetLimit pending save: " + ex.Message); }
+    }
+
+    internal static int? ConsumePendingFrom(string path)
+    {
+        try
+        {
+            if (!File.Exists(path) || !SafeFs.IsLocalNoLinks(path)) return null;
+            string raw = File.ReadAllText(path).Trim();
+            ClearPendingAt(path);
+            return int.TryParse(raw, out int v) && v >= 0 && v <= 1000 ? v : null;
+        }
+        catch { ClearPendingAt(path); return null; }
+    }
+
+    internal static void ClearPendingAt(string path)
+    {
+        try { if (File.Exists(path) && SafeFs.IsLocalNoLinks(path)) File.Delete(path); }
+        catch { }
+    }
 
     internal static State LoadState(string path)
     {
@@ -117,6 +154,8 @@ public static class NetLimit
                     return false;
                 }
             }
+            // Snapshot current values before overwriting an existing Merno limit so partial-write rollback restores them.
+            List<SavedValue>? prev = captured ? null : Names.Select(read).Where(v => v != null).Select(v => v!).ToList();
             try
             {
                 foreach (var name in Names)
@@ -126,7 +165,8 @@ public static class NetLimit
             catch (Exception ex)
             {
                 // частичная запись: возвращаем то, что было до неё
-                if (!RestoreValues(state, write, delete, out string? rollback))
+                var rollbackState = prev != null ? new State { ByMerno = state.ByMerno, Values = prev } : state;
+                if (!RestoreValues(rollbackState, write, delete, out string? rollback))
                     Log.Warn("Ограничение скорости: не удалось вернуть прежние значения: " + rollback);
                 if (captured) { state.ByMerno = false; state.Values.Clear(); try { save(); } catch { } }
                 error = ex.Message;

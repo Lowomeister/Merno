@@ -11,6 +11,9 @@ namespace Merno.Core;
 /// <summary>Результат измерения одной папки на диске.</summary>
 public sealed record DiskFolderInfo(string Path, string Label, long Bytes);
 
+/// <summary>Распределение занятого места на диске по крупным категориям.</summary>
+public sealed record DriveStorageBreakdown(long SystemBytes, long AppsBytes);
+
 /// <summary>
 /// Безопасный анализ самых тяжёлых папок на диске или в выбранном каталоге.
 /// Пропускает ссылки (reparse points), недоступные папки и системные каталоги вроде WinSxS.
@@ -24,6 +27,53 @@ public static class DiskAnalyzer
         "Program Files (x86)",
         "ProgramData",
         "Games"
+    };
+
+    private static readonly HashSet<string> SystemRootFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "pagefile.sys",
+        "hiberfil.sys",
+        "swapfile.sys",
+        "DumpStack.log.tmp"
+    };
+
+    private static readonly HashSet<string> SystemRootFolders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Windows",
+        "Recovery",
+        "Boot",
+        "MSOCache",
+        "Config.Msi"
+    };
+
+    private static readonly HashSet<string> AppsAndGamesRootFolders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Program Files",
+        "Program Files (x86)",
+        "ProgramData",
+        "WindowsApps",
+        "WpSystem",
+        "Games",
+        "Steam",
+        "SteamLibrary",
+        "Epic Games",
+        "GOG Galaxy",
+        "XboxGames",
+        "Riot Games",
+        "Battle.net",
+        "Ubisoft",
+        "Ubisoft Game Launcher",
+        "EA Games",
+        "Origin Games",
+        "Rockstar Games",
+        "Wargaming.net",
+        "Lesta",
+        "VK Play",
+        "MyGames",
+        "Apps",
+        "Programs",
+        "Software",
+        "Soft"
     };
 
     private static readonly Dictionary<string, string> UserFolderLabels = new(StringComparer.OrdinalIgnoreCase)
@@ -101,6 +151,114 @@ public static class DiskAnalyzer
             .ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase)
             .Take(maxResults)
             .ToList();
+    }
+
+    /// <summary>
+    /// Быстро оценивает, сколько места на диске занимают системные файлы/папки и программы/игры.
+    /// Остальное занятое место относится к пользовательским файлам и данным.
+    /// </summary>
+    public static DriveStorageBreakdown AnalyzeDriveBreakdown(string rootDir, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        if (string.IsNullOrWhiteSpace(rootDir))
+            return new DriveStorageBreakdown(0, 0);
+
+        string fullRoot;
+        try
+        {
+            fullRoot = Path.GetFullPath(NormalizeInputRoot(rootDir));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or SecurityException)
+        {
+            return new DriveStorageBreakdown(0, 0);
+        }
+
+        DirectoryInfo rootInfo;
+        try
+        {
+            rootInfo = new DirectoryInfo(fullRoot);
+            if (!rootInfo.Exists || IsReparsePoint(rootInfo))
+                return new DriveStorageBreakdown(0, 0);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return new DriveStorageBreakdown(0, 0);
+        }
+
+        long systemBytes = 0;
+        try
+        {
+            foreach (FileInfo file in rootInfo.EnumerateFiles("*", FlatDirectoryOptions))
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    if ((file.Attributes & FileAttributes.ReparsePoint) == 0 && SystemRootFiles.Contains(file.Name))
+                        systemBytes += file.Length;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+                {
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+        }
+
+        var targets = new List<(string Path, bool IsSystem)>();
+        foreach (DirectoryInfo topDir in EnumerateChildDirectoriesSafe(rootInfo, ct))
+        {
+            if (SystemRootFolders.Contains(topDir.Name))
+            {
+                targets.Add((topDir.FullName, true));
+                continue;
+            }
+
+            if (AppsAndGamesRootFolders.Contains(topDir.Name) || HasSteamLibraryMarker(topDir))
+                targets.Add((topDir.FullName, false));
+        }
+
+        if (targets.Count == 0)
+            return new DriveStorageBreakdown(systemBytes, 0);
+
+        long appsBytes = 0;
+        var parallelOptions = new ParallelOptions
+        {
+            MaxDegreeOfParallelism = Math.Min(4, Math.Max(1, Environment.ProcessorCount)),
+            CancellationToken = ct
+        };
+
+        Parallel.ForEach(targets, parallelOptions, target =>
+        {
+            ct.ThrowIfCancellationRequested();
+            long bytes = MeasureFolder(target.Path, ct);
+            if (bytes <= 0)
+                return;
+
+            if (target.IsSystem)
+                Interlocked.Add(ref systemBytes, bytes);
+            else
+                Interlocked.Add(ref appsBytes, bytes);
+        });
+
+        return new DriveStorageBreakdown(systemBytes, appsBytes);
+    }
+
+    private static bool HasSteamLibraryMarker(DirectoryInfo dir)
+    {
+        try
+        {
+            return Directory.Exists(Path.Combine(dir.FullName, "steamapps"));
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>

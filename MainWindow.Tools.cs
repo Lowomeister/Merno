@@ -107,16 +107,6 @@ public partial class MainWindow
     private void ApplyToolsShutdown(int minutes)
     {
         SetShutdownTimer(minutes);
-        if (_shutdownMinutes > 0)
-        {
-            _toolsLastShutdownMinutes = _shutdownMinutes;
-            _toolsShutdownDeadline = DateTime.Now.AddMinutes(_shutdownMinutes);
-        }
-        else
-        {
-            _toolsLastShutdownMinutes = 0;
-            _toolsShutdownDeadline = null;
-        }
         UpdateToolsShutdownUi();
     }
 
@@ -128,7 +118,7 @@ public partial class MainWindow
             _toolsShutdownDeadline = null;
             return;
         }
-        if (_shutdownMinutes != _toolsLastShutdownMinutes || _toolsShutdownDeadline == null)
+        if (_toolsShutdownDeadline == null)
         {
             _toolsLastShutdownMinutes = _shutdownMinutes;
             _toolsShutdownDeadline = DateTime.Now.AddMinutes(_shutdownMinutes);
