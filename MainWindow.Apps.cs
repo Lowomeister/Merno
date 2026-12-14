@@ -638,17 +638,17 @@ public partial class MainWindow
             SetStatus("Не получилось обновить: " + string.Join(", ", failed.Concat(stuckNow)));
     }
 
-    /// <summary>Адаптивная витрина карточек программ: 3 колонки на широком экране, 2 на 1366px, 1 на узком.</summary>
+    /// <summary>Компактная адаптивная витрина программ: 3 колонки на широком экране, 2 на обычном, 1 на узком.</summary>
     private static System.Windows.Controls.Primitives.UniformGrid MakeShowcaseGrid()
     {
         var g = new System.Windows.Controls.Primitives.UniformGrid
         {
             Columns = 3,
-            Margin = new Thickness(0, 0, -10, 6)
+            Margin = new Thickness(0, 0, -8, 4)
         };
         g.SizeChanged += (_, e) =>
         {
-            int cols = e.NewSize.Width >= 960 ? 3 : e.NewSize.Width >= 580 ? 2 : 1;
+            int cols = e.NewSize.Width >= 1080 ? 3 : e.NewSize.Width >= 620 ? 2 : 1;
             if (g.Columns != cols) g.Columns = cols;
         };
         return g;
@@ -679,9 +679,9 @@ public partial class MainWindow
                 Background = B("Panel"),
                 BorderBrush = B("Line"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(14, 12, 14, 11),
-                Margin = new Thickness(0, 0, 10, 10)
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(11, 9, 10, 9),
+                Margin = new Thickness(0, 0, 8, 8)
             };
             row.MouseEnter += (_, _) => row.Background = B("CardHover");
             row.MouseLeave += (_, _) => row.Background = B("Panel");
@@ -857,22 +857,17 @@ public partial class MainWindow
         }
         if (card)
         {
-            var cardGrid = new Grid();
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            var head = new DockPanel();
+            var tile = new DockPanel { LastChildFill = true };
             if (selectableSet != null)
             {
                 var cb = new CheckBox
                 {
                     Style = (Style)FindResource("Check"),
                     IsChecked = selectableSet.Contains(a.name),
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(8, 2, 0, 0)
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 8, 0)
                 };
-                DockPanel.SetDock(cb, Dock.Right);
+                DockPanel.SetDock(cb, Dock.Left);
                 if (!isInst && !canAuto) cb.Visibility = Visibility.Hidden;
                 else
                 {
@@ -880,95 +875,52 @@ public partial class MainWindow
                     cb.Unchecked += (_, _) => OnSelChanged(a.name, selectableSet, false);
                     register?.Invoke(cb);
                 }
-                head.Children.Add(cb);
+                tile.Children.Add(cb);
             }
 
-            var cardIcon = AppIcon(a, size: 32);
+            btns.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(btns, Dock.Right);
+            tile.Children.Add(btns);
+
+            var cardIcon = AppIcon(a, size: 28);
+            if (cardIcon is FrameworkElement fe) fe.Margin = new Thickness(0, 0, 10, 0);
             DockPanel.SetDock(cardIcon, Dock.Left);
-            head.Children.Add(cardIcon);
-
-            var titleBox = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            titleBox.Children.Add(new TextBlock
-            {
-                Text = a.name ?? "",
-                FontWeight = FontWeights.SemiBold,
-                FontSize = 14,
-                Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.NoWrap,
-                ToolTip = a.name
-            });
-            var statusLine = new TextBlock { FontSize = 11.5, Foreground = B("Sub"), Margin = new Thickness(0, 2, 0, 0) };
-            if (isInst)
-            {
-                statusLine.Inlines.Add(new System.Windows.Documents.Run("● ") { FontSize = 8.5, Foreground = B("Ok") });
-                statusLine.Inlines.Add(new System.Windows.Documents.Run("Установлена") { Foreground = B("Ok") });
-            }
-            else if (a.trusted)
-            {
-                statusLine.Inlines.Add(new System.Windows.Documents.Run("★ Проверено") { Foreground = B("Accent") });
-            }
-            else if (!string.IsNullOrEmpty(a.author))
-            {
-                statusLine.Text = a.author;
-            }
-            else
-            {
-                statusLine.Text = "Не установлена";
-                statusLine.Opacity = 0.7;
-            }
-            titleBox.Children.Add(statusLine);
-            head.Children.Add(titleBox);
-            Grid.SetRow(head, 0);
-            cardGrid.Children.Add(head);
+            tile.Children.Add(cardIcon);
 
             string cardSub = !string.IsNullOrEmpty(a.desc) ? a.desc : (!string.IsNullOrEmpty(a.version) ? "Версия " + a.version : "");
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var titleBlock = new TextBlock
+            {
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 13.5,
+                Foreground = B("Text"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap
+            };
+            titleBlock.Inlines.Add(new System.Windows.Documents.Run(a.name ?? ""));
+            if (isInst)
+                titleBlock.Inlines.Add(new System.Windows.Documents.Run("  ●") { FontSize = 8.5, Foreground = B("Ok") });
+            info.Children.Add(titleBlock);
+
             if (cardSub.Length > 0)
             {
-                var descBlock = new TextBlock
+                info.Children.Add(new TextBlock
                 {
                     Text = Typo.Nbsp(cardSub) ?? cardSub,
-                    FontSize = 12,
+                    FontSize = 11.5,
                     Foreground = B("Sub"),
-                    Opacity = 0.85,
-                    Margin = new Thickness(0, 10, 0, 12),
-                    TextWrapping = TextWrapping.Wrap,
+                    Opacity = 0.82,
+                    Margin = new Thickness(0, 1, 0, 0),
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    MaxHeight = 34,
-                    ToolTip = cardSub
-                };
-                Grid.SetRow(descBlock, 1);
-                cardGrid.Children.Add(descBlock);
-            }
-
-            var foot = new Border
-            {
-                BorderBrush = B("Line"),
-                BorderThickness = new Thickness(0, 1, 0, 0),
-                Padding = new Thickness(0, 9, 0, 0)
-            };
-            var footDp = new DockPanel();
-            DockPanel.SetDock(btns, Dock.Right);
-            footDp.Children.Add(btns);
-            if (!string.IsNullOrEmpty(a.winget))
-            {
-                footDp.Children.Add(new TextBlock
-                {
-                    Text = a.winget,
-                    FontFamily = MonoFont,
-                    FontSize = 10.5,
-                    Foreground = B("Sub"),
-                    Opacity = 0.55,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    Margin = new Thickness(0, 0, 8, 0)
+                    TextWrapping = TextWrapping.NoWrap
                 });
             }
-            foot.Child = footDp;
-            Grid.SetRow(foot, 2);
-            cardGrid.Children.Add(foot);
+            string tip = string.IsNullOrEmpty(cardSub) ? (a.name ?? "") : $"{a.name}\n{cardSub}";
+            if (isInst) tip += "\nУстановлена";
+            row.ToolTip = tip;
 
-            row.Child = cardGrid;
+            tile.Children.Add(info);
+            row.Child = tile;
             return row;
         }
         if (selectableSet != null)
