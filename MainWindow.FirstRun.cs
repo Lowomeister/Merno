@@ -195,36 +195,8 @@ public partial class MainWindow
 
     internal static (bool Ok, bool Reboot, string? Error, string StageDetail) DisableGpuSoundCore(
         IReadOnlyList<SoundDevice> all,
-        Func<SoundDevice, (bool Ok, bool Reboot, string? Error)> setEnabled)
-    {
-        if (!all.Any(d => !d.Video && !d.Disabled && d.Present && (d.Endpoints.Count == 0 || d.Endpoints.Any(Sound.IsActiveEndpoint))))
-            return (false, false, "Звук видеокарты не выключен: другого звука в компьютере нет", "Пропущено: нет другого звука");
-
-        var videoDevices = Sound.VideoDevices(all.ToList());
-        var targets = videoDevices.Where(d => !d.Disabled && d.Present).ToList();
-        if (targets.Count == 0)
-        {
-            if (videoDevices.Any(d => d.Present && d.Disabled))
-                return (true, false, null, "Звук видеокарты уже отключён");
-            return (false, false, "Звуковое устройство видеокарты не найдено", "Устройство не найдено");
-        }
-
-        bool anyReboot = false;
-        var failures = new List<string>();
-        foreach (var d in targets)
-        {
-            var (ok, reboot, error) = setEnabled(d);
-            anyReboot |= reboot;
-            if (!ok)
-                failures.Add(string.IsNullOrWhiteSpace(error) ? $"{d.Name}: не удалось отключить" : $"{d.Name}: {error}");
-        }
-
-        if (failures.Count > 0)
-            return (false, anyReboot, string.Join("; ", failures), "Не удалось отключить звук видеокарты");
-
-        string detail = anyReboot ? "Звук видеокарты отключён (нужна перезагрузка)" : "Звук видеокарты отключён";
-        return (true, anyReboot, null, detail);
-    }
+        Func<SoundDevice, (bool Ok, bool Reboot, string? Error)> setEnabled) =>
+        FirstRunRunner.DisableGpuSoundCore(all, setEnabled);
 
     internal static (bool Ok, string? ExtraError) EvaluateElevatedGpuSound(ElevatedResult jr, Func<bool> hasActiveVideoSound)
     {
@@ -2067,257 +2039,45 @@ public partial class MainWindow
         }
 
         // Вариант 2: с правами администратора — пошаговое живое выполнение + нижняя полоска Merno
-        var qn = new List<string>();
-        int qRp = rp ? qn.Count : -1; if (rp) qn.Add("Точка восстановления");
-        int qOpt = modeTweaks.Count > 0 ? qn.Count : -1; if (modeTweaks.Count > 0) qn.Add($"Оптимизация ({modeTweaks.Count})");
-        int qLook = lookTweaks.Count + debTweaks.Count > 0 ? qn.Count : -1; if (lookTweaks.Count + debTweaks.Count > 0) qn.Add("Внешний вид и лишнее");
-        int qRt = qn.Count; qn.AddRange(runtimes.Select(r => r.name));
-        int qApps = qn.Count; qn.AddRange(apps.Select(a => a.name));
-        int qDrv = drivers ? qn.Count : -1; if (drivers) qn.Add("Драйверы из Windows Update");
-        int qSnd = muteGpu ? qn.Count : -1; if (muteGpu) qn.Add("Звук видеокарты");
-        int qWu = winUpdates ? qn.Count : -1; if (winUpdates) qn.Add("Обновления Windows");
-        QueueStart("Мастер настройки", qn);
+        var queueLayout = FirstRunRunner.BuildQueueLayout(plan);
+        QueueStart("Мастер настройки", queueLayout.Items);
 
-        bool rpOk = false;
-        int optOk = 0, lookOk = 0, drvOk = 0, wuOk = 0;
-        bool drvReboot = false, sndOk = false, sndReboot = false, wuReboot = false;
-        var rtOk = new List<string>(); var rtFail = new List<string>();
-        var appOk = new List<string>(); var appFail = new List<string>();
-        var tFail = new List<string>();
-        string? drvErr = null, sndErr = null, wuErr = null;
-        bool noWinget = false;
+        var callbacks = new FirstRunCallbacks
+        {
+            OnStage = (id, state, detail) => FrSetStage(id, state switch
+            {
+                FirstRunStageState.Now => FrStageState.Now,
+                FirstRunStageState.Done => FrStageState.Done,
+                FirstRunStageState.Fail => FrStageState.Fail,
+                _ => FrStageState.Wait
+            }, detail),
+            OnQueue = (index, state, note) => QueueSet(index, state switch
+            {
+                FirstRunQueueState.Now => QState.Now,
+                FirstRunQueueState.Done => QState.Done,
+                _ => QState.Fail
+            }, string.IsNullOrEmpty(note) ? null : note)
+        };
 
+        FirstRunResult? result = null;
         bool ran = await Busy("Настраиваю компьютер…", () =>
         {
-            Log.Head("Мастер настройки");
-
-            // 1. Точка восстановления
-            if (rp)
-            {
-                FrSetStage("rp", FrStageState.Now, "Создаю точку восстановления системы…");
-                QueueSet(qRp, QState.Now);
-                rpOk = Backup.CreateRestorePoint();
-                QueueSet(qRp, rpOk ? QState.Done : QState.Fail);
-                if (!rpOk)
-                {
-                    FrSetStage("rp", FrStageState.Fail, "Точка восстановления не создана");
-                    throw new IOException("Точка восстановления не создана. Настройка остановлена; проверьте защиту системы или снимите эту галочку.");
-                }
-                FrSetStage("rp", FrStageState.Done, "Точка восстановления создана");
-            }
-
-            // 2. Оптимизация + 3. Вид и лишнее (одна backup-сессия)
-            if (modeTweaks.Count > 0 || lookTweaks.Count + debTweaks.Count > 0)
-            {
-                using var backupSession = Backup.Session();
-
-                if (modeTweaks.Count > 0)
-                {
-                    QueueSet(qOpt, QState.Now);
-                    int i = 0;
-                    foreach (var t in modeTweaks)
-                    {
-                        i++;
-                        FrSetStage("opt", FrStageState.Now, $"{t.Name} ({i} из {modeTweaks.Count})…");
-                        try { if (!t.IsApplied(_ctx)) t.Apply(_ctx); optOk++; }
-                        catch (Exception ex) { tFail.Add($"{t.Name}: {ForPerson(ex, "не получилось")}"); Log.Warn($"{t.Name}: {ex.Message}"); }
-                    }
-                    bool okAll = optOk == modeTweaks.Count;
-                    FrSetStage("opt", okAll ? FrStageState.Done : FrStageState.Fail, $"Применено настроек: {optOk} из {modeTweaks.Count}");
-                    QueueSet(qOpt, okAll ? QState.Done : QState.Fail);
-                }
-
-                if (lookTweaks.Count + debTweaks.Count > 0)
-                {
-                    QueueSet(qLook, QState.Now);
-                    var subList = lookTweaks.Concat(debTweaks).ToList();
-                    int i = 0;
-                    foreach (var t in subList)
-                    {
-                        i++;
-                        FrSetStage("look", FrStageState.Now, $"{t.Name} ({i} из {subList.Count})…");
-                        try { if (!t.IsApplied(_ctx)) t.Apply(_ctx); lookOk++; }
-                        catch (Exception ex) { tFail.Add($"{t.Name}: {ForPerson(ex, "не получилось")}"); Log.Warn($"{t.Name}: {ex.Message}"); }
-                    }
-                    bool okAll = lookOk == subList.Count;
-                    FrSetStage("look", okAll ? FrStageState.Done : FrStageState.Fail, $"Выполнено: {lookOk} из {subList.Count}");
-                    QueueSet(qLook, okAll ? QState.Done : QState.Fail);
-                }
-
-                Backup.Save();
-                _ctx.RefreshAppx(force: NeedsAppxRefresh(allTweaks));
-            }
-
-            // Подготовка winget один раз для компонентов и программ
-            if (runtimes.Count + apps.Count > 0)
-            {
-                noWinget = !Apps.WingetAvailable();
-                if (noWinget)
-                {
-                    string stId = runtimes.Count > 0 ? "rt" : "apps";
-                    FrSetStage(stId, FrStageState.Now, "Готовлю установщик winget…");
-                    var (wOk, wErr) = WingetSetup.Install(null);
-                    if (wOk) { Apps.ResetWinget(); noWinget = !Apps.WingetAvailable(); }
-                    else Log.Warn("Установщик программ: " + wErr);
-                }
-            }
-
-            // 4. Базовые компоненты
-            if (runtimes.Count > 0)
-            {
-                for (int ri = 0; ri < runtimes.Count; ri++)
-                {
-                    var r = runtimes[ri];
-                    FrSetStage("rt", FrStageState.Now, $"Устанавливаю {r.name} ({ri + 1} из {runtimes.Count})…");
-                    QueueSet(qRt + ri, QState.Now);
-                    if (noWinget) { rtFail.Add(r.name); QueueSet(qRt + ri, QState.Fail, "Нет winget"); }
-                    else
-                    {
-                        try
-                        {
-                            var (ok, msg) = Apps.Install(r);
-                            (ok ? rtOk : rtFail).Add(r.name);
-                            QueueSet(qRt + ri, ok ? QState.Done : QState.Fail, ok ? "" : (msg ?? ""));
-                        }
-                        catch (Exception ex) { rtFail.Add(r.name); Log.Warn($"{r.name}: {ex.Message}"); QueueSet(qRt + ri, QState.Fail, ForPerson(ex, "Не получилось")); }
-                    }
-                }
-                FrSetStage("rt", rtFail.Count == 0 ? FrStageState.Done : FrStageState.Fail, $"Установлено компонентов: {rtOk.Count} из {runtimes.Count}");
-            }
-
-            // 5. Программы
-            if (apps.Count > 0)
-            {
-                for (int ai = 0; ai < apps.Count; ai++)
-                {
-                    var a = apps[ai];
-                    FrSetStage("apps", FrStageState.Now, $"Устанавливаю {a.name} ({ai + 1} из {apps.Count})…");
-                    QueueSet(qApps + ai, QState.Now);
-                    if (noWinget) { appFail.Add(a.name); QueueSet(qApps + ai, QState.Fail, "Нет winget"); }
-                    else
-                    {
-                        try
-                        {
-                            var (ok, msg) = Apps.Install(a);
-                            (ok ? appOk : appFail).Add(a.name);
-                            QueueSet(qApps + ai, ok ? QState.Done : QState.Fail, ok ? "" : (msg ?? ""));
-                        }
-                        catch (Exception ex) { appFail.Add(a.name); Log.Warn($"{a.name}: {ex.Message}"); QueueSet(qApps + ai, QState.Fail, ForPerson(ex, "Не получилось")); }
-                    }
-                }
-                FrSetStage("apps", appFail.Count == 0 ? FrStageState.Done : FrStageState.Fail, $"Установлено программ: {appOk.Count} из {apps.Count}");
-            }
-
-            // 6. Драйверы из Windows Update
-            if (drivers)
-            {
-                FrSetStage("drv", FrStageState.Now, "Ищу драйверы в «Обновлениях Windows»…");
-                QueueSet(qDrv, QState.Now);
-                var (ups, err) = Drivers.FindUpdates();
-                if (err != null) { drvErr = err; Log.Warn("Драйверы из WU: " + err); }
-                else if (ups.Count > 0)
-                {
-                    FrSetStage("drv", FrStageState.Now, $"Ставлю драйверы ({ups.Count})…");
-                    var r = Drivers.Install(ups.Select(u => u.Id));
-                    drvOk = r.Installed; drvReboot = r.Reboot; drvErr = r.Error;
-                }
-                QueueSet(qDrv, drvErr == null ? QState.Done : QState.Fail, drvErr ?? "");
-                FrSetStage("drv", drvErr == null ? FrStageState.Done : FrStageState.Fail,
-                    drvErr != null ? "Не удалось проверить драйверы" : drvOk > 0 ? $"Установлено драйверов: {drvOk}" : "Новых драйверов нет");
-            }
-
-            // 7. Звук видеокарты (строго после драйверов)
-            if (muteGpu)
-            {
-                FrSetStage("snd", FrStageState.Now, "Отключаю HDMI/DisplayPort аудио видеокарты…");
-                QueueSet(qSnd, QState.Now);
-                try
-                {
-                    var all = Sound.List();
-                    var gpuRes = DisableGpuSoundCore(all, d => Sound.SetEnabled(d, false));
-                    sndOk = gpuRes.Ok;
-                    sndReboot = gpuRes.Reboot;
-                    sndErr = gpuRes.Error;
-                    if (sndOk)
-                    {
-                        FrSetStage("snd", FrStageState.Done, gpuRes.StageDetail);
-                        QueueSet(qSnd, QState.Done);
-                    }
-                    else
-                    {
-                        if (!string.IsNullOrEmpty(sndErr)) Log.Warn("Звук видеокарты: " + sndErr);
-                        FrSetStage("snd", FrStageState.Fail, gpuRes.StageDetail);
-                        QueueSet(qSnd, QState.Fail, sndErr ?? "");
-                    }
-                }
-                catch (Exception ex)
-                {
-                    sndOk = false;
-                    sndErr = ForPerson(ex, "Не удалось отключить звук видеокарты");
-                    Log.Warn("Звук видеокарты: " + ex.Message);
-                    FrSetStage("snd", FrStageState.Fail, "Не удалось отключить звук видеокарты");
-                    QueueSet(qSnd, QState.Fail, sndErr);
-                }
-            }
-
-            // 8. Обновления Windows (последним этапом)
-            if (winUpdates)
-            {
-                FrSetStage("wu", FrStageState.Now, "Ищу обновления Windows…");
-                QueueSet(qWu, QState.Now);
-                var (count, reboot, error) = WinUpdate.InstallAll(p =>
-                {
-                    string txt = p.Stage switch
-                    {
-                        WinStage.Searching => "Ищу обновления Windows…",
-                        WinStage.Downloading => p.Total > 0 ? $"Скачиваю обновление {p.Index} из {p.Total}…" : "Скачиваю обновления Windows…",
-                        WinStage.Installing => p.Total > 0 ? $"Устанавливаю обновление {p.Index} из {p.Total}…" : "Устанавливаю обновления Windows…",
-                        _ => "Завершаю обновления Windows…"
-                    };
-                    if (!string.IsNullOrWhiteSpace(p.Title)) txt += " " + p.Title;
-                    FrSetStage("wu", FrStageState.Now, txt);
-                });
-                wuOk = count; wuReboot = reboot; wuErr = error;
-                QueueSet(qWu, wuErr == null ? QState.Done : QState.Fail, wuErr ?? "");
-                FrSetStage("wu", wuErr == null ? FrStageState.Done : FrStageState.Fail,
-                    wuErr != null ? "Не удалось поставить обновления" : wuOk > 0 ? $"Установлено обновлений: {wuOk}" : "Новых обновлений Windows нет");
-            }
-
-            Log.Head("Готово");
+            result = FirstRunRunner.Run(plan, FirstRunOps.CreateDefault(_ctx, ForPerson), callbacks, queueLayout);
         });
 
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
         QueueFinish();
-        if (!ran)
+        if (!ran || result == null)
         {
             _frView = FrView.Wizard;
             RenderFirstRunAll();
             return;
         }
 
-        // Формируем итог
-        if (rp && rpOk) _frDoneLines.Add("Точка восстановления создана");
-        if (modeTweaks.Count > 0) _frDoneLines.Add($"Оптимизация: применено настроек {optOk} из {modeTweaks.Count}");
-        if (lookTweaks.Count + debTweaks.Count > 0) _frDoneLines.Add($"Внешний вид и лишние приложения: выполнено {lookOk} из {lookTweaks.Count + debTweaks.Count}");
-        if (runtimes.Count > 0) _frDoneLines.Add($"Базовые компоненты: установлено {rtOk.Count} из {runtimes.Count}");
-        if (apps.Count > 0) _frDoneLines.Add($"Программы: установлено {appOk.Count} из {apps.Count}");
-        if (drivers && drvErr == null) _frDoneLines.Add(drvOk > 0 ? $"Драйверы из Windows Update: установлено {drvOk}" : "Драйверы из Windows Update: новых нет");
-        if (muteGpu && sndOk) _frDoneLines.Add(sndReboot ? "Звук видеокарты отключён (нужна перезагрузка)" : "Звук видеокарты отключён");
-        if (winUpdates && wuErr == null) _frDoneLines.Add(wuOk > 0 ? $"Обновления Windows: установлено {wuOk}" : "Обновления Windows: новых нет");
-
-        if (tFail.Count > 0) _frDoneErrors.AddRange(tFail);
-        if (noWinget && runtimes.Count + apps.Count > 0) _frDoneErrors.Add("Не удалось настроить winget — установите «Установщик приложения» из Microsoft Store.");
-        else
-        {
-            if (rtFail.Count > 0) _frDoneErrors.Add("Компоненты не встали: " + string.Join(", ", rtFail));
-            if (appFail.Count > 0) _frDoneErrors.Add("Программы не встали: " + string.Join(", ", appFail));
-        }
-        if (drvErr != null) _frDoneErrors.Add("Драйверы: " + drvErr);
-        if (sndErr != null) _frDoneErrors.Add(sndErr.StartsWith("Звук видеокарты", StringComparison.OrdinalIgnoreCase) ? sndErr : "Звук видеокарты: " + sndErr);
-        if (wuErr != null) _frDoneErrors.Add("Обновления Windows: " + wuErr);
-
-        _frDoneAppliedTweaks = optOk > 0 || lookOk > 0;
-        _frDoneNeedsReboot = optOk > 0 || lookOk > 0 || drvReboot || sndReboot || wuReboot;
+        _frDoneLines.AddRange(result.DoneLines);
+        _frDoneErrors.AddRange(result.Errors);
+        _frDoneAppliedTweaks = result.AppliedTweaks;
+        _frDoneNeedsReboot = result.NeedsReboot;
         await FinishFirstRunAsync();
     }
 
