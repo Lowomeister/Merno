@@ -35,10 +35,18 @@ jobs:
 
       # секреты в коде и истории: ключи, токены, пароли
       - name: Сканирование секретов (gitleaks)
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip'
+          $sha = 'D29144DEFF3A68AA93CED33DDDF84B7FDC26070ADD4AA0F4513094C8332AFC4E'
+          $dir = Join-Path $env:RUNNER_TEMP 'gitleaks'
+          $zip = Join-Path $dir 'gitleaks.zip'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Invoke-WebRequest $url -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $sha) { throw 'gitleaks: SHA-256 не совпал' }
+          Expand-Archive $zip -DestinationPath $dir -Force
+          & (Join-Path $dir 'gitleaks.exe') git . --redact --verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # dist/ собирается только release.ps1/CI и в репозиторий не попадает
       - name: dist не в репозитории
