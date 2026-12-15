@@ -317,6 +317,37 @@ public class SecurityP0FixTests
         Assert.True(ProtectedCode.TrustedAcl(ProtectedCode.FileSecurity()));
     }
 
+    [Fact]
+    public void ProtectedCodeAcceptsWindowsAppsTrustedInstallerAndSystemDaclWithoutAdminsAce()
+    {
+        // Real WindowsApps\Microsoft.DesktopAppInstaller_*\winget.exe files are owned by SYSTEM with
+        // TrustedInstaller + SYSTEM FullControl and read-only Users, with no BUILTIN\Administrators ACE.
+        var winAppsFile = new FileSecurity();
+        winAppsFile.SetOwner(SystemSid);
+        winAppsFile.SetAccessRuleProtection(false, false);
+        winAppsFile.AddAccessRule(new FileSystemAccessRule(TrustedDataDirectory.TrustedInstallerSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        winAppsFile.AddAccessRule(new FileSystemAccessRule(SystemSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        winAppsFile.AddAccessRule(new FileSystemAccessRule(Users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+        Assert.True(ProtectedCode.TrustedAcl(winAppsFile, requireProtected: false));
+
+        // Same DACL with user write access must still be rejected.
+        var writable = new FileSecurity();
+        writable.SetOwner(SystemSid);
+        writable.SetAccessRuleProtection(false, false);
+        writable.AddAccessRule(new FileSystemAccessRule(TrustedDataDirectory.TrustedInstallerSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        writable.AddAccessRule(new FileSystemAccessRule(SystemSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        writable.AddAccessRule(new FileSystemAccessRule(Users, FileSystemRights.Modify, AccessControlType.Allow));
+        Assert.False(ProtectedCode.TrustedAcl(writable, requireProtected: false));
+
+        // Missing SYSTEM ACE must still be rejected even when TrustedInstaller is present.
+        var missingSystem = new FileSecurity();
+        missingSystem.SetOwner(TrustedDataDirectory.TrustedInstallerSid);
+        missingSystem.SetAccessRuleProtection(true, false);
+        missingSystem.AddAccessRule(new FileSystemAccessRule(TrustedDataDirectory.TrustedInstallerSid, FileSystemRights.FullControl, AccessControlType.Allow));
+        missingSystem.AddAccessRule(new FileSystemAccessRule(Users, FileSystemRights.ReadAndExecute, AccessControlType.Allow));
+        Assert.False(ProtectedCode.TrustedAcl(missingSystem, requireProtected: false));
+    }
+
     // #31: Helper.IsSystemPath verifies real ACL & rejects user-writable system subfolders
 
     [Fact]

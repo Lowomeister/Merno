@@ -41,7 +41,8 @@ public class DriverListTests
     public void Подбор_игровых_драйверов_учитывает_серию_и_расширенный_режим()
     {
         var rtx30Basic = Drivers.GameDrivers("NVIDIA GeForce RTX 3060", laptop: false, expert: false);
-        Assert.Contains(rtx30Basic, d => d.Version == "581.94");
+        var nv581 = Assert.Single(rtx30Basic, d => d.Version == "581.94");
+        Assert.Equal("https://international.download.nvidia.com/Windows/581.94hf/581.94-desktop-notebook-win10-win11-64bit-international-dch.hf.exe", nv581.Url);
         Assert.DoesNotContain(rtx30Basic, d => d.Version == "596.36");
         Assert.DoesNotContain(rtx30Basic, d => d.Version == "566.36");
 
@@ -66,7 +67,8 @@ public class DriverListTests
     }
 
     [Theory]
-    [InlineData("https://www.amd.com/ru/support/download/drivers.html", true)]
+    [InlineData("https://www.amd.com/en/support/download/drivers.html", true)]
+    [InlineData("https://international.download.nvidia.com/Windows/581.94hf/581.94-desktop-notebook-win10-win11-64bit-international-dch.hf.exe", true)]
     [InlineData("https://us.download.nvidia.com/Windows/566.36/566.36-desktop.exe", true)]
     [InlineData("http://www.amd.com/drivers", false)]
     [InlineData("https://evil.example/driver.exe", false)]

@@ -186,6 +186,23 @@ public class CleanerTests
         Assert.True(targets["logs"].NeedsAdmin);
     }
 
+    [Fact]
+    public void MeasureEnumerationSkipsLockCheckButStillRespectsAge()
+    {
+        using var area = new TestArea();
+        string oldLarge = Path.Combine(area.Root, "old-large.tmp");
+        System.IO.File.WriteAllBytes(oldLarge, new byte[1024 * 1024 + 16]);
+        System.IO.File.SetLastWriteTimeUtc(oldLarge, DateTime.UtcNow.AddHours(-10));
+        string fresh = area.File("fresh.tmp", 0);
+        using var held = new FileStream(oldLarge, FileMode.Open, FileAccess.Read, FileShare.None);
+
+        var target = new CleanTarget { Paths = new[] { area.Root }, SkipBusy = true };
+        var files = Cleaner.Files(area.Root, target, new[] { area.Root }, checkLock: false).Select(f => f.FullName).ToList();
+
+        Assert.Contains(oldLarge, files);
+        Assert.DoesNotContain(fresh, files);
+    }
+
     private sealed class TestArea : IDisposable
     {
         // Только выделенная папка рядом с тестовой сборкой, никакие настоящие кэши Windows не затрагиваются.
