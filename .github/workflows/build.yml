@@ -28,6 +28,7 @@ jobs:
     runs-on: windows-2022
     env:
       SIGN: ${{ github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/main' }}
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,10 +133,11 @@ jobs:
           path: sbom/
 
       - name: Сборка программы и запускателя
+        shell: pwsh
         run: |
-          python tools/native/get-zig.py
-          python tools/native/package.py binaries
-          python tools/native/smoke.py
+          python tools/native/get-zig.py; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/native/package.py binaries; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/native/smoke.py; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # ---- подпись 1: два exe (запускатель и программа) ----
       - name: Файлы на подпись
