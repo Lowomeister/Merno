@@ -142,14 +142,20 @@ public partial class MainWindow
 
     private static string QuickGlyph(string group) => group switch { "Система" => "", "Инструменты" => "", "Параметры" => "", _ => "" };
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> QuickKindCache = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Что за свой пункт: сайт, папка или файл — от этого зависят значок и меню «⋯».</summary>
     private static string QuickKind(string target)
     {
         var t = (target ?? "").Trim().Trim('"');
         if (t.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || t.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || t.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) return "web";
         if (t.Contains(':') && !t.Contains('\\') && !t.Contains('/')) return "uri";   // ms-settings:…, steam:… и подобное
-        try { if (Directory.Exists(TrustedPaths.ExpandUserText(t))) return "dir"; } catch { }
-        return "file";
+        if (t.Length == 0) return "file";
+        return QuickKindCache.GetOrAdd(t, static raw =>
+        {
+            try { if (Directory.Exists(TrustedPaths.ExpandUserText(raw))) return "dir"; } catch { }
+            return "file";
+        });
     }
 
     private Border QuickIcon(string glyph, ImageSource? img = null)
@@ -237,6 +243,8 @@ public partial class MainWindow
     private string? _quickCat;   // null = "Все", otherwise "Мои" / "Система" / "Инструменты" / "Параметры"
     private bool _quickUiWired;
     private bool _quickCatGuard;
+    private System.Windows.Threading.DispatcherTimer? _quickSearchDebounce;
+    private string _quickLastSearchText = "";
 
     private void EnsureQuickUiWired()
     {
@@ -387,6 +395,35 @@ public partial class MainWindow
     }
 
     private void BuildQuickAdv()
+    {
+        EnsureQuickUiWired();
+        string curSearch = QuickSearch.Text ?? "";
+        if (!string.Equals(curSearch, _quickLastSearchText, StringComparison.Ordinal))
+        {
+            _quickLastSearchText = curSearch;
+            QuickSearchHint.Visibility = curSearch.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            QuickSearchClear.Visibility = curSearch.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (curSearch.Length > 0)
+            {
+                if (_quickSearchDebounce == null)
+                {
+                    _quickSearchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+                    _quickSearchDebounce.Tick += (_, _) =>
+                    {
+                        _quickSearchDebounce.Stop();
+                        BuildQuickAdvCore();
+                    };
+                }
+                _quickSearchDebounce.Stop();
+                _quickSearchDebounce.Start();
+                return;
+            }
+        }
+        _quickSearchDebounce?.Stop();
+        BuildQuickAdvCore();
+    }
+
+    private void BuildQuickAdvCore()
     {
         EnsureQuickUiWired();
         QuickAdvList.Children.Clear();
@@ -610,6 +647,7 @@ public partial class MainWindow
             var n = QuickAddName.Text.Trim();
             if (n.Length == 0) n = QuickAutoName(t);
             (_settings.QuickCustom ??= new()).Add(new QuickCustom { Name = n.Length > 40 ? n[..40] : n, Target = t });
+            QuickKindCache.TryRemove(t, out _);
             _settings.Save();
             _quickNameAuto = true; QuickAddTarget.Text = ""; QuickAddName.Text = "";
             QuickSearch.Text = "";

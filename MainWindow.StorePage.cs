@@ -12,6 +12,8 @@ namespace Merno;
 public partial class MainWindow
 {
     private readonly List<(FrameworkElement Header, Border Surface, StackPanel Stack)> _storeGroups = new();
+    private bool _storeBuilt;
+    private long _storeSeenMutation = -1;
 
     private void OnStoreFilterChanged(object sender, TextChangedEventArgs e) => FilterStore();
 
@@ -37,17 +39,30 @@ public partial class MainWindow
     }
 
     // ---------- вернуть встроенные приложения ----------
-    private async Task BuildStoreAsync()
+    private Task BuildStoreAsync() => BuildStoreAsync(force: false);
+
+    private async Task BuildStoreAsync(bool force)
     {
+        if (!force && _storeBuilt && _storeSeenMutation == Uninstall.MutationVersion)
+            return;
+
         int gen = ++_genStore;
         try
         {
+        _storeBuilt = false;
         StoreList.Children.Clear();
         _storeGroups.Clear();
         StoreList.Children.Add(new TextBlock { Text = "Проверяю, какие приложения сейчас стоят…", Foreground = B("Sub") });
         var apps = Apps.Load().Where(a => a.tab == "store").ToList();
         HashSet<string> installed = new(); bool? store = true; bool wg = false, appxFailed = false;
-        await Task.Run(() => { wg = Apps.WingetAvailable(); installed = Apps.Installed(apps, onAppxFailed: () => appxFailed = true); store = Apps.StorePresent(); });
+        WingetSetup.State wgState = WingetSetup.State.Missing;
+        await Task.Run(() =>
+        {
+            wgState = WingetSetup.Check();
+            wg = wgState == WingetSetup.State.Ok;
+            installed = Apps.Installed(apps, onAppxFailed: () => appxFailed = true);
+            store = Apps.StorePresent();
+        });
         if (gen != _genStore) return;
         _wingetOk = wg;
         StoreList.Children.Clear();
@@ -55,8 +70,8 @@ public partial class MainWindow
         if (appxFailed)
         {
             // список приложений не получен: «нет на компьютере» писать нельзя, мы просто не знаем
-            ShowError(StoreList, "Не удалось получить список приложений Windows. Это не значит, что их нет. Нажмите «Повторить».", BuildStoreAsync);
-            if (!_wingetOk) StoreList.Children.Add(WingetBanner());
+            ShowError(StoreList, "Не удалось получить список приложений Windows. Это не значит, что их нет. Нажмите «Повторить».", () => BuildStoreAsync(force: true));
+            if (!_wingetOk) StoreList.Children.Add(WingetBanner(wgState));
             return;
         }
         if (store == null)
@@ -78,14 +93,14 @@ public partial class MainWindow
                     btn.IsEnabled = false; btn.Content = "Устанавливаю…";
                     var jr = await RunElevatedJobAsync(new ElevatedJob { InstallStore = true }, "Устанавливаю Microsoft Store с правами администратора…");
                     if (jr == null) { btn.IsEnabled = true; btn.Content = "Установить Microsoft Store"; return; }
-                    if (jr.Installed > 0) await BuildStoreAsync();
+                    if (jr.Installed > 0) await BuildStoreAsync(force: true);
                     else { btn.IsEnabled = true; btn.Content = "Установить Microsoft Store"; Info(string.IsNullOrEmpty(jr.Message) ? "Microsoft Store не установился." : jr.Message); }
                     return;
                 }
                 btn.IsEnabled = false; btn.Content = "Устанавливаю…";
                 bool ok = false;
                 if (!await Busy("Устанавливаю Microsoft Store…", () => ok = Apps.InstallStore())) { btn.IsEnabled = true; btn.Content = "Установить Microsoft Store"; return; }
-                if (ok) await BuildStoreAsync();
+                if (ok) await BuildStoreAsync(force: true);
                 else { btn.IsEnabled = true; btn.Content = "Установить Microsoft Store";
                        Info("Microsoft Store не установился. Перезагрузите компьютер и попробуйте ещё раз."); }
             }, "Microsoft Store");
@@ -97,9 +112,9 @@ public partial class MainWindow
             StoreList.Children.Add(warn);
         }
         if (!_wingetOk)
-            StoreList.Children.Add(WingetBanner());   // нет или старый winget — Merno поставит его сам (MainWindow.Apps.cs)
+            StoreList.Children.Add(WingetBanner(wgState));   // нет или старый winget — Merno поставит его сам (MainWindow.Apps.cs)
         // галочки: вернуть или удалить несколько приложений разом (MainWindow.Batch.cs)
-        _storeGrp.All = apps; _storeGrp.Installed = new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase); _storeGrp.Rebuild = BuildStoreAsync;
+        _storeGrp.All = apps; _storeGrp.Installed = new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase); _storeGrp.Rebuild = () => BuildStoreAsync(force: true);
         BuildGroupCard(StoreSelBar, _storeGrp);
         // по группам; внутри группы сначала удалённые — их и хотят вернуть
         bool firstCat = true;
@@ -122,11 +137,16 @@ public partial class MainWindow
             StoreList.Children.Add(surface);
         }
         FilterStore();
+        if (store == true)
+        {
+            _storeBuilt = true;
+            _storeSeenMutation = Uninstall.MutationVersion;
+        }
         }
         catch (Exception ex)
         {
             Log.Warn("Приложения Windows: " + ex.Message); Log.Skip(ex.ToString());
-            if (gen == _genStore) ShowError(StoreList, "Не получилось проверить приложения Windows.", BuildStoreAsync);
+            if (gen == _genStore) ShowError(StoreList, "Не получилось проверить приложения Windows.", () => BuildStoreAsync(force: true));
         }
     }
 

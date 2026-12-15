@@ -66,6 +66,7 @@ public class ExpandText : Decorator
     public ExpandText() : this("") { }
     public ExpandText(string? text)
     {
+        ClipToBounds = true;
         _tb.SetResourceReference(StyleProperty, "SubText");
         Child = _tb;
         Text = text ?? "";
@@ -115,7 +116,8 @@ public class ExpandText : Decorator
         Focusable = _over || _expanded;
         ToolTip = _over || _expanded ? (_expanded ? "Нажмите, чтобы свернуть текст" : "Нажмите, чтобы раскрыть текст") : null;
         _tb.Measure(available);
-        return _tb.DesiredSize;
+        double w = double.IsInfinity(available.Width) ? _tb.DesiredSize.Width : Math.Min(_tb.DesiredSize.Width, available.Width);
+        return new Size(w, _tb.DesiredSize.Height);
     }
     protected override System.Windows.Media.HitTestResult HitTestCore(System.Windows.Media.PointHitTestParameters point) =>
         new Rect(RenderSize).Contains(point.HitPoint) ? new System.Windows.Media.PointHitTestResult(this, point.HitPoint) : null!;

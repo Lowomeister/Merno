@@ -17,6 +17,9 @@ public partial class MainWindow
     private TextBlock? _hubUpdatesBadgeText;
     private FrameworkElement? _lastHubPage;
     private bool? _lastHubAdvanced;
+    private int _builtSubNavHub;
+    private bool _builtSubNavAdvanced;
+    private readonly List<(Func<FrameworkElement, bool> IsActive, RadioButton Button)> _subNavButtons = new();
 
     private void InitHubs()
     {
@@ -147,10 +150,6 @@ public partial class MainWindow
         }
         finally { _navSync = false; }
 
-        HubSubNavList.Children.Clear();
-        _hubUpdatesBadge = null;
-        _hubUpdatesBadgeText = null;
-
         if (isOverview || isDisk || (!isApps && !isSystem && !isTools))
         {
             HubSubNav.Visibility = Visibility.Collapsed;
@@ -158,47 +157,63 @@ public partial class MainWindow
         }
 
         HubSubNav.Visibility = Visibility.Visible;
+        int wantHub = isApps ? 1 : isSystem ? 2 : 3;
+        if (_builtSubNavHub == wantHub && _builtSubNavAdvanced == _settings.Advanced && _subNavButtons.Count > 0)
+        {
+            foreach (var (checkActive, btn) in _subNavButtons)
+                btn.IsChecked = checkActive(page);
+            if (isApps) ApplyHubUpdatesBadge();
+            return;
+        }
+
+        _builtSubNavHub = wantHub;
+        _builtSubNavAdvanced = _settings.Advanced;
+        _subNavButtons.Clear();
+        HubSubNavList.Children.Clear();
+        _hubUpdatesBadge = null;
+        _hubUpdatesBadgeText = null;
 
         if (isApps)
         {
             AddSubNavTitle("ПРОГРАММЫ");
-            AddSubNavItem("Каталог", page == PageApps, () => ShowPage(PageApps));
+            AddSubNavItem("Каталог", p => p == PageApps, page, () => ShowPage(PageApps));
             AddSubNavItem(
                 "Обновления",
-                pageAppUpdates != null && page == pageAppUpdates,
+                p => pageAppUpdates != null && p == pageAppUpdates,
+                page,
                 () => ShowPage(FindName("PageAppUpdates") as FrameworkElement ?? PageApps),
                 withUpdatesBadge: true);
-            AddSubNavItem("Компоненты и DLL", page == PageRuntime, () => ShowPage(PageRuntime));
-            AddSubNavItem("Установленные", page == PageUninstall, () => ShowPage(PageUninstall));
-            AddSubNavItem("Microsoft Store", page == PageStore, () => ShowPage(PageStore));
+            AddSubNavItem("Компоненты и DLL", p => p == PageRuntime, page, () => ShowPage(PageRuntime));
+            AddSubNavItem("Установленные", p => p == PageUninstall, page, () => ShowPage(PageUninstall));
+            AddSubNavItem("Microsoft Store", p => p == PageStore, page, () => ShowPage(PageStore));
         }
         else if (isSystem)
         {
             AddSubNavTitle("СИСТЕМА");
-            AddSubNavItem("Автозагрузка", page == PageStartup, () => ShowPage(PageStartup));
-            AddSubNavItem("Драйверы", page == PageDrivers && DrvTabWin.IsChecked != true, () =>
+            AddSubNavItem("Автозагрузка", p => p == PageStartup, page, () => ShowPage(PageStartup));
+            AddSubNavItem("Драйверы", p => p == PageDrivers && DrvTabWin.IsChecked != true, page, () =>
             {
                 DrvTabDrv.IsChecked = true;
                 ShowPage(PageDrivers);
             });
-            AddSubNavItem("Обновления Windows", page == PageDrivers && DrvTabWin.IsChecked == true, () =>
+            AddSubNavItem("Обновления Windows", p => p == PageDrivers && DrvTabWin.IsChecked == true, page, () =>
             {
                 DrvTabWin.IsChecked = true;
                 ShowPage(PageDrivers);
             });
             if (_settings.Advanced)
             {
-                AddSubNavItem("Настройки Windows", page == PageTweaks, () => ShowPage(PageTweaks));
-                AddSubNavItem("Контекстное меню", page == PageMenu, () => ShowPage(PageMenu));
+                AddSubNavItem("Настройки Windows", p => p == PageTweaks, page, () => ShowPage(PageTweaks));
+                AddSubNavItem("Контекстное меню", p => p == PageMenu, page, () => ShowPage(PageMenu));
             }
         }
         else if (isTools)
         {
             AddSubNavTitle("ИНСТРУМЕНТЫ");
-            AddSubNavItem("Восстановление", page == PageTools, () => ShowPage(PageTools));
-            AddSubNavItem("Быстрый доступ", page == PageQuick, () => ShowPage(PageQuick));
-            AddSubNavItem("Откат изменений", page == PageRollback, () => ShowPage(PageRollback));
-            AddSubNavItem("Журнал", page == PageLog, () => ShowPage(PageLog));
+            AddSubNavItem("Восстановление", p => p == PageTools, page, () => ShowPage(PageTools));
+            AddSubNavItem("Быстрый доступ", p => p == PageQuick, page, () => ShowPage(PageQuick));
+            AddSubNavItem("Откат изменений", p => p == PageRollback, page, () => ShowPage(PageRollback));
+            AddSubNavItem("Журнал", p => p == PageLog, page, () => ShowPage(PageLog));
         }
     }
 
@@ -212,12 +227,12 @@ public partial class MainWindow
         });
     }
 
-    private void AddSubNavItem(string label, bool isActive, Action onSelect, bool withUpdatesBadge = false)
+    private void AddSubNavItem(string label, Func<FrameworkElement, bool> isActive, FrameworkElement currentPage, Action onSelect, bool withUpdatesBadge = false)
     {
         var rb = new RadioButton
         {
             Style = (Style)FindResource("SubNavBtn"),
-            IsChecked = isActive,
+            IsChecked = isActive(currentPage),
             ToolTip = label
         };
 
@@ -264,6 +279,7 @@ public partial class MainWindow
         }
 
         rb.Click += (_, _) => onSelect();
+        _subNavButtons.Add((isActive, rb));
         HubSubNavList.Children.Add(rb);
     }
 }

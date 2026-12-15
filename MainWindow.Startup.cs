@@ -15,9 +15,12 @@ namespace Merno;
 // Справа — «Отмеченные» (включить/выключить разом), сколько включено, «Добавить свою программу» и «Обновить список».
 public partial class MainWindow
 {
-    private bool _startLoading;
+    private bool _startLoading, _startupLoaded, _startupDirty, _startupWasVisible;
     private readonly HashSet<StartupItem> _startSel = new();
     private readonly List<(StartupItem It, CheckBox Cb)> _startChecks = new();
+    private System.Windows.Threading.DispatcherTimer? _startSearchDebounce;
+
+    private void MarkStartupDirty() => _startupDirty = true;
 
     private void InitStartup()
     {
@@ -31,18 +34,53 @@ public partial class MainWindow
         StartSearch.TextChanged += (_, _) =>
         {
             StartSearchHint.Visibility = string.IsNullOrEmpty(StartSearch.Text) ? Visibility.Visible : Visibility.Collapsed;
-            RenderStartup();
+            if (string.IsNullOrEmpty(StartSearch.Text))
+            {
+                _startSearchDebounce?.Stop();
+                RenderStartup();
+                return;
+            }
+            if (_startSearchDebounce == null)
+            {
+                _startSearchDebounce = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+                _startSearchDebounce.Tick += (_, _) =>
+                {
+                    _startSearchDebounce.Stop();
+                    RenderStartup();
+                };
+            }
+            _startSearchDebounce.Stop();
+            _startSearchDebounce.Start();
         };
         foreach (var rb in new[] { StartFilterAll, StartFilterOn, StartFilterOff })
             rb.Checked += (_, _) => RenderStartup();
+        PageStartup.IsVisibleChanged += (_, _) =>
+        {
+            if (!PageStartup.IsVisible)
+                _startupWasVisible = false;
+        };
         NarrowToolbar(StartFilter, searchMin: 210);
         SetOwn(BtnStartApply, false);
     }
 
-    private async void BuildStartup()
+    private void BuildStartup() => BuildStartup(force: false);
+
+    private async void BuildStartup(bool force)
     {
         if (_startLoading) return;
+        if (!force && !PageStartup.IsVisible)
+        {
+            _startupDirty = true;
+            return;
+        }
+        if (!force && _startupLoaded && !_startupDirty && !_startupWasVisible && PageStartup.IsVisible)
+        {
+            _startupWasVisible = true;
+            RenderStartup();
+            return;
+        }
         _startLoading = true;
+        _startupWasVisible = PageStartup.IsVisible;
         _startSel.Clear();
         StartList.Children.Clear();
         StartList.Children.Add(new TextBlock { Text = "Ищу всё, что запускается вместе с Windows…", Foreground = B("Sub") });
@@ -52,11 +90,11 @@ public partial class MainWindow
         catch (Exception ex)
         {
             Log.Warn("Автозагрузка: " + ex.Message); _startLoading = false;
-            ShowError(StartList, "Не получилось загрузить автозагрузку.", () => { BuildStartup(); return Task.CompletedTask; });
+            ShowError(StartList, "Не получилось загрузить автозагрузку.", () => { BuildStartup(force: true); return Task.CompletedTask; });
             UpdateStartSummary();
             return;
         }
-        _startup = list; _startLoading = false;
+        _startup = list; _startLoading = false; _startupLoaded = true; _startupDirty = false;
         _adviceStartup = list;
         RenderCheckAdvice();
         RenderStartup();
@@ -356,7 +394,7 @@ public partial class MainWindow
             var jr = await RunElevatedJobAsync(job, "Применяю изменения автозагрузки с правами администратора…");
             if (jr == null) return;
             _startSel.Clear();
-            BuildStartup();
+            BuildStartup(force: true);
             if (!jr.Ok || !string.IsNullOrEmpty(jr.Message))
             {
                 SetStatus(!string.IsNullOrEmpty(jr.Message) ? jr.Message : "Не удалось применить изменения автозагрузки.");

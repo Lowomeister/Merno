@@ -149,6 +149,11 @@ public class PageShell : Grid
         foreach (var c in leftKids)
         {
             if (c is ScrollViewer sv) ScrollOnce.Attach(sv);
+            else if (c is Panel panel)
+            {
+                foreach (var childSv in panel.Children.OfType<ScrollViewer>())
+                    ScrollOnce.Attach(childSv);
+            }
             switch (GetPart(c))
             {
                 case ShellPart.Header: SetRow(c, 0); break;
@@ -234,10 +239,13 @@ public class PageShell : Grid
     {
         if (_host != null) return;
         _host = Parent as FrameworkElement;
-        if (_host != null) _host.SizeChanged += (_, _) => Relayout();
+        if (_host != null) _host.SizeChanged += (_, e) => { if (e.WidthChanged) Relayout(); };
     }
 
     private bool _dirty;
+    private ShellMode? _lastMode;
+    private bool? _lastCompact, _lastNoSide, _lastWhole;
+    private double _lastPadX = double.NaN, _lastSideW = double.NaN;
 
     private void Relayout()
     {
@@ -255,30 +263,12 @@ public class PageShell : Grid
         bool compact = total < CompactBelow;
         bool narrow = mode == ShellMode.Narrow;
         bool noSide = _sideHidden || _railHost == null;
-
-        // узко: у страниц со своей прокруткой прокручивается вся страница целиком
-        _whole = narrow && _sv != null;
-        if (_sv != null)
-        {
-            _sv.VerticalScrollBarVisibility = _whole ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
-            if (!_whole) _sv.ScrollToVerticalOffset(0);
-        }
-        _rBody.Height = !Scrolling || _whole ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
-        _rTop.Height = narrow ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
-        _rUnder.Height = narrow && !noSide ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
-
-        if (_sideSv != null)
-        {
-            if (_whole) _sideSv.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
-            else if (_sideSv.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled) _sideSv.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        }
+        bool whole = narrow && _sv != null;
 
         double sideW = mode == ShellMode.Wide ? 368 : compact ? 300 : 336;
-        _side.Width = narrow || noSide ? new GridLength(0) : new GridLength(sideW);
+        double effectiveSideW = narrow || noSide ? 0 : sideW;
 
         double padX = compact ? 20 : 32;
-        double padTop = compact ? 16 : 20;
-        double padBottom = Scrolling && !_whole ? 0 : 24;
         double leftAvail = narrow || noSide ? total : Math.Max(0, total - sideW);
         if (total > 2000)
         {
@@ -286,32 +276,94 @@ public class PageShell : Grid
             if (leftAvail - padX * 2 > cap)
                 padX = Math.Floor((leftAvail - cap) / 2);
         }
-        _leftHost.Margin = new Thickness(padX, padTop, padX, padBottom);
+
+        bool modeChanged = _lastMode != mode;
+        bool compactChanged = _lastCompact != compact;
+        bool noSideChanged = _lastNoSide != noSide;
+        bool wholeChanged = _lastWhole != whole;
+        bool padXChanged = _lastPadX != padX;
+        bool sideWChanged = _lastSideW != effectiveSideW;
+
+        if (!modeChanged && !compactChanged && !noSideChanged && !wholeChanged && !padXChanged && !sideWChanged)
+            return;
+
+        _whole = whole;
+        if (wholeChanged)
+        {
+            if (_sv != null)
+            {
+                _sv.VerticalScrollBarVisibility = _whole ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+                if (!_whole) _sv.ScrollToVerticalOffset(0);
+            }
+            _rBody.Height = !Scrolling || _whole ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+            if (_sideSv != null)
+            {
+                if (_whole) _sideSv.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+                else if (_sideSv.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled) _sideSv.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            }
+        }
+
+        if (modeChanged || noSideChanged)
+        {
+            _rTop.Height = narrow ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+            _rUnder.Height = narrow && !noSide ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+        }
+
+        if (sideWChanged)
+            _side.Width = new GridLength(effectiveSideW);
+
+        if (padXChanged || compactChanged || wholeChanged)
+        {
+            double padTop = compact ? 16 : 20;
+            double padBottom = Scrolling && !_whole ? 0 : 24;
+            _leftHost.Margin = new Thickness(padX, padTop, padX, padBottom);
+        }
 
         if (_railHost != null)
         {
-            _railHost.Visibility = noSide ? Visibility.Collapsed : Visibility.Visible;
+            if (noSideChanged)
+                _railHost.Visibility = noSide ? Visibility.Collapsed : Visibility.Visible;
             if (!noSide)
             {
+                if (modeChanged || noSideChanged)
+                {
+                    if (narrow)
+                    {
+                        SetRow(_railHost, 1);
+                        SetColumn(_railHost, 0);
+                        SetColumnSpan(_railHost, 2);
+                        _railHost.BorderThickness = new Thickness(0, 1, 0, 0);
+                    }
+                    else
+                    {
+                        SetRow(_railHost, 0);
+                        SetColumn(_railHost, 1);
+                        SetColumnSpan(_railHost, 1);
+                        _railHost.BorderThickness = new Thickness(1, 0, 0, 0);
+                    }
+                }
                 if (narrow)
                 {
-                    SetRow(_railHost, 1);
-                    SetColumn(_railHost, 0);
-                    SetColumnSpan(_railHost, 2);
-                    _railHost.BorderThickness = new Thickness(0, 1, 0, 0);
-                    _railHost.Padding = new Thickness(padX, 20, padX, 24);
+                    if (padXChanged || modeChanged || noSideChanged)
+                        _railHost.Padding = new Thickness(padX, 20, padX, 24);
                 }
                 else
                 {
-                    SetRow(_railHost, 0);
-                    SetColumn(_railHost, 1);
-                    SetColumnSpan(_railHost, 1);
-                    _railHost.BorderThickness = new Thickness(1, 0, 0, 0);
-                    double rPad = _sideSv != null ? (compact ? 8 : 12) : (compact ? 16 : 20);
-                    _railHost.Padding = compact ? new Thickness(16, 18, rPad, 20) : new Thickness(20, 20, rPad, 24);
+                    if (compactChanged || modeChanged || noSideChanged)
+                    {
+                        double rPad = _sideSv != null ? (compact ? 8 : 12) : (compact ? 16 : 20);
+                        _railHost.Padding = compact ? new Thickness(16, 18, rPad, 20) : new Thickness(20, 20, rPad, 24);
+                    }
                 }
             }
         }
+
+        _lastMode = mode;
+        _lastCompact = compact;
+        _lastNoSide = noSide;
+        _lastWhole = whole;
+        _lastPadX = padX;
+        _lastSideW = effectiveSideW;
 
         if (mode != Mode) { Mode = mode; ModeChanged?.Invoke(mode); }
     }

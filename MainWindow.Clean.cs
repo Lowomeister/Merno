@@ -47,21 +47,48 @@ public partial class MainWindow
     private readonly Dictionary<string, Panel> _cleanSizeBox = new();
     private sealed record DriveBreakdownState(long SystemBytes, long AppsBytes, long CleanableBytes);
 
+    private enum DiskAnalyzeLimitMode
+    {
+        Top10 = 10,
+        Top30 = 30,
+        All = int.MaxValue
+    }
+
+    private const long DiskAnalyzeNoiseThresholdBytes = 10L * 1024 * 1024;
+    private const int DiskAnalyzeChunkSize = 50;
+    private const int DiskDrillChunkSize = 25;
+
     private readonly Dictionary<string, RadioButton> _diskDriveTabs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<DiskFolderInfo>> _diskAnalyzeCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _diskRootDirectFilesCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DiskFolderContents> _diskDrillCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DriveBreakdownState> _driveBreakdownCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _driveBreakdownMeasuring = new(StringComparer.OrdinalIgnoreCase);
     private List<DriveInfo> _fixedDrives = new();
     private bool _cleanMeasuring, _cleanDone, _cleaning, _diskAnalyzing, _suppressCleanCheck, _suppressDriveTab;
-    private bool? _diskWorkbenchStacked, _diskStorageTopStacked, _cleanHeaderStacked;
-    private int _cleanMeasureGen;
+    private bool? _diskWorkbenchStacked, _diskStorageTopStacked, _cleanHeaderStacked, _diskAnalyzeHeaderStacked;
+    private int _cleanMeasureGen, _diskAnalyzeRenderGen, _cleanDiskGen;
+    private int _diskAnalyzeAllRenderCap = DiskAnalyzeChunkSize;
+    private int _diskDrillRenderCap = DiskDrillChunkSize;
+    private bool _diskAnalyzeIncludeTiny;
+    private DiskAnalyzeLimitMode _diskAnalyzeLimit = DiskAnalyzeLimitMode.Top10;
     private long _cleanFoundTotalBytes;
     private bool _cleanAnyMeasured;
     private long _windowsFolderBytes;
     private bool _windowsMeasureStarted;
     private string _selectedAnalyzeDrive = "";
+    private string? _diskCurrentFolderPath;
     private CancellationTokenSource? _diskAnalyzeCts;
+    private CancellationTokenSource? _diskDrillCts;
     private CancellationTokenSource? _driveBreakdownCts;
+    private CancellationTokenSource? _windowsMeasureCts;
+    private System.Windows.Threading.DispatcherTimer? _cleanRecheckTimer;
+    private StackPanel? _diskAnalyzeLimitBox;
+    private Button? _btnDiskLimit10, _btnDiskLimit30, _btnDiskLimitAll;
+    private Border? _diskBreadcrumbBar;
+    private Button? _btnDiskBack, _btnDiskOpenCurrent;
+    private WrapPanel? _diskBreadcrumbPanel;
+    private TextBlock? _diskAnalyzeFooterHint;
 
     private void InitClean()
     {
@@ -77,13 +104,28 @@ public partial class MainWindow
         BtnPresetCaches.Click += (_, _) => ApplyCleanPreset(c => c.Default || CachePresetExtraIds.Contains(c.Id));
         BtnPresetNone.Click += (_, _) => ApplyCleanPreset(_ => false);
 
+        BuildDiskAnalyzeHeader();
+
         DiskWorkbenchGrid.SizeChanged += (_, e) => ApplyDiskWorkbenchLayout(e.NewSize.Width);
         PageClean.ModeChanged += _ => ApplyDiskWorkbenchLayout(DiskWorkbenchGrid.ActualWidth);
         DiskStorageTopGrid.SizeChanged += (_, e) => ApplyDiskStorageTopLayout(e.NewSize.Width);
         CleanPaneHeaderGrid.SizeChanged += (_, e) => ApplyCleanPaneHeaderLayout(e.NewSize.Width);
+        PageClean.IsVisibleChanged += (_, _) =>
+        {
+            if (!PageClean.IsVisible)
+                CancelCleanBackgroundScans();
+        };
 
-        UpdateCleanDisk();
+        Fire(UpdateCleanDiskAsync, "Диск");
         UpdateDiskAnalyzeHeader();
+    }
+
+    private void CancelCleanBackgroundScans()
+    {
+        try { _diskAnalyzeCts?.Cancel(); } catch (ObjectDisposedException) { }
+        CancelDiskDrillScan();
+        try { _driveBreakdownCts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
     }
 
     private void ApplyDiskWorkbenchLayout(double width)
@@ -194,6 +236,239 @@ public partial class MainWindow
         UpdateCleanSummary();
     }
 
+    private void BuildDiskAnalyzeHeader()
+    {
+        BtnDiskAnalyze.ToolTip = "Просканировать выбранный диск и найти самые крупные папки";
+
+        if (BtnDiskAnalyze.Parent is not DockPanel oldHeaderDock || oldHeaderDock.Parent is not Border headerBorder)
+            return;
+
+        _btnDiskLimit10 = MakeDiskLimitButton("Топ 10", DiskAnalyzeLimitMode.Top10, "Показать 10 самых крупных папок");
+        _btnDiskLimit30 = MakeDiskLimitButton("Топ 30", DiskAnalyzeLimitMode.Top30, "Показать 30 самых крупных папок");
+        _btnDiskLimitAll = MakeDiskLimitButton("Все", DiskAnalyzeLimitMode.All, "Показать все найденные папки");
+
+        _diskAnalyzeLimitBox = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(10, 0, 0, 0)
+        };
+        _btnDiskLimit10.Margin = new Thickness(0, 0, 4, 0);
+        _btnDiskLimit30.Margin = new Thickness(0, 0, 4, 0);
+        _diskAnalyzeLimitBox.Children.Add(_btnDiskLimit10);
+        _diskAnalyzeLimitBox.Children.Add(_btnDiskLimit30);
+        _diskAnalyzeLimitBox.Children.Add(_btnDiskLimitAll);
+
+        oldHeaderDock.Children.Clear();
+
+        var headerGrid = new Grid();
+        headerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        headerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        Grid.SetRow(DiskAnalyzeTitle, 0);
+        Grid.SetColumn(DiskAnalyzeTitle, 0);
+        Grid.SetRow(_diskAnalyzeLimitBox, 0);
+        Grid.SetColumn(_diskAnalyzeLimitBox, 1);
+        Grid.SetRow(BtnDiskAnalyze, 0);
+        Grid.SetColumn(BtnDiskAnalyze, 2);
+
+        headerGrid.Children.Add(DiskAnalyzeTitle);
+        headerGrid.Children.Add(_diskAnalyzeLimitBox);
+        headerGrid.Children.Add(BtnDiskAnalyze);
+        headerBorder.Child = headerGrid;
+
+        headerGrid.SizeChanged += (_, e) => ApplyDiskAnalyzeHeaderLayout(e.NewSize.Width);
+        UpdateDiskLimitButtons();
+        DiskAnalyzeFooterRight.Text = GetDiskLimitShortLabel();
+
+        if (DiskAnalyzeFooterRight.Parent is DockPanel footerDock)
+        {
+            _diskAnalyzeFooterHint = footerDock.Children.OfType<TextBlock>()
+                .FirstOrDefault(tb => !ReferenceEquals(tb, DiskAnalyzeFooterRight));
+            if (_diskAnalyzeFooterHint != null)
+                _diskAnalyzeFooterHint.Text = "Нажмите на папку для просмотра внутри · Иконка справа — Проводник";
+        }
+
+        BuildDiskBreadcrumbBar();
+    }
+
+    private void BuildDiskBreadcrumbBar()
+    {
+        if (DiskAnalyzeScroll.Parent is not Grid contentGrid || _diskBreadcrumbBar != null)
+            return;
+
+        if (contentGrid.RowDefinitions.Count == 0)
+        {
+            contentGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            contentGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            foreach (UIElement child in contentGrid.Children)
+                Grid.SetRow(child, 1);
+        }
+
+        var backIcon = new TextBlock
+        {
+            Text = "\uE72B",
+            FontFamily = (FontFamily)FindResource("Icons"),
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 1, 5, 0)
+        };
+        var backLabel = new TextBlock
+        {
+            Text = "Назад",
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var backContent = new StackPanel { Orientation = Orientation.Horizontal };
+        backContent.Children.Add(backIcon);
+        backContent.Children.Add(backLabel);
+
+        _btnDiskBack = new Button
+        {
+            Style = (Style)FindResource("GhostCompact"),
+            Content = backContent,
+            MinHeight = 24,
+            Padding = new Thickness(7, 2, 8, 2),
+            Margin = new Thickness(0, 0, 8, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+            ToolTip = "Вернуться на уровень выше"
+        };
+        _btnDiskBack.Click += (_, _) => NavigateDiskBack();
+
+        _diskBreadcrumbPanel = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        _btnDiskOpenCurrent = new Button
+        {
+            Style = (Style)FindResource("GhostCompact"),
+            Content = new TextBlock
+            {
+                Text = "\uE8A7",
+                FontFamily = (FontFamily)FindResource("Icons"),
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            },
+            Width = 26,
+            Height = 24,
+            MinHeight = 24,
+            Padding = new Thickness(0),
+            Margin = new Thickness(8, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Top,
+            ToolTip = "Открыть текущую папку в Проводнике"
+        };
+        _btnDiskOpenCurrent.Click += (_, _) =>
+        {
+            if (!string.IsNullOrEmpty(_diskCurrentFolderPath))
+                Sh.Open(_diskCurrentFolderPath);
+        };
+
+        var barGrid = new Grid();
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        Grid.SetColumn(_btnDiskBack, 0);
+        Grid.SetColumn(_diskBreadcrumbPanel, 1);
+        Grid.SetColumn(_btnDiskOpenCurrent, 2);
+
+        barGrid.Children.Add(_btnDiskBack);
+        barGrid.Children.Add(_diskBreadcrumbPanel);
+        barGrid.Children.Add(_btnDiskOpenCurrent);
+
+        _diskBreadcrumbBar = new Border
+        {
+            Background = B("Side"),
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Padding = new Thickness(12, 7, 12, 7),
+            Visibility = Visibility.Collapsed,
+            SnapsToDevicePixels = true,
+            Child = barGrid
+        };
+        Grid.SetRow(_diskBreadcrumbBar, 0);
+        contentGrid.Children.Add(_diskBreadcrumbBar);
+    }
+
+    private Button MakeDiskLimitButton(string text, DiskAnalyzeLimitMode mode, string tooltip)
+    {
+        var btn = new Button
+        {
+            Content = text,
+            FontSize = 11.5,
+            Padding = new Thickness(7, 3, 7, 3),
+            MinHeight = 26,
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = tooltip
+        };
+        btn.Click += (_, _) => SetDiskAnalyzeLimit(mode);
+        return btn;
+    }
+
+    private void ApplyDiskAnalyzeHeaderLayout(double width)
+    {
+        if (width <= 0 || _diskAnalyzeLimitBox == null) return;
+        bool stacked = width < 455;
+        if (_diskAnalyzeHeaderStacked == stacked) return;
+        _diskAnalyzeHeaderStacked = stacked;
+
+        if (stacked)
+        {
+            Grid.SetRow(_diskAnalyzeLimitBox, 1);
+            Grid.SetColumn(_diskAnalyzeLimitBox, 0);
+            Grid.SetColumnSpan(_diskAnalyzeLimitBox, 3);
+            _diskAnalyzeLimitBox.HorizontalAlignment = HorizontalAlignment.Left;
+            _diskAnalyzeLimitBox.Margin = new Thickness(0, 8, 0, 0);
+        }
+        else
+        {
+            Grid.SetRow(_diskAnalyzeLimitBox, 0);
+            Grid.SetColumn(_diskAnalyzeLimitBox, 1);
+            Grid.SetColumnSpan(_diskAnalyzeLimitBox, 1);
+            _diskAnalyzeLimitBox.HorizontalAlignment = HorizontalAlignment.Right;
+            _diskAnalyzeLimitBox.Margin = new Thickness(10, 0, 0, 0);
+        }
+    }
+
+    private void SetDiskAnalyzeLimit(DiskAnalyzeLimitMode mode)
+    {
+        if (_diskAnalyzeLimit == mode) return;
+        _diskAnalyzeLimit = mode;
+        _diskAnalyzeAllRenderCap = DiskAnalyzeChunkSize;
+        _diskAnalyzeIncludeTiny = false;
+        UpdateDiskLimitButtons();
+
+        if (!IsAtDriveRoot()) return;
+
+        if (_diskAnalyzeCache.TryGetValue(_selectedAnalyzeDrive, out var cached))
+            RenderDiskAnalyzeResults(_selectedAnalyzeDrive, cached);
+        else
+            DiskAnalyzeFooterRight.Text = GetDiskLimitShortLabel();
+    }
+
+    private void UpdateDiskLimitButtons()
+    {
+        if (_btnDiskLimit10 == null || _btnDiskLimit30 == null || _btnDiskLimitAll == null) return;
+        _btnDiskLimit10.Style = (Style)FindResource(_diskAnalyzeLimit == DiskAnalyzeLimitMode.Top10 ? "Outline" : "Ghost");
+        _btnDiskLimit30.Style = (Style)FindResource(_diskAnalyzeLimit == DiskAnalyzeLimitMode.Top30 ? "Outline" : "Ghost");
+        _btnDiskLimitAll.Style = (Style)FindResource(_diskAnalyzeLimit == DiskAnalyzeLimitMode.All ? "Outline" : "Ghost");
+    }
+
+    private string GetDiskLimitShortLabel() => _diskAnalyzeLimit switch
+    {
+        DiskAnalyzeLimitMode.Top10 => "Топ 10",
+        DiskAnalyzeLimitMode.Top30 => "Топ 30",
+        _ => "Все"
+    };
+
     private Task AnalyzeDiskAsync() => AnalyzeDiskAsync(_selectedAnalyzeDrive);
 
     private async Task AnalyzeDiskAsync(string? driveRoot)
@@ -207,9 +482,17 @@ public partial class MainWindow
         UpdateStorageBar();
 
         _diskAnalyzeCts?.Cancel();
+        try { _driveBreakdownCts?.Cancel(); } catch (ObjectDisposedException) { }
+        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
+        CancelDiskDrillScan();
+        _diskCurrentFolderPath = null;
+        _diskDrillRenderCap = DiskDrillChunkSize;
+        ClearDiskSubfolderStateForDrive(root);
+        SetDiskRootModeChrome(isRoot: true);
         var cts = new CancellationTokenSource();
         _diskAnalyzeCts = cts;
         _diskAnalyzing = true;
+        _diskAnalyzeRenderGen++;
 
         string letter = root.TrimEnd('\\');
         BtnDiskAnalyze.IsEnabled = false;
@@ -224,15 +507,38 @@ public partial class MainWindow
         try
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var items = await Task.Run(() => DiskAnalyzer.ScanTopFolders(root, 10, cts.Token), cts.Token);
+            var (items, rootDirectBytes) = await Task.Run(() =>
+            {
+                List<DiskFolderInfo> folders = DiskAnalyzer.ScanFolders(root, cts.Token);
+                long directBytes = DiskAnalyzer.MeasureDirectFiles(root, cts.Token);
+                return (folders, directBytes);
+            }, cts.Token);
             if (cts.IsCancellationRequested || _diskAnalyzeCts != cts) return;
             Log.Skip($"Анализ диска {root}: найдено {items.Count} папок за {sw.ElapsedMilliseconds} мс");
             _diskAnalyzeCache[root] = items;
+            _diskRootDirectFilesCache[root] = rootDirectBytes;
+            _diskAnalyzeAllRenderCap = DiskAnalyzeChunkSize;
+            _diskAnalyzeIncludeTiny = false;
             RenderDiskAnalyzeResults(root, items);
         }
         catch (OperationCanceledException)
         {
-            // Отменили переключением на другой диск — тихо выходим.
+            // Отменили переключением на другой диск или уходом со страницы — возвращаем кэш или подсказку.
+            if (_diskAnalyzeCts == cts)
+            {
+                if (_diskAnalyzeCache.TryGetValue(_selectedAnalyzeDrive, out var cached))
+                {
+                    RenderDiskAnalyzeResults(_selectedAnalyzeDrive, cached);
+                }
+                else
+                {
+                    string curLetter = string.IsNullOrEmpty(_selectedAnalyzeDrive) ? letter : _selectedAnalyzeDrive.TrimEnd('\\');
+                    DiskAnalyzeStatus.Text = $"Нажмите «Просканировать», чтобы увидеть самые крупные папки на диске {curLetter}.";
+                    BtnDiskAnalyzeEmpty.Visibility = Visibility.Visible;
+                    DiskAnalyzeEmpty.Visibility = Visibility.Visible;
+                    DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -285,6 +591,13 @@ public partial class MainWindow
             DiskAnalyzeProgress.Visibility = Visibility.Collapsed;
         }
 
+        CancelDiskDrillScan();
+        _diskCurrentFolderPath = null;
+        _diskAnalyzeAllRenderCap = DiskAnalyzeChunkSize;
+        _diskDrillRenderCap = DiskDrillChunkSize;
+        _diskAnalyzeIncludeTiny = false;
+        SetDiskRootModeChrome(isRoot: true);
+
         if (_diskAnalyzeCache.TryGetValue(root, out var cached))
         {
             BtnDiskAnalyze.Content = "Пересканировать ↻";
@@ -292,6 +605,7 @@ public partial class MainWindow
         }
         else
         {
+            _diskAnalyzeRenderGen++;
             string letter = root.TrimEnd('\\');
             BtnDiskAnalyze.Content = "Просканировать";
             DiskAnalyzeStatus.Text = $"Нажмите «Просканировать», чтобы увидеть самые крупные папки на диске {letter}.";
@@ -299,7 +613,7 @@ public partial class MainWindow
             DiskAnalyzeEmpty.Visibility = Visibility.Visible;
             DiskAnalyzeList.Children.Clear();
             DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
-            DiskAnalyzeFooterRight.Text = "Топ 10";
+            DiskAnalyzeFooterRight.Text = GetDiskLimitShortLabel();
         }
     }
 
@@ -309,100 +623,815 @@ public partial class MainWindow
         DiskAnalyzeTitle.Text = $"ТЯЖЁЛЫЕ ПАПКИ НА {letter}";
     }
 
-    private void RenderDiskAnalyzeResults(string root, List<DiskFolderInfo> items)
+    private void CancelDiskDrillScan()
     {
-        string letter = root.TrimEnd('\\');
-        DiskAnalyzeList.Children.Clear();
+        CancellationTokenSource? cts = _diskDrillCts;
+        _diskDrillCts = null;
+        if (cts == null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
 
-        if (items.Count == 0)
+    private void ClearDiskSubfolderStateForDrive(string driveRoot)
+    {
+        foreach (string path in _diskDrillCache.Keys.Where(p => p.StartsWith(driveRoot, StringComparison.OrdinalIgnoreCase)).ToList())
+            _diskDrillCache.Remove(path);
+        _diskRootDirectFilesCache.Remove(driveRoot);
+    }
+
+    private bool IsAtDriveRoot() =>
+        string.IsNullOrEmpty(_diskCurrentFolderPath) ||
+        string.Equals(NormalizeFolderPath(_diskCurrentFolderPath), NormalizeDriveRoot(_selectedAnalyzeDrive), StringComparison.OrdinalIgnoreCase);
+
+    private void SetDiskRootModeChrome(bool isRoot)
+    {
+        if (_diskBreadcrumbBar != null)
+            _diskBreadcrumbBar.Visibility = isRoot ? Visibility.Collapsed : Visibility.Visible;
+        if (_diskAnalyzeLimitBox != null)
+            _diskAnalyzeLimitBox.Visibility = isRoot ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private List<DiskFolderInfo> GetFilteredDiskFolders(List<DiskFolderInfo> allItems, out int hiddenTinyCount)
+    {
+        hiddenTinyCount = 0;
+        if (_diskAnalyzeLimit == DiskAnalyzeLimitMode.Top10)
+            return allItems.Take(10).ToList();
+        if (_diskAnalyzeLimit == DiskAnalyzeLimitMode.Top30)
+            return allItems.Take(30).ToList();
+
+        if (_diskAnalyzeIncludeTiny || allItems.Count <= 30)
+            return allItems;
+
+        var filtered = new List<DiskFolderInfo>(allItems.Count);
+        for (int i = 0; i < allItems.Count; i++)
+        {
+            var item = allItems[i];
+            if (i < 30 || item.Bytes >= DiskAnalyzeNoiseThresholdBytes)
+                filtered.Add(item);
+            else
+                hiddenTinyCount++;
+        }
+        return filtered;
+    }
+
+    private void RenderDiskAnalyzeResults(string root, List<DiskFolderInfo> allItems)
+    {
+        int renderGen = ++_diskAnalyzeRenderGen;
+        CancelDiskDrillScan();
+        _diskCurrentFolderPath = null;
+        SetDiskRootModeChrome(isRoot: true);
+
+        string letter = root.TrimEnd('\\');
+        long rootDirectBytes = _diskRootDirectFilesCache.TryGetValue(root, out long directBytes) ? directBytes : 0;
+        DiskAnalyzeList.Children.Clear();
+        DiskAnalyzeScroll.ScrollToTop();
+
+        if (allItems.Count == 0 && rootDirectBytes <= 0)
         {
             DiskAnalyzeStatus.Text = $"На диске {letter} крупных папок не найдено.";
             BtnDiskAnalyzeEmpty.Visibility = Visibility.Visible;
             DiskAnalyzeEmpty.Visibility = Visibility.Visible;
             DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
-            DiskAnalyzeFooterRight.Text = "Топ 10";
+            DiskAnalyzeFooterRight.Text = GetDiskLimitShortLabel();
             return;
         }
 
-        long maxBytes = Math.Max(1, items[0].Bytes);
-        long shownSum = items.Sum(x => x.Bytes);
-        DiskAnalyzeStatus.Text = $"Топ-{items.Count} папок на диске {letter} ({Sh.Size(shownSum)})";
+        if (allItems.Count == 0)
+        {
+            DiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
+            DiskAnalyzeScroll.Visibility = Visibility.Visible;
+            BtnDiskAnalyze.Content = "Пересканировать ↻";
+            DiskAnalyzeList.Children.Add(CreateDiskDirectFilesRow(root, rootDirectBytes, rootDirectBytes, isLast: true));
+            DiskAnalyzeStatus.Text = $"Файлы в корне диска {letter} ({Sh.Size(rootDirectBytes)})";
+            DiskAnalyzeFooterRight.Text = $"Только файлы · {Sh.Size(rootDirectBytes)}";
+            return;
+        }
+
+        List<DiskFolderInfo> filtered = GetFilteredDiskFolders(allItems, out int hiddenTinyCount);
+        int cap = _diskAnalyzeLimit == DiskAnalyzeLimitMode.All ? _diskAnalyzeAllRenderCap : filtered.Count;
+        int renderCount = Math.Min(cap, filtered.Count);
+        long maxBytes = Math.Max(1, Math.Max(allItems[0].Bytes, rootDirectBytes));
+        long shownSum = filtered.Take(renderCount).Sum(x => x.Bytes);
+
         DiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
         DiskAnalyzeScroll.Visibility = Visibility.Visible;
-        DiskAnalyzeFooterRight.Text = $"Топ {items.Count} · {Sh.Size(shownSum)}";
         BtnDiskAnalyze.Content = "Пересканировать ↻";
 
-        for (int i = 0; i < items.Count; i++)
+        if (_diskAnalyzeLimit == DiskAnalyzeLimitMode.All)
         {
-            var f = items[i];
-            string targetPath = f.Path;
-            string relPath = FormatRelativePath(targetPath, root, f.Label);
-            string displayPath = string.IsNullOrEmpty(relPath) ? f.Label : relPath;
-            double ratio = Math.Clamp(f.Bytes / (double)maxBytes, 0.015, 1.0);
+            DiskAnalyzeStatus.Text = $"Все папки на диске {letter}: {filtered.Count} ({Sh.Size(filtered.Sum(x => x.Bytes))})";
+            DiskAnalyzeFooterRight.Text = renderCount < filtered.Count
+                ? $"Показано {renderCount} из {filtered.Count} · {Sh.Size(shownSum)}"
+                : hiddenTinyCount > 0
+                    ? $"Показано {renderCount} (≥ 10 МБ) · {Sh.Size(shownSum)}"
+                    : $"Все {renderCount} · {Sh.Size(shownSum)}";
+        }
+        else
+        {
+            DiskAnalyzeStatus.Text = $"Топ-{renderCount} папок на диске {letter} ({Sh.Size(shownSum)})";
+            DiskAnalyzeFooterRight.Text = $"Топ {renderCount} · {Sh.Size(shownSum)}";
+        }
 
-            var row = new Border
+        bool hasMoreFooter = renderCount < filtered.Count || hiddenTinyCount > 0;
+        if (rootDirectBytes > 0)
+            DiskAnalyzeList.Children.Add(CreateDiskDirectFilesRow(root, rootDirectBytes, maxBytes, isLast: renderCount == 0 && !hasMoreFooter));
+
+        for (int i = 0; i < renderCount; i++)
+        {
+            bool isLastRow = i == renderCount - 1 && !hasMoreFooter;
+            DiskFolderInfo folder = filtered[i];
+            string relPath = FormatRelativePath(folder.Path, root, folder.Label);
+            string displayPath = string.IsNullOrEmpty(relPath) ? folder.Label : relPath;
+            DiskAnalyzeList.Children.Add(CreateDiskFolderRow(folder, displayPath, i, maxBytes, isLastRow));
+        }
+
+        if (hasMoreFooter)
+            DiskAnalyzeList.Children.Add(CreateDiskAnalyzeMoreFooter(root, allItems, filtered, renderCount, hiddenTinyCount, maxBytes, renderGen));
+    }
+
+    private Border CreateDiskAnalyzeMoreFooter(
+        string root,
+        List<DiskFolderInfo> allItems,
+        List<DiskFolderInfo> filtered,
+        int renderedCount,
+        int hiddenTinyCount,
+        long maxBytes,
+        int renderGen)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+
+        var wrap = new Border
+        {
+            Background = Brushes.Transparent,
+            Padding = new Thickness(16, 10, 16, 10),
+            Child = panel
+        };
+
+        int remaining = filtered.Count - renderedCount;
+        if (remaining > 0)
+        {
+            int nextBatch = Math.Min(DiskAnalyzeChunkSize, remaining);
+            var btnMore = new Button
             {
-                Background = Brushes.Transparent,
-                BorderBrush = B("Line"),
-                BorderThickness = new Thickness(0, 0, 0, i == items.Count - 1 ? 0 : 1),
-                Padding = new Thickness(16, 11, 16, 11),
-                Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = targetPath,
-                SnapsToDevicePixels = true
+                Content = $"Показать ещё {nextBatch} (осталось {remaining})",
+                Style = (Style)FindResource("Ghost"),
+                FontSize = 12,
+                MinHeight = 28,
+                Padding = new Thickness(12, 4, 12, 4)
             };
-            row.MouseEnter += (_, _) => row.Background = B("CardHover");
-            row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-            row.MouseLeftButtonUp += (_, _) => Sh.Open(targetPath);
-
-            var body = new StackPanel();
-            var top = new Grid();
-            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var nameTb = new TextBlock
+            btnMore.Click += (_, _) =>
             {
-                Text = displayPath,
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center
+                if (_diskAnalyzeRenderGen != renderGen) return;
+                AppendDiskAnalyzeChunk(wrap, root, allItems, filtered, renderedCount, hiddenTinyCount, maxBytes, renderGen);
             };
-            Grid.SetColumn(nameTb, 0);
+            panel.Children.Add(btnMore);
+        }
 
-            var sizeTb = new TextBlock
+        if (hiddenTinyCount > 0)
+        {
+            var btnTiny = new Button
             {
-                Text = Sh.Size(f.Bytes),
-                FontFamily = MonoFont,
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = i == 0 ? B("Accent") : B("Text"),
-                Margin = new Thickness(12, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
+                Content = $"Показать мелкие (< 10 МБ: {hiddenTinyCount})",
+                Style = (Style)FindResource("Link"),
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = remaining > 0 ? new Thickness(12, 0, 0, 0) : new Thickness(0)
             };
-            Grid.SetColumn(sizeTb, 1);
-
-            top.Children.Add(nameTb);
-            top.Children.Add(sizeTb);
-            body.Children.Add(top);
-
-            var barGrid = new Grid { Height = 6, Margin = new Thickness(0, 7, 0, 0) };
-            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
-            barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 1.0 - ratio), GridUnitType.Star) });
-            var track = new Border { Background = B("Bg"), CornerRadius = new CornerRadius(3) };
-            Grid.SetColumnSpan(track, 2);
-            var fill = new Border
+            btnTiny.Click += (_, _) =>
             {
-                Background = B("Accent"),
-                Opacity = i < 3 ? 1.0 : 0.72,
-                CornerRadius = new CornerRadius(3)
+                _diskAnalyzeIncludeTiny = true;
+                RenderDiskAnalyzeResults(root, allItems);
             };
-            barGrid.Children.Add(track);
-            barGrid.Children.Add(fill);
-            body.Children.Add(barGrid);
+            panel.Children.Add(btnTiny);
+        }
 
-            row.Child = body;
-            DiskAnalyzeList.Children.Add(row);
+        return wrap;
+    }
+
+    private void AppendDiskAnalyzeChunk(
+        Border oldFooter,
+        string root,
+        List<DiskFolderInfo> allItems,
+        List<DiskFolderInfo> filtered,
+        int oldCount,
+        int hiddenTinyCount,
+        long maxBytes,
+        int renderGen)
+    {
+        DiskAnalyzeList.Children.Remove(oldFooter);
+
+        if (DiskAnalyzeList.Children.Count > 0 && DiskAnalyzeList.Children[^1] is Border lastBlock)
+            lastBlock.BorderThickness = new Thickness(0, 0, 0, 1);
+
+        _diskAnalyzeAllRenderCap = Math.Min(filtered.Count, oldCount + DiskAnalyzeChunkSize);
+        int newCount = Math.Min(_diskAnalyzeAllRenderCap, filtered.Count);
+        bool hasMoreFooter = newCount < filtered.Count || hiddenTinyCount > 0;
+
+        for (int i = oldCount; i < newCount; i++)
+        {
+            bool isLastRow = i == newCount - 1 && !hasMoreFooter;
+            DiskFolderInfo folder = filtered[i];
+            string relPath = FormatRelativePath(folder.Path, root, folder.Label);
+            string displayPath = string.IsNullOrEmpty(relPath) ? folder.Label : relPath;
+            DiskAnalyzeList.Children.Add(CreateDiskFolderRow(folder, displayPath, i, maxBytes, isLastRow));
+        }
+
+        if (hasMoreFooter)
+            DiskAnalyzeList.Children.Add(CreateDiskAnalyzeMoreFooter(root, allItems, filtered, newCount, hiddenTinyCount, maxBytes, renderGen));
+
+        long shownSum = filtered.Take(newCount).Sum(x => x.Bytes);
+        DiskAnalyzeFooterRight.Text = newCount < filtered.Count
+            ? $"Показано {newCount} из {filtered.Count} · {Sh.Size(shownSum)}"
+            : hiddenTinyCount > 0
+                ? $"Показано {newCount} (≥ 10 МБ) · {Sh.Size(shownSum)}"
+                : $"Все {newCount} · {Sh.Size(shownSum)}";
+    }
+
+    private void NavigateDiskBack()
+    {
+        if (IsAtDriveRoot() || string.IsNullOrEmpty(_diskCurrentFolderPath))
+            return;
+
+        string parentPath = GetParentFolderPath(_diskCurrentFolderPath, _selectedAnalyzeDrive);
+        NavigateToDiskFolder(parentPath);
+    }
+
+    private void NavigateToDiskFolder(string targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath))
+            return;
+
+        string driveRoot = NormalizeDriveRoot(_selectedAnalyzeDrive);
+        string normalizedTarget = NormalizeFolderPath(targetPath);
+
+        CancelDiskDrillScan();
+        _diskAnalyzeRenderGen++;
+
+        if (string.Equals(normalizedTarget, driveRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            _diskCurrentFolderPath = null;
+            _diskDrillRenderCap = DiskDrillChunkSize;
+            SetDiskRootModeChrome(isRoot: true);
+
+            if (_diskAnalyzeCache.TryGetValue(driveRoot, out var cachedRoot))
+                RenderDiskAnalyzeResults(driveRoot, cachedRoot);
+            else
+                Fire(() => AnalyzeDiskAsync(driveRoot), "Анализ диска");
+            return;
+        }
+
+        _diskCurrentFolderPath = normalizedTarget;
+        _diskDrillRenderCap = DiskDrillChunkSize;
+        UpdateDiskBreadcrumbBar(normalizedTarget);
+
+        if (_diskDrillCache.TryGetValue(normalizedTarget, out DiskFolderContents? cachedContents))
+        {
+            DiskAnalyzeProgress.Visibility = Visibility.Collapsed;
+            RenderDiskDrillContents(normalizedTarget, cachedContents);
+            return;
+        }
+
+        Fire(() => LoadDiskDrillContentsAsync(normalizedTarget), "Подпапки диска");
+    }
+
+    private async Task LoadDiskDrillContentsAsync(string folderPath)
+    {
+        int renderGen = ++_diskAnalyzeRenderGen;
+        CancelDiskDrillScan();
+
+        using var cts = new CancellationTokenSource();
+        _diskDrillCts = cts;
+        CancellationToken token = cts.Token;
+
+        DiskAnalyzeList.Children.Clear();
+        DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
+        BtnDiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
+        DiskAnalyzeStatus.Text = $"Сканирую папку «{GetFolderDisplayName(folderPath)}»…";
+        DiskAnalyzeEmpty.Visibility = Visibility.Visible;
+        DiskAnalyzeProgress.Visibility = Visibility.Visible;
+        DiskAnalyzeFooterRight.Text = "Сканирую…";
+
+        try
+        {
+            DiskFolderContents contents = await Task.Run(() => DiskAnalyzer.ScanFolderContents(folderPath, token), token);
+            if (token.IsCancellationRequested || _diskAnalyzeRenderGen != renderGen)
+                return;
+
+            _diskDrillCache[folderPath] = contents;
+            RenderDiskDrillContents(folderPath, contents);
+        }
+        catch (OperationCanceledException)
+        {
+            // Cancelled by navigation, drive switch, or rescan.
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Подпапки диска: " + ex.Message);
+            if (_diskAnalyzeRenderGen == renderGen)
+            {
+                DiskAnalyzeStatus.Text = $"Не удалось прочитать папку «{GetFolderDisplayName(folderPath)}».";
+                BtnDiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
+                DiskAnalyzeEmpty.Visibility = Visibility.Visible;
+                DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
+                DiskAnalyzeFooterRight.Text = "Ошибка";
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(_diskDrillCts, cts))
+                _diskDrillCts = null;
+            if (_diskAnalyzeRenderGen == renderGen)
+                DiskAnalyzeProgress.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void RenderDiskDrillContents(string folderPath, DiskFolderContents contents)
+    {
+        int renderGen = ++_diskAnalyzeRenderGen;
+        UpdateDiskBreadcrumbBar(folderPath);
+        DiskAnalyzeList.Children.Clear();
+        DiskAnalyzeScroll.ScrollToTop();
+        DiskAnalyzeProgress.Visibility = Visibility.Collapsed;
+        BtnDiskAnalyze.Content = _diskAnalyzeCache.ContainsKey(_selectedAnalyzeDrive) ? "Пересканировать ↻" : "Просканировать";
+
+        if (contents.DirectFilesBytes <= 0 && contents.Subfolders.Count == 0)
+        {
+            DiskAnalyzeStatus.Text = $"В папке «{GetFolderDisplayName(folderPath)}» файлов и подпапок не найдено.";
+            BtnDiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
+            DiskAnalyzeEmpty.Visibility = Visibility.Visible;
+            DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
+            DiskAnalyzeFooterRight.Text = "Пусто";
+            return;
+        }
+
+        DiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
+        DiskAnalyzeScroll.Visibility = Visibility.Visible;
+
+        int totalSubs = contents.Subfolders.Count;
+        int renderCount = Math.Min(_diskDrillRenderCap, totalSubs);
+        long maxBytes = Math.Max(1, Math.Max(contents.DirectFilesBytes, totalSubs > 0 ? contents.Subfolders[0].Bytes : 0));
+        bool hasMoreFooter = renderCount < totalSubs;
+
+        if (contents.DirectFilesBytes > 0)
+            DiskAnalyzeList.Children.Add(CreateDiskDirectFilesRow(contents.FolderPath, contents.DirectFilesBytes, maxBytes, isLast: renderCount == 0 && !hasMoreFooter));
+
+        for (int i = 0; i < renderCount; i++)
+        {
+            bool isLastRow = i == renderCount - 1 && !hasMoreFooter;
+            DiskFolderInfo sub = contents.Subfolders[i];
+            DiskAnalyzeList.Children.Add(CreateDiskFolderRow(sub, sub.Label, i, maxBytes, isLastRow));
+        }
+
+        if (hasMoreFooter)
+            DiskAnalyzeList.Children.Add(CreateDiskDrillMoreFooter(contents, renderCount, maxBytes, renderGen));
+
+        UpdateDiskDrillFooterText(contents, renderCount);
+    }
+
+    private Border CreateDiskDrillMoreFooter(DiskFolderContents contents, int renderedCount, long maxBytes, int renderGen)
+    {
+        var panel = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Center
+        };
+
+        var wrap = new Border
+        {
+            Background = Brushes.Transparent,
+            Padding = new Thickness(16, 10, 16, 10),
+            Child = panel
+        };
+
+        int remaining = contents.Subfolders.Count - renderedCount;
+        if (remaining > 0)
+        {
+            int nextBatch = Math.Min(DiskDrillChunkSize, remaining);
+            var btnMore = new Button
+            {
+                Content = remaining <= DiskDrillChunkSize
+                    ? $"Показать ещё ({remaining})"
+                    : $"Показать ещё {nextBatch} (осталось {remaining})",
+                Style = (Style)FindResource("Ghost"),
+                FontSize = 12,
+                MinHeight = 28,
+                Padding = new Thickness(12, 4, 12, 4)
+            };
+            btnMore.Click += (_, _) =>
+            {
+                if (_diskAnalyzeRenderGen != renderGen) return;
+                int targetCount = Math.Min(contents.Subfolders.Count, renderedCount + DiskDrillChunkSize);
+                AppendDiskDrillChunk(wrap, contents, renderedCount, targetCount, maxBytes, renderGen);
+            };
+            panel.Children.Add(btnMore);
+
+            if (remaining > DiskDrillChunkSize)
+            {
+                var btnAll = new Button
+                {
+                    Content = $"Показать все ({contents.Subfolders.Count})",
+                    Style = (Style)FindResource("Link"),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(12, 0, 0, 0)
+                };
+                btnAll.Click += (_, _) =>
+                {
+                    if (_diskAnalyzeRenderGen != renderGen) return;
+                    AppendDiskDrillChunk(wrap, contents, renderedCount, contents.Subfolders.Count, maxBytes, renderGen);
+                };
+                panel.Children.Add(btnAll);
+            }
+        }
+
+        return wrap;
+    }
+
+    private void AppendDiskDrillChunk(
+        Border oldFooter,
+        DiskFolderContents contents,
+        int oldCount,
+        int newCount,
+        long maxBytes,
+        int renderGen)
+    {
+        DiskAnalyzeList.Children.Remove(oldFooter);
+
+        if (DiskAnalyzeList.Children.Count > 0 && DiskAnalyzeList.Children[^1] is Border lastBlock)
+            lastBlock.BorderThickness = new Thickness(0, 0, 0, 1);
+
+        _diskDrillRenderCap = newCount;
+        bool hasMoreFooter = newCount < contents.Subfolders.Count;
+
+        for (int i = oldCount; i < newCount; i++)
+        {
+            bool isLastRow = i == newCount - 1 && !hasMoreFooter;
+            DiskFolderInfo sub = contents.Subfolders[i];
+            DiskAnalyzeList.Children.Add(CreateDiskFolderRow(sub, sub.Label, i, maxBytes, isLastRow));
+        }
+
+        if (hasMoreFooter)
+            DiskAnalyzeList.Children.Add(CreateDiskDrillMoreFooter(contents, newCount, maxBytes, renderGen));
+
+        UpdateDiskDrillFooterText(contents, newCount);
+    }
+
+    private void UpdateDiskDrillFooterText(DiskFolderContents contents, int renderedSubfolders)
+    {
+        int totalSubs = contents.Subfolders.Count;
+        long totalBytes = contents.DirectFilesBytes + contents.Subfolders.Sum(x => x.Bytes);
+
+        if (totalSubs == 0)
+            DiskAnalyzeFooterRight.Text = $"Только файлы · {Sh.Size(contents.DirectFilesBytes)}";
+        else if (renderedSubfolders < totalSubs)
+            DiskAnalyzeFooterRight.Text = $"Показано {renderedSubfolders} из {totalSubs} папок · {Sh.Size(totalBytes)}";
+        else
+            DiskAnalyzeFooterRight.Text = $"{totalSubs} папок · {Sh.Size(totalBytes)}";
+    }
+
+    private void UpdateDiskBreadcrumbBar(string folderPath)
+    {
+        SetDiskRootModeChrome(isRoot: false);
+        if (_diskBreadcrumbPanel == null || _btnDiskBack == null || _btnDiskOpenCurrent == null)
+            return;
+
+        _diskBreadcrumbPanel.Children.Clear();
+        List<(string Label, string Path)> segments = BuildBreadcrumbSegments(_selectedAnalyzeDrive, folderPath);
+
+        for (int i = 0; i < segments.Count; i++)
+        {
+            if (i > 0)
+            {
+                _diskBreadcrumbPanel.Children.Add(new TextBlock
+                {
+                    Text = "\uE76C",
+                    FontFamily = (FontFamily)FindResource("Icons"),
+                    FontSize = 9,
+                    Foreground = B("Sub"),
+                    Opacity = 0.65,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(2, 1, 2, 0)
+                });
+            }
+
+            (string label, string segPath) = segments[i];
+            bool isCurrent = i == segments.Count - 1;
+            if (isCurrent)
+            {
+                _diskBreadcrumbPanel.Children.Add(new TextBlock
+                {
+                    Text = label,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = B("Text"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Padding = new Thickness(5, 2, 5, 2),
+                    ToolTip = segPath
+                });
+            }
+            else
+            {
+                var segBtn = new Button
+                {
+                    Style = (Style)FindResource("GhostCompact"),
+                    Content = label,
+                    FontSize = 12,
+                    MinHeight = 24,
+                    Padding = new Thickness(5, 2, 5, 2),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = $"Перейти в {segPath}"
+                };
+                segBtn.Click += (_, _) => NavigateToDiskFolder(segPath);
+                _diskBreadcrumbPanel.Children.Add(segBtn);
+            }
+        }
+
+        string? parentPath = segments.Count >= 2 ? segments[^2].Path : null;
+        _btnDiskBack.ToolTip = parentPath != null
+            ? $"Вернуться на уровень выше ({parentPath})"
+            : "Вернуться к списку диска";
+        _btnDiskOpenCurrent.ToolTip = $"Открыть текущую папку в Проводнике\n{folderPath}";
+    }
+
+    private Border CreateDiskFolderRow(DiskFolderInfo folder, string displayPath, int index, long maxBytes, bool isLast)
+    {
+        string targetPath = folder.Path;
+        double ratio = Math.Clamp(folder.Bytes / (double)maxBytes, 0.015, 1.0);
+        Button openBtn = CreateExplorerIconButton(targetPath);
+
+        var row = new Border
+        {
+            Background = Brushes.Transparent,
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(0, 0, 0, isLast ? 0 : 1),
+            Padding = new Thickness(16, 10, 14, 10),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            ToolTip = $"Нажмите на папку, чтобы открыть подпапки.\nКнопка справа открывает папку в Проводнике.\n{targetPath}",
+            SnapsToDevicePixels = true
+        };
+        row.MouseEnter += (_, _) => row.Background = B("CardHover");
+        row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject dep && IsInside(dep, openBtn))
+                return;
+            NavigateToDiskFolder(targetPath);
+        };
+
+        var folderIcon = new TextBlock
+        {
+            Text = "\uE8B7",
+            FontFamily = (FontFamily)FindResource("Icons"),
+            FontSize = 14,
+            Foreground = index == 0 ? B("Accent") : B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0)
+        };
+
+        var nameTb = new TextBlock
+        {
+            Text = displayPath,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Text"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var sizeTb = new TextBlock
+        {
+            Text = Sh.Size(folder.Bytes),
+            FontFamily = MonoFont,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = index == 0 ? B("Accent") : B("Text"),
+            Margin = new Thickness(12, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        Grid barGrid = CreateDiskProgressBar(ratio, B("Accent"), index < 3 ? 1.0 : 0.72, height: 6, radius: 3);
+        row.Child = ComposeDiskRowGrid(folderIcon, nameTb, sizeTb, barGrid, openBtn);
+        return row;
+    }
+
+    private Border CreateDiskDirectFilesRow(string folderPath, long bytes, long maxBytes, bool isLast)
+    {
+        double ratio = Math.Clamp(bytes / (double)maxBytes, 0.015, 1.0);
+        Button openBtn = CreateExplorerIconButton(folderPath);
+
+        Brush restBrush = B("Side");
+        var row = new Border
+        {
+            Background = restBrush,
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(0, 0, 0, isLast ? 0 : 1),
+            Padding = new Thickness(16, 10, 14, 10),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            ToolTip = $"Файлы прямо внутри этой папки (без учёта подпапок).\nНажмите, чтобы открыть папку в Проводнике:\n{folderPath}",
+            SnapsToDevicePixels = true
+        };
+        row.MouseEnter += (_, _) => row.Background = B("CardHover");
+        row.MouseLeave += (_, _) => row.Background = restBrush;
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject dep && IsInside(dep, openBtn))
+                return;
+            Sh.Open(folderPath);
+        };
+
+        var fileIcon = new TextBlock
+        {
+            Text = "\uE8A5",
+            FontFamily = (FontFamily)FindResource("Icons"),
+            FontSize = 14,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0)
+        };
+
+        var nameTb = new TextBlock
+        {
+            Text = "Файлы в этой папке",
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Text"),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var sizeTb = new TextBlock
+        {
+            Text = Sh.Size(bytes),
+            FontFamily = MonoFont,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Sub"),
+            Margin = new Thickness(12, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        Grid barGrid = CreateDiskProgressBar(ratio, B("Sub"), 0.65, height: 5, radius: 2.5);
+        row.Child = ComposeDiskRowGrid(fileIcon, nameTb, sizeTb, barGrid, openBtn);
+        return row;
+    }
+
+    private static Grid ComposeDiskRowGrid(TextBlock icon, TextBlock nameTb, TextBlock sizeTb, Grid barGrid, Button openBtn)
+    {
+        var top = new Grid();
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(nameTb, 0);
+        Grid.SetColumn(sizeTb, 1);
+        top.Children.Add(nameTb);
+        top.Children.Add(sizeTb);
+
+        var body = new StackPanel();
+        body.Children.Add(top);
+        body.Children.Add(barGrid);
+
+        var rowGrid = new Grid();
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        Grid.SetColumn(icon, 0);
+        Grid.SetColumn(body, 1);
+        Grid.SetColumn(openBtn, 2);
+
+        rowGrid.Children.Add(icon);
+        rowGrid.Children.Add(body);
+        rowGrid.Children.Add(openBtn);
+        return rowGrid;
+    }
+
+    private Grid CreateDiskProgressBar(double ratio, Brush fillBrush, double opacity, double height, double radius)
+    {
+        var barGrid = new Grid { Height = height, Margin = new Thickness(0, 6, 0, 0) };
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
+        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.0, 1.0 - ratio), GridUnitType.Star) });
+
+        var track = new Border { Background = B("Bg"), CornerRadius = new CornerRadius(radius) };
+        Grid.SetColumnSpan(track, 2);
+
+        var fill = new Border
+        {
+            Background = fillBrush,
+            Opacity = opacity,
+            CornerRadius = new CornerRadius(radius)
+        };
+
+        barGrid.Children.Add(track);
+        barGrid.Children.Add(fill);
+        return barGrid;
+    }
+
+    private Button CreateExplorerIconButton(string targetPath)
+    {
+        var btn = new Button
+        {
+            Style = (Style)FindResource("GhostCompact"),
+            Content = new TextBlock
+            {
+                Text = "\uE8A7",
+                FontFamily = (FontFamily)FindResource("Icons"),
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            },
+            Width = 28,
+            Height = 28,
+            MinHeight = 28,
+            Padding = new Thickness(0),
+            Margin = new Thickness(10, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = $"Открыть папку в Проводнике\n{targetPath}"
+        };
+        btn.Click += (_, e) =>
+        {
+            e.Handled = true;
+            Sh.Open(targetPath);
+        };
+        return btn;
+    }
+
+    private static List<(string Label, string Path)> BuildBreadcrumbSegments(string driveRoot, string folderPath)
+    {
+        var segments = new List<(string Label, string Path)>();
+        string normRoot = NormalizeDriveRoot(driveRoot);
+        string normFolder = NormalizeFolderPath(folderPath);
+
+        string baseRoot = normFolder.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase)
+            ? normRoot
+            : NormalizeDriveRoot(Path.GetPathRoot(normFolder) ?? normRoot);
+
+        if (!string.IsNullOrEmpty(baseRoot))
+            segments.Add((baseRoot, baseRoot));
+
+        if (normFolder.Length <= baseRoot.Length)
+            return segments;
+
+        string relative = normFolder.StartsWith(baseRoot, StringComparison.OrdinalIgnoreCase)
+            ? normFolder[baseRoot.Length..]
+            : normFolder;
+
+        string current = baseRoot;
+        foreach (string part in relative.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            segments.Add((part, current));
+        }
+
+        return segments;
+    }
+
+    private static string GetParentFolderPath(string folderPath, string driveRoot)
+    {
+        string normRoot = NormalizeDriveRoot(driveRoot);
+        string normFolder = NormalizeFolderPath(folderPath);
+        if (string.IsNullOrEmpty(normFolder) || string.Equals(normFolder, normRoot, StringComparison.OrdinalIgnoreCase))
+            return normRoot;
+
+        string? parent = Directory.GetParent(normFolder)?.FullName;
+        if (string.IsNullOrEmpty(parent))
+            return normRoot;
+
+        string normParent = NormalizeFolderPath(parent);
+        return normParent.Length <= normRoot.Length ? normRoot : normParent;
+    }
+
+    private static string GetFolderDisplayName(string folderPath)
+    {
+        string norm = NormalizeFolderPath(folderPath);
+        string name = Path.GetFileName(norm);
+        return string.IsNullOrEmpty(name) ? norm : name;
+    }
+
+    private static string NormalizeFolderPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "";
+        string trimmed = NormalizeDriveRoot(path);
+        try
+        {
+            string full = Path.GetFullPath(trimmed);
+            string? root = Path.GetPathRoot(full);
+            if (!string.IsNullOrEmpty(root) &&
+                string.Equals(
+                    full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                return NormalizeDriveRoot(root);
+            }
+
+            return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch
+        {
+            return trimmed.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         }
     }
 
@@ -433,18 +1462,32 @@ public partial class MainWindow
         return $"{Math.Round(bytes / Gb):0} ГБ";
     }
 
-    /// <summary>Страницу открыли: обновить диски, досчитать размеры очистки и один раз измерить папку Windows.</summary>
+    /// <summary>Страницу открыли: обновить диски, досчитать размеры очистки и после этого измерить папку Windows.</summary>
     private void OnCleanShown()
     {
-        if (!_cleanMeasuring && !_cleaning && !_busy && _cleanChecks.Count > 0) BuildCleanList(keepChecks: true);
-        UpdateCleanDisk();
-        EnsureDriveBreakdownMeasured(_selectedAnalyzeDrive);
-        Fire(() => MeasureCleanAsync(false), "Очистка: размер");
-        if (!_windowsMeasureStarted)
+        if (!_cleanMeasuring && !_cleaning && !_busy)
         {
-            _windowsMeasureStarted = true;
-            Fire(MeasureWindowsFolderAsync, "Очистка: Windows");
+            if (_cleanChecks.Count == 0)
+            {
+                BuildCleanList(keepChecks: false);
+            }
+            else
+            {
+                foreach (var c in _clean) SetCleanSize(c);
+                HighlightBiggestClean();
+                UpdateCleanSummary();
+            }
         }
+        Fire(UpdateCleanDiskAsync, "Диск");
+        EnsureDriveBreakdownMeasured(_selectedAnalyzeDrive);
+        Fire(MeasureCleanAndThenWindowsAsync, "Очистка: размер");
+    }
+
+    private async Task MeasureCleanAndThenWindowsAsync()
+    {
+        await MeasureCleanAsync(false);
+        if (PageClean.IsVisible && !_windowsMeasureStarted && _windowsFolderBytes <= 0 && !_cleaning && !_diskAnalyzing)
+            await MeasureWindowsFolderAsync();
     }
 
     private void EnsureDriveBreakdownMeasured(string driveRoot)
@@ -495,17 +1538,40 @@ public partial class MainWindow
 
     private async Task MeasureWindowsFolderAsync()
     {
+        if (_windowsMeasureStarted || _windowsFolderBytes > 0) return;
         string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         if (string.IsNullOrWhiteSpace(winDir)) return;
-        long bytes = await Task.Run(() =>
+
+        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
+        using var cts = new CancellationTokenSource();
+        _windowsMeasureCts = cts;
+        _windowsMeasureStarted = true;
+
+        try
         {
-            try { return DiskAnalyzer.MeasureFolder(winDir, CancellationToken.None); }
-            catch { return 0L; }
-        });
-        if (bytes > 0)
+            long bytes = await Task.Run(() => DiskAnalyzer.MeasureFolder(winDir, cts.Token), cts.Token);
+            if (cts.IsCancellationRequested || !ReferenceEquals(_windowsMeasureCts, cts)) return;
+            if (bytes > 0)
+            {
+                _windowsFolderBytes = bytes;
+                UpdateStorageBar();
+            }
+        }
+        catch (OperationCanceledException)
         {
-            _windowsFolderBytes = bytes;
-            UpdateStorageBar();
+            // Cancelled when leaving PageClean or starting Disk Analyze — allow retry next time.
+            if (_windowsFolderBytes <= 0)
+                _windowsMeasureStarted = false;
+        }
+        catch
+        {
+            if (_windowsFolderBytes <= 0)
+                _windowsMeasureStarted = false;
+        }
+        finally
+        {
+            if (ReferenceEquals(_windowsMeasureCts, cts))
+                _windowsMeasureCts = null;
         }
     }
 
@@ -739,16 +1805,19 @@ public partial class MainWindow
         UpdateStorageBar();
     }
 
-    /// <summary>Обновить список локальных дисков, вкладки в верхней карточке и многосегментную шкалу.</summary>
-    private void UpdateCleanDisk()
+    /// <summary>Асинхронно обновить список локальных дисков (вне UI-потока), вкладки в верхней карточке и шкалу.</summary>
+    private async Task UpdateCleanDiskAsync()
     {
+        int gen = ++_cleanDiskGen;
         try
         {
             string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
-            _fixedDrives = DriveInfo.GetDrives()
+            var drives = await Task.Run(() => DriveInfo.GetDrives()
                 .Where(d => d.DriveType == DriveType.Fixed && d.IsReady && d.TotalSize > 0)
-                .ToList();
+                .ToList());
+            if (gen != _cleanDiskGen) return;
 
+            _fixedDrives = drives;
             RebuildDiskDriveTabs(_fixedDrives, sysRoot);
             UpdateDiskAnalyzeHeader();
             UpdateStorageBar();
@@ -983,16 +2052,25 @@ public partial class MainWindow
         UpdateCleanSummary();
         try
         {
-            foreach (var c in todo)
+            using var sem = new SemaphoreSlim(Math.Min(4, Math.Max(1, Environment.ProcessorCount)));
+            await Task.WhenAll(todo.Select(async cc =>
             {
-                var cc = c;
-                long size = await Task.Run(() => { try { return Cleaner.Measure(cc); } catch (Exception ex) { Log.Skip($"{cc.Name}: {ex.Message}"); return -1L; } });
-                if (gen != _cleanMeasureGen) return;
-                c.Size = size; _cleanMeasuredAt[c.Id] = DateTime.Now;
-                SetCleanSize(c);
-                HighlightBiggestClean();
-                UpdateCleanSummary();
-            }
+                await sem.WaitAsync();
+                try
+                {
+                    if (gen != _cleanMeasureGen) return;
+                    long size = await Task.Run(() => { try { return Cleaner.Measure(cc); } catch (Exception ex) { Log.Skip($"{cc.Name}: {ex.Message}"); return -1L; } });
+                    if (gen != _cleanMeasureGen) return;
+                    cc.Size = size; _cleanMeasuredAt[cc.Id] = DateTime.Now;
+                    SetCleanSize(cc);
+                    HighlightBiggestClean();
+                    UpdateCleanSummary();
+                }
+                finally
+                {
+                    sem.Release();
+                }
+            }));
         }
         finally
         {
@@ -1088,6 +2166,7 @@ public partial class MainWindow
             return;
         }
         _cleanMeasureGen++; _cleanMeasuring = false;
+        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
         foreach (var c in _clean) if (c.Size == -2) SetCleanSize(c);
         long freed = 0;
         var summary = new List<(string Name, long Freed)>();
@@ -1143,20 +2222,45 @@ public partial class MainWindow
     }
 
     /// <summary>Unified post-cleanup handler for admin and non-admin paths: resets sizes, measurement cache, disk bar, and advice.</summary>
-    private async Task FinishCleanAsync(IReadOnlyCollection<CleanTarget> sel, long freed, bool rebuildList, string statusText, string? warning = null)
+    private Task FinishCleanAsync(IReadOnlyCollection<CleanTarget> sel, long freed, bool rebuildList, string statusText, string? warning = null)
     {
         ResetCleanedTargets(sel, _cleanMeasuredAt);
+        bool onlyRecycle = sel.Count > 0 && sel.All(c => c.Recycle);
+        bool cleanedRecycle = sel.Any(c => c.Recycle);
+        if (cleanedRecycle)
+        {
+            _adviceRecycle = 0;
+            UpdateHomeQuickStats();
+        }
         if (rebuildList) BuildCleanList(keepChecks: true);
         ShowCleanTotal("Освобождено", Sh.Size(freed), hide: true);
-        _driveBreakdownCache.Clear();
+        if (cleanedRecycle)
+        {
+            foreach (var key in _driveBreakdownCache.Keys.ToList())
+                _driveBreakdownCache[key] = _driveBreakdownCache[key] with { CleanableBytes = 0 };
+        }
+        // Не сбрасываем кэш несистемных дисков (D:, E:) при очистке временных файлов системного диска C:.
+        string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
+        if (!onlyRecycle)
+            _driveBreakdownCache.Remove(sysRoot);
         UpdateCleanSummary();
-        UpdateCleanDisk();
-        EnsureDriveBreakdownMeasured(_selectedAnalyzeDrive);
-        await RefreshCleanupAdviceAsync();
-        var again = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(16) };
-        again.Tick += (_, _) => { again.Stop(); if (PageClean.IsVisible && !_busy) Fire(() => MeasureCleanAsync(false), "Очистка: размер"); };
-        again.Start();
+        Fire(UpdateCleanDiskAsync, "Диск");
+        if (!onlyRecycle && string.Equals(NormalizeDriveRoot(_selectedAnalyzeDrive), sysRoot, StringComparison.OrdinalIgnoreCase))
+            EnsureDriveBreakdownMeasured(_selectedAnalyzeDrive);
         if (!string.IsNullOrEmpty(warning)) Warn(warning);
         SetStatus(statusText);
+        Fire(() => RefreshCleanupAdviceAsync(sel), "Очистка: советы");
+        if (_cleanRecheckTimer == null)
+        {
+            _cleanRecheckTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(16) };
+            _cleanRecheckTimer.Tick += (_, _) =>
+            {
+                _cleanRecheckTimer.Stop();
+                if (PageClean.IsVisible && !_busy) Fire(() => MeasureCleanAsync(false), "Очистка: размер");
+            };
+        }
+        _cleanRecheckTimer.Stop();
+        _cleanRecheckTimer.Start();
+        return Task.CompletedTask;
     }
 }

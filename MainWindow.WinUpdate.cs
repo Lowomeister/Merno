@@ -183,7 +183,11 @@ public partial class MainWindow
         _winHeroIcon.Text = glyph;
         _winHeroIcon.Foreground = brush;
         if (brush is SolidColorBrush sb)
-            _winHeroTile.Background = new SolidColorBrush(Color.FromArgb(0x22, sb.Color.R, sb.Color.G, sb.Color.B));
+        {
+            var bg = new SolidColorBrush(Color.FromArgb(0x22, sb.Color.R, sb.Color.G, sb.Color.B));
+            bg.Freeze();
+            _winHeroTile.Background = bg;
+        }
         else
             _winHeroTile.Background = B("Surface2");
         _winHeroTitle.Text = headline;
@@ -419,57 +423,73 @@ public partial class MainWindow
             WinSide.Children.Add(sysBody);
             FillWinSystem(sysBody, rebootPending);
 
-            // четыре проверки параллельно: активация и локальный журнал быстрые, поиск обновлений — дольше
-            var actTask = Task.Run(() => WinUpdate.Activation());
-            var histTask = Task.Run(() => WinUpdate.InstalledHistory(12));
-            var updTask = Task.Run(() => WinUpdate.FindPending());
-            var drvTask = Task.Run(() => Drivers.FindUpdates());
+            // три проверки параллельно: локальный журнал и активация рисуются сразу по мере готовности,
+            // а обновления Windows и драйверов ищутся одним общим проходом WUA (вместо двух сессий PowerShell)
+            List<WinPending> pending = new();
+            List<DriverUpdate> drvUps = new();
+            string? updErr = null;
+            string? drvErr = null;
 
-            (bool? Active, string Text) act = (null, "Не удалось проверить активацию");
-            try { act = await actTask; } catch (Exception ex) { Log.Warn("Активация: " + ex.Message); }
-            actBody.Children.Clear();
-            var actLine = new StackPanel { Orientation = Orientation.Horizontal };
-            actLine.Children.Add(new TextBlock
+            async Task RunActivationAsync()
             {
-                Text = act.Active == true ? Glyph.Check : act.Active == false ? Glyph.Warn : Glyph.Info,
-                FontFamily = (FontFamily)FindResource("Icons"),
-                FontSize = 13,
-                Foreground = act.Active == true ? B("Ok") : act.Active == false ? B("Warn") : B("Sub"),
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 3, 9, 0)
-            });
-            actLine.Children.Add(new TextBlock
-            {
-                Text = act.Text,
-                FontSize = 14,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = act.Active == true ? B("Ok") : act.Active == false ? B("Warn") : B("Text"),
-                TextWrapping = TextWrapping.Wrap,
-                MaxWidth = 260
-            });
-            actBody.Children.Add(actLine);
-            if (act.Active != true)
-            {
-                var open = new Button { Content = "Открыть параметры", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(12, 7, 12, 7) };
-                open.Click += (_, _) => WinUpdate.OpenActivationSettings();
-                actBody.Children.Add(open);
+                (bool? Active, string Text) act = (null, "Не удалось проверить активацию");
+                try { act = await Task.Run(() => WinUpdate.Activation()); }
+                catch (Exception ex) { Log.Warn("Активация: " + ex.Message); }
+                actBody.Children.Clear();
+                var actLine = new StackPanel { Orientation = Orientation.Horizontal };
+                actLine.Children.Add(new TextBlock
+                {
+                    Text = act.Active == true ? Glyph.Check : act.Active == false ? Glyph.Warn : Glyph.Info,
+                    FontFamily = (FontFamily)FindResource("Icons"),
+                    FontSize = 13,
+                    Foreground = act.Active == true ? B("Ok") : act.Active == false ? B("Warn") : B("Sub"),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, 3, 9, 0)
+                });
+                actLine.Children.Add(new TextBlock
+                {
+                    Text = act.Text,
+                    FontSize = 14,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = act.Active == true ? B("Ok") : act.Active == false ? B("Warn") : B("Text"),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxWidth = 260
+                });
+                actBody.Children.Add(actLine);
+                if (act.Active != true)
+                {
+                    var open = new Button { Content = "Открыть параметры", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(12, 7, 12, 7) };
+                    open.Click += (_, _) => WinUpdate.OpenActivationSettings();
+                    actBody.Children.Add(open);
+                }
             }
 
-            List<InstalledWinUpdate> history = new();
-            try { history = await histTask; } catch (Exception ex) { Log.Warn("Журнал обновлений: " + ex.Message); }
-            RenderInstalledHistory(histBody, histCount, history);
+            async Task RunHistoryAsync()
+            {
+                List<InstalledWinUpdate> history = new();
+                try { history = await Task.Run(() => WinUpdate.InstalledHistory(12)); }
+                catch (Exception ex) { Log.Warn("Журнал обновлений: " + ex.Message); }
+                RenderInstalledHistory(histBody, histCount, history);
+            }
 
-            List<WinPending>? pending = new(); string? updErr = null;
-            try { (pending, updErr) = await updTask; } catch (Exception ex) { updErr = ex.Message; }
-            pending ??= new();
-            _winPending = pending;
-            RenderWinUpdates(updBody, pending, updErr);
+            async Task RunPendingAsync()
+            {
+                List<WinPending>? gotSoft = null;
+                List<DriverUpdate>? gotDrv = null;
+                string? err = null;
+                try { (gotSoft, gotDrv, err) = await Task.Run(() => WinUpdate.FindAllPending()); }
+                catch (Exception ex) { err = ex.Message; }
+                pending = gotSoft ?? new();
+                drvUps = gotDrv ?? new();
+                updErr = err;
+                drvErr = err;
+                _winPending = pending;
+                _drvUpdatesWin = drvUps;
+                RenderWinUpdates(updBody, pending, updErr);
+                RenderDriverUpdates(drvBody, drvUps, drvErr);
+            }
 
-            List<DriverUpdate>? drvUps = new(); string? drvErr = null;
-            try { (drvUps, drvErr) = await drvTask; } catch (Exception ex) { drvErr = ex.Message; }
-            drvUps ??= new();
-            _drvUpdatesWin = drvUps;
-            RenderDriverUpdates(drvBody, drvUps, drvErr);
+            await Task.WhenAll(RunActivationAsync(), RunHistoryAsync(), RunPendingAsync());
 
             _winLastChecked = DateTime.Now;
             rebootPending = WinUpdate.RebootPending();
@@ -829,11 +849,10 @@ public partial class MainWindow
             if (r.Reboot) AskReboot();
         }
         _winPending = new();   // только что поставлены — старый список обновлений больше не актуален
-        await RefreshPendingAsync();
-        if (err == null) ShowPendingHint("Обновления Windows установлены.");
         _winBuilt = false;
         await BuildWinTabAsync();
-        await RefreshPendingAsync();   // после поиска: вдруг что-то не установилось
+        await RefreshPendingAsync();   // после поиска: свежий статус перезагрузки и вдруг что-то не установилось
+        if (err == null) ShowPendingHint("Обновления Windows установлены.");
         SetStatus(err == null ? "Обновления Windows установлены" : (r.Installed == 0 ? "Не удалось установить обновления Windows" : "Обновления Windows установились не полностью"));
     }
 

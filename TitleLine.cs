@@ -30,7 +30,7 @@ public class TitleLine : Panel
     private bool _lazy;          // последняя мерка пропущена: строка вне видимой области
     private ScrollViewer? _sv;
     private bool _posOk;         // только что показана (фильтр, смена страницы) — прежнему положению не верим
-    public TitleLine() { IsVisibleChanged += (_, _) => _posOk = false; }
+    public TitleLine() { ClipToBounds = true; IsVisibleChanged += (_, _) => _posOk = false; }
 
     public TitleLine(UIElement title, params UIElement?[] tags) : this()
     {
@@ -98,8 +98,13 @@ public class TitleLine : Panel
         {
             var d = t.DesiredSize;
             if (x > 0 && x + d.Width > w) { h += lineH; x = 0; lineH = 0; }
-            if (d.Width > w) t.Measure(new Size(w, double.PositiveInfinity));
-            x += Math.Min(t.DesiredSize.Width, w); lineH = Math.Max(lineH, t.DesiredSize.Height);
+            double shift = x == 0 && t is FrameworkElement fe ? fe.Margin.Left : 0;
+            if (d.Width - shift > w)
+            {
+                t.Measure(new Size(w + shift, double.PositiveInfinity));
+                d = t.DesiredSize;
+            }
+            x += Math.Min(Math.Max(0, d.Width - shift), w); lineH = Math.Max(lineH, d.Height);
         }
         h += lineH + 2;
         return new Size(w, h);
@@ -151,7 +156,7 @@ public class TitleLine : Panel
             double shift = lx == 0 && t is FrameworkElement fe ? fe.Margin.Left : 0;
             double cw = Math.Min(d.Width, w + shift);
             t.Arrange(new Rect(lx - shift, y, cw, d.Height));
-            lx += cw - shift; lh = Math.Max(lh, d.Height);
+            lx += Math.Max(0, cw - shift); lh = Math.Max(lh, d.Height);
         }
         return final;
     }

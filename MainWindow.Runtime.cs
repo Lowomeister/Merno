@@ -69,7 +69,8 @@ public partial class MainWindow
             var apps = Apps.Load().Where(a => a.tab == "runtime" && (_ctx.S == null || Apps.Fits(a, _ctx.S))).ToList();
             HashSet<string> installed = new();
             bool wg = false;
-            await Task.Run(() => { wg = Apps.WingetAvailable(); installed = Apps.Installed(apps); });
+            WingetSetup.State wgState = WingetSetup.State.Missing;
+            await Task.Run(() => { wgState = WingetSetup.Check(); wg = wgState == WingetSetup.State.Ok; installed = Apps.Installed(apps); });
             if (gen != _genRuntime) return;
 
             _wingetOk = wg;
@@ -83,7 +84,7 @@ public partial class MainWindow
             _runtimeGroups.Clear();
             SetOwn(BtnRuntimeAll, _wingetOk);
             if (!_wingetOk)
-                RuntimeList.Children.Add(WingetBanner());   // нет или старый winget — Merno поставит его сам (MainWindow.Apps.cs)
+                RuntimeList.Children.Add(WingetBanner(wgState));   // нет или старый winget — Merno поставит его сам (MainWindow.Apps.cs)
 
             bool firstGroup = true;
             foreach (var grp in apps.GroupBy(a => a.category))

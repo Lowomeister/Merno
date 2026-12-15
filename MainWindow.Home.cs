@@ -98,16 +98,31 @@ public partial class MainWindow
         BuildSystem();
         UpdateIssueHealth();
     }
-    private async Task RefreshCleanupAdviceAsync()
+    private async Task RefreshCleanupAdviceAsync(IReadOnlyCollection<CleanTarget>? cleanedTargets = null)
     {
         if (!_homeChecked) return;
         int generation = ++_adviceCleanGeneration;
-        var targets = _clean.Where(c => (c.Default && !c.Dism) || c.Recycle).ToList();
-        var sizes = await Task.Run(() => targets.Select(c => (Target: c, Size: Cleaner.Measure(c))).ToList());
+        var changedIds = cleanedTargets?.Select(c => c.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var toMeasure = _clean
+            .Where(c => ((c.Default && !c.Dism) || c.Recycle) && (changedIds == null || changedIds.Contains(c.Id) || c.Size < 0))
+            .ToList();
+        if (toMeasure.Count > 0)
+        {
+            await Task.Run(() =>
+            {
+                Parallel.ForEach(toMeasure, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Math.Max(1, Environment.ProcessorCount)) }, c =>
+                {
+                    long sz = Cleaner.Measure(c);
+                    c.Size = sz;
+                    _cleanMeasuredAt[c.Id] = DateTime.Now;
+                });
+            });
+        }
         if (generation != _adviceCleanGeneration) return;
-        _adviceJunk = sizes.Where(x => !x.Target.Recycle).Sum(x => Math.Max(0, x.Size));
-        _adviceRecycle = sizes.Where(x => x.Target.Recycle).Sum(x => Math.Max(0, x.Size));
+        _adviceJunk = _clean.Where(c => c.Default && !c.Dism && !c.Recycle).Sum(c => Math.Max(0, c.Size));
+        _adviceRecycle = _clean.Where(c => c.Recycle).Sum(c => Math.Max(0, c.Size));
         _homeJunk = _adviceJunk;
+        UpdateHomeQuickStats();
         RenderCheckAdvice();
     }
 
@@ -118,6 +133,7 @@ public partial class MainWindow
         long junk = 0, recycle = 0; int recTotal = 0; bool chosen = false;
         List<string> todo = new(), gameTodo = new();
         List<StartupItem> startup = new();
+        Dictionary<string, (bool ok, bool applied)>? checkedState = null;
         SysInfo? s = null;
         if (!await Busy("Проверяю компьютер…", () =>
         {
@@ -164,13 +180,20 @@ public partial class MainWindow
 
             if (s != null)
             {
-                recTotal = _tweaks.Count(t => t.Rec && t.Applicable(s));
-                todo = _tweaks.Where(t => t.Rec && t.Applicable(s) && !t.IsApplied(_ctx)).Select(t => t.Id).ToList();
+                _ctx.S = s;
+                checkedState = _tweaks.ToDictionary(t => t.Id, t =>
+                {
+                    bool ok = false, applied = false;
+                    try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); } catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
+                    return (ok, applied);
+                });
+                recTotal = _tweaks.Count(t => t.Rec && checkedState[t.Id].ok);
+                todo = _tweaks.Where(t => t.Rec && checkedState[t.Id].ok && !checkedState[t.Id].applied).Select(t => t.Id).ToList();
                 chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data));
                 // только то, что действительно включит режим «Игровой» (рискованное — лишь в «Настройках Windows» для опытных),
                 // иначе совет обещает больше, чем сделает кнопка «Оптимизировать»
                 var gameIds = Catalog.Preset("gaming", _tweaks).ToHashSet();
-                gameTodo = _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && t.Applicable(s) && !t.IsApplied(_ctx)).Select(t => t.Id).ToList();
+                gameTodo = _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && checkedState[t.Id].ok && !checkedState[t.Id].applied).Select(t => t.Id).ToList();
                 if (chosen) { todo.Clear(); gameTodo.Clear(); }   // уже выбирал сам — остальное не навязываем
             }
             Log.Skip($"Профиль проверки: {totalSw.ElapsedMilliseconds} мс (система {sysMs}, Appx {appxMs}, очистка {cleanMs}, автозагрузка {startMs})");
@@ -182,6 +205,7 @@ public partial class MainWindow
         _homeChecked = true; _homeJunk = junk;
         _adviceTodo = todo; _adviceGameTodo = gameTodo;
         _adviceJunk = junk; _adviceRecycle = recycle; _adviceStartup = startup;
+        _startup = startup; _startupLoaded = true; _startupDirty = false;
         _settings.CheckDismissed = false;
         RenderCheckAdvice();
         BuildSystem();
@@ -199,7 +223,7 @@ public partial class MainWindow
         UpdateHomeQuickStats();
         _ = RefreshHomeInspectorAsync();
         if (_updLast == null) _ = RefreshHomeUpdatesAsync(force: false);
-        await BuildTweaksAsync();
+        await BuildTweaksAsync(checkedState, chosen);
         UpdatePlan();
     }
 
@@ -280,10 +304,19 @@ public partial class MainWindow
         string profile = ProfGame.IsChecked == true ? "gaming" : ProfMin.IsChecked == true ? "minimal" : "recommended";
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         // необратимое (удаление приложений: debloat, widgets…) — только вручную, как в мастере первого запуска
-        var list = _tweaks.Where(t => ids.Contains(t.Id) && t.Applicable(_ctx.S) && t.Risk < 2 && t.CanRevert && !t.IsApplied(_ctx)).ToList();
+        List<Tweak> list;
+        if (_state.Count >= _tweaks.Count)
+        {
+            list = _tweaks.Where(t => ids.Contains(t.Id) && t.Risk < 2 && t.CanRevert && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied).ToList();
+        }
+        else
+        {
+            var sys = _ctx.S;
+            list = await Task.Run(() => _tweaks.Where(t => ids.Contains(t.Id) && t.Applicable(sys) && t.Risk < 2 && t.CanRevert && !t.IsApplied(_ctx)).ToList());
+        }
         // точка восстановления — только если будут включены настройки «Осторожно»: обычные Merno откатывает сам
         bool doClean = HomeClean.IsChecked == true,
-             doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && list.Any(t => t.Risk >= 1 && !t.IsApplied(_ctx));
+             doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && list.Any(t => t.Risk >= 1);
         var cleanList = doClean ? _clean.Where(c => c.Default).ToList() : new();
         var preview = ChangePreview.Build(list, cleanList, _ctx.S, doRp);
         if (preview.Count == 0) { SetStatus("Всё уже настроено"); return; }
@@ -313,10 +346,11 @@ public partial class MainWindow
                               (r.Report != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось.") +
                               " Перезагрузите компьютер, чтобы всё заработало.";
             SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
-            try { await BuildTweaksAsync(); } catch (Exception ex) { Log.Warn("Обновление настроек: " + ex.Message); }
+            try { await RefreshTweaksSubsetAsync(list); } catch (Exception ex) { Log.Warn("Обновление настроек: " + ex.Message); }
             BuildCleanList();
+            if (doClean) await RefreshCleanupAdviceAsync(cleanList);
             UpdatePlan();
-            if (_ready) BuildStartup();
+            MarkStartupDirty();
             return;
         }
 
@@ -346,7 +380,7 @@ public partial class MainWindow
             Backup.Save();
             foreach (var c in cleanList) { Step("Чищу: " + c.Name); freed += Cleaner.Clean(c); step++; }
             Step("Сохраняю отчёт…");
-            _ctx.RefreshAppx();
+            if (NeedsAppxRefresh(applied)) _ctx.RefreshAppx(force: true);
             _lastReport = Report.Write(_ctx.S, applied, freed);
             step++; Step("Готово");
         })) { GoProgress.Visibility = Visibility.Collapsed; return; }
@@ -360,19 +394,18 @@ public partial class MainWindow
                           (_lastReport != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось, но сделанные изменения в силе.") +
                           " Перезагрузите компьютер, чтобы всё заработало.";
         SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
-        await BuildTweaksAsync();
+        await RefreshTweaksSubsetAsync(applied.Count > 0 ? applied : list);
         if (_health.ContainsKey("tweaks"))
         {
-            int left = 0;
             // после «Начать» человек уже выбрал сам — остальные рекомендуемые не навязываем (AdvicePolicy.TweaksChosen)
-            await Task.Run(() => left = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)) ? 0
-                : _tweaks.Count(t => t.Rec && t.Applicable(_ctx.S) && !t.IsApplied(_ctx)));
+            bool chosenAfter = await Task.Run(() => { try { return AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { return false; } });
+            int left = chosenAfter ? 0 : _tweaks.Count(t => t.Rec && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied);
             SetHealth("tweaks", left > 0 ? 1 : 0, $"Не применено {left} {Plural(left, "рекомендуемая настройка", "рекомендуемые настройки", "рекомендуемых настроек")}. Подробнее на «Главной»");
         }
         BuildCleanList();
-        if (doClean) await RefreshCleanupAdviceAsync();
+        if (doClean) await RefreshCleanupAdviceAsync(cleanList);
         UpdatePlan();
-        if (_ready) BuildStartup();
+        MarkStartupDirty();
     }
 
     private static string RpLine()
@@ -462,12 +495,21 @@ public partial class MainWindow
         if (HomeStateDot != null) HomeStateDot.Fill = B(brush == "Text" ? "Sub" : brush);
     }
 
+    private int _homeRecentGen;
+
     /// <summary>«Последние действия»: последние оптимизации из резервных копий (их же можно отменить в «Откате»).</summary>
-    private void BuildHomeRecent()
+    private void BuildHomeRecent() => Fire(BuildHomeRecentAsync, "Последние действия");
+
+    private async Task BuildHomeRecentAsync()
     {
+        int gen = ++_homeRecentGen;
+        var list = await Task.Run(() =>
+        {
+            try { return Backup.List(); } catch { return new List<(string File, BackupData Data)>(); }
+        });
+        if (gen != _homeRecentGen) return;
+
         HomeRecent.Children.Clear();
-        List<(string File, BackupData Data)> list;
-        try { list = Backup.List(); } catch { list = new(); }
         var names = _tweaks.ToDictionary(t => t.Id, t => t.Name);
         foreach (var (file, d) in list.Where(x => x.Data != null).Take(4))
         {
@@ -499,7 +541,7 @@ public partial class MainWindow
         bool doClean = HomeClean.IsChecked == true;
         var cleanList = doClean ? _clean.Where(c => c.Default).ToList() : new List<CleanTarget>();
         // точка восстановления — только если будут включены настройки «Осторожно»: обычные Merno откатывает сам
-        bool doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && list.Any(t => t.Risk >= 1 && !t.IsApplied(_ctx));
+        bool doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && list.Any(t => t.Risk >= 1);
         var preview = ChangePreview.Build(list, cleanList, _ctx.S, doRp);
         // всё из режима уже включено — раскрывать нечего, пункт не показываем
         PlanExpander.Visibility = preview.Count == 0 ? Visibility.Collapsed : Visibility.Visible;

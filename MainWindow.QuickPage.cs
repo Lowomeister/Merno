@@ -74,41 +74,78 @@ public partial class MainWindow
                                Child = new TextBlock { Text = char.ToUpper(letter == default ? '?' : letter).ToString(), FontWeight = FontWeights.SemiBold, FontSize = 14,
                                                        Foreground = B("Text"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
         if (!string.IsNullOrWhiteSpace(spec))
-            _ = Task.Run(() => FileIcons.Get(spec)).ContinueWith(t =>
+        {
+            if (FileIcons.TryGetCached(spec, out var cached))
             {
-                if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
-                box.Background = Brushes.Transparent;
-                var img = new Image { Source = t.Result, Width = 28, Height = 28 };
-                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                box.Child = img;
-            }, TaskScheduler.FromCurrentSynchronizationContext());
+                if (cached != null)
+                {
+                    box.Background = Brushes.Transparent;
+                    var img = new Image { Source = cached, Width = 28, Height = 28 };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    box.Child = img;
+                }
+            }
+            else
+            {
+                _ = FileIcons.GetAsync(spec).ContinueWith(t =>
+                {
+                    if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
+                    box.Background = Brushes.Transparent;
+                    var img = new Image { Source = t.Result, Width = 28, Height = 28 };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    box.Child = img;
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+            }
+        }
         return box;
+    }
+
+    private void SetBoxIcon(Border box, ImageSource src, bool isWeb)
+    {
+        double sz = double.IsNaN(box.Width) || box.Width <= 0 ? 24 : Math.Max(16, box.Width - 4);
+        box.Background = isWeb ? B("Surface2") : Brushes.Transparent;   // светлая подложка: тёмные веб-значки не тонут в фоне
+        var img = new Image { Source = src, Width = sz, Height = sz, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+        box.Child = img;
     }
 
     private async Task LoadIcon(AppItem a, Border box)
     {
         try
         {
-            ImageSource? src = null;
-            bool isWeb = false;
-            var file = await Apps.IconAsync(a);
-            if (file != null)
+            var mem = Apps.TryGetMemoryCachedIcon(a);
+            if (mem != null)
             {
-                src = await Task.Run(() => Apps.LoadCachedBitmap(file));
-                if (src != null) isWeb = true;
+                SetBoxIcon(box, mem, isWeb: true);
+                return;
             }
-            if (src == null)
+
+            string? preSpec = FindLocalCatalogIconSpec(a);
+            if (preSpec != null && string.IsNullOrEmpty(a.url) && FileIcons.TryGetCached(preSpec, out var preLocal) && preLocal != null)
             {
-                var localSpec = FindLocalCatalogIconSpec(a) ?? await Task.Run(() => Uninstall.FindLocalIcon(a.name, a.match));
+                SetBoxIcon(box, preLocal, isWeb: false);
+                return;
+            }
+
+            var (src, isWeb) = await Task.Run<(ImageSource? Src, bool IsWeb)>(async () =>
+            {
+                var file = await Apps.IconAsync(a).ConfigureAwait(false);
+                if (file != null)
+                {
+                    var webBmp = Apps.LoadCachedBitmap(file);
+                    if (webBmp != null) return (webBmp, true);
+                }
+                var localSpec = preSpec ?? Uninstall.FindLocalIcon(a.name, a.match);
                 if (!string.IsNullOrWhiteSpace(localSpec))
-                    src = await Task.Run(() => FileIcons.Get(localSpec));
-            }
-            if (src == null) return;
-            double sz = double.IsNaN(box.Width) || box.Width <= 0 ? 24 : Math.Max(16, box.Width - 4);
-            box.Background = isWeb ? B("Surface2") : Brushes.Transparent;   // светлая подложка: тёмные веб-значки не тонут в фоне
-            var img = new Image { Source = src, Width = sz, Height = sz, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-            box.Child = img;
+                {
+                    var localBmp = await FileIcons.GetAsync(localSpec).ConfigureAwait(false);
+                    if (localBmp != null) return (localBmp, false);
+                }
+                return (null, false);
+            });
+
+            if (src != null)
+                SetBoxIcon(box, src, isWeb);
         }
         catch { }
     }

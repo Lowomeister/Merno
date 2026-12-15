@@ -19,6 +19,8 @@ namespace Merno;
 public partial class MainWindow
 {
     private const int MonRevertSec = 15;
+    private int _monGen;
+    private string? _monLayoutSig;
 
     private void InitMonitor()
     {
@@ -43,10 +45,29 @@ public partial class MainWindow
         DrvTabWin.Checked += (_, _) => Sync();
     }
 
-    private void BuildMonitors()
+    private void BuildMonitors() => Fire(BuildMonitorsAsync, "Мониторы");
+
+    private async Task BuildMonitorsAsync()
+    {
+        int gen = ++_monGen;
+        if (MonList.Children.Count == 0)
+        {
+            _monLayoutSig = null;
+            MonList.Children.Add(new TextBlock { Text = "Проверяю частоту экрана…", Style = (Style)FindResource("SubText") });
+        }
+        var list = await Task.Run(() => Display.Monitors());
+        if (gen != _monGen) return;
+
+        string sig = string.Join("|", list.Select(m => $"{m.Device}:{m.Name}:{m.Width}x{m.Height}@{m.Now}/{m.Max}:{m.Primary}:{string.Join(",", m.Rates)}"));
+        if (sig == _monLayoutSig && MonList.Children.Count > 0)
+            return;
+        _monLayoutSig = sig;
+        RenderMonitors(list);
+    }
+
+    private void RenderMonitors(List<MonitorInfo> list)
     {
         MonList.Children.Clear();
-        var list = Display.Monitors();
         if (list.Count == 0)
         {
             var emptyRow = DrvRow("Не удалось узнать частоту монитора", "Откройте настройки экрана Windows.", OpenDisplaySettingsButton());

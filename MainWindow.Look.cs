@@ -15,7 +15,7 @@ namespace Merno;
 /// </summary>
 public partial class MainWindow
 {
-    private Theme ActiveTheme => Theme.Get(_activeThemeId ??= AppSettings.Load().Theme);
+    private Theme ActiveTheme => Theme.Get(_activeThemeId ??= (_settingsLoaded ? _settings.Theme : AppSettings.Load().Theme));
     private string? _activeThemeId;
 
     /// <summary>Значки на выбор (Настройки → Внешний вид): id, название, описание, файл. Первый — базовый, он же у exe.</summary>
@@ -66,10 +66,11 @@ public partial class MainWindow
 
     private void SetLogos()
     {
-        var logo = CustomLogo ? CurrentLogo() : LoadLogo("logo.png");
+        bool custom = CustomLogo;
+        var logo = custom ? CurrentLogo() : LoadLogo("logo.png");
         if (logo == null) return;
         SideLogo.Source = logo;
-        if (CustomLogo) Icon = logo; else Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/app.ico"));
+        if (custom) Icon = logo; else Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Assets/app.ico"));
     }
 
     /// <summary>Сменить значок сразу, без перезапуска: меню, «Настройки», панель задач и трей.</summary>

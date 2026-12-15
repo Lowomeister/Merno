@@ -174,8 +174,8 @@ public partial class MainWindow
 
     private void OnFirstRunShown()
     {
-        // мастеру нужны настройки и сведения о ПК — строим после загрузки (InitAsync зовёт ещё раз)
-        if (_ready && !_frBuilt && !_frBuilding) Fire(BuildFirstRunAsync, "Настройка Windows");
+        // мастеру нужны настройки и сведения о ПК — строим после загрузки
+        if (_ready && !_frBuilt && !_frBuilding && _frView == FrView.Wizard) Fire(BuildFirstRunAsync, "Настройка Windows");
         else if (_frBuilt && _frView == FrView.Wizard) RenderFirstRunAll();
     }
 
@@ -1902,7 +1902,13 @@ public partial class MainWindow
         }
 
         var backBtn = new Button { Content = "Вернуться к мастеру", Style = (Style)FindResource("Outline"), Margin = new Thickness(0, 0, 10, 8) };
-        backBtn.Click += (_, _) => { _frView = FrView.Wizard; _frStep = 0; RenderFirstRunAll(); };
+        backBtn.Click += (_, _) =>
+        {
+            _frView = FrView.Wizard;
+            _frStep = 0;
+            if (!_frBuilt && !_frBuilding) Fire(BuildFirstRunAsync, "Мастер настройки");
+            else RenderFirstRunAll();
+        };
         btns.Children.Add(backBtn);
 
         var homeBtn = new Button { Content = "Перейти к обзору", Style = (Style)FindResource("Ghost"), Margin = new Thickness(0, 0, 0, 8) };
@@ -2090,12 +2096,11 @@ public partial class MainWindow
         if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();
 
         _appsBuilt = false;
+        _frBuilt = false;
+        MarkStartupDirty();
         await BuildTweaksAsync();
         BuildCleanList();
-        await RefreshCleanupAdviceAsync();
         UpdatePlan();
-        _frBuilt = false;
-        await BuildFirstRunAsync();
     }
 
     // ─────────────────────────── МЕЛКИЕ UI-ХЕЛПЕРЫ ───────────────────────────

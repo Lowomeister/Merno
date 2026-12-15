@@ -2,6 +2,7 @@
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
+using System.Windows.Threading;
 
 namespace Merno;
 
@@ -9,11 +10,42 @@ namespace Merno;
 public partial class MainWindow
 {
     private bool _navFitBusy;
+    private bool? _lastNavCompact;
+    private DispatcherTimer? _navFitTimer;
 
     private void InitNavFit()
     {
-        SizeChanged += (_, _) => UpdateNavFit();
+        SizeChanged += (_, e) =>
+        {
+            if (!e.WidthChanged) return;
+            if (_isResizing) ScheduleNavFit();
+            else UpdateNavFit();
+        };
         Loaded += (_, _) => UpdateNavFit();
+    }
+
+    private void ScheduleNavFit()
+    {
+        if (_navFitTimer == null)
+        {
+            _navFitTimer = new DispatcherTimer(DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(24)
+            };
+            _navFitTimer.Tick += (_, _) =>
+            {
+                _navFitTimer.Stop();
+                UpdateNavFit();
+            };
+        }
+        if (!_navFitTimer.IsEnabled)
+            _navFitTimer.Start();
+    }
+
+    private void FlushNavFitAfterResize()
+    {
+        _navFitTimer?.Stop();
+        UpdateNavFit();
     }
 
     private void UpdateNavFit()
@@ -24,7 +56,12 @@ public partial class MainWindow
         _navFitBusy = true;
         try
         {
-            UpdateHubResponsive(width);
+            bool compact = width < 980;
+            if (_lastNavCompact != compact)
+            {
+                _lastNavCompact = compact;
+                UpdateHubResponsive(width);
+            }
             RefreshHubSubNavForMode();
         }
         finally { _navFitBusy = false; }
