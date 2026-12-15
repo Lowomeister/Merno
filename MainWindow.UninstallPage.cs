@@ -13,27 +13,57 @@ public partial class MainWindow
 {
     private List<InstalledApp> _unApps = new();
     private bool _unLoaded;
+    private bool _unNavHooked, _unNavigatingIn;
+    private long _unSeenMutation = -1;
+    private readonly Dictionary<InstalledApp, Border> _unRowByApp = new();
+    private readonly List<(string Src, FrameworkElement Header, Border Surface, StackPanel Stack)> _unSourceGroups = new();
 
-    private async Task BuildUninstallAsync()
+    private void EnsureUninstallNavHook()
     {
+        if (_unNavHooked) return;
+        _unNavHooked = true;
+        PageUninstall.IsVisibleChanged += (_, _) =>
+        {
+            if (PageUninstall.IsVisible) _unNavigatingIn = true;
+        };
+    }
+
+    private Task BuildUninstallAsync() => BuildUninstallAsync(force: false);
+
+    private async Task BuildUninstallAsync(bool force)
+    {
+        EnsureUninstallNavHook();
+        bool navVisit = _unNavigatingIn;
+        _unNavigatingIn = false;
+
+        // Повторный переход на вкладку без установок/удалений — мгновенно показываем уже собранный список.
+        // Кнопка «Обновить» и вызовы после удаления приходят при уже открытой странице (navVisit == false) или с force == true.
+        if (!force && navVisit && _unLoaded && _unSeenMutation == Uninstall.MutationVersion && UnList.Children.Count > 0)
+            return;
+
+        bool explicitRefresh = force || (_unLoaded && !navVisit);
         int gen = ++_genUn;
         try
         {
-        UnList.Children.Clear();
-        UnList.Children.Add(new TextBlock { Text = "Собираю список установленного…", Foreground = B("Sub") });
-        List<InstalledApp> apps = new();
-        Uninstall.ClearSizeCache();   // размеры — заново при каждом открытии и «Обновить список»
-        await Task.Run(() => apps = Uninstall.List() ?? new());
-        if (gen != _genUn) return;
-        _unApps = apps; _unLoaded = true;
-        _searchInstalled = apps; _searchIndex = null;   // «Поиск» видит свежий список (удалили — пропало и из поиска)
-        RenderUninstall();
-        await MeasureUninstallAsync(gen);
+            UnList.Children.Clear();
+            _unRowByApp.Clear();
+            _unSourceGroups.Clear();
+            UnList.Children.Add(new TextBlock { Text = "Собираю список установленного…", Foreground = B("Sub") });
+            List<InstalledApp> apps = new();
+            if (explicitRefresh) Uninstall.ClearSizeCache();   // кэш размеров на 10 минут сбрасываем только по «Обновить» / после удаления
+            await Task.Run(() => apps = Uninstall.List(force: explicitRefresh || _unSeenMutation != Uninstall.MutationVersion) ?? new());
+            if (gen != _genUn) return;
+            _unApps = apps;
+            _unLoaded = true;
+            _unSeenMutation = Uninstall.MutationVersion;
+            _searchInstalled = apps; _searchIndex = null;   // «Поиск» видит свежий список (удалили — пропало и из поиска)
+            RenderUninstall();
+            await MeasureUninstallAsync(gen);
         }
         catch (Exception ex)
         {
             Log.Warn("Удаление программ: " + ex.Message); Log.Skip(ex.ToString());
-            if (gen == _genUn) ShowError(UnList, "Не получилось загрузить список программ.", BuildUninstallAsync);
+            if (gen == _genUn) ShowError(UnList, "Не получилось загрузить список программ.", () => BuildUninstallAsync(force: true));
         }
     }
 
@@ -88,14 +118,29 @@ public partial class MainWindow
             }
         };
         if (!string.IsNullOrWhiteSpace(spec))
-            _ = Task.Run(() => FileIcons.Get(spec)).ContinueWith(t =>
+        {
+            if (FileIcons.TryGetCached(spec, out var cached))
             {
-                if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
-                box.Background = Brushes.Transparent;
-                var img = new Image { Source = t.Result, Width = 22, Height = 22 };
-                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                box.Child = img;
-            }, TaskScheduler.FromCurrentSynchronizationContext());
+                if (cached != null)
+                {
+                    box.Background = Brushes.Transparent;
+                    var img = new Image { Source = cached, Width = 22, Height = 22 };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    box.Child = img;
+                }
+            }
+            else
+            {
+                _ = FileIcons.GetAsync(spec).ContinueWith(t =>
+                {
+                    if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
+                    box.Background = Brushes.Transparent;
+                    var img = new Image { Source = t.Result, Width = 22, Height = 22 };
+                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                    box.Child = img;
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+            }
+        }
         return box;
     }
 
@@ -146,10 +191,63 @@ public partial class MainWindow
             if (real > a.Bytes * 1.1 && real > 1L << 20)
             {
                 a.Bytes = real; a.Size = Uninstall.Size(real); changed = true;
-                if (_unSizeTb.TryGetValue(a, out var tb)) tb.Text = a.Size;
+                if (_unSizeTb.TryGetValue(a, out var tb))
+                {
+                    tb.Text = a.Size;
+                    if (_unRowByApp.TryGetValue(a, out var row))
+                        row.ToolTip = BuildUninstallRowTooltip(a);
+                }
             }
         }
-        if (changed && _settings.SortUninstall == 1) RenderUninstall();   // сортировка по размеру — пересортировать
+        if (changed && _settings.SortUninstall == 1) ResortUninstallInPlace();   // сортировка по размеру — переставить строки без пересборки
+    }
+
+    private static string BuildUninstallRowTooltip(InstalledApp a)
+    {
+        string aName = string.IsNullOrEmpty(a.Name) ? "Без названия" : a.Name;
+        var tipLines = new List<string> { aName };
+        if (!string.IsNullOrWhiteSpace(a.Publisher)) tipLines.Add("Издатель: " + a.Publisher);
+        if (!string.IsNullOrWhiteSpace(a.Version)) tipLines.Add("Версия: " + a.Version);
+        if (a.InstallDate is DateTime dt) tipLines.Add("Установлено: " + dt.ToString("dd.MM.yyyy"));
+        if (!string.IsNullOrWhiteSpace(a.Size)) tipLines.Add("Размер: " + a.Size);
+        return string.Join("\n", tipLines);
+    }
+
+    private List<InstalledApp> SortUninstallGroup(List<InstalledApp> all)
+    {
+        var cmp = StringComparer.CurrentCultureIgnoreCase;
+        return (_settings.SortUninstall switch
+        {
+            1 => all.OrderBy(x => x.System).ThenByDescending(x => x.Bytes).ThenBy(x => x.Name, cmp),
+            2 => all.OrderBy(x => x.System).ThenByDescending(x => x.InstallDate ?? DateTime.MinValue).ThenBy(x => x.Name, cmp),
+            _ => all.OrderBy(x => x.System).ThenBy(x => x.Name, cmp)
+        }).ToList();
+    }
+
+    /// <summary>Переставляет уже созданные строки по новой сортировке без пересоздания визуального дерева и значков.</summary>
+    private bool ResortUninstallInPlace()
+    {
+        if (!_unLoaded || UnViewBuiltin.IsChecked == true || _unSourceGroups.Count == 0 || _unRowByApp.Count == 0)
+            return false;
+
+        var builtinPkgs = new HashSet<string>(Uninstall.Builtin.SelectMany(x => x.Pkgs), StringComparer.OrdinalIgnoreCase);
+        foreach (var (src, _, _, stack) in _unSourceGroups)
+        {
+            var all = _unApps.Where(x => x.Source == src && !(x.Pkg != null && builtinPkgs.Contains(x.Pkg))).ToList();
+            if (all.Any(a => !_unRowByApp.ContainsKey(a)) || all.Count != stack.Children.Count)
+                return false;
+        }
+
+        foreach (var (src, _, _, stack) in _unSourceGroups)
+        {
+            var sorted = SortUninstallGroup(_unApps.Where(x => x.Source == src && !(x.Pkg != null && builtinPkgs.Contains(x.Pkg))).ToList());
+            stack.Children.Clear();
+            foreach (var a in sorted)
+                stack.Children.Add(_unRowByApp[a]);
+            UpdateGroupDividers(stack);
+        }
+        FilterUninstall();
+        return true;
     }
 
     /// <summary>Рисует уже собранный список (сортировка и переключатель вида — без повторного чтения реестра).</summary>
@@ -158,28 +256,28 @@ public partial class MainWindow
         if (!_unLoaded) return;
         bool builtin = UnViewBuiltin.IsChecked == true;
         UnSort.Visibility = builtin ? Visibility.Collapsed : Visibility.Visible;
-        UnList.Children.Clear(); _unSizeTb.Clear(); _unChecks.Clear(); _unGroups.Clear();
         UnSelCard.Visibility = builtin ? Visibility.Collapsed : Visibility.Visible;   // у встроенных своя панель «Удалить выбранные»
+        if (!builtin && ResortUninstallInPlace())
+        {
+            UpdateUnSelBar();
+            return;
+        }
+        UnList.Children.Clear(); _unSizeTb.Clear(); _unChecks.Clear(); _unGroups.Clear(); _unRowByApp.Clear(); _unSourceGroups.Clear();
         if (builtin) { RenderBuiltin(); ApplyFilter(UnFilter, UnFilterHint, UnList); return; }
         _unSel.IntersectWith(_unApps.Where(x => !x.System).Select(UnKey));   // удалённое из выбора уходит
         // встроенные приложения из своего списка показываем только в своём разделе — без повторов
         var builtinPkgs = new HashSet<string>(Uninstall.Builtin.SelectMany(x => x.Pkgs), StringComparer.OrdinalIgnoreCase);
-        var name = StringComparer.CurrentCultureIgnoreCase;
         bool firstGroup = true;
         foreach (var src in new[] { "Программа", "Приложение Windows" })
         {
             var all = _unApps.Where(x => x.Source == src && !(x.Pkg != null && builtinPkgs.Contains(x.Pkg))).ToList();
             if (all.Count == 0) continue;
-            var grp = (_settings.SortUninstall switch
-            {
-                1 => all.OrderBy(x => x.System).ThenByDescending(x => x.Bytes).ThenBy(x => x.Name, name),
-                2 => all.OrderBy(x => x.System).ThenByDescending(x => x.InstallDate ?? DateTime.MinValue).ThenBy(x => x.Name, name),
-                _ => all.OrderBy(x => x.System).ThenBy(x => x.Name, name)
-            }).ToList();
+            var grp = SortUninstallGroup(all);
             var head = UninstallGroupHeader(src == "Программа" ? "Программы" : "Приложения Windows", grp.Count, firstGroup);
             firstGroup = false;
             var surface = MakeGroupedSurface(out var stack);
             _unGroups.Add((head, surface, stack));
+            _unSourceGroups.Add((src, head, surface, stack));
             UnList.Children.Add(head);
             foreach (var a in grp)
             {
@@ -251,13 +349,14 @@ public partial class MainWindow
                             var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { aName } }, $"Удаляю {aName} с правами администратора…");
                             if (jr == null) return;
                             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-                            await BuildUninstallAsync();
+                            else Apps.InvalidateAppxCache();
+                            await BuildUninstallAsync(force: true);
                             return;
                         }
                         (bool Ok, string? Error) r = (false, null);
                         if (!await Busy($"Удаляю {aName}…", () => r = Uninstall.Remove(item))) return;
                         if (!r.Ok) { Log.Warn($"Удаление «{aName}»: {r.Error}"); Warn("Не получилось удалить программу. Попробуйте ещё раз."); }
-                        await BuildUninstallAsync();
+                        await BuildUninstallAsync(force: true);
                     }, "Удаление программы");
                     right.Children.Add(del);
                 }
@@ -292,12 +391,7 @@ public partial class MainWindow
                     });
                 }
 
-                var tipLines = new List<string> { aName };
-                if (!string.IsNullOrWhiteSpace(a.Publisher)) tipLines.Add("Издатель: " + a.Publisher);
-                if (!string.IsNullOrWhiteSpace(a.Version)) tipLines.Add("Версия: " + a.Version);
-                if (a.InstallDate is DateTime dt) tipLines.Add("Установлено: " + dt.ToString("dd.MM.yyyy"));
-                if (!string.IsNullOrWhiteSpace(a.Size)) tipLines.Add("Размер: " + a.Size);
-                row.ToolTip = string.Join("\n", tipLines);
+                row.ToolTip = BuildUninstallRowTooltip(a);
 
                 FrameworkElement titleBlock = a.System
                     ? new TitleLine(nameTb, Chip("Системное", "Warn")) { VerticalAlignment = VerticalAlignment.Center }
@@ -310,6 +404,7 @@ public partial class MainWindow
                 dp.Children.Add(ico);
                 dp.Children.Add(titleBlock);
                 row.Child = dp;
+                _unRowByApp[a] = row;
                 stack.Children.Add(row);
             }
             UpdateGroupDividers(stack);

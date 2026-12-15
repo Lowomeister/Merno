@@ -18,6 +18,7 @@ public partial class MainWindow
     private readonly List<(FrameworkElement Head, Border Surface, StackPanel Stack, TextBlock Count, TextBlock Jump, List<MenuItemInfo> Items)> _menuGroups = new();
     /// <summary>Изменили пункт-обработчик — Проводник покажет это только после перезапуска.</summary>
     private bool _menuNeedsRestart, _menuClassicGuard, _menuBatchGuard, _menuPreviewShowHidden;
+    private bool? _menuWorkbenchStacked;
     private readonly HashSet<MenuItemInfo> _menuSel = new();
     private readonly List<(MenuItemInfo It, CheckBox Cb)> _menuChecks = new();
     private readonly Dictionary<MenuItemInfo, CheckBox> _menuCheckMap = new();
@@ -25,6 +26,10 @@ public partial class MainWindow
 
     private void InitMenu()
     {
+        PageMenu.SideHidden = true;
+        MenuWorkbenchGrid.SizeChanged += (_, e) => ApplyMenuWorkbenchLayout(e.NewSize.Width);
+        PageMenu.ModeChanged += _ => ApplyMenuWorkbenchLayout(MenuWorkbenchGrid.ActualWidth);
+
         BtnMenuApply.Click += (_, _) => Fire(ApplyMenuAsync, "Контекстное меню");
         BtnMenuSelNone.Click += (_, _) =>
         {
@@ -73,6 +78,49 @@ public partial class MainWindow
         MenuClassicCard.Visibility = Environment.OSVersion.Version.Build >= 22000 ? Visibility.Visible : Visibility.Collapsed;
         MenuClassic.Checked += (_, _) => SetClassic(true);
         MenuClassic.Unchecked += (_, _) => SetClassic(false);
+    }
+
+    /// <summary>Переключает рабочую зону страницы «Контекстное меню» между 2 колонками и стеком на узких окнах.</summary>
+    private void ApplyMenuWorkbenchLayout(double width)
+    {
+        if (width <= 0) return;
+        bool stacked = width < 860;
+        if (_menuWorkbenchStacked != stacked)
+        {
+            _menuWorkbenchStacked = stacked;
+            if (stacked)
+            {
+                MenuSplitColLeft.Width = new GridLength(1, GridUnitType.Star);
+                MenuSplitColGap.Width = new GridLength(0);
+                MenuSplitColRight.Width = new GridLength(0);
+                MenuSplitColRight.MinWidth = 0;
+                MenuSplitRowTop.Height = GridLength.Auto;
+                MenuSplitRowGap.Height = new GridLength(16);
+                MenuSplitRowBottom.Height = GridLength.Auto;
+                Grid.SetRow(MenuInspectorCard, 2);
+                Grid.SetColumn(MenuInspectorCard, 0);
+                MenuListScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+                MenuInspectorScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            }
+            else
+            {
+                MenuSplitColLeft.Width = new GridLength(1.1, GridUnitType.Star);
+                MenuSplitColGap.Width = new GridLength(18);
+                MenuSplitColRight.Width = new GridLength(0.9, GridUnitType.Star);
+                MenuSplitColRight.MinWidth = 400;
+                MenuSplitRowTop.Height = new GridLength(1, GridUnitType.Star);
+                MenuSplitRowGap.Height = new GridLength(0);
+                MenuSplitRowBottom.Height = new GridLength(0);
+                Grid.SetRow(MenuInspectorCard, 0);
+                Grid.SetColumn(MenuInspectorCard, 2);
+                MenuListScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+                MenuInspectorScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            }
+        }
+
+        MenuWorkbenchScroll.VerticalScrollBarVisibility = stacked && PageMenu.Mode != ShellMode.Narrow
+            ? ScrollBarVisibility.Auto
+            : ScrollBarVisibility.Disabled;
     }
 
     private MenuScope CurrentMenuScope() =>

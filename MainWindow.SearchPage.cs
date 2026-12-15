@@ -30,18 +30,56 @@ public partial class MainWindow
         { "частота", "автозагрузка", "Opera", "ОЗУ", "масштаб" };
 
     private List<SearchHit>? _searchIndex;
+    private bool? _searchIndexAdvanced;
+    private long _searchIndexMutation = -1;
     private bool _searchWired;
+    private System.Windows.Threading.DispatcherTimer? _globalSearchDebounce;
     private readonly List<string> _searchRecent = new();
     private readonly List<(Border Row, Action Activate)> _searchRows = new();
     private int _searchSelectedIdx = -1;
     private int _wingetSearchGen;
     private bool _searchWingetChecked;
 
+    private void FlushGlobalSearchDebounce()
+    {
+        if (_globalSearchDebounce is { IsEnabled: true })
+        {
+            _globalSearchDebounce.Stop();
+            RenderGlobalSearch();
+        }
+    }
+
+    private void ScheduleGlobalSearch()
+    {
+        SyncGlobalHint();
+        _wingetSearchGen++;
+        if (GlobalSearch.Text.Trim().Length == 0)
+        {
+            _globalSearchDebounce?.Stop();
+            RenderGlobalSearch();
+            return;
+        }
+        if (_globalSearchDebounce == null)
+        {
+            _globalSearchDebounce = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(90)
+            };
+            _globalSearchDebounce.Tick += (_, _) =>
+            {
+                _globalSearchDebounce.Stop();
+                RenderGlobalSearch();
+            };
+        }
+        _globalSearchDebounce.Stop();
+        _globalSearchDebounce.Start();
+    }
+
     private void InitGlobalSearch()
     {
         if (_searchWired) return;
         _searchWired = true;
-        GlobalSearch.TextChanged += (_, _) => RenderGlobalSearch();
+        GlobalSearch.TextChanged += (_, _) => ScheduleGlobalSearch();
         GlobalSearch.GotKeyboardFocus += (_, _) => SyncGlobalHint();
         GlobalSearch.LostKeyboardFocus += (_, _) => SyncGlobalHint();
         GlobalSearchClear.Click += (_, _) =>
@@ -53,22 +91,26 @@ public partial class MainWindow
         {
             if (e.Key == Key.Escape)
             {
+                _globalSearchDebounce?.Stop();
                 if (GlobalSearch.Text.Length > 0) GlobalSearch.Text = "";
                 else GoBack();
                 e.Handled = true;
             }
             else if (e.Key == Key.Down)
             {
+                FlushGlobalSearchDebounce();
                 MoveSearchSelection(+1);
                 e.Handled = true;
             }
             else if (e.Key == Key.Up)
             {
+                FlushGlobalSearchDebounce();
                 MoveSearchSelection(-1);
                 e.Handled = true;
             }
             else if (e.Key == Key.Enter)
             {
+                FlushGlobalSearchDebounce();
                 if (_searchSelectedIdx >= 0 && _searchSelectedIdx < _searchRows.Count)
                 {
                     RecordSearchRecent(GlobalSearch.Text);
@@ -81,10 +123,13 @@ public partial class MainWindow
         {
             if (!PageSearch.IsVisible)
             {
+                _globalSearchDebounce?.Stop();
                 _wingetSearchGen++;
                 return;
             }
-            _searchIndex = null;   // каталог мог поменяться (расширенный режим, установленные программы)
+            if (_searchIndexAdvanced != _settings.Advanced || _searchIndexMutation != Uninstall.MutationVersion)
+                _searchIndex = null;   // каталог мог поменяться (расширенный режим, установленные программы)
+            _globalSearchDebounce?.Stop();
             RenderGlobalSearch();
             _ = LoadInstalledForSearchAsync();
             Dispatcher.BeginInvoke(new Action(() => { GlobalSearch.Focus(); GlobalSearch.SelectAll(); }), System.Windows.Threading.DispatcherPriority.Input);
@@ -279,6 +324,8 @@ public partial class MainWindow
             list.Add(new SearchHit("Приложение Windows", b.Name, "Удалить · встроенные приложения", string.Join(" ", b.Pkgs) + " " + b.Desc,
                                    () => OpenUninstallFor(name, b.TweakId == null), IconSpec: pkgIcon ?? ""));
         }
+        _searchIndexAdvanced = _settings.Advanced;
+        _searchIndexMutation = Uninstall.MutationVersion;
         return list;
     }
 
@@ -325,9 +372,23 @@ public partial class MainWindow
     /// <summary>0 — название начинается с запроса, 1 — с него начинается слово («edge» → «Microsoft Edge»), 2 — где-то в названии, 3 — только в описании.</summary>
     internal static int TitleRank(string title, string w)
     {
-        if (string.IsNullOrEmpty(title)) return 3;
+        if (string.IsNullOrEmpty(title) || string.IsNullOrEmpty(w)) return 3;
         if (title.StartsWith(w, StringComparison.CurrentCultureIgnoreCase)) return 0;
-        if (System.Text.RegularExpressions.Regex.IsMatch(title, @"(?<![\p{L}\p{N}])" + System.Text.RegularExpressions.Regex.Escape(w), System.Text.RegularExpressions.RegexOptions.IgnoreCase)) return 1;
+        bool foundAny = false;
+        int pos = 0;
+        while (pos <= title.Length - w.Length)
+        {
+            int idx = title.IndexOf(w, pos, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) break;
+            foundAny = true;
+            if (idx == 0) return 1;
+            bool prevIsWord = idx >= 2 && char.IsLowSurrogate(title[idx - 1]) && char.IsHighSurrogate(title[idx - 2])
+                ? char.IsLetterOrDigit(title, idx - 2)
+                : char.IsLetterOrDigit(title[idx - 1]);
+            if (!prevIsWord) return 1;
+            pos = idx + 1;
+        }
+        if (foundAny) return 2;
         return title.Contains(w, StringComparison.CurrentCultureIgnoreCase) ? 2 : 3;
     }
 

@@ -41,7 +41,35 @@ public class FlowColumns : StackPanel
     public static bool GetAlt(UIElement e) => (bool)e.GetValue(AltProperty);
     public static void SetAlt(UIElement e, bool v) => e.SetValue(AltProperty, v);
 
+    private int _lastAltCols = -1, _lastAltTotal = -1, _lastAltVisible = -1, _lastAltMaskHash;
+    private bool _lastAltMasonry;
+    private readonly List<UIElement> _arrangePending = new(2);
+
     /// <summary>Расставляет чередование: ряды считаются заново после каждого заголовка группы.</summary>
+    private void MarkAltIfNeeded(int cols)
+    {
+        int total = InternalChildren.Count;
+        int visible = 0, hash = 17;
+        for (int i = 0; i < total; i++)
+        {
+            if (InternalChildren[i].Visibility != Visibility.Collapsed)
+            {
+                visible++;
+                hash = unchecked(hash * 31 + i);
+            }
+        }
+        if (cols == _lastAltCols && total == _lastAltTotal && visible == _lastAltVisible
+            && hash == _lastAltMaskHash && Masonry == _lastAltMasonry)
+            return;
+
+        _lastAltCols = cols;
+        _lastAltTotal = total;
+        _lastAltVisible = visible;
+        _lastAltMaskHash = hash;
+        _lastAltMasonry = Masonry;
+        MarkAlt(cols);
+    }
+
     private void MarkAlt(int cols)
     {
         int row = 0, col = 0;
@@ -65,7 +93,7 @@ public class FlowColumns : StackPanel
     protected override Size MeasureOverride(Size avail)
     {
         int cols = Columns(avail.Width);
-        MarkAlt(cols);
+        MarkAltIfNeeded(cols);
         if (cols == 1) return base.MeasureOverride(avail);
         double colW = (avail.Width - Gap * (cols - 1)) / cols;
         if (Masonry) return new Size(avail.Width, LayMasonry(cols, colW, avail.Width, false));
@@ -125,7 +153,8 @@ public class FlowColumns : StackPanel
         double colW = (final.Width - Gap * (cols - 1)) / cols;
         if (Masonry) return new Size(final.Width, Math.Max(LayMasonry(cols, colW, final.Width, true), final.Height));
         double y = 0, rowH = 0; int col = 0;
-        var pending = new List<UIElement>();
+        var pending = _arrangePending;
+        pending.Clear();
         void Flush()
         {
             // строки одного ряда — одной высоты, чтобы карточки стояли ровно

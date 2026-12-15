@@ -1494,192 +1494,233 @@
                         <TextBlock x:Name="MenuSearchHint" Text="Найти пункт…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13" VerticalAlignment="Center" Margin="40,0,0,0"/>
                     </Grid>
                 </DockPanel>
-                <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
-                    <local:FlowColumns x:Name="MenuList" Margin="0,0,0,20" VerticalAlignment="Top"/>
-                </ScrollViewer>
-                <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <StackPanel>
-                            <DockPanel>
-                                <Button x:Name="BtnMenuApply" DockPanel.Dock="Right" Content="Применить" Style="{StaticResource Primary}"
-                                        Padding="12,6" FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                                <TextBlock Text="ИЗМЕНЕНИЯ" Style="{StaticResource RailSecTitle}" Margin="0" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBlock x:Name="MenuSelCount" Style="{StaticResource SubText}" FontSize="12" Margin="0,6,0,0" TextWrapping="Wrap"/>
-                            <Button x:Name="BtnMenuSelNone" Content="Отменить изменения" Style="{StaticResource Link}" FontSize="12" HorizontalAlignment="Left" Margin="0,6,0,0" Visibility="Collapsed"/>
-                        </StackPanel>
-                        <Border Style="{StaticResource RailDivider}"/>
-                        <Border x:Name="MenuPreviewCard">
-                            <StackPanel>
-                                <DockPanel>
-                                    <Border x:Name="MenuPreviewModePill" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                            CornerRadius="5" Padding="6,2" VerticalAlignment="Center" Margin="6,0,0,0">
-                                        <TextBlock x:Name="MenuPreviewModeText" Text="Win 11" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Sub}"/>
-                                    </Border>
-                                    <TextBlock Text="ПРЕДПРОСМОТР МЕНЮ" Style="{StaticResource RailSecTitle}" Margin="0" VerticalAlignment="Center"/>
-                                </DockPanel>
-                                <TextBlock x:Name="MenuPreviewSub" Style="{StaticResource SubText}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                <ScrollViewer x:Name="MenuWorkbenchScroll" local:PageShell.Part="Main"
+                              VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
+                              Margin="0,0,0,12">
+                    <Grid x:Name="MenuWorkbenchGrid">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="MenuSplitColLeft" Width="1.1*"/>
+                            <ColumnDefinition x:Name="MenuSplitColGap" Width="18"/>
+                            <ColumnDefinition x:Name="MenuSplitColRight" Width="0.9*" MinWidth="400"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition x:Name="MenuSplitRowTop" Height="*"/>
+                            <RowDefinition x:Name="MenuSplitRowGap" Height="0"/>
+                            <RowDefinition x:Name="MenuSplitRowBottom" Height="0"/>
+                        </Grid.RowDefinitions>
 
-                                <!-- Мини-сцена Windows: фон Проводника/Рабочего стола + выбранный объект + курсор + всплывающее меню -->
-                                <Border x:Name="MenuPreviewStage" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                        CornerRadius="8" Margin="0,9,0,0" ClipToBounds="True">
-                                    <StackPanel>
-                                        <!-- Верхняя полоска Проводника / Рабочего стола -->
-                                        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="9,5">
+                        <!-- Левая колонка: список пунктов контекстного меню -->
+                        <ScrollViewer x:Name="MenuListScroll" Grid.Row="0" Grid.Column="0"
+                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      Padding="0,0,10,0">
+                            <local:FlowColumns x:Name="MenuList" Margin="0,0,0,20" VerticalAlignment="Top"/>
+                        </ScrollViewer>
+
+                        <!-- Правая колонка: широкий инспектор с живым предпросмотром сверху и компактным управлением -->
+                        <Border x:Name="MenuInspectorCard" Grid.Row="0" Grid.Column="2"
+                                Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                CornerRadius="8" SnapsToDevicePixels="True">
+                            <ScrollViewer x:Name="MenuInspectorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                          Padding="16,16,12,18">
+                                <StackPanel Margin="0,0,4,0">
+                                    <!-- 1. Живой предпросмотр контекстного меню -->
+                                    <Border x:Name="MenuPreviewCard">
+                                        <StackPanel>
                                             <DockPanel>
-                                                <StackPanel x:Name="MenuPreviewChromeBtns" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Opacity="0.45" Margin="6,0,0,0">
-                                                    <TextBlock Text="&#xE921;" FontFamily="{StaticResource Icons}" FontSize="7.5" Foreground="{StaticResource Sub}" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="&#xE922;" FontFamily="{StaticResource Icons}" FontSize="7.5" Foreground="{StaticResource Sub}" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                                    <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource Icons}" FontSize="7.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
-                                                </StackPanel>
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <TextBlock x:Name="MenuPreviewStageGlyph" Text="&#xE8B7;" FontFamily="{StaticResource Icons}" FontSize="10.5"
-                                                               Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,6,0"/>
-                                                    <TextBlock x:Name="MenuPreviewBreadcrumb" Text="Проводник · Файл" FontSize="11" FontWeight="SemiBold"
-                                                               Foreground="{StaticResource Sub}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                </StackPanel>
+                                                <Border x:Name="MenuPreviewModePill" DockPanel.Dock="Right" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                                        CornerRadius="5" Padding="7,2" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                    <TextBlock x:Name="MenuPreviewModeText" Text="Win 11" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Sub}"/>
+                                                </Border>
+                                                <TextBlock Text="ПРЕДПРОСМОТР МЕНЮ" Style="{StaticResource RailSecTitle}" Margin="0" VerticalAlignment="Center"/>
                                             </DockPanel>
-                                        </Border>
+                                            <TextBlock x:Name="MenuPreviewSub" Style="{StaticResource SubText}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap"/>
 
-                                        <!-- Рабочая область сцены -->
-                                        <Grid Background="{StaticResource Bg}" ClipToBounds="True">
-                                            <!-- Мягкий оттенок рабочего стола / Проводника (только цвета темы) -->
-                                            <Border Opacity="0.08" IsHitTestVisible="False">
-                                                <Border.Background>
-                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                        <GradientStop Color="{StaticResource AccentColor}" Offset="0"/>
-                                                        <GradientStop Color="{StaticResource BgColor}" Offset="0.72"/>
-                                                    </LinearGradientBrush>
-                                                </Border.Background>
+                                            <!-- Мини-сцена Windows: фон Проводника/Рабочего стола + выбранный объект + курсор + всплывающее меню -->
+                                            <Border x:Name="MenuPreviewStage" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                                    CornerRadius="8" Margin="0,10,0,0" ClipToBounds="True">
+                                                <StackPanel>
+                                                    <!-- Верхняя полоска Проводника / Рабочего стола -->
+                                                    <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,6">
+                                                        <DockPanel>
+                                                            <StackPanel x:Name="MenuPreviewChromeBtns" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Opacity="0.45" Margin="8,0,0,0">
+                                                                <TextBlock Text="&#xE921;" FontFamily="{StaticResource Icons}" FontSize="8" Foreground="{StaticResource Sub}" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                                                <TextBlock Text="&#xE922;" FontFamily="{StaticResource Icons}" FontSize="8" Foreground="{StaticResource Sub}" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                                                <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource Icons}" FontSize="8" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
+                                                            </StackPanel>
+                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <TextBlock x:Name="MenuPreviewStageGlyph" Text="&#xE8B7;" FontFamily="{StaticResource Icons}" FontSize="11"
+                                                                           Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                                                <TextBlock x:Name="MenuPreviewBreadcrumb" Text="Проводник · Файл" FontSize="11.5" FontWeight="SemiBold"
+                                                                           Foreground="{StaticResource Sub}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                            </StackPanel>
+                                                        </DockPanel>
+                                                    </Border>
+
+                                                    <!-- Рабочая область сцены -->
+                                                    <Grid Background="{StaticResource Bg}" ClipToBounds="True">
+                                                        <!-- Мягкий оттенок рабочего стола / Проводника (только цвета темы) -->
+                                                        <Border Opacity="0.08" IsHitTestVisible="False">
+                                                            <Border.Background>
+                                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                    <GradientStop Color="{StaticResource AccentColor}" Offset="0"/>
+                                                                    <GradientStop Color="{StaticResource BgColor}" Offset="0.72"/>
+                                                                </LinearGradientBrush>
+                                                            </Border.Background>
+                                                        </Border>
+
+                                                        <StackPanel Margin="12,10,12,14">
+                                                            <!-- Выбранный объект (файл / папка / диск) или значки рабочего стола -->
+                                                            <Grid>
+                                                                <Border x:Name="MenuPreviewTargetTile" HorizontalAlignment="Left" Background="{StaticResource AccentSoft}"
+                                                                        BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="5" Padding="9,5" Margin="0,0,0,3">
+                                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                        <TextBlock x:Name="MenuPreviewTargetIcon" Text="&#xE8A5;" FontFamily="{StaticResource Icons}" FontSize="13.5"
+                                                                                   Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                                                        <TextBlock x:Name="MenuPreviewTargetName" Text="Документ.pdf" FontSize="12.5" FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                                        <TextBlock x:Name="MenuPreviewTargetMeta" Text="248 КБ" FontSize="11"
+                                                                                   Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                                                    </StackPanel>
+                                                                </Border>
+
+                                                                <StackPanel x:Name="MenuPreviewDesktopIcons" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,0,3">
+                                                                    <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5" Padding="8,5" Margin="0,0,7,0" Opacity="0.88">
+                                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                            <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource Icons}" FontSize="11.5" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                                                            <TextBlock Text="Этот ПК" FontSize="11" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                    <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5" Padding="8,5" Opacity="0.88">
+                                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                                            <TextBlock Text="&#xE74D;" FontFamily="{StaticResource Icons}" FontSize="11.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                                                            <TextBlock Text="Корзина" FontSize="11" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                </StackPanel>
+                                                            </Grid>
+
+                                                            <!-- Всплывающее меню Windows с лёгкой тенью + векторный курсор мыши -->
+                                                            <Grid Margin="0,2,0,0">
+                                                                <!-- Лёгкая плоская тень без тяжёлого DropShadowEffect, чтобы не тормозила перерисовка при ресайзе -->
+                                                                <Border x:Name="MenuPreviewPopupShadow" Margin="17,9,5,-3" Background="{StaticResource Side}" Opacity="0.65" CornerRadius="8" IsHitTestVisible="False"/>
+
+                                                                <!-- Само всплывающее меню Windows -->
+                                                                <Border x:Name="MenuPreviewPopup" Margin="14,6,8,0" Background="{StaticResource Surface2}"
+                                                                        BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="5">
+                                                                    <StackPanel>
+                                                                        <!-- Верхняя панель быстрых действий Windows 11 -->
+                                                                        <StackPanel x:Name="MenuPreviewWin11Bar">
+                                                                            <UniformGrid Columns="5" Margin="2,1,2,2">
+                                                                                <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Вырезать">
+                                                                                    <TextBlock Text="&#xE8C6;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                                </Border>
+                                                                                <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Копировать">
+                                                                                    <TextBlock Text="&#xE8C8;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                                </Border>
+                                                                                <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Переименовать">
+                                                                                    <TextBlock Text="&#xE8AC;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                                </Border>
+                                                                                <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Поделиться">
+                                                                                    <TextBlock Text="&#xE72D;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                                </Border>
+                                                                                <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Удалить">
+                                                                                    <TextBlock Text="&#xE74D;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                                </Border>
+                                                                            </UniformGrid>
+                                                                            <Border Height="1" Background="{StaticResource Line}" Margin="6,2,6,3"/>
+                                                                        </StackPanel>
+
+                                                                        <!-- Пункты контекстного меню -->
+                                                                        <ScrollViewer x:Name="MenuPreviewScroll" MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                                                            <StackPanel x:Name="MenuPreviewList" Margin="0,0,3,0"/>
+                                                                        </ScrollViewer>
+
+                                                                        <!-- Нижняя строка Windows 11 «Показать дополнительные параметры» -->
+                                                                        <StackPanel x:Name="MenuPreviewWin11Footer">
+                                                                            <Border Height="1" Background="{StaticResource Line}" Margin="6,3,6,2"/>
+                                                                            <Border Padding="8,5" CornerRadius="5" ToolTip="Показать дополнительные параметры (Shift+F10)">
+                                                                                <DockPanel>
+                                                                                    <TextBlock DockPanel.Dock="Right" Text="Shift+F10" FontSize="10" Foreground="{StaticResource Sub}" Opacity="0.7" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                                                                    <TextBlock DockPanel.Dock="Left" Text="&#xE712;" FontFamily="{StaticResource Icons}" FontSize="11.5" Foreground="{StaticResource Sub}" Width="16" TextAlignment="Center" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                                                    <TextBlock Text="Показать дополнительные параметры" FontSize="11.5" Foreground="{StaticResource Sub}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                                </DockPanel>
+                                                                            </Border>
+                                                                        </StackPanel>
+                                                                    </StackPanel>
+                                                                </Border>
+
+                                                                <!-- Чёткий векторный курсор мыши в углу открытия меню -->
+                                                                <Path x:Name="MenuPreviewCursor"
+                                                                      Data="M 0,0 L 0,14 L 3.4,10.8 L 6.1,15.8 L 8.2,14.8 L 5.5,9.8 L 10.2,9.8 Z"
+                                                                      Fill="{StaticResource Text}" Stroke="{StaticResource Side}" StrokeThickness="1.15" StrokeLineJoin="Round"
+                                                                      HorizontalAlignment="Left" VerticalAlignment="Top" Margin="5,-4,0,0" IsHitTestVisible="False"/>
+                                                            </Grid>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </StackPanel>
                                             </Border>
 
-                                            <StackPanel Margin="8,8,8,12">
-                                                <!-- Выбранный объект (файл / папка / диск) или значки рабочего стола -->
-                                                <Grid>
-                                                    <Border x:Name="MenuPreviewTargetTile" HorizontalAlignment="Left" Background="{StaticResource AccentSoft}"
-                                                            BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="5" Padding="8,4" Margin="0,0,0,2">
-                                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                            <TextBlock x:Name="MenuPreviewTargetIcon" Text="&#xE8A5;" FontFamily="{StaticResource Icons}" FontSize="13"
-                                                                       Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                                                            <TextBlock x:Name="MenuPreviewTargetName" Text="Документ.pdf" FontSize="12" FontWeight="SemiBold"
-                                                                       Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                                            <TextBlock x:Name="MenuPreviewTargetMeta" Text="248 КБ" FontSize="10.5"
-                                                                       Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="7,0,0,0"/>
-                                                        </StackPanel>
-                                                    </Border>
+                                            <DockPanel Margin="0,8,0,0">
+                                                <Button x:Name="BtnMenuPreviewHidden" DockPanel.Dock="Right" Style="{StaticResource Link}" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                                                <TextBlock x:Name="MenuPreviewHint" Style="{StaticResource SubText}" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"
+                                                           Text="Нажмите на пункт в меню, чтобы убрать или вернуть его."/>
+                                            </DockPanel>
+                                        </StackPanel>
+                                    </Border>
 
-                                                    <StackPanel x:Name="MenuPreviewDesktopIcons" Orientation="Horizontal" Visibility="Collapsed" Margin="0,0,0,2">
-                                                        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5" Padding="7,4" Margin="0,0,6,0" Opacity="0.88">
-                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                                <TextBlock Text="&#xE7F4;" FontFamily="{StaticResource Icons}" FontSize="11" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                                                <TextBlock Text="Этот ПК" FontSize="10.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
-                                                            </StackPanel>
-                                                        </Border>
-                                                        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="5" Padding="7,4" Opacity="0.88">
-                                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                                <TextBlock Text="&#xE74D;" FontFamily="{StaticResource Icons}" FontSize="11" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                                                <TextBlock Text="Корзина" FontSize="10.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
-                                                            </StackPanel>
-                                                        </Border>
-                                                    </StackPanel>
-                                                </Grid>
+                                    <Border Style="{StaticResource RailDivider}" Margin="0,14,0,14"/>
 
-                                                <!-- Всплывающее меню Windows с тенью + векторный курсор мыши -->
-                                                <Grid Margin="0,2,0,0">
-                                                    <!-- Слой тени отдельно от текста, чтобы ClearType оставался идеально чётким -->
-                                                    <Border x:Name="MenuPreviewPopupShadow" Margin="14,6,0,0" Background="{StaticResource Surface2}" CornerRadius="8" IsHitTestVisible="False">
-                                                        <Border.Effect>
-                                                            <DropShadowEffect Color="{StaticResource SideColor}" BlurRadius="18" Opacity="0.45" ShadowDepth="6" Direction="270"/>
-                                                        </Border.Effect>
-                                                    </Border>
-
-                                                    <!-- Само всплывающее меню Windows -->
-                                                    <Border x:Name="MenuPreviewPopup" Margin="14,6,0,0" Background="{StaticResource Surface2}"
-                                                            BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="4">
-                                                        <StackPanel>
-                                                            <!-- Верхняя панель быстрых действий Windows 11 -->
-                                                            <StackPanel x:Name="MenuPreviewWin11Bar">
-                                                                <UniformGrid Columns="5" Margin="2,1,2,2">
-                                                                    <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Вырезать">
-                                                                        <TextBlock Text="&#xE8C6;" FontFamily="{StaticResource Icons}" FontSize="12.5" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                    </Border>
-                                                                    <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Копировать">
-                                                                        <TextBlock Text="&#xE8C8;" FontFamily="{StaticResource Icons}" FontSize="12.5" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                    </Border>
-                                                                    <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Переименовать">
-                                                                        <TextBlock Text="&#xE8AC;" FontFamily="{StaticResource Icons}" FontSize="12.5" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                    </Border>
-                                                                    <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Поделиться">
-                                                                        <TextBlock Text="&#xE72D;" FontFamily="{StaticResource Icons}" FontSize="12.5" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                    </Border>
-                                                                    <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Удалить">
-                                                                        <TextBlock Text="&#xE74D;" FontFamily="{StaticResource Icons}" FontSize="12.5" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                    </Border>
-                                                                </UniformGrid>
-                                                                <Border Height="1" Background="{StaticResource Line}" Margin="6,2,6,3"/>
-                                                            </StackPanel>
-
-                                                            <!-- Пункты контекстного меню -->
-                                                            <ScrollViewer x:Name="MenuPreviewScroll" MaxHeight="290" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                                                <StackPanel x:Name="MenuPreviewList" Margin="0,0,3,0"/>
-                                                            </ScrollViewer>
-
-                                                            <!-- Нижняя строка Windows 11 «Показать дополнительные параметры» -->
-                                                            <StackPanel x:Name="MenuPreviewWin11Footer">
-                                                                <Border Height="1" Background="{StaticResource Line}" Margin="6,3,6,2"/>
-                                                                <Border Padding="8,5" CornerRadius="5" ToolTip="Показать дополнительные параметры (Shift+F10)">
-                                                                    <DockPanel>
-                                                                        <TextBlock DockPanel.Dock="Right" Text="Shift+F10" FontSize="10" Foreground="{StaticResource Sub}" Opacity="0.7" VerticalAlignment="Center" Margin="6,0,0,0"/>
-                                                                        <TextBlock DockPanel.Dock="Left" Text="&#xE712;" FontFamily="{StaticResource Icons}" FontSize="11.5" Foreground="{StaticResource Sub}" Width="16" TextAlignment="Center" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                                                        <TextBlock Text="Показать дополнительные параметры" FontSize="11.5" Foreground="{StaticResource Sub}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                                    </DockPanel>
-                                                                </Border>
-                                                            </StackPanel>
-                                                        </StackPanel>
-                                                    </Border>
-
-                                                    <!-- Чёткий векторный курсор мыши в углу открытия меню -->
-                                                    <Path x:Name="MenuPreviewCursor"
-                                                          Data="M 0,0 L 0,14 L 3.4,10.8 L 6.1,15.8 L 8.2,14.8 L 5.5,9.8 L 10.2,9.8 Z"
-                                                          Fill="{StaticResource Text}" Stroke="{StaticResource Side}" StrokeThickness="1.15" StrokeLineJoin="Round"
-                                                          HorizontalAlignment="Left" VerticalAlignment="Top" Margin="5,-4,0,0" IsHitTestVisible="False"/>
-                                                </Grid>
-                                            </StackPanel>
-                                        </Grid>
+                                    <!-- 2. Изменения -->
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Button x:Name="BtnMenuApply" DockPanel.Dock="Right" Content="Применить" Style="{StaticResource Primary}"
+                                                    Padding="12,6" FontSize="12" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                                            <TextBlock Text="ИЗМЕНЕНИЯ" Style="{StaticResource RailSecTitle}" Margin="0" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="MenuSelCount" Style="{StaticResource SubText}" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <Button x:Name="BtnMenuSelNone" Content="Отменить изменения" Style="{StaticResource Link}" FontSize="12" HorizontalAlignment="Left" Margin="0,5,0,0" Visibility="Collapsed"/>
                                     </StackPanel>
-                                </Border>
 
-                                <TextBlock x:Name="MenuPreviewHint" Style="{StaticResource SubText}" FontSize="11" Margin="0,7,0,0"
-                                           Text="Нажмите на пункт в меню, чтобы убрать или вернуть его."/>
-                                <Button x:Name="BtnMenuPreviewHidden" Style="{StaticResource Link}" FontSize="12" HorizontalAlignment="Left" Margin="0,5,0,0" Visibility="Collapsed"/>
-                            </StackPanel>
+                                    <Border Style="{StaticResource RailDivider}" Margin="0,14,0,14"/>
+
+                                    <!-- 3. Лишние пункты -->
+                                    <StackPanel>
+                                        <TextBlock Text="ЛИШНИЕ ПУНКТЫ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
+                                        <DockPanel>
+                                            <Button x:Name="BtnMenuJunk" DockPanel.Dock="Right" Content="Убрать лишнее" Style="{StaticResource Primary}" Padding="12,7" VerticalAlignment="Center" Margin="10,0,0,0"
+                                                    ToolTip="Скроет «Поделиться», «Изменить в Paint», Copilot и другие бесполезные пункты."/>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock x:Name="MenuJunkLabel" Text="Лишних пунктов" Style="{StaticResource SubText}" FontSize="11.5"/>
+                                                <TextBlock x:Name="MenuJunkCount" FontFamily="{DynamicResource Display}" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource Text}" Margin="0,1,0,0"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                        <TextBlock x:Name="MenuNote" Style="{StaticResource SubText}" FontSize="11.5" Margin="0,6,0,0" Text="Пункты ваших программ не трогаем."/>
+                                        <TextBlock x:Name="MenuRestartNote" Style="{StaticResource SubText}" Foreground="{StaticResource Warn}" FontSize="12" Margin="0,10,0,0" Visibility="Collapsed"
+                                                   Text="Чтобы изменения стали видны, перезапустите Проводник. Открытые папки закроются."/>
+                                        <Button x:Name="BtnMenuExplorer" Content="Перезапустить Проводник" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
+
+                                    <Border Style="{StaticResource RailDivider}" Margin="0,14,0,14"/>
+
+                                    <!-- 4. Вид меню (Windows 11 / 10) -->
+                                    <Border x:Name="MenuClassicCard" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="0,0,0,14" Margin="0,0,0,14">
+                                        <StackPanel>
+                                            <TextBlock Text="ВИД МЕНЮ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
+                                            <CheckBox x:Name="MenuClassic" Style="{StaticResource Check}" FontSize="13" Content="Меню как в Windows 10"/>
+                                            <TextBlock Style="{StaticResource SubText}" FontSize="11.5" Margin="0,5,0,0" Text="Меню без пункта «Показать дополнительные параметры». Проводник перезапустится."/>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- 5. Разделы и сброс -->
+                                    <StackPanel>
+                                        <TextBlock Text="РАЗДЕЛЫ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
+                                        <StackPanel x:Name="MenuJump"/>
+                                        <Button x:Name="BtnMenuReset" Content="Вернуть все пункты" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </ScrollViewer>
                         </Border>
-                        <Border Style="{StaticResource RailDivider}"/>
-                        <StackPanel>
-                            <TextBlock Text="ЛИШНИЕ ПУНКТЫ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
-                            <TextBlock x:Name="MenuJunkLabel" Text="Лишних пунктов" Style="{StaticResource SubText}" FontSize="12"/>
-                            <TextBlock x:Name="MenuJunkCount" FontFamily="{DynamicResource Display}" FontSize="24" FontWeight="SemiBold" Foreground="{StaticResource Text}" Margin="0,2,0,0"/>
-                            <Button x:Name="BtnMenuJunk" Content="Убрать лишнее" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,10,0,0" Padding="14,8"
-                                    ToolTip="Скроет «Поделиться», «Изменить в Paint», Copilot и другие бесполезные пункты."/>
-                            <TextBlock x:Name="MenuNote" Style="{StaticResource SubText}" FontSize="12" Margin="0,7,0,0" Text="Пункты ваших программ не трогаем."/>
-                            <TextBlock x:Name="MenuRestartNote" Style="{StaticResource SubText}" Foreground="{StaticResource Warn}" Margin="0,12,0,0" Visibility="Collapsed"
-                                       Text="Чтобы изменения стали видны, перезапустите Проводник. Открытые папки закроются."/>
-                            <Button x:Name="BtnMenuExplorer" Content="Перезапустить Проводник" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Visibility="Collapsed"/>
-                        </StackPanel>
-                        <Border Style="{StaticResource RailDivider}"/>
-                        <Border x:Name="MenuClassicCard" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="0,0,0,18" Margin="0,0,0,18">
-                            <StackPanel>
-                                <TextBlock Text="ВИД МЕНЮ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
-                                <CheckBox x:Name="MenuClassic" Style="{StaticResource Check}" FontSize="13" Content="Меню как в Windows 10"/>
-                                <TextBlock Style="{StaticResource SubText}" FontSize="12" Margin="0,6,0,0" Text="Меню без пункта «Показать дополнительные параметры». Проводник перезапустится."/>
-                            </StackPanel>
-                        </Border>
-                        <StackPanel>
-                            <TextBlock Text="РАЗДЕЛЫ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
-                            <StackPanel x:Name="MenuJump"/>
-                            <Button x:Name="BtnMenuReset" Content="Вернуть все пункты" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,10,0,0"/>
-                        </StackPanel>
-                    </StackPanel>
+                    </Grid>
                 </ScrollViewer>
             </local:PageShell>
 

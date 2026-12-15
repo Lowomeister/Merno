@@ -570,11 +570,8 @@ public partial class MainWindow
         if (HomeDisksList == null || HomeStatusList == null) return;
         try
         {
-            var drives = DriveInfo.GetDrives()
-                .Where(d => d.DriveType == DriveType.Fixed && d.IsReady && d.TotalSize > 0)
-                .ToList();
             string sysRoot = System.IO.Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
-
+            List<DriveInfo> drives = new();
             TempsResult? temps = null;
             Dictionary<string, string>? driveModels = null;
             (bool? Active, string Text) act = (null, "");
@@ -584,6 +581,16 @@ public partial class MainWindow
             await Task.Run(() =>
             {
                 Parallel.Invoke(
+                    () =>
+                    {
+                        try
+                        {
+                            drives = DriveInfo.GetDrives()
+                                .Where(d => d.DriveType == DriveType.Fixed && d.IsReady && d.TotalSize > 0)
+                                .ToList();
+                        }
+                        catch { }
+                    },
                     () => { try { temps = Temps.Read(gpu: true, disks: true); } catch { } },
                     () => { try { driveModels = QueryDriveDiskModels(); } catch { } },
                     () => { try { act = WinUpdate.Activation(); } catch { } },

@@ -166,10 +166,25 @@ public partial class MainWindow : Window
 
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(TempGpuEveryMs) };
         timer.Tick += (_, _) => Tick();
-        // Таймер работает, только пока карточка на экране: ушли со страницы или свернули в трей — опрос стоит
-        card.IsVisibleChanged += (_, _) => { if (card.IsVisible) { timer.Start(); Tick(); } else timer.Stop(); };
+        void UpdateTimer()
+        {
+            bool want = card.IsVisible && IsVisible && WindowState != WindowState.Minimized;
+            if (want)
+            {
+                if (!timer.IsEnabled) { timer.Start(); Tick(); }
+            }
+            else if (timer.IsEnabled)
+            {
+                timer.Stop();
+            }
+        }
+        // Таймер работает, только пока карточка реально на экране: ушли со страницы, свернули окно или закрыли — опрос стоит
+        card.IsVisibleChanged += (_, _) => UpdateTimer();
+        StateChanged += (_, _) => UpdateTimer();
+        IsVisibleChanged += (_, _) => UpdateTimer();
         card.Unloaded += (_, _) => timer.Stop();
-        if (card.IsVisible) { timer.Start(); }
+        Closed += (_, _) => timer.Stop();
+        if (card.IsVisible && WindowState != WindowState.Minimized) { timer.Start(); }
         _ = card.Dispatcher.BeginInvoke(new Action(Tick), System.Windows.Threading.DispatcherPriority.Background);
     }
 

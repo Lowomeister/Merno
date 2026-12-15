@@ -141,12 +141,36 @@ public partial class MainWindow
     }
     // ---------- удалить программы ----------
 
+    private readonly Dictionary<Color, SolidColorBrush> _chipBgCache = new();
+
     /// <summary>Цветная метка — только для важного: лишнее, системное, риск.</summary>
-    private Border Chip(string text, string brush) => new Border
+    private Border Chip(string text, string brush)
     {
-        Background = new SolidColorBrush(Color.FromArgb(0x26, ((SolidColorBrush)B(brush)).Color.R, ((SolidColorBrush)B(brush)).Color.G, ((SolidColorBrush)B(brush)).Color.B)),
-        CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 1, 7, 2), Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = B(brush) }
-    };
+        var fg = B(brush);
+        Brush bg;
+        if (fg is SolidColorBrush sb)
+        {
+            if (!_chipBgCache.TryGetValue(sb.Color, out var cached))
+            {
+                cached = new SolidColorBrush(Color.FromArgb(0x26, sb.Color.R, sb.Color.G, sb.Color.B));
+                cached.Freeze();
+                _chipBgCache[sb.Color] = cached;
+            }
+            bg = cached;
+        }
+        else
+        {
+            bg = B("Surface2");
+        }
+        return new Border
+        {
+            Background = bg,
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(7, 1, 7, 2),
+            Margin = new Thickness(10, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = fg }
+        };
+    }
 
 }

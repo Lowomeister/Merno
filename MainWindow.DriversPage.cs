@@ -16,10 +16,18 @@ namespace Merno;
 public partial class MainWindow
 {
     private bool _drvBuilt, _drvSearching, _drvTabsWired;
+    private int _drvGen;
     private List<DriverInfo> _drvOemCache = new();
     private string _drvOemQuery = "";
     private StackPanel? _drvOemList;
     private TextBlock? _drvOemEmpty;
+
+    private static SolidColorBrush AlphaBrush(Color c, byte alpha)
+    {
+        var b = new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B));
+        b.Freeze();
+        return b;
+    }
 
     private void WireDrvTabs()
     {
@@ -88,10 +96,11 @@ public partial class MainWindow
     private Border BuildProblemsBanner(List<DeviceProblem> problems)
     {
         var warnColor = (B("Warn") as SolidColorBrush)?.Color ?? Colors.Gold;
+        var rowDividerBrush = AlphaBrush(warnColor, 45);
         var outer = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(18, warnColor.R, warnColor.G, warnColor.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(115, warnColor.R, warnColor.G, warnColor.B)),
+            Background = AlphaBrush(warnColor, 18),
+            BorderBrush = AlphaBrush(warnColor, 115),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Margin = new Thickness(0, 0, 0, 16)
@@ -99,7 +108,7 @@ public partial class MainWindow
         var root = new StackPanel();
         var head = new Border
         {
-            BorderBrush = new SolidColorBrush(Color.FromArgb(60, warnColor.R, warnColor.G, warnColor.B)),
+            BorderBrush = AlphaBrush(warnColor, 60),
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(14, 7, 14, 7)
         };
@@ -137,7 +146,7 @@ public partial class MainWindow
             var row = new Border
             {
                 Padding = new Thickness(14, 10, 14, 10),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(45, warnColor.R, warnColor.G, warnColor.B)),
+                BorderBrush = rowDividerBrush,
                 BorderThickness = i < problems.Count - 1 ? new Thickness(0, 0, 0, 1) : new Thickness(0)
             };
             var dp = new DockPanel();
@@ -186,7 +195,7 @@ public partial class MainWindow
     }
 
     /// <summary>Hero-панель видеокарты: иконка, название, крупная версия в MonoFont, галочка «Оставить» и плитки версий NVIDIA / защита AMD.</summary>
-    private Border BuildGpuHeroCard(DriverInfo g, bool singleGpu)
+    private Border BuildGpuHeroCard(DriverInfo g, bool singleGpu, out Action refreshRecommendations)
     {
         var (vendor, url) = Drivers.GpuVendor(g.Device + " " + g.Provider);
         var nv = Drivers.NvidiaVersion(g.Version);
@@ -270,8 +279,9 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 10, 0)
         });
-        if (isGoodNv)
-            titleLine.Children.Add(Chip("Проверен для игр", "Ok"));
+        var goodChip = Chip("Проверен для игр", "Ok");
+        goodChip.Visibility = isGoodNv ? Visibility.Visible : Visibility.Collapsed;
+        titleLine.Children.Add(goodChip);
         leftInfo.Children.Add(titleLine);
 
         var metaLine = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
@@ -318,6 +328,12 @@ public partial class MainWindow
 
         RenderGpuBottom(choicesHost, g, vendor, nv);
         root.Children.Add(choicesHost);
+
+        refreshRecommendations = () =>
+        {
+            goodChip.Visibility = vendor == "NVIDIA" && Drivers.IsGood(nv) ? Visibility.Visible : Visibility.Collapsed;
+            RenderGpuBottom(choicesHost, g, vendor, nv);
+        };
 
         card.Child = root;
         return card;
@@ -460,8 +476,8 @@ public partial class MainWindow
         var warnColor = (B("Warn") as SolidColorBrush)?.Color ?? Colors.Gold;
         var strip = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(18, warnColor.R, warnColor.G, warnColor.B)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(95, warnColor.R, warnColor.G, warnColor.B)),
+            Background = AlphaBrush(warnColor, 18),
+            BorderBrush = AlphaBrush(warnColor, 95),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(12, 8, 12, 8),
@@ -523,6 +539,21 @@ public partial class MainWindow
         apply.Click += async (_, _) =>
         {
             bool want = cb.IsChecked == true; string? msg = null;
+            if (!App.IsAdmin)
+            {
+                var job = want ? new ElevatedJob { Apply = new() { t.Id } } : new ElevatedJob { Revert = new() { t.Id } };
+                var jr = await RunElevatedJobAsync(job, want ? "Запрещаю Windows менять драйверы…" : "Снимаю запрет…");
+                if (jr == null) { cb.IsChecked = on; RefreshState(); return; }
+                if (!jr.Ok || !string.IsNullOrWhiteSpace(jr.Message))
+                {
+                    Warn((want ? "Не получилось запретить:\n\n" : "Не получилось снять запрет:\n\n") + (jr.Message ?? "Не удалось выполнить действие."));
+                    cb.IsChecked = on; RefreshState(); return;
+                }
+                on = want;
+                RefreshState();
+                SetStatus(want ? "Готово. Windows больше не будет менять драйверы" : "Готово. Windows снова может ставить драйверы");
+                return;
+            }
             bool started = await Busy(want ? "Запрещаю Windows менять драйверы…" : "Снимаю запрет…", () =>
             {
                 if (want) { using var backupSession = Backup.Session(); try { t.Apply(_ctx); } finally { Backup.Save(); } }
@@ -703,7 +734,7 @@ public partial class MainWindow
             var empty = string.IsNullOrEmpty(_drvOemQuery);
             searchHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             clearBtn.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
-            RenderOemRows();
+            FilterOemRows();
         };
         searchWrap.Children.Add(searchBox);
         searchWrap.Children.Add(searchIc);
@@ -734,33 +765,23 @@ public partial class MainWindow
         };
         DrvOemMain.Children.Add(_drvOemEmpty);
 
-        RenderOemRows();
+        BuildOemRowsOnce();
+        FilterOemRows();
     }
 
-    private void RenderOemRows()
+    private void BuildOemRowsOnce()
     {
         if (_drvOemList == null) return;
         _drvOemList.Children.Clear();
-        var q = (_drvOemQuery ?? "").Trim();
-        var filtered = string.IsNullOrEmpty(q)
-            ? _drvOemCache
-            : _drvOemCache.Where(d =>
-                (d.Device ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)
-                || (d.Class ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)
-                || (d.Provider ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)
-                || (d.Inf ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
-
-        if (_drvOemEmpty != null)
-        {
-            _drvOemEmpty.Text = $"По запросу «{q}» пакетов не найдено.";
-            _drvOemEmpty.Visibility = filtered.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        }
-        if (filtered.Count == 0) return;
-
-        foreach (var d in filtered)
+        foreach (var d in _drvOemCache)
         {
             var drv = d;
-            var row = new Border { Style = (Style)FindResource("RowStatic"), Padding = new Thickness(14, 8, 14, 8) };
+            var row = new Border
+            {
+                Style = (Style)FindResource("RowStatic"),
+                Padding = new Thickness(14, 8, 14, 8),
+                Tag = $"{drv.Device} {drv.Class} {drv.Provider} {drv.Inf}"
+            };
             var dp = new DockPanel();
 
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
@@ -874,7 +895,29 @@ public partial class MainWindow
             row.Child = dp;
             _drvOemList.Children.Add(row);
         }
-        UpdateGroupDividers(_drvOemList);
+    }
+
+    private void FilterOemRows()
+    {
+        if (_drvOemList == null) return;
+        string q = (_drvOemQuery ?? "").Trim();
+        int visible = 0;
+        foreach (UIElement child in _drvOemList.Children)
+        {
+            if (child is not Border row || row.Tag is not string tag) continue;
+            bool show = q.Length == 0 || tag.Contains(q, StringComparison.OrdinalIgnoreCase);
+            row.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            if (show) visible++;
+        }
+        if (_drvOemList.Parent is Border surface)
+            surface.Visibility = visible > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_drvOemEmpty != null)
+        {
+            _drvOemEmpty.Text = $"По запросу «{q}» пакетов не найдено.";
+            _drvOemEmpty.Visibility = visible == 0 && _drvOemCache.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (visible > 0)
+            UpdateGroupDividers(_drvOemList);
     }
 
     private async Task BuildDriversAsync()
@@ -882,30 +925,38 @@ public partial class MainWindow
         if (_drvSearching) return;
         WireDrvTabs();
         _drvBuilt = true; _drvSearching = true;
+        int gen = ++_drvGen;
         try
         {
             SetOwn(BtnDrvRefresh, false);
             Note("Проверяю устройства…");
             DrvMain.Children.Clear();
             DrvOemMain.Children.Clear();
-            // без сведений о компьютере Apps.Fits пропускает всё: иначе на виртуальной видеокарте показались бы программы NVIDIA и AMD
-            for (int i = 0; i < 200 && _ctx.S == null; i++) await Task.Delay(300);
+            // без сведений о компьютере Apps.Fits пропускает всё: ждём короткими шагами (до 3 с), не блокируя сетью
+            for (int i = 0; i < 60 && _ctx.S == null; i++) await Task.Delay(50);
 
-            List<DeviceProblem> problems = new();
-            List<DriverInfo> installed = new();
-            bool listFailed = false;
-            await Task.Run(() =>
-            {
-                problems = Drivers.Problems();
-                var got = Drivers.InstalledOrNull();
-                listFailed = got == null;
-                installed = got ?? new();
-                if (installed.Any(d => d.Class == "Видеокарта"))
-                    Drivers.RefreshCatalog();
-                // сайт NVIDIA спрашиваем, только если видеокарта NVIDIA
-                if (installed.Any(d => d.Class == "Видеокарта" && (d.Device ?? "").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)))
-                    Drivers.RefreshNvidia();
-            });
+            bool laptop = _ctx.S?.Laptop == true;
+            var drvApps = Apps.Load().Where(a => a.tab == "drivers" && (_ctx.S == null || Apps.Fits(a, _ctx.S))).ToList();
+
+            // Все локальные опросы железа, звука и установленных программ — параллельно за один проход, без ожидания HTTP
+            var pnpTask = Task.Run(() => Drivers.ProblemsAndGear());
+            var drvListTask = Task.Run(() => { Drivers.EnsureLocalCaches(); return Drivers.InstalledOrNull(); });
+            var boardTask = Task.Run(() => Drivers.Board(laptop));
+            var soundTask = BuildSoundSectionAsync();
+            var appsTask = drvApps.Count > 0
+                ? Task.Run(() => (Wg: Apps.WingetAvailable(), Installed: Apps.Installed(drvApps)))
+                : Task.FromResult((Wg: _wingetOk, Installed: new HashSet<string>(StringComparer.OrdinalIgnoreCase)));
+
+            await Task.WhenAll(pnpTask, drvListTask, boardTask, soundTask, appsTask);
+
+            var (problems, gear) = await pnpTask;
+            var got = await drvListTask;
+            bool listFailed = got == null;
+            var installed = got ?? new List<DriverInfo>();
+            var board = await boardTask;
+            var soundBlock = await soundTask;
+            var (wgOk, vi) = await appsTask;
+            if (drvApps.Count > 0) _wingetOk = wgOk;
 
             // Подвкладка «Пакеты oem.inf» в опытном режиме
             var third = _settings.Advanced
@@ -936,14 +987,16 @@ public partial class MainWindow
             if (problems.Count > 0)
                 DrvMain.Children.Add(BuildProblemsBanner(problems));
 
-            // 1. Hero-витрина видеокарты
+            // 1. Hero-витрина видеокарты (рисуется мгновенно из кэша/встроенной базы, сеть догружается в фоне)
             var gpus = installed.Where(d => d.Class == "Видеокарта").ToList();
+            var gpuRefreshCallbacks = new List<Action>();
             if (gpus.Count > 0)
             {
                 Border? firstGpuCard = null;
                 foreach (var g in gpus)
                 {
-                    var card = BuildGpuHeroCard(g, gpus.Count == 1);
+                    var card = BuildGpuHeroCard(g, gpus.Count == 1, out var refreshGpu);
+                    gpuRefreshCallbacks.Add(refreshGpu);
                     firstGpuCard ??= card;
                     DrvMain.Children.Add(card);
                 }
@@ -953,16 +1006,21 @@ public partial class MainWindow
                     try { UnregisterName("DrvCardGpu"); } catch { }
                     try { RegisterName("DrvCardGpu", firstGpuCard); } catch { }
                 }
+
+                bool hasNvidia = gpus.Any(d => (d.Device ?? "").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase));
+                _ = Task.Run(() =>
+                {
+                    bool catChanged = Drivers.RefreshCatalogChanged();
+                    bool nvChanged = hasNvidia && Drivers.RefreshNvidiaChanged();
+                    return catChanged || nvChanged;
+                }).ContinueWith(t =>
+                {
+                    if (t.Status != TaskStatus.RanToCompletion || !t.Result || gen != _drvGen) return;
+                    foreach (var cb in gpuRefreshCallbacks) cb();
+                }, TaskScheduler.FromCurrentSynchronizationContext());
             }
 
             // 2. Средний этаж: Звук (слева) | Плата и периферия (справа)
-            var soundBlock = await BuildSoundSectionAsync();
-
-            (string? Title, string? Url) board = (null, null);
-            List<Drivers.GearApp> gear = new();
-            bool laptop = _ctx.S?.Laptop == true;
-            await Task.Run(() => { board = Drivers.Board(laptop); gear = Drivers.Gear(); });
-
             StackPanel? hwCol = null;
             if (board.Title != null || gear.Count > 0)
             {
@@ -1005,12 +1063,9 @@ public partial class MainWindow
                 DrvMain.Children.Add(hwCol);
 
             // 3. Нижний этаж: Программы производителей (компактные плитки с фирменными иконками + floating dock)
-            var drvApps = Apps.Load().Where(a => a.tab == "drivers" && (_ctx.S == null || Apps.Fits(a, _ctx.S))).ToList();
             _drvGrp.Checks.Clear();
             if (drvApps.Count > 0)
             {
-                HashSet<string> vi = new();
-                await Task.Run(() => { _wingetOk = Apps.WingetAvailable(); vi = Apps.Installed(drvApps); });
                 var vendorApps = drvApps.Where(a => !a.tuning).ToList();
                 if (vendorApps.Count > 0)
                 {

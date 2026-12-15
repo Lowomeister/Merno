@@ -20,27 +20,66 @@ public partial class MainWindow
     private sealed class WnItem { public string Text = ""; public string? Page; public string? Target; public bool Removed; public string? Since; }
     private sealed class WnVersion { public string Version = ""; public string Date = ""; public List<WnItem> Items = new(); }
 
-    private static string WnSeenFile => System.IO.Path.Combine(Log.DataDir, "whatsnew-seen.txt");
+    private static string WnSeenFile => System.IO.Path.Combine(Log.WritableDataDir, "whatsnew-seen.txt");
+    private static string WnUserSeenFile => System.IO.Path.Combine(Log.UserDataDir, "whatsnew-seen.txt");
+    private static string WnCommonSeenFile => System.IO.Path.Combine(Log.DataDir, "whatsnew-seen.txt");
+
+    internal static string ReadSeenWhatsNewVersion(params string[] files)
+    {
+        string bestRaw = "";
+        System.Version? bestVer = null;
+        foreach (var file in files)
+        {
+            if (string.IsNullOrWhiteSpace(file)) continue;
+            string text;
+            try
+            {
+                if (!File.Exists(file)) continue;
+                text = File.ReadAllText(file).Trim();
+            }
+            catch { continue; }
+            if (string.IsNullOrEmpty(text)) continue;
+            if (System.Version.TryParse(text, out var parsed))
+            {
+                if (bestVer == null || parsed > bestVer)
+                {
+                    bestVer = parsed;
+                    bestRaw = text;
+                }
+            }
+            else if (string.IsNullOrEmpty(bestRaw))
+            {
+                bestRaw = text;
+            }
+        }
+        return bestRaw;
+    }
+
+    internal static void WriteSeenWhatsNewVersion(string path, string version)
+    {
+        string? dir = System.IO.Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+        AtomicFile.Write(path, version);
+    }
 
     private void InitWhatsNew()
     {
         BtnWhatsNew.Click += (_, _) => ShowWhatsNew();
-        string seen = "";
-        try { if (File.Exists(WnSeenFile)) seen = File.ReadAllText(WnSeenFile).Trim(); } catch { }
+        string seen = ReadSeenWhatsNewVersion(WnUserSeenFile, WnCommonSeenFile);
         if (seen == App.Version) return;
         // доработка той же версии (1.0.0 → 1.0.0.2) — окно не открываем, если в ней нет пункта, помеченного "since" новее виденного
         if (System.Version.TryParse(seen, out var sv) && System.Version.TryParse(App.Version, out var cv)
             && sv.Major == cv.Major && sv.Minor == cv.Minor && sv.Build == cv.Build
             && !LoadWhatsNew().SelectMany(x => x.Items).Any(it => System.Version.TryParse(it.Since, out var iv) && iv > sv))
         {
-            try { File.WriteAllText(WnSeenFile, App.Version); } catch { }
+            try { WriteSeenWhatsNewVersion(WnSeenFile, App.Version); } catch { }
             return;
         }
         _wnPending = true;
         Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
             _wnPending = false;
-            try { File.WriteAllText(WnSeenFile, App.Version); } catch { }
+            try { WriteSeenWhatsNewVersion(WnSeenFile, App.Version); } catch { }
             ShowWhatsNew();
         }));
     }

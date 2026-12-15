@@ -324,24 +324,36 @@ public partial class MainWindow
     }
 
     // ---------- список настроек ----------
-    private async Task BuildTweaksAsync()
+    private Task BuildTweaksAsync() => BuildTweaksAsync(precomputedState: null, precomputedChosen: null);
+
+    private async Task BuildTweaksAsync(Dictionary<string, (bool ok, bool applied)>? precomputedState, bool? precomputedChosen)
     {
         int gen = ++_genTweaks;
         try
         {
         var s = _ctx.S;
-        bool chosen = false;
-        var state = await Task.Run(() =>
+        bool chosen = precomputedChosen ?? false;
+        Dictionary<string, (bool ok, bool applied)> state;
+        if (precomputedState != null)
         {
-            // копии отката читаются с диска — не в потоке окна
-            try { chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { }
-            return _tweaks.ToDictionary(t => t.Id, t =>
+            state = precomputedState;
+            if (!precomputedChosen.HasValue)
+                chosen = await Task.Run(() => { try { return AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { return false; } });
+        }
+        else
+        {
+            state = await Task.Run(() =>
             {
-                bool ok = false, applied = false;
-                try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); } catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
-                return (ok, applied);
+                // копии отката читаются с диска — не в потоке окна
+                try { chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { }
+                return _tweaks.ToDictionary(t => t.Id, t =>
+                {
+                    bool ok = false, applied = false;
+                    try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); } catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
+                    return (ok, applied);
+                });
             });
-        });
+        }
         if (gen != _genTweaks) return;
         _state = state;
         if (_homeChecked)
@@ -718,6 +730,31 @@ public partial class MainWindow
         return (null, "Готово. Часть изменений заработает после перезагрузки.");
     }
 
+    /// <summary>Перепроверяет только изменённые настройки вместо повторного прохода по всему каталогу.</summary>
+    private async Task RefreshTweaksSubsetAsync(IEnumerable<Tweak> changedTweaks)
+    {
+        var changedList = changedTweaks?.DistinctBy(t => t.Id).ToList() ?? new List<Tweak>();
+        if (_state.Count < _tweaks.Count || changedList.Count == 0)
+        {
+            await BuildTweaksAsync();
+            return;
+        }
+        var s = _ctx.S;
+        var updated = new Dictionary<string, (bool ok, bool applied)>(_state);
+        bool chosen = false;
+        await Task.Run(() =>
+        {
+            try { chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { }
+            foreach (var t in changedList)
+            {
+                bool ok = false, applied = false;
+                try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); } catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
+                updated[t.Id] = (ok, applied);
+            }
+        });
+        await BuildTweaksAsync(updated, chosen);
+    }
+
     /// <summary>«Применить»: включить новые галочки, выключить снятые.</summary>
     private async Task ApplyTweaksAsync()
     {
@@ -742,9 +779,9 @@ public partial class MainWindow
             foreach (var t in sel.Concat(undo)) _tweakSel.Remove(t.Id);
             if (NeedsAppxRefresh(sel, undo))
                 await Task.Run(() => _ctx.RefreshAppx(force: true));
-            await BuildTweaksAsync();
+            await RefreshTweaksSubsetAsync(sel.Concat(undo));
             UpdatePlan();
-            if (_ready) BuildStartup();
+            MarkStartupDirty();
             var (dlg, status) = SummarizeElevatedApplyResult(sel.Count, undo.Count, r);
             if (dlg != null) Warn(dlg);
             SetStatus(status);
@@ -794,10 +831,10 @@ public partial class MainWindow
         foreach (var t in sel.Concat(undo)) _tweakSel.Remove(t.Id);
         // список перестраивается на месте: прокрутка и фильтр остаются
         double offset = TweakScroll.VerticalOffset;
-        await BuildTweaksAsync();
+        await RefreshTweaksSubsetAsync(sel.Concat(undo));
         _ = Dispatcher.BeginInvoke(() => TweakScroll.ScrollToVerticalOffset(offset), System.Windows.Threading.DispatcherPriority.Loaded);
         UpdatePlan();
-        if (_ready) BuildStartup();
+        MarkStartupDirty();
         var summary = SummarizeApplyResult(sel.Count, applied.Count, reverted.Count, failedApply, failedRevert, applied.Any(t => t.Reboot));
         if (summary.DialogMessage != null) Warn(summary.DialogMessage);
         SetStatus(summary.StatusText);

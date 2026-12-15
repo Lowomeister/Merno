@@ -50,7 +50,7 @@ public partial class MainWindow
     private void UpdateBanner()
     {
         if (_waterTimer == null) return;
-        bool want = HomeStateCard.IsVisible && IsVisible && WindowState != WindowState.Minimized;
+        bool want = !_isResizing && HomeStateCard.IsVisible && IsVisible && WindowState != WindowState.Minimized;
         if (want == _bannerRunning) return;
         _bannerRunning = want;
         if (want) _waterTimer.Start(); else _waterTimer.Stop();

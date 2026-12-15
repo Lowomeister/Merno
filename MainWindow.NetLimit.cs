@@ -84,7 +84,10 @@ public partial class MainWindow
                 SelectNetLimit(pending.Value);
                 hasPending = true;
             }
-            _ = SyncNetLimitAsync(hasPending);
+            bool hasStateFile = !string.IsNullOrEmpty(Log.DataDir)
+                && System.IO.File.Exists(System.IO.Path.Combine(Log.DataDir, "netlimit.json"));
+            if (hasPending || _settings.DownloadLimitMbps > 0 || _settings.WingetDoByMerno || _settings.NetLimitByMerno || hasStateFile)
+                _ = SyncNetLimitAsync(hasPending);
         }
     }
 
@@ -149,23 +152,41 @@ public partial class MainWindow
             NetLimit.Mbps = val;
             return;
         }
-        if (!App.IsAdmin)
-        {
-            SelectNetLimit(old);
-            NetLimit.SavePending(val);
-            Elevation.Ensure("Ограничение скорости скачивания");
-            if (!App.ForceExit) NetLimit.ClearPending();
-            return;
-        }
         _netLimitApplying = true;
         try
         {
             NetLimit.Result result;
-            try { result = await Task.Run(() => NetLimit.ApplySystem(val, _settings.WingetDoByMerno, _settings.NetLimitByMerno)); }
-            catch (Exception ex)
+            if (!App.IsAdmin)
             {
-                Log.Warn("Ограничение скорости: " + ex.Message);
-                result = new(false, _settings.WingetDoByMerno, _settings.NetLimitByMerno);
+                var jr = await RunElevatedJobAsync(
+                    new ElevatedJob
+                    {
+                        NetLimit = new NetLimitCommand
+                        {
+                            Mbps = val,
+                            WingetByMerno = _settings.WingetDoByMerno,
+                            NetLimitByMerno = _settings.NetLimitByMerno
+                        }
+                    },
+                    val == 0 ? "Снимаю ограничение скорости…" : $"Ограничиваю скорость до {val} Мбит/с…");
+                if (jr == null)
+                {
+                    SelectNetLimit(old);
+                    return;
+                }
+                result = new(
+                    jr.Ok && string.IsNullOrWhiteSpace(jr.Message),
+                    jr.NetLimitWingetByMerno ?? _settings.WingetDoByMerno,
+                    jr.NetLimitDoByMerno ?? _settings.NetLimitByMerno);
+            }
+            else
+            {
+                try { result = await Task.Run(() => NetLimit.ApplySystem(val, _settings.WingetDoByMerno, _settings.NetLimitByMerno)); }
+                catch (Exception ex)
+                {
+                    Log.Warn("Ограничение скорости: " + ex.Message);
+                    result = new(false, _settings.WingetDoByMerno, _settings.NetLimitByMerno);
+                }
             }
             _settings.WingetDoByMerno = result.WingetByMerno;
             _settings.NetLimitByMerno = result.DoByMerno;
@@ -180,6 +201,7 @@ public partial class MainWindow
                 return;
             }
             _settings.DownloadLimitMbps = val;
+            NetLimit.Mbps = val;
             _settings.Save();
             SetStatus(val == 0 ? "Скорость скачивания больше не ограничена" : $"Скорость скачивания ограничена: {val} Мбит/с");
         }

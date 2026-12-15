@@ -34,6 +34,11 @@ public partial class MainWindow : Window
     private Storyboard? _spin;
     private AppSettings _settings = new();
     private bool _appsBuilt;
+    private bool _tweaksBuilt, _cleanBuilt, _systemBuilt, _startupBuilt;
+    private Task? _appxInitTask;
+    private bool _isResizing;
+    private bool? _homeCardTight;
+    private System.Windows.Threading.DispatcherTimer? _tourResizeTimer;
     private int _tourStep;
     // Обучение: главная (проверка, мастер, мой компьютер), верхние хабы, поиск, строка состояния, справка/настройки и откат. Цели — TourTarget, что открыть — TourOpen.
     private static readonly (string Title, string Text)[] TourSteps =
@@ -61,17 +66,34 @@ public partial class MainWindow : Window
         VerText.Text = App.Version;
         Title = $"Merno {App.Version}";
         Log.Written += OnLog;
-        PageLog.IsVisibleChanged += (_, _) => { if (PageLog.IsVisible && _logStale) Dispatcher.BeginInvoke(RefreshLogBox, System.Windows.Threading.DispatcherPriority.Background); };
+        PageLog.IsVisibleChanged += (_, _) =>
+        {
+            _logVisible = PageLog.IsVisible;
+            if (_logVisible && _logStale) Dispatcher.BeginInvoke(RefreshLogBox, System.Windows.Threading.DispatcherPriority.Background);
+        };
         Apps.Progress += OnAppProgress;   // ход установки/обновления программ — в строку состояния (MainWindow.Apps.cs)
         FitToWorkArea();
-        SourceInitialized += (_, _) => DarkTitleBar(this);
+        SourceInitialized += (_, _) =>
+        {
+            DarkTitleBar(this);
+            var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
+            source?.AddHook(WndProcResizeHook);
+        };
+        _settings = AppSettings.Load();
+        _settingsLoaded = true;
+        _activeThemeId = _settings.Theme;
         ApplyThemeLogo();   // значок в цветах темы (MainWindow.Look.cs)
+        ShowStartupSplash();   // плавный стартовый экран (пропускается в --shot) — MainWindow.Splash.cs
         Loaded += (_, _) => Fire(InitAsync, "Запуск");
         // новое окно после смены темы — сразу там, где тему выбирали (MainWindow.Look.cs)
         Loaded += (_, _) => { if (OpenLookOnStart) { NavSettings.IsChecked = true; SetTabLook.IsChecked = true; } };
         if (ShotDir != null) Loaded += (_, _) => Fire(RunShotsAsync, "Снимки");   // служебный режим --shot (MainWindow.Shots.cs)
-        foreach (var rb in new[] { ProfRec, ProfGame, ProfMin }) rb.Checked += (_, _) => UpdatePlan();
-        SizeChanged += (_, _) => { if (Tour.Visibility == Visibility.Visible) ShowTour(); };
+        SizeChanged += (_, _) =>
+        {
+            if (Tour.Visibility != Visibility.Visible) return;
+            if (_isResizing) ScheduleTourResize();
+            else ShowTour();
+        };
 
         // навигация
         foreach (var (nav, page) in new (RadioButton, FrameworkElement)[] {
@@ -89,7 +111,7 @@ public partial class MainWindow : Window
         BtnBack.Click += (_, _) => GoBack();
         BtnForward.Click += (_, _) => GoForward();
         // плитки «Инструментов»: 2 или 3 колонки (6 плиток всегда ложатся ровной сеткой 2×3 или 3×2)
-        ToolList.SizeChanged += (_, e) => { int n = e.NewSize.Width < 700 ? 2 : 3; if (ToolList.Columns != n) ToolList.Columns = n; };
+        ToolList.SizeChanged += (_, e) => { if (!e.WidthChanged) return; int n = e.NewSize.Width < 700 ? 2 : 3; if (ToolList.Columns != n) ToolList.Columns = n; };
         // Alt+← / Alt+→ и боковые кнопки мыши «назад» / «вперёд»
         PreviewKeyDown += (_, e) =>
         {
@@ -115,7 +137,6 @@ public partial class MainWindow : Window
         NavHome.Click += (_, _) => { if (PageHome.Visibility != Visibility.Visible && PageFirstRun.Visibility != Visibility.Visible) ShowPage(HomeStart()); };
         BtnOpenRollback.Click += (_, _) => ShowPageByName("PageRollback");
         LinkHomeHistory.Click += (_, _) => ShowPageByName("PageRollback");
-        HomeClean.Checked += (_, _) => UpdatePlan(); HomeClean.Unchecked += (_, _) => UpdatePlan();
         BtnOpenLog.Click += (_, _) => ShowPageByName("PageLog");
         // «Откат» и «Журнал» открываются из «Настроек»
         void ToSettings() => ShowPage(PageSettings);
@@ -162,8 +183,6 @@ public partial class MainWindow : Window
         TourNext.Click += (_, _) => { if (TourNext.IsEnabled) NextTour(); };
         TourSkip.Click += (_, _) => EndTour();
         AboutText.Text = $"Merno {App.Version}";
-        _settings = AppSettings.Load();
-        _settingsLoaded = true;
         if (!App.IsAdmin)
         {
             AdminBanner.Visibility = Visibility.Visible;
@@ -206,13 +225,15 @@ public partial class MainWindow : Window
         SetOwn(BtnRuntimeAll, false);   // доступны после проверки
 
         BtnCheck.Click += (_, _) => Fire(CheckAsync, "Проверка");
-        SizeChanged += (_, _) => AutoSide();
         InitHubs();     // H2 5-Hub header & Concept 3 HubSubNav (MainWindow.Hubs.cs)
         InitNavFit();   // адаптивная ширина шапки и HubSubNav (MainWindow.NavFit.cs)
         // узкий баннер: картинка меньше, кнопка «Проверить» уходит под текст
         HomeStateCard.SizeChanged += (_, e) =>
         {
+            if (!e.WidthChanged) return;
             bool tight = e.NewSize.Width < 640;
+            if (_homeCardTight == tight) return;
+            _homeCardTight = tight;
             HomeArtCol.Width = new GridLength(tight ? 150 : 220);
             DockPanel.SetDock(BtnCheck, tight ? Dock.Bottom : Dock.Right);
             BtnCheck.HorizontalAlignment = tight ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
@@ -299,6 +320,47 @@ public partial class MainWindow : Window
     }
 
     // ================================================================== ИНФРАСТРУКТУРА
+    private const int WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
+
+    private IntPtr WndProcResizeHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_ENTERSIZEMOVE)
+        {
+            _isResizing = true;
+            UpdateBanner();
+        }
+        else if (msg == WM_EXITSIZEMOVE)
+        {
+            _isResizing = false;
+            UpdateBanner();
+            FlushNavFitAfterResize();
+            if (Tour.Visibility == Visibility.Visible)
+            {
+                _tourResizeTimer?.Stop();
+                ShowTour();
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    private void ScheduleTourResize()
+    {
+        if (_tourResizeTimer == null)
+        {
+            _tourResizeTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
+            {
+                Interval = TimeSpan.FromMilliseconds(24)
+            };
+            _tourResizeTimer.Tick += (_, _) =>
+            {
+                _tourResizeTimer.Stop();
+                if (Tour.Visibility == Visibility.Visible) ShowTour();
+            };
+        }
+        if (!_tourResizeTimer.IsEnabled)
+            _tourResizeTimer.Start();
+    }
+
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
     private static void DarkTitleBar(Window w)
     {
@@ -445,10 +507,11 @@ public partial class MainWindow : Window
         // «Откат» и «Журнал» — часть «Настроек»: подсвечиваем их в меню
         if ((page == PageRollback || page == PageLog) && NavSettings.IsChecked != true)
         { _navSync = true; try { NavSettings.IsChecked = true; } finally { _navSync = false; } }
-        if (page == PageHome) { HomeTabOpt.IsChecked = true; if (_ready) BuildHomeRecent(); OnFirstRunShown(); }
+        if (page == PageHome) { HomeTabOpt.IsChecked = true; if (_ready) BuildHomeRecent(); }
         if (page == PageSystem)
         {
             SysTabPc.IsChecked = true;
+            EnsureSystemBuilt();
             BuildMonitors();   // частота могла поменяться — читаем заново (MainWindow.Monitor.cs)
             if (!_sysTempsBuilt) { _sysTempsBuilt = true; AddTempsBlock(SysTemps); }   // живая температура (MainWindow.Temps.cs)
         }
@@ -464,21 +527,23 @@ public partial class MainWindow : Window
         if ((page == PageApps || page == PageAppUpdates) && !_appsBuilt) Fire(BuildAppsAsync, "Программы");
         if (page == PageRuntime && !_runtimeBuilt) Fire(BuildRuntimeAsync, "Компоненты");
         if (page == PageStore) Fire(BuildStoreAsync, "Приложения Windows");
-        if (page == PageMenu) Fire(BuildMenuAsync, "Контекстное меню");
-        if (page == PageClean) OnCleanShown();   // MainWindow.Clean.cs: пересортировка и подсчёт размера в фоне
+        if (page == PageMenu && _menuItems.Count == 0) Fire(BuildMenuAsync, "Контекстное меню");
+        if (page == PageTweaks && !_tweaksBuilt) Fire(EnsureTweaksBuiltAsync, "Настройки Windows");
+        if (page == PageClean) { EnsureCleanBuilt(); OnCleanShown(); }   // MainWindow.Clean.cs: пересортировка и подсчёт размера в фоне
         if (page == PageDrivers)
         {
             if (DrvTabWin.IsChecked == true) Fire(BuildWinTabAsync, "Windows");
             else if (!_drvBuilt) Fire(BuildDriversAsync, "Драйверы");
         }
         if (page == PageHome) Fire(RefreshPendingAsync, "Что осталось сделать");
-        if (page == PageStartup && _ready) BuildStartup();
+        if (page == PageStartup && (_ready || !_startupBuilt)) { _startupBuilt = true; BuildStartup(); }
         SyncHubState(page);
     }
 
     private const int LogKeep = 1500;
     private readonly Queue<string> _logLines = new();
-    private bool _logStale = true;
+    private volatile bool _logStale = true;
+    private volatile bool _logVisible;
     private int _logBoxLines;
 
     private void RefreshLogBox()
@@ -500,6 +565,11 @@ public partial class MainWindow : Window
         {
             _logLines.Enqueue(shown);
             while (_logLines.Count > LogKeep) _logLines.Dequeue();
+        }
+        if (!_logVisible && level == LogLevel.Skip)
+        {
+            _logStale = true;
+            return;
         }
         Dispatcher.BeginInvoke(() =>
         {
@@ -643,38 +713,91 @@ public partial class MainWindow : Window
     }
 
     // ================================================================== ЗАПУСК
+    private void EnsureSystemBuilt()
+    {
+        if (_systemBuilt || _ctx.S == null) return;
+        _systemBuilt = true;
+        BuildSystem();
+    }
+
+    private void EnsureCleanBuilt()
+    {
+        if (_cleanBuilt) return;
+        _cleanBuilt = true;
+        BuildCleanList();
+    }
+
+    private async Task EnsureTweaksBuiltAsync()
+    {
+        if (_tweaksBuilt) return;
+        _tweaksBuilt = true;
+        if (_appxInitTask != null)
+        {
+            try { await _appxInitTask; } catch { }
+        }
+        await BuildTweaksAsync();
+        UpdatePlan();
+    }
+
     private async Task InitAsync()
     {
         SetBusy(true, "Смотрю, что у вас за компьютер…");
+        UpdateSplashStatus("Собираю сведения о системе…");
         string done = "Готово к работе";
         try
         {
             Log.Skip($"Merno {App.Version} запущен. Журнал: {Log.LogFile}");
             BtnGo.Style = (Style)FindResource("Big");
             SetMark(1, 1); SetMark(2, 0); SetMark(3, 0);
-            try { await Task.Run(() => { _ctx.S = SysInfo.Collect(); _ctx.RefreshAppx(); }); }
+
+            // Параллельный сбор независимых данных: железо/реестр, список Appx и проверка «Осталось доделать»
+            var sysTask = Task.Run(SysInfo.Collect);
+            _appxInitTask = Task.Run(() =>
+            {
+                try { _ctx.RefreshAppx(); }
+                catch (Exception ex) { Log.Skip("Appx: " + ex.Message); }
+            });
+            var pendingTask = RefreshPendingAsync();
+
+            try
+            {
+                var completed = await Task.WhenAny(sysTask, Task.Delay(TimeSpan.FromSeconds(12)));
+                if (completed == sysTask) _ctx.S = await sysTask;
+                else
+                {
+                    _ = sysTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                    Log.Warn("Сведения о компьютере собираются слишком долго; продолжаю запуск.");
+                    done = "Часть сведений о компьютере не успела загрузиться. Нажмите «Проверить».";
+                }
+            }
             catch (Exception ex) { Log.Warn("Сведения о компьютере: " + ex.Message); Log.Skip(ex.ToString()); done = "Не получилось узнать сведения о компьютере. Нажмите «Проверить»."; }
+
             if (_ctx.S != null)
             {
                 HomeSys.Text = _ctx.S.OneLine() + "  •  " + System.Text.RegularExpressions.Regex.Replace(_ctx.S.OS ?? "", @"\s*\(сборка.*\)", "").Trim();
                 if (_ctx.S.IsVM) Log.Warn("Обнаружена виртуальная машина. Часть настроек недоступна");
             }
+
+            UpdateSplashStatus("Готовлю главную страницу…");
             BuildHwTags();
-            await BuildTweaksAsync();
-            BuildCleanList();
-            BuildSystem();
-            BuildStartup();
-            UpdatePlan();
             UpdateIssueHealth();
             UpdateHomeState();
             BuildHomeRecent();
-            await RefreshPendingAsync();
+            await pendingTask;
+            UpdatePlan();
             _ready = true;
-            OnFirstRunShown();   // «Настройка Windows» на «Главной» (MainWindow.FirstRun.cs)
+            DismissStartupSplash();
             if (!_settings.Onboarded && ShotDir == null) StartTour();
             else HelpLine.Visibility = Visibility.Collapsed;
+
+            // Фоновый прогрев «Настроек Windows» после первого показа Главной (для UpdatePlan и быстрого открытия раздела)
+            _ = Dispatcher.BeginInvoke(() => Fire(EnsureTweaksBuiltAsync, "Настройки Windows"), System.Windows.Threading.DispatcherPriority.Background);
         }
-        finally { SetBusy(false, done); }
+        finally
+        {
+            DismissStartupSplash();
+            SetBusy(false, done);
+        }
     }
 
     // ================================================================== ГЛАВНАЯ
@@ -1019,7 +1142,7 @@ public partial class MainWindow : Window
         if (!_sysHeroWired)
         {
             _sysHeroWired = true;
-            SysHeroCard.SizeChanged += (_, _) => LayoutSysHero();
+            SysHeroCard.SizeChanged += (_, e) => { if (e.WidthChanged) LayoutSysHero(); };
         }
 
         string cpu = System.Text.RegularExpressions.Regex.Replace(s.Cpu ?? "", @"\s+\d+-Core Processor|\(R\)|\(TM\)|CPU @.*$", "").Trim();
@@ -1184,10 +1307,11 @@ public partial class MainWindow : Window
     private void BuildSystem()
     {
         var s = _ctx.S; if (s == null) return;
+        _systemBuilt = true;
         if (!_sysSplitWired && SysCards != null)
         {
             _sysSplitWired = true;
-            SysCards.SizeChanged += (_, _) => LayoutSysSplit();
+            SysCards.SizeChanged += (_, e) => { if (e.WidthChanged) LayoutSysSplit(); };
         }
         BuildSysHero(s);
         SysIssues.Children.Clear(); SysColL.Children.Clear(); SysColR.Children.Clear();
