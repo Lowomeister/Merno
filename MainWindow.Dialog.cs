@@ -43,7 +43,7 @@ public partial class MainWindow
         Button? cancelBtn = null;
         if (cancel != null)
         {
-            cancelBtn = new Button { Content = cancel, MinWidth = 96, IsCancel = true };
+            cancelBtn = new Button { Content = cancel, Style = (Style)FindResource("Outline"), MinWidth = 96, IsCancel = true };
             btns.Children.Add(cancelBtn);
         }
         else okBtn.IsCancel = true;   // Esc закрывает и сообщение

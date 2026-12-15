@@ -484,7 +484,7 @@ public partial class MainWindow
             HomeRecent.Children.Add(dp);
         }
         if (HomeRecent.Children.Count == 0)
-            HomeRecent.Children.Add(new TextBlock { Text = "Пока ничего не менялось.\nПосле оптимизации здесь появится запись. Сохранённые настройки можно будет вернуть.", Style = (Style)FindResource("SubText"), TextWrapping = TextWrapping.Wrap });
+            HomeRecent.Children.Add(new TextBlock { Text = "Пока ничего не менялось.\nПосле настройки или изменений здесь появится запись. Сохранённые настройки можно будет вернуть.", Style = (Style)FindResource("SubText"), TextWrapping = TextWrapping.Wrap });
         RefreshHomeStatusFromCache();
         RenderHomeUpdates();
     }
@@ -492,7 +492,7 @@ public partial class MainWindow
     /// <summary>Прозрачность: заранее показать, что именно поменяет выбранный режим. Ничего не меняет.</summary>
     private void UpdatePlan()
     {
-        if (_ctx.S == null || PlanList == null) return;
+        if (_ctx.S == null || PlanList == null || Wizard.Visibility != Visibility.Visible) return;
         string profile = ProfGame.IsChecked == true ? "gaming" : ProfMin.IsChecked == true ? "minimal" : "recommended";
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         var list = _tweaks.Where(t => ids.Contains(t.Id) && t.Risk < 2 && t.CanRevert && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied).ToList();

@@ -70,7 +70,7 @@ public partial class MainWindow
 
         BtnScan.Click += (_, _) => Fire(ScanAsync, "Очистка");
         BtnClean.Click += (_, _) => Fire(CleanAsync, "Очистка");
-        CleanLogLink.Click += (_, _) => NavLog.IsChecked = true;
+        CleanLogLink.Click += (_, _) => ShowPageByName("PageLog");
         BtnDiskAnalyze.Click += (_, _) => Fire(() => AnalyzeDiskAsync(_selectedAnalyzeDrive), "Анализ диска");
         BtnDiskAnalyzeEmpty.Click += (_, _) => Fire(() => AnalyzeDiskAsync(_selectedAnalyzeDrive), "Анализ диска");
         BtnPresetSafe.Click += (_, _) => ApplyCleanPreset(c => c.Default);
@@ -515,7 +515,7 @@ public partial class MainWindow
         foreach (var box in _cleanSizeBox.Values) StopSpinners(box);
         CleanList.Children.Clear(); _cleanChecks.Clear(); _cleanSizes.Clear(); _cleanSizeBox.Clear();
 
-        CleanPaneTitle.Text = $"УМНАЯ ОЧИСТКА · {_clean.Count} {Plural(_clean.Count, "КАТЕГОРИЯ", "КАТЕГОРИИ", "КАТЕГОРИЙ").ToUpperInvariant()}";
+        CleanPaneTitle.Text = $"ОЧИСТКА · {_clean.Count} {Plural(_clean.Count, "КАТЕГОРИЯ", "КАТЕГОРИИ", "КАТЕГОРИЙ").ToUpperInvariant()}";
 
         var groups = new[] { (true, "МОЖНО СМЕЛО УДАЛИТЬ"), (false, "ПО ЖЕЛАНИЮ") };
         bool firstGroup = true;

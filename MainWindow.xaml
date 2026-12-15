@@ -193,7 +193,7 @@
                                              ToolTip="Состояние системы, рекомендации и быстрые действия"/>
                                 <RadioButton x:Name="HomeTabPc" Style="{StaticResource SubTab}" GroupName="homeTabs" Content="Мой компьютер"/>
                                 <RadioButton x:Name="HomeTabFirst" Style="{StaticResource SubTab}" GroupName="homeTabs" Content="Мастер настройки"
-                                             ToolTip="Пошаговая настройка Windows: режим, программы, внешний вид, драйверы"/>
+                                             ToolTip="Оптимизация, вид и лишнее, компоненты и программы, драйверы и обновления"/>
                             </StackPanel>
                         </Border>
 
@@ -525,7 +525,7 @@
                                         </Grid.ColumnDefinitions>
 
                                         <TextBlock x:Name="CleanPaneTitle" Grid.Row="0" Grid.Column="0"
-                                                   Text="УМНАЯ ОЧИСТКА · 13 КАТЕГОРИЙ" FontSize="11" FontWeight="SemiBold"
+                                                   Text="ОЧИСТКА · 13 КАТЕГОРИЙ" FontSize="11" FontWeight="SemiBold"
                                                    Foreground="{StaticResource Sub}" VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis"/>
 
@@ -619,8 +619,10 @@
                                         <TextBlock x:Name="DiskAnalyzeStatus" Style="{StaticResource SubText}" FontSize="13"
                                                    TextAlignment="Center" TextWrapping="Wrap"
                                                    Text="Нажмите «Просканировать», чтобы увидеть самые крупные папки на диске C:."/>
-                                        <Button x:Name="BtnDiskAnalyzeEmpty" Content="Просканировать" Style="{StaticResource Outline}"
-                                                FontSize="13" Padding="16,7" HorizontalAlignment="Center" Margin="0,14,0,0"/>
+                                        <Border Visibility="Collapsed">
+                                            <Button x:Name="BtnDiskAnalyzeEmpty" Content="Просканировать" Style="{StaticResource Outline}"
+                                                    FontSize="13" Padding="16,7" HorizontalAlignment="Center" Margin="0,14,0,0"/>
+                                        </Border>
                                     </StackPanel>
 
                                     <ScrollViewer x:Name="DiskAnalyzeScroll" VerticalScrollBarVisibility="Auto"
@@ -699,45 +701,43 @@
 
             <!-- МОЙ КОМПЬЮТЕР -->
             <!-- ПЕРВЫЙ ЗАПУСК: мастер настройки после переустановки Windows (MainWindow.FirstRun.cs) -->
-            <ScrollViewer x:Name="PageFirstRun" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                <local:PageShell x:Name="FirstRunShell" Scrolling="False">
-                    <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
-                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="FrTabOpt" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Обзор" ToolTip="Состояние системы, рекомендации и быстрые действия"/>
-                                <RadioButton x:Name="FrTabPc" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Мой компьютер"/>
-                                <RadioButton x:Name="FrTabFirst" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Мастер настройки" Margin="0" ToolTip="Пошаговая настройка Windows после переустановки"/>
-                            </StackPanel>
-                        </Border>
-                        <DockPanel LastChildFill="False" Margin="0,0,0,12">
-                            <TextBlock DockPanel.Dock="Left" Text="Настройка после переустановки Windows"
-                                       Style="{StaticResource H1}" FontSize="18" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="FirstRunHeaderSub" DockPanel.Dock="Right"
-                                       Text="Пока вы не нажали «Начать настройку», в системе ничего не меняется."
-                                       Style="{StaticResource SubText}" VerticalAlignment="Center" Margin="16,2,0,0"/>
-                        </DockPanel>
-                        <UniformGrid x:Name="FirstRunStepper" Columns="4" Margin="0,0,-8,2"/>
-                    </StackPanel>
-                    <StackPanel local:PageShell.Part="Main" Margin="0,0,0,24">
-                        <StackPanel x:Name="FirstRunPanel"/>
-                    </StackPanel>
-                    <StackPanel local:PageShell.Part="Side" Margin="0,0,0,24">
-                        <StackPanel x:Name="FirstRunSide"/>
-                    </StackPanel>
-                </local:PageShell>
-            </ScrollViewer>
+            <local:PageShell x:Name="PageFirstRun" Visibility="Collapsed">
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
+                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="FrTabOpt" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Обзор" ToolTip="Состояние системы, рекомендации и быстрые действия"/>
+                            <RadioButton x:Name="FrTabPc" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Мой компьютер"/>
+                            <RadioButton x:Name="FrTabFirst" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Мастер настройки" Margin="0" ToolTip="Оптимизация, вид и лишнее, компоненты и программы, драйверы и обновления"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="Настройка после переустановки Windows" Style="{StaticResource H1}"/>
+                    <TextBlock x:Name="FirstRunHeaderSub"
+                               Text="Пока вы не нажали «Начать настройку», в системе ничего не меняется."
+                               Style="{StaticResource SubText}" MaxWidth="640" HorizontalAlignment="Left" Margin="0,6,0,14"/>
+                    <UniformGrid x:Name="FirstRunStepper" Columns="1" Margin="0,0,0,2"/>
+                </StackPanel>
+                <ScrollViewer x:Name="FirstRunMainScroll" local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
+                    <StackPanel x:Name="FirstRunPanel" Margin="0,0,0,24"/>
+                </ScrollViewer>
+                <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="FirstRunSide" Margin="0,0,0,24"/>
+                </ScrollViewer>
+            </local:PageShell>
 
             <!-- МОЙ КОМПЬЮТЕР -->
             <ScrollViewer x:Name="PageSystem" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                 <local:PageShell Scrolling="False" SideHidden="True">
                     <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
-                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
+                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
                             <StackPanel Orientation="Horizontal">
                                 <RadioButton x:Name="SysTabOpt" Style="{StaticResource SubTab}" GroupName="sysTabs" Content="Обзор" ToolTip="Состояние системы, рекомендации и быстрые действия"/>
                                 <RadioButton x:Name="SysTabPc" Style="{StaticResource SubTab}" GroupName="sysTabs" Content="Мой компьютер"/>
-                                <RadioButton x:Name="SysTabFirst" Style="{StaticResource SubTab}" GroupName="sysTabs" Content="Мастер настройки" Margin="0" ToolTip="Пошаговая настройка Windows: режим, программы, внешний вид, драйверы"/>
+                                <RadioButton x:Name="SysTabFirst" Style="{StaticResource SubTab}" GroupName="sysTabs" Content="Мастер настройки" Margin="0" ToolTip="Оптимизация, вид и лишнее, компоненты и программы, драйверы и обновления"/>
                             </StackPanel>
                         </Border>
+                        <TextBlock Text="Мой компьютер" Style="{StaticResource H1}"/>
+                        <TextBlock Style="{StaticResource SubText}" MaxWidth="640" HorizontalAlignment="Left" Margin="0,6,0,0"
+                                   Text="Характеристики железа, мониторы, частота экрана и температуры датчиков."/>
                     </StackPanel>
                     <StackPanel local:PageShell.Part="Main" Margin="0,0,0,24">
                         <!-- Зона 1: статус здоровья + копирование + 4-опорная сводка железа -->
@@ -859,9 +859,25 @@
                                                 <Button x:Name="BtnToolsShutdownCancel" Content="Отменить" Style="{StaticResource Ghost}"
                                                         Foreground="{StaticResource Warn}" Padding="10,7" Margin="0,0,8,8" Visibility="Collapsed"/>
                                             </WrapPanel>
+                                            <StackPanel Margin="0,12,0,0">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBox x:Name="ToolsShutdownCustomBox" Grid.Column="0" Height="34" Padding="10,6"
+                                                             VerticalContentAlignment="Center" FontSize="13"
+                                                             ToolTip="Например: 45, 1:30 или 2 ч (от 1 мин до 24 ч)"/>
+                                                    <Button x:Name="BtnToolsShutdownCustom" Grid.Column="1" Content="Задать"
+                                                            Style="{StaticResource Outline}" Padding="14,6" Height="34" Margin="8,0,0,0"/>
+                                                </Grid>
+                                                <TextBlock x:Name="ToolsShutdownCustomHint" Margin="0,6,0,0" FontSize="11.5"
+                                                           Foreground="{StaticResource Sub}" TextWrapping="Wrap"
+                                                           Text="Своё время: например 45 (мин), 1:30 или 2 ч (до 24 ч)"/>
+                                            </StackPanel>
                                         </StackPanel>
                                         <TextBlock VerticalAlignment="Bottom" Margin="0,16,0,0" FontSize="12" Foreground="{StaticResource Sub}" TextWrapping="Wrap"
-                                                   Text="Синхронизирован с быстрым таймером на «Главной». Завершает работу штатной командой Windows."/>
+                                                   Text="Таймер общий с «Главной». Выключает компьютер штатной командой Windows."/>
                                     </DockPanel>
                                 </Border>
                             </Grid>
@@ -919,43 +935,90 @@
                                 </Border>
                             </Grid>
                         </Grid>
+
+                        <!-- Очистка оперативной памяти (аналог Mem Reduct) -->
+                        <StackPanel x:Name="ToolsRamPanel" Margin="0,24,0,0">
+                            <TextBlock Text="ОЧИСТКА ОПЕРАТИВНОЙ ПАМЯТИ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
+                            <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16">
+                                <StackPanel>
+                                    <DockPanel VerticalAlignment="Center">
+                                        <Button x:Name="BtnToolsCleanRam" DockPanel.Dock="Right" Content="Очистить ОЗУ"
+                                                Style="{StaticResource Primary}" Padding="16,8" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                                        <TextBlock DockPanel.Dock="Left" Text="&#xE964;" FontFamily="{StaticResource Icons}" FontSize="18"
+                                                   Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock x:Name="ToolsRamUsage" Text="Оперативная память" FontSize="14" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock x:Name="ToolsRamDetail" Text="Считываю состояние памяти…" FontSize="12"
+                                                       Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <Grid x:Name="ToolsRamBarHost" Height="6" Margin="0,12,0,0">
+                                        <Border Background="{StaticResource Surface2}" CornerRadius="3"/>
+                                        <Border x:Name="ToolsRamBarFill" Background="{StaticResource Accent}" CornerRadius="3"
+                                                HorizontalAlignment="Left" Width="0"/>
+                                    </Grid>
+
+                                    <TextBlock x:Name="ToolsRamResult" Style="{StaticResource SubText}" FontSize="12" Margin="0,10,0,0"
+                                               TextWrapping="Wrap"
+                                               Text="Сбрасывает неиспользуемые рабочие наборы процессов и системный кэш Windows. Требует права администратора."/>
+
+                                    <Border Style="{StaticResource Divider}" Margin="0,14,0,12"/>
+
+                                    <UniformGrid x:Name="ToolsRamAreasGrid" Columns="2" Margin="0,0,-12,-6">
+                                        <CheckBox x:Name="ChkRamWorkingSets" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
+                                                  Content="Рабочие наборы процессов"
+                                                  ToolTip="Выгружает неиспользуемую память запущенных программ (Working Set)"/>
+                                        <CheckBox x:Name="ChkRamSystemCache" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
+                                                  Content="Системный файловый кэш"
+                                                  ToolTip="Очищает кэш файловой системы Windows (System File Cache)"/>
+                                        <CheckBox x:Name="ChkRamStandby" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
+                                                  Content="Резервный список (Standby)"
+                                                  ToolTip="Очищает кэшированные страницы памяти всех приоритетов. Повторный запуск программ может быть чуть медленнее, пока кэш не наберётся снова."/>
+                                        <CheckBox x:Name="ChkRamStandbyLow" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
+                                                  Content="Резервный список низкого приоритета"
+                                                  ToolTip="Очищает кэшированные страницы с нулевым приоритетом (Priority-0 Standby)"/>
+                                        <CheckBox x:Name="ChkRamCombine" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
+                                                  Content="Объединение страниц памяти"
+                                                  ToolTip="Объединяет одинаковые страницы физической памяти (Windows 10/11)"/>
+                                        <CheckBox x:Name="ChkRamModified" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
+                                                  Content="Список изменённых страниц"
+                                                  ToolTip="Сбрасывает изменённые страницы на диск (Modified Page List). Выключено по умолчанию — может вызвать краткое подвисание на 1–2 секунды."/>
+                                    </UniformGrid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
                     <StackPanel>
-                        <TextBlock Text="ОТКАТ ИЗМЕНЕНИЙ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
-                        <TextBlock Text="Что-то сломалось после Merno?" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource Text}" Margin="0,0,0,6" TextWrapping="Wrap"/>
-                        <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Сохранённые настройки можно вернуть. Очистку файлов и удаление приложений отменить нельзя."/>
-                        <Button x:Name="BtnToolsRollback" Content="Откат изменений" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Padding="14,8"/>
-
-                        <Border Style="{StaticResource RailDivider}" Margin="0,18,0,18"/>
-
-                        <TextBlock Text="ЖУРНАЛ MERNO" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
-                        <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" Text="Пошаговая история всех операций и команд, выполненных программой."/>
-                        <Button x:Name="BtnToolsLog" Content="Открыть журнал" HorizontalAlignment="Stretch" Padding="14,8"/>
-
-                        <Border Style="{StaticResource RailDivider}" Margin="0,18,0,18"/>
-
                         <TextBlock Text="ОБРАТНАЯ СВЯЗЬ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
                         <TextBlock Text="Нашли ошибку в Merno?" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource Text}" Margin="0,0,0,6" TextWrapping="Wrap"/>
                         <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" TextWrapping="Wrap" Text="Напишите, что пошло не так. Это поможет нам подготовить исправление."/>
                         <Button x:Name="BtnToolsContact" Content="Сообщить об ошибке" HorizontalAlignment="Stretch" Padding="14,8"/>
+                        <StackPanel Visibility="Collapsed">
+                            <Button x:Name="BtnToolsRollback"/>
+                            <Button x:Name="BtnToolsLog"/>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </local:PageShell>
 
             <!-- БЫСТРЫЙ ДОСТУП -->
             <!-- ПОИСК ПО ВСЕЙ ПРОГРАММЕ (MainWindow.SearchPage.cs) -->
-            <local:PageShell x:Name="PageSearch" Visibility="Collapsed">
+            <local:PageShell x:Name="PageSearch" Visibility="Collapsed" SideHidden="True">
                 <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
                     <TextBlock Text="Поиск" Style="{StaticResource H1}"/>
                     <TextBlock Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextWrapping="Wrap"
                                Text="Введите несколько букв, чтобы найти раздел, настройку, программу или окно Windows."/>
                 </StackPanel>
                 <Grid local:PageShell.Part="Toolbar" Margin="0,0,0,12" Height="38">
-                    <TextBox x:Name="GlobalSearch" Style="{StaticResource SearchBox}"/>
+                    <TextBox x:Name="GlobalSearch" Style="{StaticResource SearchBox}" Padding="36,0,34,0"/>
                     <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                    <TextBlock x:Name="GlobalSearchHint" Text="Например: частота, автозагрузка, Chrome, реестр…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13" VerticalAlignment="Center" Margin="40,0,0,0"/>
+                    <TextBlock x:Name="GlobalSearchHint" Text="Например: частота, автозагрузка, Chrome, реестр…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13" VerticalAlignment="Center" Margin="40,0,36,0" TextTrimming="CharacterEllipsis"/>
+                    <Button x:Name="GlobalSearchClear" Content="&#xE711;" FontFamily="{StaticResource Icons}" FontSize="11" Style="{StaticResource Ghost}"
+                            Padding="8,6" Margin="0,0,4,0" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="Очистить поиск (Esc)" Visibility="Collapsed"/>
                 </Grid>
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0"><StackPanel x:Name="GlobalSearchList" Margin="0,0,0,20"/></ScrollViewer>
             </local:PageShell>
@@ -1057,11 +1120,12 @@
 
             <!-- ОТКАТ -->
             <local:PageShell x:Name="PageRollback" Visibility="Collapsed">
-                <DockPanel local:PageShell.Part="Header" Margin="2,0,0,10">
-                    <Button Content="← Настройки" Style="{StaticResource Link}" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0" x:Name="BackFromRollback" Visibility="Collapsed"/>
-                    <TextBlock FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
+                    <Button Content="← Настройки" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,0,0,6" x:Name="BackFromRollback" Visibility="Collapsed"/>
+                    <TextBlock Text="Откат изменений" Style="{StaticResource H1}"/>
+                    <TextBlock Style="{StaticResource SubText}" MaxWidth="640" HorizontalAlignment="Left" Margin="0,6,0,0"
                                Text="Выберите сохранённую запись, чтобы вернуть настройки Windows как было."/>
-                </DockPanel>
+                </StackPanel>
                 <Border local:PageShell.Part="Main" Style="{StaticResource GroupedSurface}" Margin="0,0,0,20" Padding="4">
                     <ListBox x:Name="BakList" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
                 </Border>
@@ -1078,7 +1142,7 @@
                             <TextBlock Text="ВОССТАНОВЛЕНИЕ WINDOWS" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
                             <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12"
                                        Text="Вернёт Windows к состоянию на выбранную дату, если точка была создана."/>
-                            <Button x:Name="BtnSysRestore" Content="Восстановление системы" HorizontalAlignment="Stretch"/>
+                            <Button x:Name="BtnSysRestore" Content="Восстановление системы" Style="{StaticResource Outline}" HorizontalAlignment="Stretch"/>
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -1087,25 +1151,32 @@
             <!-- ИНСТРУКЦИЯ -->
             <!-- ЧАСТЫЕ ВОПРОСЫ (пункт меню; раньше были внизу «Главной») + подробная инструкция ниже -->
             <local:PageShell x:Name="PageHelp" Visibility="Collapsed">
-                <TextBlock local:PageShell.Part="Header" Margin="2,0,0,10" FontSize="13" Foreground="{StaticResource Sub}"
-                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                           Text="Как начать работу с Merno, обзор разделов и помощь при проблемах."/>
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
+                    <TextBlock Text="Справка" Style="{StaticResource H1}"/>
+                    <TextBlock Style="{StaticResource SubText}" MaxWidth="640" HorizontalAlignment="Left" Margin="0,6,0,0"
+                               Text="Как начать работу с Merno, частые вопросы, обзор разделов и помощь при проблемах."/>
+                </StackPanel>
                 <ScrollViewer x:Name="HelpScroll" local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
                     <StackPanel Margin="0,0,0,24">
                         <TextBlock x:Name="HelpStartHead" Text="КАК НАЧАТЬ" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
-                        <StackPanel x:Name="HelpStart" Margin="0,0,0,18"/>
-                        <TextBlock x:Name="HelpSecHead" Text="ЧТО ЕСТЬ В ПРОГРАММЕ" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
-                        <StackPanel x:Name="HelpSections" Margin="0,0,0,18"/>
-                        <!-- сами вопросы скрыты -->
-                        <TextBlock x:Name="HelpFaqHead" Visibility="Collapsed" Text="ЧАСТЫЕ ВОПРОСЫ" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
-                        <Grid Height="38" Margin="0,0,0,12" Visibility="Collapsed">
+                        <Border Style="{StaticResource GroupedSurface}" Margin="0,0,0,18">
+                            <StackPanel x:Name="HelpStart"/>
+                        </Border>
+                        <TextBlock x:Name="HelpFaqHead" Text="ЧАСТЫЕ ВОПРОСЫ" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
+                        <Grid Height="38" Margin="0,0,0,12">
                             <TextBox x:Name="FaqFilter" Style="{StaticResource SearchBox}"/>
                             <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
                             <TextBlock x:Name="FaqFilterHint" Text="Найти вопрос…" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13" VerticalAlignment="Center" Margin="40,0,0,0"/>
                         </Grid>
-                        <StackPanel x:Name="FaqBox" Visibility="Collapsed"/>
+                        <StackPanel x:Name="FaqBox" Margin="0,0,0,18"/>
+                        <TextBlock x:Name="HelpSecHead" Text="ЧТО ЕСТЬ В ПРОГРАММЕ" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
+                        <Border Style="{StaticResource GroupedSurface}" Margin="0,0,0,18">
+                            <StackPanel x:Name="HelpSections"/>
+                        </Border>
                         <TextBlock x:Name="HelpHead" Text="ЕСЛИ ЧТО-ТО ПОШЛО НЕ ТАК" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
-                        <StackPanel x:Name="HelpPanel"/>
+                        <Border Style="{StaticResource GroupedSurface}">
+                            <StackPanel x:Name="HelpPanel"/>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
                 <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
@@ -1115,25 +1186,28 @@
                             <StackPanel x:Name="HelpJump"/>
                         </StackPanel>
                         <Border Style="{StaticResource RailDivider}"/>
-                        <TextBlock Style="{StaticResource SubText}" FontSize="12" TextWrapping="Wrap" Text="Не нашли ответ?&#xA;Откройте «Связаться с нами» и напишите нам в Telegram."/>
+                        <TextBlock Style="{StaticResource SubText}" FontSize="12" TextWrapping="Wrap" Text="Не нашли ответ?&#xA;Откройте «Настройки → Связаться с нами» и напишите нам в Telegram или на GitHub."/>
                     </StackPanel>
                 </ScrollViewer>
             </local:PageShell>
 
             <!-- ЖУРНАЛ -->
             <local:PageShell x:Name="PageLog" Visibility="Collapsed">
-                <DockPanel local:PageShell.Part="Header" Margin="2,0,0,10">
-                    <Button x:Name="BackFromLog" Content="← Настройки" Style="{StaticResource Link}" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Collapsed"/>
-                    <TextBlock FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
+                    <Button x:Name="BackFromLog" Content="← Настройки" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,0,0,6" Visibility="Collapsed"/>
+                    <TextBlock Text="Журнал" Style="{StaticResource H1}"/>
+                    <TextBlock Style="{StaticResource SubText}" MaxWidth="640" HorizontalAlignment="Left" Margin="0,6,0,0"
                                Text="Пошаговая история всех операций и команд Merno."/>
-                </DockPanel>
-                <TextBox x:Name="LogBox" local:PageShell.Part="Main" Margin="0,0,0,20" IsReadOnly="True" FontFamily="Cascadia Mono, Consolas" FontSize="12" Padding="14,12"
-                         TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"/>
+                </StackPanel>
+                <Border local:PageShell.Part="Main" Style="{StaticResource GroupedSurface}" Margin="0,0,0,20">
+                    <TextBox x:Name="LogBox" IsReadOnly="True" FontFamily="Cascadia Mono, Consolas" FontSize="12" Padding="14,12"
+                             TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Background="Transparent" BorderThickness="0"/>
+                </Border>
                 <StackPanel local:PageShell.Part="Side">
                     <TextBlock Text="ФАЙЛЫ ЖУРНАЛА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
                     <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12"
-                               Text="Что-то пошло не так? Приложите файл журнала к сообщению в Telegram."/>
-                    <Button x:Name="BtnOpenLogs" Content="Открыть папку" HorizontalAlignment="Stretch"/>
+                               Text="Что-то пошло не так? Приложите файл журнала к обращению в Telegram или на GitHub («Настройки → Связаться с нами»)."/>
+                    <Button x:Name="BtnOpenLogs" Content="Открыть папку" Style="{StaticResource Outline}" HorizontalAlignment="Stretch"/>
                 </StackPanel>
             </local:PageShell>
 
@@ -1692,9 +1766,9 @@
             </local:PageShell>
 
             <!-- НАСТРОЙКИ ПРОГРАММЫ -->
-            <ScrollViewer x:Name="PageSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-                <!-- одна колонка сгруппированных таблиц + плоский правый инспектор (SetSidePanel) на вкладке «Настройки» -->
-                <local:PageShell x:Name="SetShell" Scrolling="False">
+            <ScrollViewer x:Name="PageSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Disabled">
+                <!-- одна колонка сгруппированных таблиц + липкий правый инспектор (SetSidePanel) на вкладке «Настройки» -->
+                <local:PageShell x:Name="SetShell">
                 <StackPanel local:PageShell.Part="Header" Margin="0,0,0,14">
                     <TextBlock x:Name="SetTitle" Text="Настройки" Style="{StaticResource H1}"/>
                     <TextBlock x:Name="SetSubtitle" Style="{StaticResource SubText}" Margin="0,6,0,0" MaxWidth="640" HorizontalAlignment="Left" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
@@ -1708,7 +1782,8 @@
                     </Border>
                 </StackPanel>
                 <!-- справа на вкладке «Настройки»: плоский инспектор с разделителями (видимость — MainWindow.About.cs) -->
-                <StackPanel x:Name="SetSidePanel" local:PageShell.Part="Side">
+                <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="SetSidePanel">
                     <Border x:Name="RowUpdate">
                         <StackPanel>
                             <TextBlock Text="ВЕРСИЯ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
@@ -1735,7 +1810,9 @@
                         <Button x:Name="BtnLicense" Content="Текст лицензии" Style="{StaticResource Ghost}" HorizontalAlignment="Stretch" Margin="0,10,0,0"/>
                     </StackPanel>
                 </StackPanel>
-                <StackPanel local:PageShell.Part="Main" HorizontalAlignment="Stretch">
+                </ScrollViewer>
+                <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
+                <StackPanel HorizontalAlignment="Stretch">
                     <!-- «Настройки»: три сгруппированные таблицы с тонкими 1px разделителями -->
                     <StackPanel x:Name="SetPanelMain" HorizontalAlignment="Stretch" Margin="0,0,0,16">
                         <TextBlock Text="ВИД И ПОВЕДЕНИЕ" Style="{StaticResource RailSecTitle}" Margin="0,2,0,10"/>
@@ -1747,7 +1824,7 @@
                                         <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE9E9;"/></Border>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Style="{StaticResource RowTitle}" Text="Расширенный режим"/>
-                                            <TextBlock Style="{StaticResource RowSub}" Text="Добавит в меню «Настройки Windows» и «Контекстное меню». Для опытных пользователей."/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Добавит «Настройки Windows», «Контекстное меню», пакеты oem.inf и дополнительные ветки драйверов."/>
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -1767,7 +1844,7 @@
                                         <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE7E8;"/></Border>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Style="{StaticResource RowTitle}" Text="Запускать вместе с Windows"/>
-                                            <TextBlock Style="{StaticResource RowSub}" Text="Merno запустится значком в трее, чтобы быстрая очистка всегда была под рукой."/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Merno запустится значком в трее, чтобы очистка диска, очистка ОЗУ и быстрые действия всегда были под рукой."/>
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -1776,7 +1853,7 @@
                                         <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}" VerticalAlignment="Top" Margin="0,2,14,0"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE8BB;"/></Border>
                                         <StackPanel>
                                             <TextBlock Style="{StaticResource RowTitle}" Text="При закрытии окна"/>
-                                            <TextBlock Style="{StaticResource RowSub}" Text="При выборе «В трей» Merno останется значком. Правый щелчок по нему откроет быструю очистку и команду «Выход»."/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="При выборе «В трей» Merno останется значком. Правый щелчок по нему откроет очистку диска и ОЗУ, быстрые действия и команду «Выход»."/>
                                             <Border Style="{StaticResource SegBox}" HorizontalAlignment="Left" Margin="0,10,0,0">
                                                 <StackPanel Orientation="Horizontal">
                                                     <RadioButton x:Name="SetCloseAsk" Style="{StaticResource Seg}" GroupName="closeAct" Content="Спросить"/>
@@ -1890,9 +1967,6 @@
                         </DockPanel>
                     </StackPanel>
                     <!-- СВЯЗАТЬСЯ С НАМИ -->
-                    <!-- форма не шире 1000 и прижата влево -->
-                    <Grid>
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MaxWidth="1000"/><ColumnDefinition Width="0.001*"/></Grid.ColumnDefinitions>
                     <StackPanel x:Name="SetPanelContact" Visibility="Collapsed">
                         <TextBlock Text="СПОСОБЫ СВЯЗИ" Style="{StaticResource RailSecTitle}" Margin="0,2,0,10"/>
                         <!-- Merno сам ничего не отправляет: человек пишет в Telegram-бот поддержки (Core/Feedback.cs) -->
@@ -1932,8 +2006,8 @@
                         </Border>
                         <TextBlock x:Name="FbStatus" Margin="2,10,0,0" FontSize="13" TextWrapping="Wrap" Foreground="{StaticResource Sub}"/>
                     </StackPanel>
-                    </Grid>
                 </StackPanel>
+                </ScrollViewer>
                 </local:PageShell>
             </ScrollViewer>
                 </Grid>
@@ -2011,15 +2085,15 @@
                 <!-- «хвостик» карточки, указывает на подсвеченный пункт меню -->
                 <Path x:Name="TourArrow" Data="M 10,0 L 0,9 L 10,18 Z" Fill="{StaticResource Panel}" Stroke="{StaticResource Line}" StrokeThickness="1"
                       Panel.ZIndex="2" Visibility="Collapsed" IsHitTestVisible="False"/>
-                <Border x:Name="TourCard" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8"
+                <Border x:Name="TourCard" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10"
                         Width="400" Padding="24,20">
                     <StackPanel>
-                        <TextBlock x:Name="TourStep" Foreground="{StaticResource Accent}" FontWeight="SemiBold" FontSize="13"/>
+                        <TextBlock x:Name="TourStep" Foreground="{StaticResource Accent}" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" FontSize="11"/>
                         <TextBlock x:Name="TourTitle" Style="{StaticResource H2}" Margin="0,6,0,8" TextWrapping="Wrap"/>
                         <TextBlock x:Name="TourText" Style="{StaticResource SubText}" FontSize="14"/>
                         <DockPanel Margin="0,20,0,0">
                             <!-- «Далее» заполняется полоской, пока идёт показ шага; нажать можно, когда заполнится -->
-<!-- «Далее»: тёмная дорожка заполняется бирюзой слева направо; текст всегда поверх заливки и читается -->
+                            <!-- «Далее»: тёмная дорожка заполняется бирюзой слева направо; текст всегда поверх заливки и читается -->
                             <Grid DockPanel.Dock="Right" Height="36" MinWidth="112" ClipToBounds="True">
                                 <Border x:Name="TourTrack" Background="{StaticResource TourTrackBg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6"/>
                                 <Border x:Name="TourFill" HorizontalAlignment="Left" Width="0" Background="{StaticResource Accent}" CornerRadius="6"/>
@@ -2034,7 +2108,7 @@
                                     </Button.Template>
                                 </Button>
                             </Grid>
-                            <Button x:Name="TourSkip" DockPanel.Dock="Left" Content="Пропустить обучение" HorizontalAlignment="Left"
+                            <Button x:Name="TourSkip" DockPanel.Dock="Left" Content="Пропустить обучение" Style="{StaticResource Ghost}" HorizontalAlignment="Left"
                                     ToolTip="Показать обучение снова можно в разделе «Настройки» → «Обучение»."/>
                         </DockPanel>
                     </StackPanel>

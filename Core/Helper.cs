@@ -23,9 +23,10 @@ namespace Merno.Core;
 internal static class Helper
 {
     const string Arg = "--helper";
-    const int Size = 48, Stride = Size * 4, Bytes = Size * Size * 4;
+    const int Size = 64, Stride = Size * 4, Bytes = Size * Size * 4;
     private const int TransientFailureThreshold = 3;
     private static readonly long CooldownTicks = TimeSpan.FromSeconds(30).Ticks;
+    static readonly SemaphoreSlim IconGate = new(3, 3);
     static volatile bool _untrustedBuild;
     static int _consecutiveFailures;
     static long _cooldownUntilTicks;
@@ -98,11 +99,16 @@ internal static class Helper
         return false;
     }
 
-    /// <summary>Значок 48×48 BGRA или null. Вызывается только из административного процесса.</summary>
+    /// <summary>Значок 64×64 BGRA или null. Вызывается только из административного процесса.</summary>
     internal static byte[]? IconBytes(string file, int index)
     {
-        var r = Exchange(1, file, index);
-        return r.Ok ? r.Icon : null;
+        IconGate.Wait();
+        try
+        {
+            var r = Exchange(1, file, index);
+            return r.Ok ? r.Icon : null;
+        }
+        finally { IconGate.Release(); }
     }
 
     /// <summary>Короткое описание файла или null. Вызывается только из административного процесса.</summary>
@@ -243,12 +249,28 @@ internal static class Helper
         {
             var src = FileIcons.ExtractBitmap(file, index, Size);
             if (src == null || src.PixelWidth <= 0 || src.PixelHeight <= 0) return null;
-            BitmapSource resized = src.PixelWidth == Size && src.PixelHeight == Size
-                ? src
-                : new TransformedBitmap(src, new ScaleTransform(Size / (double)src.PixelWidth, Size / (double)src.PixelHeight));
+            if (src.PixelWidth == Size && src.PixelHeight == Size)
+            {
+                var exactBgra = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+                var exactBytes = new byte[Bytes];
+                exactBgra.CopyPixels(exactBytes, Stride, 0);
+                return exactBytes;
+            }
+
+            double scale = Math.Min(Size / (double)src.PixelWidth, Size / (double)src.PixelHeight);
+            int w = Math.Clamp((int)Math.Round(src.PixelWidth * scale), 1, Size);
+            int h = Math.Clamp((int)Math.Round(src.PixelHeight * scale), 1, Size);
+            var resized = new TransformedBitmap(src, new ScaleTransform(w / (double)src.PixelWidth, h / (double)src.PixelHeight));
             var bgra = new FormatConvertedBitmap(resized, PixelFormats.Bgra32, null, 0);
+            int srcStride = w * 4;
+            var srcBytes = new byte[srcStride * h];
+            bgra.CopyPixels(srcBytes, srcStride, 0);
+
             var bytes = new byte[Bytes];
-            bgra.CopyPixels(bytes, Stride, 0);
+            int ox = (Size - w) / 2;
+            int oy = (Size - h) / 2;
+            for (int y = 0; y < h; y++)
+                Buffer.BlockCopy(srcBytes, y * srcStride, bytes, ((oy + y) * Size + ox) * 4, srcStride);
             return bytes;
         }
         catch { return null; }

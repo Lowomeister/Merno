@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -24,6 +25,29 @@ public static class FileIcons
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)] static extern void SHCreateItemFromParsingName(string pszPath, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
     [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr h);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr hObject);
+    [DllImport("gdi32.dll", EntryPoint = "GetObjectW")] static extern int GetObjectBitmap(IntPtr hgdiobj, int cbBuffer, out BITMAP lpvObject);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint cLines, byte[]? lpvBits, ref BITMAPINFOHEADER lpbmi, uint usage);
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BITMAP
+    {
+        public int bmType, bmWidth, bmHeight, bmWidthBytes;
+        public ushort bmPlanes, bmBitsPixel;
+        public IntPtr bmBits;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth, biHeight;
+        public ushort biPlanes, biBitCount;
+        public uint biCompression, biSizeImage;
+        public int biXPelsPerMeter, biYPelsPerMeter;
+        public uint biClrUsed, biClrImportant;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     struct SIZE { public int cx, cy; public SIZE(int w, int h) { cx = w; cy = h; } }
@@ -52,33 +76,121 @@ public static class FileIcons
     const int ILD_TRANSPARENT = 1;
     static readonly Guid IID_IImageList = new("46EB5926-582E-4017-9FDF-E8998DAA0950");
 
-    static readonly Dictionary<string, ImageSource?> Cache = new(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
+    static readonly BlockingCollection<Action> StaQueue = new();
+    static readonly Thread StaThread = StartStaThread();
     static readonly Regex ExeCmdRx = new(@"^(.+?\.(?:exe|ico|dll|lnk|cpl|msc))(?:\s|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    static readonly Regex ShellAppRx = new(@"^shell:AppsFolder\\[A-Za-z0-9._-]+![A-Za-z0-9._-]+$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    static readonly Regex ShellAppRx = new(@"^shell:AppsFolder\\[A-Za-z0-9._\-$ +/]+![A-Za-z0-9._\-$ +/]+$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex TargetSizeRx = new(@"targetsize-(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     static readonly Regex ScaleRx = new(@"scale-(\d+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    static Thread StartStaThread()
+    {
+        var t = new Thread(() =>
+        {
+            foreach (var work in StaQueue.GetConsumingEnumerable())
+            {
+                try { work(); } catch { }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "Merno.ShellIconSTA"
+        };
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+        return t;
+    }
+
+    static T RunOnSta<T>(Func<T> func)
+    {
+        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+            return func();
+        T result = default!;
+        Exception? error = null;
+        using var done = new ManualResetEventSlim(false);
+        StaQueue.Add(() =>
+        {
+            try { result = func(); }
+            catch (Exception ex) { error = ex; }
+            finally { done.Set(); }
+        });
+        done.Wait();
+        if (error != null) throw error;
+        return result;
+    }
+
+    public static void ClearCache()
+    {
+        lock (Cache) Cache.Clear();
+    }
+
+    static string? ResolveBareSystemFile(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Contains('\\') || name.Contains('/') || name.Contains('%') || Path.IsPathRooted(name))
+            return null;
+        foreach (var folder in new[] { Environment.SpecialFolder.System, Environment.SpecialFolder.Windows })
+        {
+            var dir = Environment.GetFolderPath(folder);
+            if (string.IsNullOrEmpty(dir)) continue;
+            var cand = Path.Combine(dir, name);
+            if (File.Exists(cand) && SafeFs.IsLocalNoLinks(cand)) return cand;
+        }
+        return null;
+    }
 
     /// <summary>Путь вида «C:\a.exe,0», «"C:\a.exe" /S» или «"C:\a.exe"» → файл и номер значка.</summary>
     internal static (string? File, int Index) Parse(string spec)
     {
         if (string.IsNullOrWhiteSpace(spec)) return (null, 0);
         spec = spec.Trim();
-        int idx = 0, comma = spec.LastIndexOf(',');
-        if (comma > 2 && int.TryParse(spec[(comma + 1)..].Trim(), out var i)) { idx = i; spec = spec[..comma].Trim(); }
+        if (spec.StartsWith('@')) spec = spec[1..].TrimStart();
 
+        int idx = 0;
         if (spec.StartsWith('"'))
         {
             int close = spec.IndexOf('"', 1);
-            if (close > 1) spec = spec[1..close];
+            if (close > 1)
+            {
+                string quoted = spec[1..close].Trim();
+                string rest = spec[(close + 1)..].Trim();
+                if (rest.StartsWith(',') && int.TryParse(rest[1..].Trim(), out var idxOut))
+                {
+                    idx = idxOut;
+                }
+                else
+                {
+                    int qComma = quoted.LastIndexOf(',');
+                    if (qComma > 0 && int.TryParse(quoted[(qComma + 1)..].Trim(), out var idxIn))
+                    {
+                        idx = idxIn;
+                        quoted = quoted[..qComma].Trim();
+                    }
+                }
+                spec = quoted;
+            }
+        }
+        else
+        {
+            int comma = spec.LastIndexOf(',');
+            if (comma > 0 && int.TryParse(spec[(comma + 1)..].Trim(), out var i))
+            {
+                idx = i;
+                spec = spec[..comma].Trim();
+            }
         }
 
         var direct = TrustedPaths.FromUser(spec);
         if (direct != null && File.Exists(direct)) return (direct, idx);
 
+        var bare = ResolveBareSystemFile(spec);
+        if (bare != null) return (bare, idx);
+
         var m = ExeCmdRx.Match(spec);
         if (m.Success)
         {
-            var fromCmd = TrustedPaths.FromUser(m.Groups[1].Value.Trim().Trim('"'));
+            var candidate = m.Groups[1].Value.Trim().Trim('"');
+            var fromCmd = TrustedPaths.FromUser(candidate) ?? ResolveBareSystemFile(candidate);
             if (fromCmd != null && File.Exists(fromCmd)) return (fromCmd, idx);
         }
 
@@ -96,7 +208,7 @@ public static class FileIcons
             {
                 img = ExtractShellAppBitmap(spec.Trim(), 64);
                 img?.Freeze();
-                lock (Cache) Cache[spec] = img;
+                if (img != null) lock (Cache) Cache[spec] = img;
                 return img;
             }
             var (file, idx) = Parse(spec);
@@ -108,8 +220,12 @@ public static class FileIcons
                     var bytes = Helper.IconBytes(file, idx);
                     if (bytes != null)
                     {
-                        img = BitmapSource.Create(48, 48, 96, 96, PixelFormats.Bgra32, null, bytes, 48 * 4);
-                        img.Freeze();
+                        int px = (int)Math.Sqrt(bytes.Length / 4);
+                        if (px > 0 && px * px * 4 == bytes.Length)
+                        {
+                            img = BitmapSource.Create(px, px, 96, 96, PixelFormats.Bgra32, null, bytes, px * 4);
+                            img.Freeze();
+                        }
                     }
                 }
                 else
@@ -120,7 +236,7 @@ public static class FileIcons
             }
         }
         catch { img = null; }
-        lock (Cache) Cache[spec] = img;
+        if (img != null) lock (Cache) Cache[spec] = img;
         return img;
     }
 
@@ -182,20 +298,25 @@ public static class FileIcons
         {
             try
             {
-                var info = new SHFILEINFO();
-                if (SHGetFileInfo(file, 0, ref info, (uint)Marshal.SizeOf(info), SHGFI_SYSICONINDEX) != IntPtr.Zero)
+                var hImg = RunOnSta(() =>
                 {
-                    Guid iid = IID_IImageList;
-                    if (SHGetImageList(SHIL_EXTRALARGE, ref iid, out var list) == 0 && list != null)
+                    var info = new SHFILEINFO();
+                    if (SHGetFileInfo(file, 0, ref info, (uint)Marshal.SizeOf(info), SHGFI_SYSICONINDEX) != IntPtr.Zero)
                     {
-                        try
+                        Guid iid = IID_IImageList;
+                        if (SHGetImageList(SHIL_EXTRALARGE, ref iid, out var list) == 0 && list != null)
                         {
-                            if (list.GetIcon(info.iIcon, ILD_TRANSPARENT, out var hImg) == 0 && hImg != IntPtr.Zero)
-                                return hImg;
+                            try
+                            {
+                                if (list.GetIcon(info.iIcon, ILD_TRANSPARENT, out var hOut) == 0 && hOut != IntPtr.Zero)
+                                    return hOut;
+                            }
+                            finally { Marshal.ReleaseComObject(list); }
                         }
-                        finally { Marshal.ReleaseComObject(list); }
                     }
-                }
+                    return IntPtr.Zero;
+                });
+                if (hImg != IntPtr.Zero) return hImg;
             }
             catch { }
         }
@@ -203,40 +324,90 @@ public static class FileIcons
         // 3. Fallback на классический 32x32
         var large = new IntPtr[1];
         if (ExtractIconEx(file, idx, large, null, 1) > 0 && large[0] != IntPtr.Zero) return large[0];
-        var shfi = new SHFILEINFO();
-        SHGetFileInfo(file, 0, ref shfi, (uint)Marshal.SizeOf(shfi), SHGFI_ICON | SHGFI_LARGEICON);
-        return shfi.hIcon;
+        return RunOnSta(() =>
+        {
+            var shfi = new SHFILEINFO();
+            SHGetFileInfo(file, 0, ref shfi, (uint)Marshal.SizeOf(shfi), SHGFI_ICON | SHGFI_LARGEICON);
+            return shfi.hIcon;
+        });
     }
 
     static BitmapSource? ExtractShellAppBitmap(string shellUri, int targetSize)
     {
-        IShellItemImageFactory? factory = null;
         try
         {
-            SHCreateItemFromParsingName(shellUri, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out factory);
-            if (factory == null) return null;
-            const int SIIGBF_BIGGERSIZEOK = 0x1;
-            const int SIIGBF_ICONONLY = 0x4;
-            if (factory.GetImage(new SIZE(targetSize, targetSize), SIIGBF_BIGGERSIZEOK | SIIGBF_ICONONLY, out var hbm) == 0 && hbm != IntPtr.Zero)
+            return RunOnSta(() =>
             {
-                try { return Imaging.CreateBitmapSourceFromHBitmap(hbm, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions()); }
-                finally { DeleteObject(hbm); }
+                IShellItemImageFactory? factory = null;
+                try
+                {
+                    SHCreateItemFromParsingName(shellUri, IntPtr.Zero, typeof(IShellItemImageFactory).GUID, out factory);
+                    if (factory == null) return null;
+                    const int SIIGBF_BIGGERSIZEOK = 0x1;
+                    const int SIIGBF_ICONONLY = 0x4;
+                    IntPtr hbm = IntPtr.Zero;
+                    if ((factory.GetImage(new SIZE(targetSize, targetSize), SIIGBF_BIGGERSIZEOK | SIIGBF_ICONONLY, out hbm) == 0 && hbm != IntPtr.Zero) ||
+                        (factory.GetImage(new SIZE(targetSize, targetSize), SIIGBF_BIGGERSIZEOK, out hbm) == 0 && hbm != IntPtr.Zero))
+                    {
+                        try { return HBitmapToBgra32(hbm); }
+                        finally { DeleteObject(hbm); }
+                    }
+                }
+                finally
+                {
+                    if (factory != null) Marshal.ReleaseComObject(factory);
+                }
+                return null;
+            });
+        }
+        catch { return null; }
+    }
+
+    static BitmapSource? HBitmapToBgra32(IntPtr hbm)
+    {
+        if (GetObjectBitmap(hbm, Marshal.SizeOf<BITMAP>(), out var bm) == 0 || bm.bmWidth <= 0 || bm.bmHeight <= 0)
+            return null;
+        if (bm.bmBitsPixel == 32)
+        {
+            var bmi = new BITMAPINFOHEADER
+            {
+                biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                biWidth = bm.bmWidth,
+                biHeight = -bm.bmHeight,
+                biPlanes = 1,
+                biBitCount = 32,
+                biCompression = 0
+            };
+            var pixels = new byte[bm.bmWidth * bm.bmHeight * 4];
+            IntPtr hdc = CreateCompatibleDC(IntPtr.Zero);
+            if (hdc != IntPtr.Zero)
+            {
+                try
+                {
+                    if (GetDIBits(hdc, hbm, 0, (uint)bm.bmHeight, pixels, ref bmi, 0) > 0)
+                    {
+                        bool hasAlpha = false;
+                        for (int i = 3; i < pixels.Length; i += 4)
+                        {
+                            if (pixels[i] != 0) { hasAlpha = true; break; }
+                        }
+                        if (hasAlpha)
+                            return BitmapSource.Create(bm.bmWidth, bm.bmHeight, 96, 96, PixelFormats.Bgra32, null, pixels, bm.bmWidth * 4);
+                    }
+                }
+                finally { DeleteDC(hdc); }
             }
         }
-        catch { }
-        finally
-        {
-            if (factory != null) Marshal.ReleaseComObject(factory);
-        }
-        return null;
+        return Imaging.CreateBitmapSourceFromHBitmap(hbm, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
     }
 
     /// <summary>Есть ли в exe/dll свои значки (у служебных помощников их часто нет — Windows рисует пустой «файл»).</summary>
     public static bool HasOwnIcon(string file)
     {
-        if (!SafeFs.IsLocalNoLinks(file)) return true;
-        if (!Helper.IsSystemPath(file)) return true;   // значок попробует helper, но в администраторе файл не разбираем
-        try { return ExtractIconEx(file, -1, null, null, 0) > 0; } catch { return true; }
+        if (!SafeFs.IsLocalNoLinks(file)) return false;
+        if (Environment.IsPrivilegedProcess && !Helper.IsSystemPath(file) && !AppSettings.ReadOnly && Helper.IsInstalledBuild)
+            return true;   // значок попробует helper, но в администраторе файл не разбираем
+        try { return ExtractIconEx(file, -1, null, null, 0) > 0; } catch { return false; }
     }
 
     /// <summary>Логотип приложения Windows из папки пакета (Assets\StoreLogo.scale-100.png и т.п.).</summary>
@@ -245,8 +416,10 @@ public static class FileIcons
         try
         {
             if (string.IsNullOrEmpty(installDir) || string.IsNullOrEmpty(logoRel) || !SafeFs.IsLocalNoLinks(installDir)) return null;
+            string rel = logoRel.Trim().TrimStart('\\', '/');
+            if (string.IsNullOrEmpty(rel)) return null;
             string root = Path.GetFullPath(installDir).TrimEnd('\\');
-            string full = Path.GetFullPath(Path.Combine(root, logoRel));
+            string full = Path.GetFullPath(Path.Combine(root, rel));
             // логотип не может выходить за папку пакета
             if (!full.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase)) return null;
             var dir = Path.GetDirectoryName(full); var name = Path.GetFileNameWithoutExtension(full); var ext = Path.GetExtension(full);
@@ -254,7 +427,21 @@ public static class FileIcons
             if (File.Exists(full) && SafeFs.IsLocalNoLinks(full)) return full;
             try
             {
-                return Directory.GetFiles(dir, name + "*" + ext).Where(SafeFs.IsLocalNoLinks)
+                var searchDirs = new List<string> { dir };
+                foreach (var sub in Directory.EnumerateDirectories(dir))
+                {
+                    if (SafeFs.IsLocalNoLinks(sub)) searchDirs.Add(sub);
+                }
+                var candidates = new List<string>();
+                foreach (var sd in searchDirs)
+                {
+                    var exact = Path.Combine(sd, name + ext);
+                    if (File.Exists(exact) && SafeFs.IsLocalNoLinks(exact)) candidates.Add(exact);
+                    candidates.AddRange(Directory.GetFiles(sd, name + ".*" + ext).Where(SafeFs.IsLocalNoLinks));
+                    candidates.AddRange(Directory.GetFiles(sd, name + "_*" + ext).Where(SafeFs.IsLocalNoLinks));
+                }
+                return candidates
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(LogoRank)
                     .ThenBy(f => f.Contains("altform-unplated", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                     .FirstOrDefault();
@@ -265,6 +452,11 @@ public static class FileIcons
                 foreach (var s in new[] { ".targetsize-48_altform-unplated", ".targetsize-48", ".targetsize-64_altform-unplated", ".targetsize-64", ".scale-200", ".scale-150", ".scale-100" })
                 {
                     var cand = Path.Combine(dir, name + s + ext);
+                    if (File.Exists(cand) && SafeFs.IsLocalNoLinks(cand)) return cand;
+                }
+                foreach (var subName in new[] { "scale-200", "targetsize-48", "scale-150", "scale-100" })
+                {
+                    var cand = Path.Combine(dir, subName, name + ext);
                     if (File.Exists(cand) && SafeFs.IsLocalNoLinks(cand)) return cand;
                 }
                 return null;

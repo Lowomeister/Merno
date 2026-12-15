@@ -559,7 +559,7 @@ foreach ($a in @({list})) {{
             Reg = { D(CU, ADV + @"\TaskbarDeveloperSettings", "TaskbarEndTask", 1) } },
 
         // ================= УДОБСТВО =================
-        // Уже есть в других разделах (не дублируем): file_ext, this_pc, mouse_accel.
+        // file_ext и this_pc находятся ниже в категории «Проводник», mouse_accel — в «Игры».
         new Tweak { Id="conv_start_left", Cat="Удобство",
             Name="Кнопка «Пуск» слева",
             Desc="Как в Windows 10.",
@@ -739,9 +739,8 @@ if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path "
         new Tweak { Id="debloat", Cat="Приложения", Rec=false, Risk=1, Game=true, CanRevert=false,
             Name="Удалить лишние приложения",
             Desc="Copilot, Cortana, Skype, Clipchamp, Новости, Погода, Карты, Пасьянсы, TikTok, Netflix и подобное.",
-            Hint="Ещё удаляются: Поиск Bing, Люди, Кино и ТВ, Центр отзывов, Советы, Средство 3D-просмотра, Портал смешанной реальности, Microsoft 365 (сам Office останется), " +
-                 "Power Automate, Dev Home, Журнал Microsoft, а также предустановленные Instagram, Facebook, X (Twitter), LinkedIn, Disney+, Prime Video, Duolingo и игры King (Candy Crush). " +
-                 "Калькулятор, Фотографии, Блокнот и Магазин останутся. Удалённое придётся ставить заново, и не всё есть в Microsoft Store.",
+            Hint="Также удаляются: Bing, Люди, Кино и ТВ, Советы, Центр отзывов, 3D/VR-средства, хаб Microsoft 365 (сам Office останется), Power Automate, Dev Home и предустановленные соцсети, стриминг и игры King. " +
+                 "Калькулятор, Фотографии, Блокнот и Магазин останутся. Вернуть удалённое можно только вручную (и не всё есть в Store).",
             // удаляем только у текущего пользователя, поэтому и проверяем только его (у -AllUsers пакеты остаются «подготовленными»)
             Test = c => !UserHasAppx(DebloatPackages),
             Do = c => { try { RemoveAppxUser(DebloatPackages); } finally { c?.InvalidateAppxCache(); } } },

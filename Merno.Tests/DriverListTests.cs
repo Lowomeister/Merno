@@ -28,6 +28,7 @@ public class DriverListTests
     public void Каталог_драйверов_загружается_и_проверяет_хорошие_и_проблемные_версии()
     {
         Assert.True(Drivers.IsGood("617.42"));
+        Assert.True(Drivers.IsGood("596.36"));
         Assert.True(Drivers.IsGood("591.86"));
         Assert.False(Drivers.IsGood("566.36"));
 
@@ -41,7 +42,13 @@ public class DriverListTests
     {
         var rtx30Basic = Drivers.GameDrivers("NVIDIA GeForce RTX 3060", laptop: false, expert: false);
         Assert.Contains(rtx30Basic, d => d.Version == "581.94");
+        Assert.DoesNotContain(rtx30Basic, d => d.Version == "596.36");
         Assert.DoesNotContain(rtx30Basic, d => d.Version == "566.36");
+
+        var rtx40Basic = Drivers.GameDrivers("NVIDIA GeForce RTX 4070", laptop: false, expert: false);
+        Assert.Contains(rtx40Basic, d => d.Version == "596.36");
+        Assert.DoesNotContain(rtx40Basic, d => d.Version == "581.94");
+        Assert.DoesNotContain(rtx40Basic, d => d.Version == "566.36");
 
         var rtx30Expert = Drivers.GameDrivers("NVIDIA GeForce RTX 3060", laptop: false, expert: true);
         Assert.Contains(rtx30Expert, d => d.Version == "566.36");

@@ -16,6 +16,30 @@
     "match": "Mozilla Firefox"
   },
   {
+    "name": "Brave",
+    "category": "Браузеры и общение",
+    "winget": "Brave.Brave",
+    "url": "https://brave.com/",
+    "desc": "Браузер на базе Chromium со встроенной блокировкой рекламы и трекеров.",
+    "match": "Brave"
+  },
+  {
+    "name": "Vivaldi",
+    "category": "Браузеры и общение",
+    "winget": "Vivaldi.Vivaldi",
+    "url": "https://vivaldi.com/",
+    "desc": "Гибкий браузер с множеством настроек интерфейса, вкладок и боковых панелей.",
+    "match": "Vivaldi"
+  },
+  {
+    "name": "Opera",
+    "category": "Браузеры и общение",
+    "winget": "Opera.Opera",
+    "url": "https://www.opera.com/",
+    "desc": "Браузер с боковой панелью для мессенджеров и быстрым доступом к вкладкам.",
+    "match": "Opera"
+  },
+  {
     "name": "Discord",
     "category": "Браузеры и общение",
     "winget": "Discord.Discord",
@@ -70,6 +94,14 @@
     "url": "https://www.ubisoft.com/ru-ru/ubisoft-connect/download",
     "desc": "Лаунчер игр Ubisoft: Assassin's Creed, Far Cry и другие.",
     "match": "Ubisoft Connect"
+  },
+  {
+    "name": "Prism Launcher",
+    "category": "Игры и лаунчеры",
+    "winget": "PrismLauncher.PrismLauncher",
+    "url": "https://prismlauncher.org/",
+    "desc": "Удобный лаунчер для Minecraft с поддержкой сборок, модов и нескольких аккаунтов.",
+    "match": "Prism Launcher"
   },
   {
     "name": "7-Zip",
@@ -137,6 +169,46 @@
     "match": "Spotify"
   },
   {
+    "name": "qBittorrent",
+    "category": "Полезные утилиты",
+    "winget": "qBittorrent.qBittorrent",
+    "url": "https://www.qbittorrent.org/",
+    "desc": "Лёгкий торрент-клиент с открытым кодом и без рекламы.",
+    "match": "qBittorrent"
+  },
+  {
+    "name": "OBS Studio",
+    "category": "Полезные утилиты",
+    "winget": "OBSProject.OBSStudio",
+    "url": "https://obsproject.com/",
+    "desc": "Бесплатная программа для записи экрана и стримов.",
+    "match": "OBS Studio"
+  },
+  {
+    "name": "ONLYOFFICE Desktop Editors",
+    "category": "Полезные утилиты",
+    "winget": "ONLYOFFICE.DesktopEditors",
+    "url": "https://www.onlyoffice.com/desktop.aspx",
+    "desc": "Бесплатный офисный пакет для документов, таблиц и презентаций, совместимый с форматами Microsoft Office.",
+    "match": "ONLYOFFICE Desktop Editors"
+  },
+  {
+    "name": "Paint.NET",
+    "category": "Полезные утилиты",
+    "winget": "dotPDN.PaintDotNet",
+    "url": "https://www.getpaint.net/",
+    "desc": "Простой и быстрый редактор картинок со слоями и эффектами.",
+    "match": "paint.net"
+  },
+  {
+    "name": "KeePassXC",
+    "category": "Полезные утилиты",
+    "winget": "KeePassXCTeam.KeePassXC",
+    "url": "https://keepassxc.org/",
+    "desc": "Менеджер паролей, который хранит базу локально на вашем компьютере без облака.",
+    "match": "KeePassXC"
+  },
+  {
     "name": "StartAllBack",
     "category": "Улучшения Windows",
     "winget": "StartIsBack.StartAllBack",
@@ -162,6 +234,23 @@
     "desc": "Возвращает меню «Пуск» и панель задач Windows 7/10 на Windows 10. Только для Windows 10. Платная, с пробным периодом. Разработчик тот же, что у StartAllBack.",
     "match": "StartIsBack",
     "forOs": "10"
+  },
+  {
+    "name": "Microsoft PowerToys",
+    "category": "Улучшения Windows",
+    "winget": "Microsoft.PowerToys",
+    "url": "https://learn.microsoft.com/windows/powertoys/",
+    "desc": "Набор утилит от Microsoft для Windows: умная раскладка окон, быстрый поиск файлов, пипетка цветов и другие инструменты.",
+    "match": "PowerToys"
+  },
+  {
+    "name": "TranslucentTB",
+    "category": "Улучшения Windows",
+    "winget": "9PF4KZ2VN4W9",
+    "source": "msstore",
+    "url": "ms-windows-store://pdp/?ProductId=9PF4KZ2VN4W9",
+    "desc": "Делает панель задач Windows прозрачной или размытой.",
+    "match": "appx:28017CharlesMilette.TranslucentTB"
   },
   {
     "name": "NVIDIA App",
@@ -277,6 +366,42 @@
     "author": "Flowseal",
     "match": null,
     "desc": "Ускоряет Telegram на компьютере, если он плохо грузится. Скачивается с сайта."
+  },
+  {
+    "name": "AmneziaVPN",
+    "category": "Обход блокировок",
+    "winget": "AmneziaVPN.AmneziaVPN",
+    "url": "https://github.com/amnezia-vpn/amnezia-client/releases",
+    "author": "Amnezia",
+    "match": "AmneziaVPN",
+    "desc": "Open-source VPN-клиент для собственного сервера."
+  },
+  {
+    "name": "Hiddify",
+    "category": "Обход блокировок",
+    "winget": "Hiddify.HiddifyNext",
+    "url": "https://github.com/hiddify/hiddify-app/releases",
+    "author": "Hiddify",
+    "match": "Hiddify",
+    "desc": "Open-source клиент для VLESS, Reality и Hysteria2."
+  },
+  {
+    "name": "v2rayN",
+    "category": "Обход блокировок",
+    "winget": null,
+    "url": "https://github.com/2dust/v2rayN/releases",
+    "author": "2dust",
+    "match": null,
+    "desc": "Open-source клиент для VLESS и Xray, скачивается с GitHub."
+  },
+  {
+    "name": "AmneziaWG",
+    "category": "Обход блокировок",
+    "winget": null,
+    "url": "https://github.com/amnezia-vpn/amneziawg-windows-client/releases",
+    "author": "Amnezia",
+    "match": "AmneziaWG",
+    "desc": "Клиент WireGuard с обфускацией трафика, скачивается с GitHub."
   },
   {
     "name": "Python 3.14",

@@ -278,11 +278,11 @@ public partial class MainWindow
 
     private void OnAppUpdatesVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (PageAppUpdates.IsVisible && !_appUpdChecking && !_updRunning && _updLast == null)
+        if (PageAppUpdates.IsVisible && !_appUpdChecking && !_updRunning && (_updLast == null || AppUpdList.Children.Count == 0))
             _ = BuildUpdatesCardAsync();
     }
 
-    private void OnAppUpdCheckClick(object sender, RoutedEventArgs e) => _ = BuildUpdatesCardAsync();
+    private void OnAppUpdCheckClick(object sender, RoutedEventArgs e) => _ = BuildUpdatesCardAsync(forceRefresh: true);
 
     private void OnAppUpdAllClick(object sender, RoutedEventArgs e)
     {
@@ -313,7 +313,7 @@ public partial class MainWindow
 
     /// <summary>Полноширинная таблица «Обновления программ» (PageAppUpdates): что можно обновить (winget upgrade), галочки,
     /// моноширинный дифф версий, «Обновить» по одной и «Обновить все (N)».</summary>
-    private async Task BuildUpdatesCardAsync()
+    private async Task BuildUpdatesCardAsync(bool forceRefresh = false)
     {
         if (_appUpdChecking || _updRunning) return;
         _appUpdChecking = true;
@@ -322,20 +322,27 @@ public partial class MainWindow
             AppsUpdBar.Children.Clear();
             AppUpdList.Children.Clear();
             _updCurrent = new();
-            AppUpdSub.Text = "Проверяю обновления…";
-            AppUpdSub.Foreground = B("Sub");
-            BtnAppUpdCheck.IsEnabled = false;
-            BtnAppUpdAll.IsEnabled = false;
-            AppUpdList.Children.Add(new TextBlock { Text = "Проверяю через winget…", Foreground = B("Sub"), Margin = new Thickness(2, 4, 0, 0) });
-
-            List<Apps.WingetUpdate>? all = null;
+            List<Apps.WingetUpdate>? all = !forceRefresh ? _updLast : null;
             List<InstalledApp>? installed = _unLoaded ? _unApps : null;
-            await Task.Run(() =>
+            if (all == null)
             {
-                var tUpd = Task.Run(() => all = Apps.Updates());
-                var tUn = installed == null ? Task.Run(() => installed = Uninstall.List()) : Task.CompletedTask;
-                Task.WaitAll(tUpd, tUn);
-            });
+                AppUpdSub.Text = "Проверяю обновления…";
+                AppUpdSub.Foreground = B("Sub");
+                BtnAppUpdCheck.IsEnabled = false;
+                BtnAppUpdAll.IsEnabled = false;
+                AppUpdList.Children.Add(new TextBlock { Text = "Проверяю через winget…", Foreground = B("Sub"), Margin = new Thickness(2, 4, 0, 0) });
+
+                await Task.Run(() =>
+                {
+                    var tUpd = Task.Run(() => all = Apps.Updates());
+                    var tUn = installed == null ? Task.Run(() => installed = Uninstall.List()) : Task.CompletedTask;
+                    Task.WaitAll(tUpd, tUn);
+                });
+            }
+            else if (installed == null && (_settings.UpdStuck?.Count ?? 0) > 0)
+            {
+                await Task.Run(() => installed = Uninstall.List());
+            }
             var catalogById = Apps.Load()
                 .Where(a => !string.IsNullOrEmpty(a.winget))
                 .GroupBy(a => a.winget!, StringComparer.OrdinalIgnoreCase)
@@ -823,53 +830,21 @@ public partial class MainWindow
             };
             inst.Click += async (_, _) =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
-                if (BlockedByWinInstall("Установите программу")) return;
-                if (!App.IsAdmin)
+                if (!await RunSingleAppInstallAsync(a, inst, installLabel, selectableSet, canAuto)) return;
+                if (showUninstall || removable)
                 {
-                    inst.IsEnabled = false; inst.Content = "Устанавливаю…";
-                    var jr = await RunElevatedJobAsync(Apps.BuildNonAdminInstallJob(a), $"Устанавливаю {a.name}…");
-                    if (jr == null) { inst.IsEnabled = true; inst.Content = installLabel; return; }
-                    if (jr.Installed > 0)
-                    {
-                        Apps.InvalidateAppxCache();
-                        OnAppRowInstalledChanged(a, selectableSet, installed: true, canAuto);
-                        if (showUninstall || removable)
-                        {
-                            track?.RemoveAll(x => x.App == a);
-                            var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
-                            if (!card) next.BorderThickness = row.BorderThickness;
-                            SwapRow(row, next);
-                        }
-                        else { state.Text = "Установлено"; state.Visibility = Visibility.Visible; inst.Visibility = Visibility.Collapsed; track?.RemoveAll(x => x.App == a); }
-                    }
-                    else { inst.IsEnabled = true; inst.Content = installLabel; Info(string.IsNullOrEmpty(jr.Message) ? "Не получилось установить программу." : jr.Message); }
-                    return;
+                    track?.RemoveAll(x => x.App == a);
+                    var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
+                    if (!card) next.BorderThickness = row.BorderThickness;
+                    SwapRow(row, next);
                 }
-                try {
-                inst.IsEnabled = false; inst.Content = "Устанавливаю…";
-                (bool Ok, string? Message) r = (false, "");
-                QueueStart("Установка", new[] { a.name }, card: a.tab == null);
-                QueueSet(0, QState.Now);
-                bool ran = await Busy($"Устанавливаю {a.name}…", () => r = Apps.Install(a));
-                if (ran) QueueSet(0, r.Ok ? QState.Done : QState.Fail, r.Ok ? null : r.Message);
-                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-                QueueFinish();
-                if (!ran) { inst.IsEnabled = true; inst.Content = installLabel; return; }
-                if (r.Ok)
+                else
                 {
-                    OnAppRowInstalledChanged(a, selectableSet, installed: true, canAuto);
-                    if (showUninstall || removable)
-                    {
-                        track?.RemoveAll(x => x.App == a);
-                        var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
-                        if (!card) next.BorderThickness = row.BorderThickness;
-                        SwapRow(row, next);
-                    }
-                    else { state.Text = "Установлено"; state.Visibility = Visibility.Visible; inst.Visibility = Visibility.Collapsed; track?.RemoveAll(x => x.App == a); }
+                    state.Text = "Установлено";
+                    state.Visibility = Visibility.Visible;
+                    inst.Visibility = Visibility.Collapsed;
+                    track?.RemoveAll(x => x.App == a);
                 }
-                else { inst.IsEnabled = true; inst.Content = installLabel; Info(string.IsNullOrEmpty(r.Message) ? "Не получилось установить программу." : r.Message); }
-                } catch (Exception ex) { Log.Warn($"{a.name}: {ex.Message}"); inst.IsEnabled = true; inst.Content = installLabel; }
             };
             btns.Children.Add(inst);
             // для «Установить всё нужное»: отметить строку установленной снаружи
@@ -1015,7 +990,6 @@ public partial class MainWindow
                 });
             }
             string tip = string.IsNullOrEmpty(cardSub) ? (a.name ?? "") : $"{a.name}\n{cardSub}";
-            if (isInst) tip += "\nУстановлена";
             row.ToolTip = tip;
 
             tile.Children.Add(info);
@@ -1089,6 +1063,67 @@ public partial class MainWindow
         dp.Children.Add(btns); dp.Children.Add(icon); dp.Children.Add(sp);
         row.Child = dp;
         return row;
+    }
+
+    /// <summary>Устанавливает программу из каталога или winget (в т.ч. из глобального поиска) через общую очередь и повышение прав.</summary>
+    internal Task<bool> InstallAppFromSearchAsync(AppItem app, Button? triggerBtn = null) =>
+        RunSingleAppInstallAsync(app, triggerBtn, triggerBtn?.Content?.ToString() ?? "Установить");
+
+    private async Task<bool> RunSingleAppInstallAsync(AppItem a, Button? triggerBtn, string restoreLabel, HashSet<string>? selectableSet = null, bool canAuto = true)
+    {
+        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return false; }
+        if (BlockedByWinInstall("Установите программу")) return false;
+        if (!App.IsAdmin)
+        {
+            if (triggerBtn != null) { triggerBtn.IsEnabled = false; triggerBtn.Content = "Устанавливаю…"; }
+            var jr = await RunElevatedJobAsync(Apps.BuildNonAdminInstallJob(a), $"Устанавливаю {a.name}…");
+            if (jr == null)
+            {
+                if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
+                return false;
+            }
+            if (jr.Installed > 0)
+            {
+                Apps.InvalidateAppxCache();
+                OnAppRowInstalledChanged(a, selectableSet, installed: true, canAuto: canAuto);
+                if (triggerBtn != null) { triggerBtn.Content = "Установлено"; triggerBtn.IsEnabled = false; }
+                return true;
+            }
+            if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
+            Info(string.IsNullOrEmpty(jr.Message) ? "Не получилось установить программу." : jr.Message);
+            return false;
+        }
+        try
+        {
+            if (triggerBtn != null) { triggerBtn.IsEnabled = false; triggerBtn.Content = "Устанавливаю…"; }
+            (bool Ok, string? Message) r = (false, "");
+            QueueStart("Установка", new[] { a.name }, card: a.tab == null);
+            QueueSet(0, QState.Now);
+            bool ran = await Busy($"Устанавливаю {a.name}…", () => r = Apps.Install(a));
+            if (ran) QueueSet(0, r.Ok ? QState.Done : QState.Fail, r.Ok ? null : r.Message);
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            QueueFinish();
+            if (!ran)
+            {
+                if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
+                return false;
+            }
+            if (r.Ok)
+            {
+                OnAppRowInstalledChanged(a, selectableSet, installed: true, canAuto: canAuto);
+                if (triggerBtn != null) { triggerBtn.Content = "Установлено"; triggerBtn.IsEnabled = false; }
+                return true;
+            }
+            if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
+            Info(string.IsNullOrEmpty(r.Message) ? "Не получилось установить программу." : r.Message);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"{a.name}: {ex.Message}");
+            if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
+            return false;
+        }
     }
 
     /// <summary>Updates installed sets and group/selection bars after a single-row install or uninstall action.</summary>

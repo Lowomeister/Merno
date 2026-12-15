@@ -67,6 +67,8 @@ public class AppSettings
     public bool WingetDoByMerno { get; set; }
     /// <summary>Политику «Оптимизации доставки» поставил Merno; прежние значения хранятся в netlimit.json.</summary>
     public bool NetLimitByMerno { get; set; }
+    /// <summary>Bitmask of MemoryCleanAreas selected by the user; 0 means default areas.</summary>
+    public int RamCleanMask { get; set; }
     /// <summary>Время последнего сохранения настроек интерфейса (UTC) — для выбора свежего слоя между system и user.</summary>
     public DateTime UiUpdatedUtc { get; set; }
 
@@ -98,6 +100,7 @@ public class AppSettings
         public Dictionary<string, string> KeptDriverVersions { get; set; } = new();
         public Dictionary<string, string> UpdStuck { get; set; } = new();
         public Dictionary<string, string> UpdStuckHidden { get; set; } = new();
+        public int RamCleanMask { get; set; }
 
         public static UserUiSettings From(AppSettings s) => new()
         {
@@ -123,7 +126,8 @@ public class AppSettings
             StartupAdviceIgnored = s.StartupAdviceIgnored ?? new(),
             KeptDriverVersions = s.KeptDriverVersions ?? new(),
             UpdStuck = s.UpdStuck ?? new(),
-            UpdStuckHidden = s.UpdStuckHidden ?? new()
+            UpdStuckHidden = s.UpdStuckHidden ?? new(),
+            RamCleanMask = s.RamCleanMask
         };
 
         public void ApplyTo(AppSettings target, bool includeCustomPaths)
@@ -151,6 +155,7 @@ public class AppSettings
             target.KeptDriverVersions = KeptDriverVersions ?? new();
             target.UpdStuck = UpdStuck ?? new();
             target.UpdStuckHidden = UpdStuckHidden ?? new();
+            target.RamCleanMask = RamCleanMask;
         }
     }
 

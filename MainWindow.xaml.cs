@@ -42,12 +42,12 @@ public partial class MainWindow : Window
         ("Мастер настройки", "Пошаговая настройка Windows после переустановки: режим оптимизации, внешний вид, базовые программы и драйверы. Лишний шаг можно пропустить."),
         ("Мой компьютер", "Характеристики железа, мониторы, частота экрана и температуры датчиков. Сводку можно скопировать одной кнопкой."),
         ("Верхнее меню и хабы", "Все разделы собраны в пяти вкладках сверху, а внутри «Программ», «Системы» и «Инструментов» слева открывается подменю. Стрелки рядом с логотипом (Alt+← / Alt+→) возвращают назад."),
-        ("Программы и компоненты", "Каталог популярных программ, обновления, библиотеки для игр (DirectX, Visual C++), установленные приложения и Microsoft Store — в меню слева."),
+        ("Программы и компоненты", "Каталог популярных программ, обновления, библиотеки для игр (DirectX, Visual C++), установленные приложения и Microsoft Store — в подменю слева."),
         ("Диск и очистка", "Очистка временных файлов, кэша браузеров и системного мусора, а также анализ самых тяжёлых папок на диске."),
-        ("Драйверы и система", "Автозагрузка, драйверы видеокарты и устройств, обновления Windows. Расширенный режим в «Настройках» открывает тонкие твики и контекстное меню."),
+        ("Драйверы и система", "Автозагрузка, драйверы видеокарты и устройств, обновления Windows. Расширенный режим в «Настройках» открывает тонкие твики, контекстное меню и пакеты oem.inf."),
         ("Быстрый поиск", "Не помните, где что лежит? Нажмите сюда или Ctrl+K (Ctrl+F), чтобы найти нужный раздел, настройку, программу или окно Windows."),
         ("Строка внизу", "Что Merno делает сейчас. Во время установки, очистки или обновления появляется полоска с делениями; нажмите на неё, чтобы увидеть список."),
-        ("Справка и настройки", "В «Справке» собраны частые вопросы и связь с автором. Рядом в «Настройках» — тема оформления, расширенный режим и повтор этого обучения."),
+        ("Справка и настройки", "В «Справке» собраны частые вопросы и обзор разделов. Рядом в «Настройках» — тема, расширенный режим, повтор обучения и вкладка «Связаться с нами» (Telegram и GitHub)."),
         ("Откат изменений", "Настройки, записи автозагрузки из реестра и лимит скорости можно вернуть как было. Очистку файлов и удалённые приложения вернуть нельзя."),
     };
     private Dictionary<string, (bool ok, bool applied)> _state = new();
@@ -84,8 +84,8 @@ public partial class MainWindow : Window
         // «Драйверы» и «Обновления Windows» — одна страница с двумя частями
         NavDrivers.Checked += (_, _) => { if (_navSync) return; DrvTabDrv.IsChecked = true; ShowPage(PageDrivers); };
         NavUpdates.Checked += (_, _) => { if (_navSync) return; DrvTabWin.IsChecked = true; ShowPage(PageDrivers); };
-        LinkHelpRun.Click += (_, _) => NavHelp.IsChecked = true;
-        BtnLogo.Click += (_, _) => NavHome.IsChecked = true;
+        LinkHelpRun.Click += (_, _) => ShowPageByName("PageHelp");
+        BtnLogo.Click += (_, _) => ShowPage(HomeStart());
         BtnBack.Click += (_, _) => GoBack();
         BtnForward.Click += (_, _) => GoForward();
         // плитки «Инструментов»: 2 или 3 колонки (6 плиток всегда ложатся ровной сеткой 2×3 или 3×2)
@@ -113,12 +113,12 @@ public partial class MainWindow : Window
         NavHome.Checked += (_, _) => { if (!_navSync) ShowPage(HomeStart()); };
         // «Главная» уже отмечена, пока открыт «Мой компьютер» — Checked не сработает, поэтому по клику
         NavHome.Click += (_, _) => { if (PageHome.Visibility != Visibility.Visible && PageFirstRun.Visibility != Visibility.Visible) ShowPage(HomeStart()); };
-        BtnOpenRollback.Click += (_, _) => NavRollback.IsChecked = true;
-        LinkHomeHistory.Click += (_, _) => NavRollback.IsChecked = true;
+        BtnOpenRollback.Click += (_, _) => ShowPageByName("PageRollback");
+        LinkHomeHistory.Click += (_, _) => ShowPageByName("PageRollback");
         HomeClean.Checked += (_, _) => UpdatePlan(); HomeClean.Unchecked += (_, _) => UpdatePlan();
-        BtnOpenLog.Click += (_, _) => NavLog.IsChecked = true;
-        // «Откат» и «Журнал» открываются из «Настроек» — «Настройки» в меню остаются подсвеченными
-        void ToSettings() { if (NavSettings.IsChecked == true) ShowPage(PageSettings); else NavSettings.IsChecked = true; }
+        BtnOpenLog.Click += (_, _) => ShowPageByName("PageLog");
+        // «Откат» и «Журнал» открываются из «Настроек»
+        void ToSettings() => ShowPage(PageSettings);
         BackFromRollback.Click += (_, _) => ToSettings();
         BackFromLog.Click += (_, _) => ToSettings();
         // «Настройки» в меню — открывают первую вкладку (если до этого была «Связаться с нами»)
@@ -141,13 +141,6 @@ public partial class MainWindow : Window
             bool ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
             bool win = System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.LWin) || System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.RWin);
             bool shift = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0;
-            if (ctrl && k == System.Windows.Input.Key.K)
-            {
-                NavSearch.IsChecked = true;
-                if (PageSearch.Visibility != Visibility.Visible) ShowPage(PageSearch);
-                e.Handled = true;
-                return;
-            }
             if (k == System.Windows.Input.Key.Escape && Tour.Visibility == Visibility.Visible) { EndTour(); e.Handled = true; return; }
             if (k == System.Windows.Input.Key.Escape && FeatureHint.Visibility == Visibility.Visible) { ClearHint(); e.Handled = true; return; }
             if (k == System.Windows.Input.Key.Snapshot || (win && shift && k == System.Windows.Input.Key.S))
@@ -567,10 +560,11 @@ public partial class MainWindow : Window
     /// <summary>Сообщение в строке состояния. Когда Merno не занят — через 10 секунд строка вернётся к покою.</summary>
     private void SetStatus(string text, bool detectError = true)
     {
-        if (string.IsNullOrWhiteSpace(text)) { ShowIdle(); return; }
-        if (detectError && IsErrorText(text)) { SetError(text); return; }
+        var line = FirstSentence(text);
+        if (string.IsNullOrWhiteSpace(line)) { ShowIdle(); return; }
+        if (detectError && IsErrorText(line)) { SetError(line); return; }
         _statusTimer?.Stop();
-        Status.Text = text;
+        Status.Text = line;
         Status.Foreground = B("Sub");
         if (_busy) return;
         if (_error == null) StatusDot.Fill = HealthBrush();
@@ -659,7 +653,7 @@ public partial class MainWindow : Window
             BtnGo.Style = (Style)FindResource("Big");
             SetMark(1, 1); SetMark(2, 0); SetMark(3, 0);
             try { await Task.Run(() => { _ctx.S = SysInfo.Collect(); _ctx.RefreshAppx(); }); }
-            catch (Exception ex) { Log.Warn("Сведения о компьютере: " + ex.Message); Log.Skip(ex.ToString()); done = "Не получилось узнать сведения о компьютере. Нажмите «Проверить компьютер»."; }
+            catch (Exception ex) { Log.Warn("Сведения о компьютере: " + ex.Message); Log.Skip(ex.ToString()); done = "Не получилось узнать сведения о компьютере. Нажмите «Проверить»."; }
             if (_ctx.S != null)
             {
                 HomeSys.Text = _ctx.S.OneLine() + "  •  " + System.Text.RegularExpressions.Regex.Replace(_ctx.S.OS ?? "", @"\s*\(сборка.*\)", "").Trim();
@@ -846,15 +840,15 @@ public partial class MainWindow : Window
     // Что открыть на шаге обучения: сразу открываем нужный раздел, чтобы интерфейс под шапкой соответствовал подсказке
     private Action? TourOpen() => _tourStep switch
     {
-        0 or 1 => () => { HomeTabOpt.IsChecked = true; if (PageHome.Visibility != Visibility.Visible) { NavHome.IsChecked = true; ShowPage(PageHome); } },
-        2 => () => HomeTabPc.IsChecked = true,
-        3 => () => { HomeTabOpt.IsChecked = true; if (PageHome.Visibility != Visibility.Visible) { NavHome.IsChecked = true; ShowPage(PageHome); } },
-        4 => () => ShowPage(PageApps),
-        5 => () => ShowPage(PageClean),
-        6 => () => { DrvTabDrv.IsChecked = true; ShowPage(PageDrivers); },
-        7 => () => ShowPage(PageSearch),
-        9 => () => ShowPage(PageHelp),
-        10 => () => ShowPage(PageRollback),
+        0 or 1 => () => { HomeTabOpt.IsChecked = true; if (PageHome.Visibility != Visibility.Visible) ShowPageByName("PageHome"); },
+        2 => () => { HomeTabPc.IsChecked = true; if (PageSystem.Visibility != Visibility.Visible) ShowPageByName("Pc"); },
+        3 => () => { HomeTabOpt.IsChecked = true; if (PageHome.Visibility != Visibility.Visible) ShowPageByName("PageHome"); },
+        4 => () => ShowPageByName("PageApps"),
+        5 => () => ShowPageByName("PageClean"),
+        6 => () => { DrvTabDrv.IsChecked = true; ShowPageByName("PageDrivers"); },
+        7 => () => ShowPageByName("PageSearch"),
+        9 => () => ShowPageByName("PageHelp"),
+        10 => () => ShowPageByName("PageRollback"),
         _ => null
     };
     private int _tourToken;
@@ -925,7 +919,7 @@ public partial class MainWindow : Window
     {
         if (_tourStep < 0 || _tourStep >= TourSteps.Length) return;
         var (title, text) = TourSteps[_tourStep];
-        TourStep.Text = $"Подсказка {_tourStep + 1} из {TourSteps.Length}";
+        TourStep.Text = $"ШАГ {_tourStep + 1} ИЗ {TourSteps.Length}";
         TourTitle.Text = title; TourText.Text = text;
         TourNext.Content = _tourStep == TourSteps.Length - 1 ? "Понятно" : "Далее";
         UpdateLayout();
@@ -1512,30 +1506,37 @@ public partial class MainWindow : Window
         // Как начать — три шага; плитка с цифрой вместо значка
         var steps = new[]
         {
-            ("Пройдите «Настройку Windows»", "На «Главной», под проверкой: режим, программы, внешний вид, драйверы. Ничего не меняется, пока не нажмёте «Начать»."),
+            ("Пройдите «Мастер настройки»", "В разделе «Обзор» → «Мастер настройки»: оптимизация, вид и лишнее, компоненты и программы, драйверы и обновления. Ничего не меняется, пока не нажмёте «Начать настройку»."),
             ("Перезагрузите компьютер", "Так все изменения заработают."),
-            ("Иногда нажимайте «Проверить компьютер»","Merno подскажет, если появится мусор, лишнее в автозагрузке или устаревший драйвер."),
+            ("Иногда нажимайте «Проверить»","Merno подскажет, если появится мусор, лишнее в автозагрузке или устаревший драйвер."),
         };
         for (int i = 0; i < steps.Length; i++)
         {
             var num = new TextBlock { Style = (Style)FindResource("IconGlyph"), Text = (i + 1).ToString(), FontFamily = (FontFamily)FindResource("Display"), FontWeight = FontWeights.SemiBold };
-            HelpStart.Children.Add(HelpRow(num, steps[i].Item1, steps[i].Item2, i == 0 ? "Открыть" : null, i == 0 ? () => OpenFeature("PageHome", "HomeSetup") : null));
+            HelpStart.Children.Add(HelpRow(num, steps[i].Item1, steps[i].Item2, i == 0 ? "Открыть" : null, i == 0 ? () => OpenFeature("PageFirstRun", null) : null));
         }
 
-        // Что есть в программе — по пункту меню на строку
+        // Что есть в программе — по 5 хабам и их вкладкам
         var secs = new (string Glyph, string Title, string Sub, string Page, string? Target)[]
         {
-            ("", "Главная", "Проверка компьютера и настройка Windows по шагам. Начинайте отсюда.", "PageHome", "HomeSetup"),
-            ("", "Программы", "Установить, обновить и удалить программы. Можно отметить несколько сразу.", "PageApps", "AppsList"),
-            ("", "Компоненты", "То, без чего не запускаются игры: Visual C++, DirectX, .NET.", "PageRuntime", null),
-            ("", "Драйверы", "Скачайте драйверы видеокарты, звука и других устройств со страницы производителя.", "PageDrivers", "DrvCardGpu"),
-            ("", "Обновления Windows", "Обновления системы и драйверов от Windows. Показывает, активирована ли Windows.", "Windows", null),
-            ("", "Автозагрузка", "Что запускается вместе с Windows. Меньше программ может ускорить загрузку.", "PageStartup", "StartList"),
-            ("", "Очистка", "Ненужные файлы и остатки удалённых программ. Личные файлы не трогает.", "PageClean", "CleanList"),
-            ("", "Инструменты", "Починить Windows и интернет, оптимизировать диски, точка восстановления.", "PageTools", null),
-            ("", "Быстрый доступ", "Нужные окна Windows в один клик.", "PageQuick", null),
-            ("", "Настройки Windows", "Для опытных: каждая настройка по отдельности. Нужен «Расширенный режим».", "PageTweaks", null),
-            ("", "Контекстное меню", "Для опытных: лишние пункты меню правой кнопки мыши. Нужен «Расширенный режим».", "PageMenu", null),
+            ("", "Обзор: Главная", "Состояние компьютера, быстрая проверка, обновления и последние изменения.", "PageHome", null),
+            ("", "Обзор: Мой компьютер", "Процессор, память, видеокарта, диски, сеть, монитор и температура.", "Pc", null),
+            ("", "Обзор: Мастер настройки", "Пошаговая настройка Windows: оптимизация, вид и лишнее, компоненты и программы, драйверы и обновления.", "PageFirstRun", null),
+            ("", "Программы: Каталог", "Установка нужных программ. Можно отметить несколько сразу.", "PageApps", "AppsList"),
+            ("", "Программы: Обновления", "Проверка и обновление установленных программ.", "PageAppUpdates", null),
+            ("", "Программы: Компоненты и DLL", "То, без чего не запускаются игры: Visual C++, DirectX, .NET.", "PageRuntime", null),
+            ("", "Программы: Установленные", "Удаление установленных программ и встроенных компонентов.", "PageUninstall", null),
+            ("", "Программы: Microsoft Store", "Встроенные приложения Microsoft и магазин.", "PageStore", null),
+            ("", "Диск: Очистка и тяжёлые папки", "Ненужные файлы, остатки программ и анализ больших папок. Личные файлы не трогает.", "PageClean", "CleanList"),
+            ("", "Система: Автозагрузка", "Что запускается вместе с Windows. Меньше программ может ускорить загрузку.", "PageStartup", "StartList"),
+            ("", "Система: Драйверы", "Скачайте драйверы видеокарты, звука и других устройств со страницы производителя.", "PageDrivers", "DrvCardGpu"),
+            ("", "Система: Обновления Windows", "Обновления системы и драйверов от Windows. Показывает, активирована ли Windows.", "Windows", null),
+            ("", "Система: Настройки Windows", "Для опытных: каждая настройка по отдельности. Нужен «Расширенный режим».", "PageTweaks", null),
+            ("", "Система: Контекстное меню", "Для опытных: лишние пункты меню правой кнопки мыши. Нужен «Расширенный режим».", "PageMenu", null),
+            ("", "Инструменты: Восстановление", "Починить Windows и интернет, оптимизировать диски, очистить ОЗУ, точка восстановления.", "PageTools", null),
+            ("", "Инструменты: Быстрый доступ", "Нужные окна Windows в один клик.", "PageQuick", null),
+            ("", "Инструменты: Откат изменений", "Вернуть настройки, которые поменял Merno.", "PageRollback", "BakList"),
+            ("", "Инструменты: Журнал", "Всё, что делал Merno, по шагам.", "PageLog", null),
         };
         foreach (var s in secs)
         {
@@ -1550,7 +1551,7 @@ public partial class MainWindow : Window
             ("", "Откат изменений", "Вернуть настройки, которые поменял Merno. Затем перезагрузите компьютер.", "PageRollback", "BakList"),
             ("", "Восстановление системы", "Если Windows работает неправильно, можно вернуться к точке восстановления.", "PageRollback", "BtnSysRestore"),
             ("", "Журнал", "Всё, что делал Merno, по шагам.", "PageLog", null),
-            ("", "Связаться с нами", "Ошибка, идея или вопрос. Напишите нам в Telegram, ответ придёт туда же.", "PageContact", null),
+            ("", "Связаться с нами", "Ошибка, идея или вопрос. Напишите нам в Telegram или откройте задачу на GitHub.", "PageContact", null),
         };
         foreach (var s in fix)
         {

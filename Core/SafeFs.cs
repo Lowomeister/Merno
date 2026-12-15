@@ -95,19 +95,65 @@ public static class SafeFs
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool FindClose(IntPtr h);
 
-    const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400, IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003;
+    const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+    const uint IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003;
+    const uint IO_REPARSE_TAG_WOF = 0x80000017;
+    const uint IO_REPARSE_TAG_APPEXECLINK = 0x8000001B;
+    const uint IO_REPARSE_TAG_CLOUD = 0x9000001A;
+    const int ERROR_ACCESS_DENIED = 5;
+    const int FileAttributeTagInfo = 9;
+    const int GetFileExInfoStandard = 0;
 
-    /// <summary>true — обычный компонент или junction; false — symlink, другая ссылка или нет доступа.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct FILE_ATTRIBUTE_TAG_INFO { public uint FileAttributes, ReparseTag; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct WIN32_FILE_ATTRIBUTE_DATA
+    {
+        public uint FileAttributes;
+        public FindTime CreationTime, LastAccessTime, LastWriteTime;
+        public uint FileSizeHigh, FileSizeLow;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetFileInformationByHandleEx(SafeFileHandle hFile, int FileInformationClass, out FILE_ATTRIBUTE_TAG_INFO lpFileInformation, uint dwBufferSize);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool GetFileAttributesExW(string lpFileName, int fInfoLevelId, out WIN32_FILE_ATTRIBUTE_DATA lpFileInformation);
+
+    internal static bool IsSafeReparseTag(uint tag) =>
+        tag == IO_REPARSE_TAG_MOUNT_POINT ||
+        tag == IO_REPARSE_TAG_WOF ||
+        tag == IO_REPARSE_TAG_APPEXECLINK ||
+        (tag & 0xFFFF0FFF) == IO_REPARSE_TAG_CLOUD;
+
+    /// <summary>true — обычный компонент или безопасная точка повторного разбора (junction/WOF/AppExecLink/Cloud); false — symlink, другая ссылка или нет доступа.</summary>
     static bool SafeComponent(string path)
     {
         IntPtr h = FindFirstFileW(path, out var data);
-        if (h == new IntPtr(-1)) return false;
-        try
+        if (h != new IntPtr(-1))
         {
-            if ((data.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) return true;
-            return data.Reserved0 == IO_REPARSE_TAG_MOUNT_POINT;
+            try
+            {
+                if ((data.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) return true;
+                return IsSafeReparseTag(data.Reserved0);
+            }
+            finally { FindClose(h); }
         }
-        finally { FindClose(h); }
+
+        if (Marshal.GetLastWin32Error() != ERROR_ACCESS_DENIED) return false;
+
+        using var fh = Open(path, FILE_READ_ATTRIBUTES);
+        if (!fh.IsInvalid && GetFileInformationByHandleEx(fh, FileAttributeTagInfo, out var tagInfo, (uint)Marshal.SizeOf<FILE_ATTRIBUTE_TAG_INFO>()))
+        {
+            if ((tagInfo.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) return true;
+            return IsSafeReparseTag(tagInfo.ReparseTag);
+        }
+
+        if (GetFileAttributesExW(path, GetFileExInfoStandard, out var attrData))
+            return (attrData.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+
+        return false;
     }
 
     static SafeFileHandle Open(string path, uint access) =>

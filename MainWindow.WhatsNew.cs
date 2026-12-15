@@ -91,21 +91,38 @@ public partial class MainWindow
         win.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; win.Close(); } };
 
         var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
-        root.Children.Add(new TextBlock { Text = "Что нового", Style = (Style)FindResource("H2"), FontSize = 24, Margin = new Thickness(0, 0, 0, 12) });
+        root.Children.Add(new TextBlock { Text = "Что нового", Style = (Style)FindResource("H1"), Margin = new Thickness(0, 0, 0, 14) });
 
         bool first = true;
         foreach (var v in versions)
         {
-            var list = new StackPanel { Margin = new Thickness(4, 6, 0, 10) };
+            var list = new StackPanel { Margin = new Thickness(4, 6, 4, 6) };
             foreach (var it in v.Items) list.Children.Add(WnRow(win, it));
             // «next» — черновик до выпуска (номер ставится при выпуске)
-            string head = v.Version == "next" ? "Готовится к выпуску" : "Версия " + v.Version;
+            string head = (v.Version == "next" ? "Готовится к выпуску" : "Версия " + v.Version).ToUpperInvariant();
+            var headerDock = new DockPanel();
+            if (!string.IsNullOrWhiteSpace(v.Date))
+            {
+                var dateTb = new TextBlock { Text = v.Date, FontFamily = MonoFont, FontSize = 11, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+                DockPanel.SetDock(dateTb, Dock.Right);
+                headerDock.Children.Add(dateTb);
+            }
+            headerDock.Children.Add(new TextBlock { Text = head, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = first ? B("Accent") : B("Sub"), VerticalAlignment = VerticalAlignment.Center });
+
             var exp = new Expander
             {
-                Header = new TextBlock { Text = head, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = first ? B("Accent") : B("Text") },
-                Content = list, IsExpanded = first, Margin = new Thickness(0, 0, 0, 6)
+                Header = headerDock,
+                Content = list,
+                IsExpanded = first
             };
-            root.Children.Add(exp);
+            var surface = new Border
+            {
+                Style = (Style)FindResource("GroupedSurface"),
+                Padding = new Thickness(14, 10, 14, 10),
+                Margin = new Thickness(0, 0, 0, 10),
+                Child = exp
+            };
+            root.Children.Add(surface);
             first = false;
         }
 
