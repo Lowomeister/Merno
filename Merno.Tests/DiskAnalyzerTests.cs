@@ -158,6 +158,174 @@ public class DiskAnalyzerTests
         Assert.Equal(new DriveStorageBreakdown(0, 0), DiskAnalyzer.AnalyzeDriveBreakdown(Path.Combine(area.Root, "missing")));
     }
 
+    [Fact]
+    public void MeasureDirectFiles_CountsOnlyDirectFilesIgnoringSubfolders()
+    {
+        using var area = new TestArea();
+        area.WriteBytes("a.bin", 120);
+        area.WriteBytes("b.bin", 80);
+        area.WriteBytes(Path.Combine("nested", "big.bin"), 5000);
+
+        Assert.Equal(200, DiskAnalyzer.MeasureDirectFiles(area.Root));
+        Assert.Equal(5200, DiskAnalyzer.MeasureFolder(area.Root, CancellationToken.None));
+    }
+
+    [Fact]
+    public void ScanFolderContents_DeepNestedDrillDownMeasuresEachLevelAccurately()
+    {
+        using var area = new TestArea();
+        area.WriteBytes("root-loose.bin", 100);
+        area.WriteBytes(Path.Combine("level1", "l1.bin"), 200);
+        area.WriteBytes(Path.Combine("level1", "other", "o.bin"), 150);
+        area.WriteBytes(Path.Combine("level1", "level2", "l2.bin"), 300);
+        area.WriteBytes(Path.Combine("level1", "level2", "level3", "l3.bin"), 400);
+        area.WriteBytes(Path.Combine("level1", "level2", "level3", "level4", "l4.bin"), 900);
+
+        DiskFolderContents rootContents = DiskAnalyzer.ScanFolderContents(area.Root);
+        Assert.Equal(100, rootContents.DirectFilesBytes);
+        DiskFolderInfo level1Item = Assert.Single(rootContents.Subfolders);
+        Assert.Equal("level1", level1Item.Label);
+        Assert.Equal(200 + 150 + 300 + 400 + 900, level1Item.Bytes);
+
+        DiskFolderContents level1Contents = DiskAnalyzer.ScanFolderContents(level1Item.Path);
+        Assert.Equal(200, level1Contents.DirectFilesBytes);
+        Assert.Equal(2, level1Contents.Subfolders.Count);
+        Assert.Equal("level2", level1Contents.Subfolders[0].Label);
+        Assert.Equal(300 + 400 + 900, level1Contents.Subfolders[0].Bytes);
+        Assert.Equal("other", level1Contents.Subfolders[1].Label);
+        Assert.Equal(150, level1Contents.Subfolders[1].Bytes);
+
+        DiskFolderContents level2Contents = DiskAnalyzer.ScanFolderContents(level1Contents.Subfolders[0].Path);
+        Assert.Equal(300, level2Contents.DirectFilesBytes);
+        DiskFolderInfo level3Item = Assert.Single(level2Contents.Subfolders);
+        Assert.Equal("level3", level3Item.Label);
+        Assert.Equal(400 + 900, level3Item.Bytes);
+
+        DiskFolderContents level3Contents = DiskAnalyzer.ScanFolderContents(level3Item.Path);
+        Assert.Equal(400, level3Contents.DirectFilesBytes);
+        DiskFolderInfo level4Item = Assert.Single(level3Contents.Subfolders);
+        Assert.Equal("level4", level4Item.Label);
+        Assert.Equal(900, level4Item.Bytes);
+
+        DiskFolderContents level4Contents = DiskAnalyzer.ScanFolderContents(level4Item.Path);
+        Assert.Equal(900, level4Contents.DirectFilesBytes);
+        Assert.Empty(level4Contents.Subfolders);
+    }
+
+    [Fact]
+    public void ScanFolderContents_MeasuresLooseFilesAndSkipsEmptySubfolders()
+    {
+        using var area = new TestArea();
+        area.WriteBytes("archive.bin", 3000);
+        area.WriteBytes("notes.txt", 500);
+        area.WriteBytes("empty.dat", 0);
+        area.WriteBytes(Path.Combine("SmallSub", "s.bin"), 250);
+        area.WriteBytes(Path.Combine("LargeSub", "l.bin"), 900);
+        Directory.CreateDirectory(Path.Combine(area.Root, "EmptySub"));
+
+        DiskFolderContents contents = DiskAnalyzer.ScanFolderContents(area.Root);
+
+        Assert.Equal(Path.GetFullPath(area.Root), contents.FolderPath);
+        Assert.Equal(3500, contents.DirectFilesBytes);
+        Assert.Equal(2, contents.Subfolders.Count);
+        Assert.Equal("LargeSub", contents.Subfolders[0].Label);
+        Assert.Equal(900, contents.Subfolders[0].Bytes);
+        Assert.Equal("SmallSub", contents.Subfolders[1].Label);
+        Assert.Equal(250, contents.Subfolders[1].Bytes);
+    }
+
+    [Fact]
+    public void ScanFolderContents_AndScanSubfolders_ReturnUnlimitedSortedSubfoldersBeyondFifteen()
+    {
+        using var area = new TestArea();
+        for (int i = 1; i <= 35; i++)
+            area.WriteBytes(Path.Combine($"Sub_{i:D2}", "payload.bin"), i * 100);
+        Directory.CreateDirectory(Path.Combine(area.Root, "EmptyOne"));
+
+        DiskFolderContents contents = DiskAnalyzer.ScanFolderContents(area.Root);
+        List<DiskFolderInfo> unlimited = DiskAnalyzer.ScanSubfolders(area.Root);
+
+        Assert.Equal(35, contents.Subfolders.Count);
+        Assert.Equal(35, unlimited.Count);
+        Assert.Equal("Sub_35", contents.Subfolders[0].Label);
+        Assert.Equal(3500, contents.Subfolders[0].Bytes);
+        Assert.Equal("Sub_01", contents.Subfolders[^1].Label);
+        Assert.Equal(100, contents.Subfolders[^1].Bytes);
+
+        for (int i = 1; i < contents.Subfolders.Count; i++)
+            Assert.True(contents.Subfolders[i - 1].Bytes >= contents.Subfolders[i].Bytes);
+    }
+
+    [Fact]
+    public void ScanFolderContents_HandlesEdgeCasesAndSkippedDirectories()
+    {
+        using var area = new TestArea();
+
+        // Empty folder
+        DiskFolderContents emptyResult = DiskAnalyzer.ScanFolderContents(area.Root);
+        Assert.Equal(0, emptyResult.DirectFilesBytes);
+        Assert.Empty(emptyResult.Subfolders);
+
+        // Missing, blank, file-not-directory, and UNC paths
+        string missing = Path.Combine(area.Root, "does-not-exist");
+        string filePath = Path.Combine(area.Root, "single.bin");
+        area.WriteBytes("single.bin", 123);
+        Assert.Empty(DiskAnalyzer.ScanFolderContents(missing).Subfolders);
+        Assert.Equal(0, DiskAnalyzer.ScanFolderContents(missing).DirectFilesBytes);
+        Assert.Empty(DiskAnalyzer.ScanFolderContents("   ").Subfolders);
+        Assert.Empty(DiskAnalyzer.ScanFolderContents(filePath).Subfolders);
+        Assert.Equal(0, DiskAnalyzer.ScanFolderContents(filePath).DirectFilesBytes);
+        Assert.Empty(DiskAnalyzer.ScanFolderContents(@"\\server\share\folder").Subfolders);
+        Assert.Equal(0, DiskAnalyzer.MeasureDirectFiles(@"\\server\share\folder"));
+
+        // Skipped system directories
+        string recycle = Path.Combine(area.Root, "$Recycle.Bin");
+        area.WriteBytes(Path.Combine("$Recycle.Bin", "deleted.bin"), 4096);
+        DiskFolderContents skippedResult = DiskAnalyzer.ScanFolderContents(recycle);
+        Assert.Equal(0, skippedResult.DirectFilesBytes);
+        Assert.Empty(skippedResult.Subfolders);
+    }
+
+    [Fact]
+    public void ScanFolderContents_SkipsReparsePointsAndRejectsJunctionRoot()
+    {
+        using var area = new TestArea();
+        string parent = Path.Combine(area.Root, "parent");
+        string external = Path.Combine(area.Root, "external");
+        Directory.CreateDirectory(parent);
+        Directory.CreateDirectory(external);
+
+        area.WriteBytes(Path.Combine("parent", "direct.bin"), 150);
+        area.WriteBytes(Path.Combine("parent", "real-sub", "s.bin"), 250);
+        area.WriteBytes(Path.Combine("external", "secret.bin"), 5000);
+
+        string junction = Path.Combine(parent, "ext-junction");
+        area.CreateJunction(junction, external);
+
+        DiskFolderContents parentContents = DiskAnalyzer.ScanFolderContents(parent);
+        Assert.Equal(150, parentContents.DirectFilesBytes);
+        DiskFolderInfo onlySub = Assert.Single(parentContents.Subfolders);
+        Assert.Equal("real-sub", onlySub.Label);
+        Assert.Equal(250, onlySub.Bytes);
+
+        DiskFolderContents junctionContents = DiskAnalyzer.ScanFolderContents(junction);
+        Assert.Equal(0, junctionContents.DirectFilesBytes);
+        Assert.Empty(junctionContents.Subfolders);
+    }
+
+    [Fact]
+    public void ScanFolderContents_AndMeasureDirectFiles_RespectCancellation()
+    {
+        using var area = new TestArea();
+        area.WriteBytes(Path.Combine("Sub", "file.bin"), 512);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.ThrowsAny<OperationCanceledException>(() => DiskAnalyzer.ScanFolderContents(area.Root, cts.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => DiskAnalyzer.MeasureDirectFiles(area.Root, cts.Token));
+    }
+
     private sealed class TestArea : IDisposable
     {
         private readonly List<string> _junctions = new();
