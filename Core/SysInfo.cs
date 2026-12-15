@@ -52,20 +52,69 @@ public class SysInfo
     public List<GpuDriverState> GpuDriverStates = new();
     public List<Issue> Issues = new();
 
-    // все полученные объекты WMI освобождаются в конце Collect
-    [ThreadStatic] private static List<ManagementObject>? _bag;
+    private static readonly TimeSpan WmiTimeout = TimeSpan.FromSeconds(5);
 
-    private static IEnumerable<ManagementObject> Q(string query, string scope = @"root\cimv2")
+    [System.Runtime.InteropServices.DllImport("powrprof.dll")]
+    private static extern uint PowerGetActiveScheme(IntPtr userRootPowerKey, out IntPtr activePolicyGuid);
+
+    [System.Runtime.InteropServices.DllImport("powrprof.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern uint PowerReadFriendlyName(
+        IntPtr rootPowerKey,
+        ref Guid schemeGuid,
+        IntPtr subGroupOfPowerSettingsGuid,
+        IntPtr powerSettingGuid,
+        byte[]? buffer,
+        ref uint bufferSize);
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    private static string? ReadActivePowerPlanName()
     {
+        IntPtr pGuid = IntPtr.Zero;
         try
         {
-            using var s = new ManagementObjectSearcher(scope, query);
-            using var col = s.Get();
-            var list = col.Cast<ManagementObject>().ToList();
-            _bag?.AddRange(list);
-            return list;
+            if (PowerGetActiveScheme(IntPtr.Zero, out pGuid) != 0 || pGuid == IntPtr.Zero) return null;
+            Guid scheme = System.Runtime.InteropServices.Marshal.PtrToStructure<Guid>(pGuid);
+            uint size = 0;
+            uint rc = PowerReadFriendlyName(IntPtr.Zero, ref scheme, IntPtr.Zero, IntPtr.Zero, null, ref size);
+            if ((rc != 0 && rc != 234) || size == 0 || size > 4096) return null;
+            var buf = new byte[size];
+            if (PowerReadFriendlyName(IntPtr.Zero, ref scheme, IntPtr.Zero, IntPtr.Zero, buf, ref size) != 0) return null;
+            int len = Math.Min((int)size, buf.Length);
+            return Encoding.Unicode.GetString(buf, 0, len).TrimEnd('\0').Trim();
         }
-        catch { return Enumerable.Empty<ManagementObject>(); }
+        catch { return null; }
+        finally
+        {
+            if (pGuid != IntPtr.Zero) LocalFree(pGuid);
+        }
+    }
+
+    private static void Query(string query, Action<List<ManagementObject>> parse, string scope = @"root\cimv2")
+    {
+        var list = new List<ManagementObject>();
+        try
+        {
+            var options = new System.Management.EnumerationOptions
+            {
+                Timeout = WmiTimeout,
+                ReturnImmediately = true,
+                Rewindable = false
+            };
+            var scopeObj = new ManagementScope(scope);
+            scopeObj.Options.Timeout = WmiTimeout;
+            using var s = new ManagementObjectSearcher(scopeObj, new ObjectQuery(query), options);
+            using var col = s.Get();
+            foreach (var obj in col)
+                if (obj is ManagementObject mo) list.Add(mo);
+            parse(list);
+        }
+        catch { }
+        finally
+        {
+            foreach (var o in list) { try { o.Dispose(); } catch { } }
+        }
     }
 
     public static string Plural(int n, string one, string few, string many)
@@ -104,163 +153,224 @@ public class SysInfo
         try { var v = o[p]?.ToString(); return string.IsNullOrEmpty(v) ? null : ManagementDateTimeConverter.ToDateTime(v); } catch { return null; }
     }
 
-    public static SysInfo Collect()
-    {
-        var prev = _bag;
-        _bag = new List<ManagementObject>();
-        try { return CollectCore(); }
-        finally
-        {
-            foreach (var o in _bag) { try { o.Dispose(); } catch { } }
-            _bag = prev;
-        }
-    }
+    public static SysInfo Collect() => CollectCore();
 
     static SysInfo CollectCore()
     {
         var s = new SysInfo();
-        var cs = Q("SELECT * FROM Win32_ComputerSystem").FirstOrDefault();
-        var os = Q("SELECT * FROM Win32_OperatingSystem").FirstOrDefault();
-        var cpu = Q("SELECT * FROM Win32_Processor").FirstOrDefault();
-        var bios = Q("SELECT * FROM Win32_BIOS").FirstOrDefault();
-        var mb = Q("SELECT * FROM Win32_BaseBoard").FirstOrDefault();
+        DriveInfo[]? fixedDrives = null;
 
-        if (cs != null)
-        {
-            s.Computer = $"{S(cs, "Manufacturer")} {S(cs, "Model")}".Trim();
-            s.RamGB = (int)Math.Round(L(cs, "TotalPhysicalMemory") / 1073741824.0);
-            s.Laptop = L(cs, "PCSystemType") == 2;
-            string model = S(cs, "Model") + " " + S(cs, "Manufacturer");
-            s.IsVM = System.Text.RegularExpressions.Regex.IsMatch(model, "Virtual|VMware|KVM|QEMU|VirtualBox|innotek|Xen|HVM", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        }
-        if (os != null)
-        {
-            s.OS = S(os, "Caption").Replace("Майкрософт ", "").Replace("Microsoft ", "");
-            int.TryParse(S(os, "BuildNumber"), out s.Build);
-            s.InstallDate = D(os, "InstallDate") ?? DateTime.MinValue;
-            s.LastBoot = D(os, "LastBootUpTime") ?? DateTime.Now;
-        }
-        if (cpu != null)
-        {
-            s.Cpu = S(cpu, "Name");
-            s.Cores = (int)L(cpu, "NumberOfCores");
-            s.Threads = (int)L(cpu, "NumberOfLogicalProcessors");
-        }
-        if (bios != null) s.Bios = $"{S(bios, "SMBIOSBIOSVersion")} ({D(bios, "ReleaseDate")?.ToString("yyyy-MM-dd") ?? "?"})";
-        if (mb != null) s.Board = $"{S(mb, "Manufacturer")} {S(mb, "Product")}".Trim();
-
-        var cv = Reg.Get("HKLM", @"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID");
-        s.Edition = cv?.ToString() ?? "";
-        s.DisplayVersion = Reg.Get("HKLM", @"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "DisplayVersion")?.ToString() ?? "";
-        var ubr = Reg.Get("HKLM", @"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR");
-        int.TryParse(ubr?.ToString(), out s.Ubr);
-        s.OS = $"{s.OS} {s.DisplayVersion} (сборка {s.Build}.{ubr})";
-
-        // ОЗУ
-        var ram = Q("SELECT * FROM Win32_PhysicalMemory").ToList();
-        s.RamSticks = ram.Count;
-        if (ram.Count > 0) { s.RamSpeed = (int)L(ram[0], "ConfiguredClockSpeed"); s.RamMaxSpeed = (int)L(ram[0], "Speed"); }
-        s.RamType = ram.Select(r => L(r, "SMBIOSMemoryType") switch { 20 => "DDR", 21 => "DDR2", 24 => "DDR3", 26 => "DDR4", 29 => "LPDDR3", 30 => "LPDDR4", 34 => "DDR5", 35 => "LPDDR5", _ => "" })
-                       .FirstOrDefault(t => t != "") ?? "";
-        s.RamModels = string.Join("\n", ram
-            .Select(r => $"{S(r, "Manufacturer")} {S(r, "PartNumber")}".Trim())
-            .Where(m => m.Length > 0 && !m.Contains("Unknown", StringComparison.OrdinalIgnoreCase))
-            .GroupBy(m => m).Select(g => g.Count() > 1 ? $"{g.Key} ×{g.Count()}" : g.Key));
-
-        // Видеокарты
-        var gpus = Q("SELECT * FROM Win32_VideoController")
-            .Where(g => !System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Basic Display|Remote|Virtual|Parsec|Meta|Mirage|DisplayLink|Indirect", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
-        s.Gpu = string.Join(" + ", gpus.Select(g => S(g, "Name")));
-        s.GpuDriverStates = gpus.Select(g => new GpuDriverState { DeviceId = S(g, "PNPDeviceID"), Name = S(g, "Name"),
-            Version = S(g, "DriverVersion"), Date = D(g, "DriverDate") }).ToList();
-        s.GpuDriver = string.Join("; ", gpus.Select(g => $"{S(g, "Name")}: {VendorDriver(S(g, "Name"), S(g, "DriverVersion"))} от {D(g, "DriverDate")?.ToString("dd.MM.yyyy") ?? "?"}"));
-        s.GpuNvVersions = gpus.Where(g => S(g, "Name").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase))
-                              .Select(g => Drivers.NvidiaVersion(S(g, "DriverVersion"))).Where(v => v != null).Select(v => v!).ToList();
-        s.GpuDriverDate = gpus.Select(g => D(g, "DriverDate")).Where(d => d.HasValue).OrderBy(d => d).FirstOrDefault();
-        // видеокарта сообщает только один режим, даже если мониторов два, — берём каждый монитор отдельно
-        var mons = Display.Monitors();
-        s.Screens = mons.Count > 0
-            ? string.Join("; ", mons.Select(m => $"{m.Width}×{m.Height} @ {m.Now}\u00A0Гц" + (m.Primary && mons.Count > 1 ? " (основной)" : "")))
-            : string.Join("; ", gpus.Where(g => L(g, "CurrentRefreshRate") > 0)
-                .Select(g => $"{L(g, "CurrentHorizontalResolution")}×{L(g, "CurrentVerticalResolution")} @ {L(g, "CurrentRefreshRate")}\u00A0Гц"));
-        s.IsNvidia = gpus.Any(g => S(g, "Name").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase));
-        s.IsAmd = gpus.Any(g => System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Radeon RX|Radeon Pro|Radeon (HD|R[579]) ", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
-        s.HasDGpu = s.IsNvidia || s.IsAmd || gpus.Any(g => System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Arc A|Arc B", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
-
-        // Батарея
-        // ИБП по USB тоже виден как Win32_Battery — на настольных ПК (PCSystemType 1/3/4/5/7) его не учитываем
-        long pcType = cs != null ? L(cs, "PCSystemType") : 0;
-        if (pcType is not (1 or 3 or 4 or 5 or 7) && Q("SELECT * FROM Win32_Battery").Any()) s.Laptop = true;
-
-        // Диски
-        var pdisks = Q("SELECT * FROM MSFT_PhysicalDisk", @"root\Microsoft\Windows\Storage").ToList();
-        string Media(ManagementObject d) => L(d, "MediaType") switch { 3 => "HDD", 4 => "SSD", 5 => "SCM", _ => (L(d, "BusType") == 17 ? "SSD" : UnknownDisk) };
-        string Bus(ManagementObject d) => L(d, "BusType") switch { 17 => "NVMe", 11 => "SATA", 7 => "USB", 8 => "RAID", 10 => "SAS", _ => "" };
-        s.Disks = string.Join("; ", pdisks.Select(d => $"{S(d, "FriendlyName")} [{Media(d)} {Bus(d)}, {L(d, "Size") / 1_000_000_000} ГБ]"));
-        try
-        {
-            char sysLetter = Environment.GetFolderPath(Environment.SpecialFolder.Windows)[0];
-            var part = Q("SELECT * FROM MSFT_Partition", @"root\Microsoft\Windows\Storage")
-                .FirstOrDefault(p => string.Equals(S(p, "DriveLetter"), sysLetter.ToString(), StringComparison.OrdinalIgnoreCase));
-            if (part != null)
+        var opts = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8) };
+        Parallel.Invoke(opts,
+            // Система + батарея
+            () =>
             {
-                string num = S(part, "DiskNumber");
-                var sd = pdisks.FirstOrDefault(d => S(d, "DeviceId") == num);
-                if (sd != null) { s.SysDisk = Media(sd); s.SysBus = Bus(sd); }
-            }
-        }
-        catch { }
-        s.Volumes = string.Join("; ", DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed)
-            .Select(d => $"{d.Name.TrimEnd('\\')}: {Sh.FreeOf(d.AvailableFreeSpace, d.TotalSize)}"));
-
-        // Безопасность
-        var dg = Q("SELECT * FROM Win32_DeviceGuard", @"root\Microsoft\Windows\DeviceGuard").FirstOrDefault();
-        if (dg != null)
-        {
-            s.Vbs = L(dg, "VirtualizationBasedSecurityStatus") switch { 2 => "Включена", 1 => "Настроена, не запущена", _ => "Выключена" };
-            try
+                long pcType = 0;
+                Query("SELECT Manufacturer, Model, TotalPhysicalMemory, PCSystemType FROM Win32_ComputerSystem", list =>
+                {
+                    var cs = list.FirstOrDefault();
+                    if (cs == null) return;
+                    s.Computer = $"{S(cs, "Manufacturer")} {S(cs, "Model")}".Trim();
+                    s.RamGB = (int)Math.Round(L(cs, "TotalPhysicalMemory") / 1073741824.0);
+                    pcType = L(cs, "PCSystemType");
+                    s.Laptop = pcType == 2;
+                    string model = S(cs, "Model") + " " + S(cs, "Manufacturer");
+                    s.IsVM = System.Text.RegularExpressions.Regex.IsMatch(model, "Virtual|VMware|KVM|QEMU|VirtualBox|innotek|Xen|HVM", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                });
+                // ИБП по USB тоже виден как Win32_Battery — на настольных ПК (PCSystemType 1/3/4/5/7) его не учитываем
+                if (!s.Laptop && pcType is not (1 or 3 or 4 or 5 or 7))
+                {
+                    Query("SELECT DeviceID FROM Win32_Battery", list =>
+                    {
+                        if (list.Count > 0) s.Laptop = true;
+                    });
+                }
+            },
+            // ОС + реестр CurrentVersion
+            () =>
             {
-                var run = dg["SecurityServicesRunning"] as Array;
-                s.Hvci = run != null && run.Cast<object>().Any(x => Convert.ToInt32(x) == 2) ? "Включена" : "Выключена";
-            }
-            catch { }
-        }
-        var sb = Reg.Get("HKLM", @"SYSTEM\CurrentControlSet\Control\SecureBoot\State", "UEFISecureBootEnabled");
-        s.SecureBoot = sb is int sbi ? (sbi == 1 ? "Включена" : "Выключена") : "Нет (старый режим загрузки)";
-        try
-        {
-            // настоящие адаптеры (проводной и Wi-Fi), без виртуальных VPN/VirtualBox/Hyper-V
-            foreach (var n in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                Query("SELECT Caption, BuildNumber, InstallDate, LastBootUpTime FROM Win32_OperatingSystem", list =>
+                {
+                    var os = list.FirstOrDefault();
+                    if (os == null) return;
+                    s.OS = S(os, "Caption").Replace("Майкрософт ", "").Replace("Microsoft ", "");
+                    int.TryParse(S(os, "BuildNumber"), out s.Build);
+                    s.InstallDate = D(os, "InstallDate") ?? DateTime.MinValue;
+                    s.LastBoot = D(os, "LastBootUpTime") ?? DateTime.Now;
+                });
+                var cv = Reg.Get("HKLM", @"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "EditionID");
+                s.Edition = cv?.ToString() ?? "";
+                s.DisplayVersion = Reg.Get("HKLM", @"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "DisplayVersion")?.ToString() ?? "";
+                var ubr = Reg.Get("HKLM", @"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "UBR");
+                int.TryParse(ubr?.ToString(), out s.Ubr);
+                s.OS = $"{s.OS} {s.DisplayVersion} (сборка {s.Build}.{ubr})";
+            },
+            // Процессор, BIOS, плата
+            () =>
             {
-                if (n.NetworkInterfaceType is not (System.Net.NetworkInformation.NetworkInterfaceType.Ethernet or System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211 or System.Net.NetworkInformation.NetworkInterfaceType.GigabitEthernet)) continue;
-                if (System.Text.RegularExpressions.Regex.IsMatch(n.Description, "Virtual|VPN|TAP-|Hyper-V|VMware|Loopback|WAN Miniport|Bluetooth|Wintun|WireGuard|ZeroTier|Radmin|Hamachi", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) continue;
-                var b = n.GetPhysicalAddress().GetAddressBytes();
-                if (b.Length != 6) continue;
-                string ip = n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up
-                    ? n.GetIPProperties().UnicastAddresses.FirstOrDefault(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.Address.ToString() ?? ""
-                    : "";
-                s.Nics.Add((n.Description, string.Join("-", b.Select(x => x.ToString("X2"))), ip));
-            }
-        }
-        catch (Exception ex) { Log.Skip("Сеть: " + ex.Message); }
+                Query("SELECT Name, NumberOfCores, NumberOfLogicalProcessors FROM Win32_Processor", list =>
+                {
+                    var cpu = list.FirstOrDefault();
+                    if (cpu == null) return;
+                    s.Cpu = S(cpu, "Name");
+                    s.Cores = (int)L(cpu, "NumberOfCores");
+                    s.Threads = (int)L(cpu, "NumberOfLogicalProcessors");
+                });
+                Query("SELECT SMBIOSBIOSVersion, ReleaseDate FROM Win32_BIOS", list =>
+                {
+                    var bios = list.FirstOrDefault();
+                    if (bios != null) s.Bios = $"{S(bios, "SMBIOSBIOSVersion")} ({D(bios, "ReleaseDate")?.ToString("yyyy-MM-dd") ?? "?"})";
+                });
+                Query("SELECT Manufacturer, Product FROM Win32_BaseBoard", list =>
+                {
+                    var mb = list.FirstOrDefault();
+                    if (mb != null) s.Board = $"{S(mb, "Manufacturer")} {S(mb, "Product")}".Trim();
+                });
+            },
+            // ОЗУ
+            () =>
+            {
+                Query("SELECT ConfiguredClockSpeed, Speed, SMBIOSMemoryType, Manufacturer, PartNumber FROM Win32_PhysicalMemory", ram =>
+                {
+                    s.RamSticks = ram.Count;
+                    if (ram.Count > 0) { s.RamSpeed = (int)L(ram[0], "ConfiguredClockSpeed"); s.RamMaxSpeed = (int)L(ram[0], "Speed"); }
+                    s.RamType = ram.Select(r => L(r, "SMBIOSMemoryType") switch { 20 => "DDR", 21 => "DDR2", 24 => "DDR3", 26 => "DDR4", 29 => "LPDDR3", 30 => "LPDDR4", 34 => "DDR5", 35 => "LPDDR5", _ => "" })
+                                   .FirstOrDefault(t => t != "") ?? "";
+                    s.RamModels = string.Join("\n", ram
+                        .Select(r => $"{S(r, "Manufacturer")} {S(r, "PartNumber")}".Trim())
+                        .Where(m => m.Length > 0 && !m.Contains("Unknown", StringComparison.OrdinalIgnoreCase))
+                        .GroupBy(m => m).Select(g => g.Count() > 1 ? $"{g.Key} ×{g.Count()}" : g.Key));
+                });
+            },
+            // Видеокарты и мониторы
+            () =>
+            {
+                Query("SELECT Name, PNPDeviceID, DriverVersion, DriverDate, CurrentRefreshRate, CurrentHorizontalResolution, CurrentVerticalResolution FROM Win32_VideoController", rawGpus =>
+                {
+                    var gpus = rawGpus
+                        .Where(g => !System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Basic Display|Remote|Virtual|Parsec|Meta|Mirage|DisplayLink|Indirect", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
+                    s.Gpu = string.Join(" + ", gpus.Select(g => S(g, "Name")));
+                    s.GpuDriverStates = gpus.Select(g => new GpuDriverState
+                    {
+                        DeviceId = S(g, "PNPDeviceID"),
+                        Name = S(g, "Name"),
+                        Version = S(g, "DriverVersion"),
+                        Date = D(g, "DriverDate")
+                    }).ToList();
+                    s.GpuDriver = string.Join("; ", gpus.Select(g => $"{S(g, "Name")}: {VendorDriver(S(g, "Name"), S(g, "DriverVersion"))} от {D(g, "DriverDate")?.ToString("dd.MM.yyyy") ?? "?"}"));
+                    s.GpuNvVersions = gpus.Where(g => S(g, "Name").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase))
+                                          .Select(g => Drivers.NvidiaVersion(S(g, "DriverVersion"))).Where(v => v != null).Select(v => v!).ToList();
+                    s.GpuDriverDate = gpus.Select(g => D(g, "DriverDate")).Where(d => d.HasValue).OrderBy(d => d).FirstOrDefault();
+                    // видеокарта сообщает только один режим, даже если мониторов два, — берём каждый монитор отдельно
+                    var mons = Display.Monitors();
+                    s.Screens = mons.Count > 0
+                        ? string.Join("; ", mons.Select(m => $"{m.Width}×{m.Height} @ {m.Now}\u00A0Гц" + (m.Primary && mons.Count > 1 ? " (основной)" : "")))
+                        : string.Join("; ", gpus.Where(g => L(g, "CurrentRefreshRate") > 0)
+                            .Select(g => $"{L(g, "CurrentHorizontalResolution")}×{L(g, "CurrentVerticalResolution")} @ {L(g, "CurrentRefreshRate")}\u00A0Гц"));
+                    s.IsNvidia = gpus.Any(g => S(g, "Name").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase));
+                    s.IsAmd = gpus.Any(g => System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Radeon RX|Radeon Pro|Radeon (HD|R[579]) ", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+                    s.HasDGpu = s.IsNvidia || s.IsAmd || gpus.Any(g => System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Arc A|Arc B", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+                });
+            },
+            // Диски и тома
+            () =>
+            {
+                var diskInfo = new List<(string DeviceId, string Media, string Bus)>();
+                Query("SELECT FriendlyName, MediaType, BusType, Size, DeviceId FROM MSFT_PhysicalDisk", pdisks =>
+                {
+                    string Media(ManagementObject d) => L(d, "MediaType") switch { 3 => "HDD", 4 => "SSD", 5 => "SCM", _ => (L(d, "BusType") == 17 ? "SSD" : UnknownDisk) };
+                    string Bus(ManagementObject d) => L(d, "BusType") switch { 17 => "NVMe", 11 => "SATA", 7 => "USB", 8 => "RAID", 10 => "SAS", _ => "" };
+                    s.Disks = string.Join("; ", pdisks.Select(d => $"{S(d, "FriendlyName")} [{Media(d)} {Bus(d)}, {L(d, "Size") / 1_000_000_000} ГБ]"));
+                    foreach (var d in pdisks) diskInfo.Add((S(d, "DeviceId"), Media(d), Bus(d)));
+                }, @"root\Microsoft\Windows\Storage");
+                try
+                {
+                    char sysLetter = Environment.GetFolderPath(Environment.SpecialFolder.Windows)[0];
+                    Query("SELECT DriveLetter, DiskNumber FROM MSFT_Partition", parts =>
+                    {
+                        var part = parts.FirstOrDefault(p => string.Equals(S(p, "DriveLetter"), sysLetter.ToString(), StringComparison.OrdinalIgnoreCase));
+                        if (part != null)
+                        {
+                            string num = S(part, "DiskNumber");
+                            var sd = diskInfo.FirstOrDefault(d => d.DeviceId == num);
+                            if (!string.IsNullOrEmpty(sd.DeviceId)) { s.SysDisk = sd.Media; s.SysBus = sd.Bus; }
+                        }
+                    }, @"root\Microsoft\Windows\Storage");
+                }
+                catch { }
+                try
+                {
+                    fixedDrives = DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed).ToArray();
+                    s.Volumes = string.Join("; ", fixedDrives.Select(d => $"{d.Name.TrimEnd('\\')}: {Sh.FreeOf(d.AvailableFreeSpace, d.TotalSize)}"));
+                }
+                catch { }
+            },
+            // Безопасность (DeviceGuard + SecureBoot)
+            () =>
+            {
+                Query("SELECT VirtualizationBasedSecurityStatus, SecurityServicesRunning FROM Win32_DeviceGuard", list =>
+                {
+                    var dg = list.FirstOrDefault();
+                    if (dg == null) return;
+                    s.Vbs = L(dg, "VirtualizationBasedSecurityStatus") switch { 2 => "Включена", 1 => "Настроена, не запущена", _ => "Выключена" };
+                    try
+                    {
+                        var run = dg["SecurityServicesRunning"] as Array;
+                        s.Hvci = run != null && run.Cast<object>().Any(x => Convert.ToInt32(x) == 2) ? "Включена" : "Выключена";
+                    }
+                    catch { }
+                }, @"root\Microsoft\Windows\DeviceGuard");
+                var sb = Reg.Get("HKLM", @"SYSTEM\CurrentControlSet\Control\SecureBoot\State", "UEFISecureBootEnabled");
+                s.SecureBoot = sb is int sbi ? (sbi == 1 ? "Включена" : "Выключена") : "Нет (старый режим загрузки)";
+            },
+            // TPM
+            () =>
+            {
+                Query("SELECT SpecVersion FROM Win32_Tpm", list =>
+                {
+                    var tpm = list.FirstOrDefault();
+                    s.Tpm = tpm != null ? $"Есть ({S(tpm, "SpecVersion").Split(',').FirstOrDefault()})" : "Нет или выключен";
+                }, @"root\cimv2\Security\MicrosoftTpm");
+            },
+            // Сеть
+            () =>
+            {
+                try
+                {
+                    // настоящие адаптеры (проводной и Wi-Fi), без виртуальных VPN/VirtualBox/Hyper-V
+                    foreach (var n in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                    {
+                        if (n.NetworkInterfaceType is not (System.Net.NetworkInformation.NetworkInterfaceType.Ethernet or System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211 or System.Net.NetworkInformation.NetworkInterfaceType.GigabitEthernet)) continue;
+                        if (System.Text.RegularExpressions.Regex.IsMatch(n.Description, "Virtual|VPN|TAP-|Hyper-V|VMware|Loopback|WAN Miniport|Bluetooth|Wintun|WireGuard|ZeroTier|Radmin|Hamachi", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) continue;
+                        var b = n.GetPhysicalAddress().GetAddressBytes();
+                        if (b.Length != 6) continue;
+                        string ip = n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up
+                            ? n.GetIPProperties().UnicastAddresses.FirstOrDefault(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)?.Address.ToString() ?? ""
+                            : "";
+                        s.Nics.Add((n.Description, string.Join("-", b.Select(x => x.ToString("X2"))), ip));
+                    }
+                }
+                catch (Exception ex) { Log.Skip("Сеть: " + ex.Message); }
+            },
+            // План питания
+            () =>
+            {
+                string? name = ReadActivePowerPlanName();
+                if (!string.IsNullOrEmpty(name))
+                {
+                    s.PowerPlan = name;
+                    return;
+                }
+                var (_, pp) = Sh.Run(Sh.Sys32("powercfg.exe"), "/getactivescheme", 10_000);
+                var m = System.Text.RegularExpressions.Regex.Match(pp, @"\((.+)\)\s*$");
+                s.PowerPlan = m.Success ? m.Groups[1].Value : "";
+            });
 
-        var tpm = Q("SELECT * FROM Win32_Tpm", @"root\cimv2\Security\MicrosoftTpm").FirstOrDefault();
-        s.Tpm = tpm != null ? $"Есть ({S(tpm, "SpecVersion").Split(',').FirstOrDefault()})" : "Нет или выключен";
-
-        var plan = Q("SELECT * FROM Win32_PowerPlan WHERE IsActive=TRUE", @"root\cimv2\power").FirstOrDefault();
-        if (plan != null) s.PowerPlan = S(plan, "ElementName");
-        else
-        {
-            var (_, pp) = Sh.Run(Sh.Sys32("powercfg.exe"), "/getactivescheme", 10_000);
-            var m = System.Text.RegularExpressions.Regex.Match(pp, @"\((.+)\)\s*$");
-            s.PowerPlan = m.Success ? m.Groups[1].Value : "";
-        }
-
-        s.BuildIssues();
+        s.BuildIssues(fixedDrives);
         return s;
     }
 
-    private void BuildIssues()
+    private void BuildIssues(DriveInfo[]? fixedDrives = null)
     {
         Issues.Clear();
         if (RamSticks == 1 && !Laptop && !IsVM)
@@ -273,7 +383,8 @@ public class SysInfo
             Issues.Add(new Issue { Severity = 2, Text = $"Мало оперативной памяти: {RamGB} ГБ", Advice = "Программы и браузер будут работать медленно. Нужно хотя бы 8 ГБ, для игр лучше 16 ГБ." });
         if (SysDisk == "HDD")
             Issues.Add(new Issue { Severity = 2, Text = "Windows стоит на медленном диске", Advice = "Если перенести Windows на SSD, компьютер будет включаться и открывать программы в разы быстрее." });
-        foreach (var d in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed && d.TotalSize > 20L << 30))
+        var drives = fixedDrives ?? DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed).ToArray();
+        foreach (var d in drives.Where(d => d.TotalSize > 20L << 30))
             if (d.AvailableFreeSpace < d.TotalSize / 10)
                 Issues.Add(new Issue { Severity = 2, Text = $"На диске {d.Name.TrimEnd('\\')} свободно меньше 10 % ({d.AvailableFreeSpace >> 30} ГБ)", Page = "PageClean", Target = "CleanList", Advice = "Запустите очистку и удалите ненужные программы и игры." });
         // проверенный драйвер (свежий от NVIDIA, последний для GTX 900/10) — совет не нужен; старый 566.36 — нужен (Drivers.GoodDrivers)

@@ -64,6 +64,17 @@ public sealed class ElevatedJob
     public string? Tool { get; set; }
     /// <summary>Bitmask of MemoryCleanAreas to clean via Windows Native API.</summary>
     public int? CleanMemoryMask { get; set; }
+    /// <summary>Install or update winget (App Installer) as administrator.</summary>
+    public bool InstallWinget { get; set; }
+    /// <summary>Apply or clear Windows Delivery Optimization / winget download speed limit.</summary>
+    public NetLimitCommand? NetLimit { get; set; }
+}
+
+public sealed class NetLimitCommand
+{
+    public int Mbps { get; set; }
+    public bool WingetByMerno { get; set; }
+    public bool NetLimitByMerno { get; set; }
 }
 
 public sealed class SoundDeviceCommand
@@ -116,6 +127,8 @@ public sealed class ElevatedResult
     public bool Reboot { get; set; }
     public long Freed { get; set; }
     public string? Report { get; set; }
+    public bool? NetLimitWingetByMerno { get; set; }
+    public bool? NetLimitDoByMerno { get; set; }
 }
 
 internal sealed class ElevatedPipeMessage
@@ -330,13 +343,20 @@ internal static class ElevatedJobRunner
         Apps.Progress += appProgress;
         try
         {
-            bool needsCtx = job.Apply.Count + job.Revert.Count + job.Clean.Count > 0 || job.Report || job.RestorePoint;
+            bool needsSysInfo = job.Apply.Count + job.Revert.Count > 0 || job.Report;
+            bool needsAppx = job.Apply.Concat(job.Revert).Any(id => id is "widgets" or "xbox_bar" or "debloat");
+            bool needsDefender = job.Apply.Concat(job.Revert).Any(id => id == "defender_off");
             Ctx? c = null;
-            if (needsCtx)
+            if (needsSysInfo)
             {
                 ReportProgress("Собираю сведения о системе…");
                 c = new Ctx { S = SysInfo.Collect() };
-                c.RefreshAppx();
+                if (needsAppx) c.RefreshAppx();
+                else if (needsDefender)
+                {
+                    var def = Ctx.QueryDefenderStatus();
+                    c.DefenderDisabled = def.Ok && !def.RealTimeEnabled && !def.TamperProtected;
+                }
             }
             if (job.RestorePoint)
             {
@@ -432,6 +452,67 @@ internal static class ElevatedJobRunner
                     }
                 }
                 catch (Exception ex) { errors.Add("Инструмент: " + ex.Message); }
+            }
+
+            if (job.InstallWinget)
+            {
+                try
+                {
+                    ReportProgress("Готовлю установку программ…");
+                    var (ok, err) = WingetSetup.Install(ReportProgress);
+                    if (!ok)
+                    {
+                        result.Ok = false;
+                        errors.Add(err ?? "Не удалось включить установку программ.");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    result.Ok = false;
+                    errors.Add("Установщик программ: " + ex.Message);
+                }
+            }
+
+            if (job.NetLimit is { } nl)
+            {
+                try
+                {
+                    if (nl.Mbps < 0 || nl.Mbps > 1000)
+                    {
+                        result.Ok = false;
+                        errors.Add("Ограничение скорости: недопустимое значение");
+                    }
+                    else
+                    {
+                        ReportProgress(nl.Mbps == 0 ? "Снимаю ограничение скорости…" : $"Ограничиваю скорость до {nl.Mbps} Мбит/с…");
+                        var nr = Merno.Core.NetLimit.ApplySystem(nl.Mbps, nl.WingetByMerno, nl.NetLimitByMerno);
+                        result.NetLimitWingetByMerno = nr.WingetByMerno;
+                        result.NetLimitDoByMerno = nr.DoByMerno;
+                        if (!nr.Ok)
+                        {
+                            result.Ok = false;
+                            errors.Add("Не удалось применить ограничение скорости.");
+                        }
+                        else
+                        {
+                            try
+                            {
+                                string sysSettings = Path.Combine(Log.DataDir, "settings.json");
+                                var s = AppSettings.LoadFrom(sysSettings, null);
+                                s.DownloadLimitMbps = nl.Mbps;
+                                s.WingetDoByMerno = nr.WingetByMerno;
+                                s.NetLimitByMerno = nr.DoByMerno;
+                                s.SaveTo(sysSettings);
+                            }
+                            catch (Exception ex) { Log.Warn("Настройки скорости не сохранены: " + ex.Message); }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    result.Ok = false;
+                    errors.Add("Ограничение скорости: " + ex.Message);
+                }
             }
 
             if (job.CleanMemoryMask is int ramMask)

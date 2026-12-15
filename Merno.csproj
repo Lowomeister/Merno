@@ -55,6 +55,7 @@
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\logo.png" />
     <Resource Include="Assets\logo-pixel.png" />
+    <Resource Include="Assets\splash-moon.png" />
     <Resource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
 </Project>

@@ -22,6 +22,8 @@ public static class Log
     public static string? DataWarning { get; private set; }
     public static event Action<string, LogLevel>? Written;
     private static readonly object _lock = new();
+    private static StreamWriter? _logWriter;
+    private static readonly UTF8Encoding LogUtf8 = new(false);
 
     /// <summary>Что заметили при подготовке папки данных (журнала ещё нет) — запишем, как только он появится.</summary>
     static readonly List<string> _startNotes = new();
@@ -53,6 +55,7 @@ public static class Log
         LogDir = System.IO.Path.Combine(WritableDataDir, "logs");
         try { Directory.CreateDirectory(LogDir); } catch { LogDir = WritableDataDir; }
         LogFile = System.IO.Path.Combine(LogDir, $"log-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => CloseWriter();
         TidyLogs();
         foreach (var n in _startNotes) Write(n, LogLevel.Warn);
         if (_tidyNote != null) Write(_tidyNote, LogLevel.Skip);
@@ -109,6 +112,15 @@ public static class Log
     /// <summary>Уникальная защищённая папка для установщиков и рабочих файлов.</summary>
     public static string NewWorkDir(string name) => TrustedDataDirectory.CreateWorkDirectory(DataDir, name);
 
+    private static void CloseWriter()
+    {
+        lock (_lock)
+        {
+            try { _logWriter?.Dispose(); } catch { }
+            _logWriter = null;
+        }
+    }
+
     public static void Write(string text, LogLevel level = LogLevel.Info)
     {
         string prefix = level switch
@@ -119,7 +131,28 @@ public static class Log
         string line = $"{prefix} {CrashReport.Sanitize(text, int.MaxValue)}";
         lock (_lock)
         {
-            try { File.AppendAllText(LogFile, $"[{DateTime.Now:HH:mm:ss}] {line}{Environment.NewLine}", Encoding.UTF8); } catch { }
+            try
+            {
+                if (_logWriter == null)
+                {
+                    var fs = new FileStream(LogFile, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                    try
+                    {
+                        _logWriter = new StreamWriter(fs, LogUtf8) { AutoFlush = true };
+                    }
+                    catch
+                    {
+                        fs.Dispose();
+                        throw;
+                    }
+                }
+                _logWriter.WriteLine($"[{DateTime.Now:HH:mm:ss}] {line}");
+            }
+            catch
+            {
+                try { _logWriter?.Dispose(); } catch { }
+                _logWriter = null;
+            }
         }
         Written?.Invoke(line, level);
     }

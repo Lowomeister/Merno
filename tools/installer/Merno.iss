@@ -63,7 +63,6 @@ ru.UpdateFailed=Обновление Merno не установилось. Пре
 ru.DirInvalidDrive=Выберите папку на локальном диске (не корень диска, не съёмный и не сетевой диск).
 ru.DirInvalidSystem=Нельзя устанавливать Merno прямо в системную папку Windows. Выберите отдельную подпапку, например D:\Programs\Merno.
 ru.DirInvalidLink=Выбранная папка или путь к ней содержит символьную ссылку. Выберите обычную локальную папку.
-ru.LegacyMigrate=Merno установлен по старому пути (%1). Чтобы выбрать папку установки, прежняя версия будет заменена новой.%n%nПерейти к выбору папки установки?
 
 [Tasks]
 ; при обновлении по воздуху ярлык на рабочем столе не появляется сам (кто ставил его раньше, у того он остаётся)
@@ -112,7 +111,7 @@ const
 var
   Launcher, LauncherOld: String;
   LauncherMoved: Boolean;
-  PrevInstallDir, MigrateFromDir: String;
+  PrevInstallDir: String;
   { InstallDone: файлы новой версии на месте (ssPostInstall). Relaunched: прежнюю Merno уже открывали. }
   InstallDone, Relaunched: Boolean;
 
@@ -346,7 +345,7 @@ begin
 end;
 
 { Обновление по воздуху не встало, а прежняя Merno уже закрылась: открываем её снова, иначе человек
-  останется без программы. Берём InstallDir из реестра (или MigrateFromDir / Program Files\Merno). }
+  останется без программы. Берём InstallDir из реестра (или Program Files\Merno). }
 procedure ReturnOldMerno(Explain: Boolean);
 var
   Dir, Exe: String;
@@ -357,7 +356,6 @@ begin
   if Explain then TopMsg(CustomMessage('UpdateFailed'), MB_OK);
   if IsMernoRunning() then exit;   { Merno уже открыт: второй запуск только покажет его окно }
   Dir := ReadInstalledDir();
-  if Dir = '' then Dir := MigrateFromDir;
   if Dir = '' then
   begin
     try
@@ -399,8 +397,7 @@ var
 begin
   NewDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   LegacyDir := RemoveBackslashUnlessRoot(ExpandConstant('{commonpf64}\Merno'));
-  OldDir := MigrateFromDir;
-  if OldDir = '' then OldDir := PrevInstallDir;
+  OldDir := PrevInstallDir;
   if (OldDir = '') and DirExists(LegacyDir) then OldDir := LegacyDir;
   OldDir := RemoveBackslashUnlessRoot(Trim(OldDir));
   if (OldDir = '') or (CompareText(OldDir, NewDir) = 0) then exit;
@@ -502,47 +499,21 @@ begin
       RenameFile(LauncherOld, Launcher);
     RestoreCurrentVersion();
   end;
-  { обновление по воздуху (или интерактивная миграция) прервалось: прежняя Merno уже закрыта.
+  { обновление по воздуху прервалось: прежняя Merno уже закрыта.
     Говорим об этом и открываем её, когда запускатель и current.txt уже возвращены. }
-  if (IsAutoUpdate() or (MigrateFromDir <> '')) and not InstallDone then
-    ReturnOldMerno(IsAutoUpdate());
+  if IsAutoUpdate() and not InstallDone then
+    ReturnOldMerno(True);
 end;
 
 function InitializeSetup(): Boolean;
-var
-  LegacyDir: String;
-  Code: Integer;
 begin
   PrevInstallDir := ReadInstalledDir();
-  MigrateFromDir := RemoveBackslashUnlessRoot(Trim(ParamValue('--migrate-from')));
-
-  { Legacy auto-update migration: HKLM\SOFTWARE\Merno\InstallDir is missing during --wait-pid update. }
   if IsAutoUpdate() and (PrevInstallDir = '') then
-  begin
-    if not WaitMernoClosed(True) then
-    begin
-      ReturnOldMerno(False);
-      Result := False;
-      exit;
-    end;
-    LegacyDir := RemoveBackslashUnlessRoot(ExpandConstant('{commonpf64}\Merno'));
-    if TopMsg(FmtMessage(CustomMessage('LegacyMigrate'), [LegacyDir]), MB_YESNO) = IDYES then
-    begin
-      { Re-launch interactively (without /SILENT) so user can pick the installation directory. }
-      Relaunched := True;
-      Exec(ExpandConstant('{srcexe}'), '--migrate-from "' + LegacyDir + '"',
-           ExtractFileDir(ExpandConstant('{srcexe}')), SW_SHOWNORMAL, ewNoWait, Code);
-      Result := False;
-      exit;
-    end;
-    ReturnOldMerno(False);
-    Result := False;
-    exit;
-  end;
+    PrevInstallDir := RemoveBackslashUnlessRoot(ExpandConstant('{commonpf64}\Merno'));
 
   Result := WaitMernoClosed(WizardSilent);
   { человек нажал «Отмена»: прежняя версия остаётся, открываем её сразу, не полагаясь на DeinitializeSetup }
-  if not Result and (IsAutoUpdate() or (MigrateFromDir <> '')) then ReturnOldMerno(False);
+  if not Result and IsAutoUpdate() then ReturnOldMerno(False);
 end;
 
 function InitializeUninstall(): Boolean;

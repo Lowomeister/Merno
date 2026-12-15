@@ -76,7 +76,11 @@ public static class FileIcons
     const int ILD_TRANSPARENT = 1;
     static readonly Guid IID_IImageList = new("46EB5926-582E-4017-9FDF-E8998DAA0950");
 
-    static readonly Dictionary<string, ImageSource> Cache = new(StringComparer.OrdinalIgnoreCase);
+    readonly record struct CacheEntry(ImageSource? Img, long Tick);
+    const long NegativeTtlMs = 60_000;
+    static readonly Dictionary<string, CacheEntry> Cache = new(StringComparer.OrdinalIgnoreCase);
+    static readonly ConcurrentDictionary<string, Lazy<ImageSource?>> InFlight = new(StringComparer.OrdinalIgnoreCase);
+    static readonly SemaphoreSlim AsyncGate = new(8, 8);
     static readonly BlockingCollection<Action> StaQueue = new();
     static readonly Thread StaThread = StartStaThread();
     static readonly Regex ExeCmdRx = new(@"^(.+?\.(?:exe|ico|dll|lnk|cpl|msc))(?:\s|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -123,6 +127,39 @@ public static class FileIcons
     public static void ClearCache()
     {
         lock (Cache) Cache.Clear();
+        InFlight.Clear();
+    }
+
+    public static bool TryGetCached(string? spec, out ImageSource? img)
+    {
+        img = null;
+        if (string.IsNullOrWhiteSpace(spec)) return true;
+        string key = spec.Trim();
+        lock (Cache)
+        {
+            if (Cache.TryGetValue(key, out var entry))
+            {
+                if (entry.Img != null || Environment.TickCount64 - entry.Tick < NegativeTtlMs)
+                {
+                    img = entry.Img;
+                    return true;
+                }
+                Cache.Remove(key);
+            }
+        }
+        return false;
+    }
+
+    public static async Task<ImageSource?> GetAsync(string spec)
+    {
+        if (TryGetCached(spec, out var cached)) return cached;
+        await AsyncGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (TryGetCached(spec, out cached)) return cached;
+            return await Task.Run(() => Get(spec)).ConfigureAwait(false);
+        }
+        finally { AsyncGate.Release(); }
     }
 
     static string? ResolveBareSystemFile(string name)
@@ -199,19 +236,27 @@ public static class FileIcons
 
     public static ImageSource? Get(string spec)
     {
-        if (string.IsNullOrWhiteSpace(spec)) return null;
-        lock (Cache) if (Cache.TryGetValue(spec, out var c)) return c;
+        if (TryGetCached(spec, out var cached)) return cached;
+        string key = spec.Trim();
+        var lazy = InFlight.GetOrAdd(key, static k => new Lazy<ImageSource?>(() => LoadCore(k), LazyThreadSafetyMode.ExecutionAndPublication));
+        try { return lazy.Value; }
+        finally { InFlight.TryRemove(new KeyValuePair<string, Lazy<ImageSource?>>(key, lazy)); }
+    }
+
+    static ImageSource? LoadCore(string key)
+    {
+        if (TryGetCached(key, out var cached)) return cached;
         ImageSource? img = null;
         try
         {
-            if (ShellAppRx.IsMatch(spec.Trim()))
+            if (ShellAppRx.IsMatch(key))
             {
-                img = ExtractShellAppBitmap(spec.Trim(), 64);
+                img = ExtractShellAppBitmap(key, 64);
                 img?.Freeze();
-                if (img != null) lock (Cache) Cache[spec] = img;
+                lock (Cache) Cache[key] = new CacheEntry(img, Environment.TickCount64);
                 return img;
             }
-            var (file, idx) = Parse(spec);
+            var (file, idx) = Parse(key);
             if (file != null && File.Exists(file) && SafeFs.IsLocalNoLinks(file))   // путь из реестра: по сети и ссылкам не ходим
             {
                 if (Environment.IsPrivilegedProcess && !Helper.IsSystemPath(file) && !AppSettings.ReadOnly && Helper.IsInstalledBuild)
@@ -236,7 +281,7 @@ public static class FileIcons
             }
         }
         catch { img = null; }
-        if (img != null) lock (Cache) Cache[spec] = img;
+        lock (Cache) Cache[key] = new CacheEntry(img, Environment.TickCount64);
         return img;
     }
 
@@ -407,7 +452,7 @@ public static class FileIcons
         if (!SafeFs.IsLocalNoLinks(file)) return false;
         if (Environment.IsPrivilegedProcess && !Helper.IsSystemPath(file) && !AppSettings.ReadOnly && Helper.IsInstalledBuild)
             return true;   // значок попробует helper, но в администраторе файл не разбираем
-        try { return ExtractIconEx(file, -1, null, null, 0) > 0; } catch { return false; }
+        try { uint n = ExtractIconEx(file, -1, null, null, 0); return n > 0 && n != uint.MaxValue; } catch { return false; }
     }
 
     /// <summary>Логотип приложения Windows из папки пакета (Assets\StoreLogo.scale-100.png и т.п.).</summary>
@@ -428,23 +473,24 @@ public static class FileIcons
             try
             {
                 var searchDirs = new List<string> { dir };
-                foreach (var sub in Directory.EnumerateDirectories(dir))
+                foreach (var sub in new DirectoryInfo(dir).EnumerateDirectories())
                 {
-                    if (SafeFs.IsLocalNoLinks(sub)) searchDirs.Add(sub);
+                    if ((sub.Attributes & FileAttributes.ReparsePoint) == 0 || SafeFs.IsLocalNoLinks(sub.FullName))
+                        searchDirs.Add(sub.FullName);
                 }
                 var candidates = new List<string>();
                 foreach (var sd in searchDirs)
                 {
                     var exact = Path.Combine(sd, name + ext);
-                    if (File.Exists(exact) && SafeFs.IsLocalNoLinks(exact)) candidates.Add(exact);
-                    candidates.AddRange(Directory.GetFiles(sd, name + ".*" + ext).Where(SafeFs.IsLocalNoLinks));
-                    candidates.AddRange(Directory.GetFiles(sd, name + "_*" + ext).Where(SafeFs.IsLocalNoLinks));
+                    if (File.Exists(exact)) candidates.Add(exact);
+                    candidates.AddRange(Directory.GetFiles(sd, name + ".*" + ext));
+                    candidates.AddRange(Directory.GetFiles(sd, name + "_*" + ext));
                 }
                 return candidates
                     .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(LogoRank)
                     .ThenBy(f => f.Contains("altform-unplated", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
-                    .FirstOrDefault();
+                    .FirstOrDefault(SafeFs.IsLocalNoLinks);
             }
             catch
             {

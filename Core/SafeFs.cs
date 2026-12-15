@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -37,12 +38,26 @@ public static class SafeFs
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool SetFileInformationByHandle(SafeFileHandle h, int cls, ref FILE_BASIC_INFO info, uint size);
 
+    private static readonly ConcurrentDictionary<char, (DriveType Type, long ExpiresTick)> DriveTypeCache = new();
+    private const long DriveTypeCacheTtlMs = 15_000;
+
+    private static DriveType CachedDriveType(char driveLetter)
+    {
+        char key = char.ToUpperInvariant(driveLetter);
+        long now = Environment.TickCount64;
+        if (DriveTypeCache.TryGetValue(key, out var cached) && now < cached.ExpiresTick)
+            return cached.Type;
+        var type = new DriveInfo(key.ToString()).DriveType;
+        DriveTypeCache[key] = (type, now + DriveTypeCacheTtlMs);
+        return type;
+    }
+
     /// <summary>
     /// Путь на диске этого компьютера: «C:\…», не сетевой (\\сервер, //, \\?\UNC, \\.\) и не на подключённом сетевом диске.
     /// Пути из реестра и чужих файлов проверять этим до File.Exists и чтения: иначе Merno с правами администратора
     /// пойдёт по сети (вход по NTLM, зависание на таймауте, разбор чужого файла).
     /// </summary>
-    public static bool IsLocal(string path) => IsLocal(path, d => new DriveInfo(d.ToString()).DriveType);
+    public static bool IsLocal(string path) => IsLocal(path, CachedDriveType);
 
     internal static bool IsLocal(string path, Func<char, DriveType> driveType)
     {
@@ -126,6 +141,21 @@ public static class SafeFs
         tag == IO_REPARSE_TAG_WOF ||
         tag == IO_REPARSE_TAG_APPEXECLINK ||
         (tag & 0xFFFF0FFF) == IO_REPARSE_TAG_CLOUD;
+
+    /// <summary>true if path is a regular file or WOF-compressed file (transparent NTFS compression, not a symlink/junction/alias).</summary>
+    internal static bool IsPlainOrWofFile(string path)
+    {
+        try
+        {
+            var attrs = File.GetAttributes(path);
+            if ((attrs & FileAttributes.ReparsePoint) == 0) return true;
+            using var fh = Open(path, FILE_READ_ATTRIBUTES);
+            return !fh.IsInvalid &&
+                GetFileInformationByHandleEx(fh, FileAttributeTagInfo, out var tagInfo, (uint)Marshal.SizeOf<FILE_ATTRIBUTE_TAG_INFO>()) &&
+                tagInfo.ReparseTag == IO_REPARSE_TAG_WOF;
+        }
+        catch { return false; }
+    }
 
     /// <summary>true — обычный компонент или безопасная точка повторного разбора (junction/WOF/AppExecLink/Cloud); false — symlink, другая ссылка или нет доступа.</summary>
     static bool SafeComponent(string path)

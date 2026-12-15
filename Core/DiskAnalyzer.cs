@@ -4,12 +4,19 @@
 #nullable enable
 
 using System.Collections.Concurrent;
+using System.IO.Enumeration;
 using System.Security;
 
 namespace Merno.Core;
 
 /// <summary>Результат измерения одной папки на диске.</summary>
 public sealed record DiskFolderInfo(string Path, string Label, long Bytes);
+
+/// <summary>Result of inspecting a folder: direct files size and all non-empty subfolders.</summary>
+public sealed record DiskFolderContents(
+    string FolderPath,
+    long DirectFilesBytes,
+    IReadOnlyList<DiskFolderInfo> Subfolders);
 
 /// <summary>Распределение занятого места на диске по крупным категориям.</summary>
 public sealed record DriveStorageBreakdown(long SystemBytes, long AppsBytes);
@@ -94,6 +101,13 @@ public static class DiskAnalyzer
     };
 
     /// <summary>
+    /// Возвращает все непустые подпапки внутри <paramref name="rootDir"/>,
+    /// отсортированные по убыванию размера (только папки с <c>Bytes &gt; 0</c>).
+    /// </summary>
+    public static List<DiskFolderInfo> ScanFolders(string rootDir, CancellationToken ct = default) =>
+        ScanTopFolders(rootDir, int.MaxValue, ct);
+
+    /// <summary>
     /// Возвращает до <paramref name="maxResults"/> самых крупных подпапок внутри <paramref name="rootDir"/>,
     /// отсортированных по убыванию размера (только папки с <c>Bytes &gt; 0</c>).
     /// </summary>
@@ -101,34 +115,64 @@ public static class DiskAnalyzer
     {
         ct.ThrowIfCancellationRequested();
 
-        if (string.IsNullOrWhiteSpace(rootDir) || maxResults <= 0)
+        if (maxResults <= 0 || !TryResolveValidDirectory(rootDir, checkSkipped: false, out DirectoryInfo? rootInfo))
             return new List<DiskFolderInfo>();
 
-        string normalizedInput = NormalizeInputRoot(rootDir);
-        string fullRoot;
-        try
-        {
-            fullRoot = Path.GetFullPath(normalizedInput);
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or SecurityException)
-        {
-            return new List<DiskFolderInfo>();
-        }
+        List<(string Path, string Label)> candidates = CollectCandidates(rootInfo!, ct);
+        return MeasureAndSortCandidates(candidates, maxResults, ct);
+    }
 
-        DirectoryInfo rootInfo;
-        try
-        {
-            rootInfo = new DirectoryInfo(fullRoot);
-            if (!rootInfo.Exists || IsReparsePoint(rootInfo))
-                return new List<DiskFolderInfo>();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-        {
-            return new List<DiskFolderInfo>();
-        }
+    /// <summary>
+    /// Safely scans all non-empty subfolders inside <paramref name="folderPath"/> (up to <paramref name="maxResults"/>),
+    /// sorted by size descending. For Steam libraries (<c>steamapps\common</c>), promotes game folders to the top level.
+    /// </summary>
+    public static List<DiskFolderInfo> ScanSubfolders(string folderPath, int maxResults = int.MaxValue, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
 
-        List<(string Path, string Label)> candidates = CollectCandidates(rootInfo, ct);
-        if (candidates.Count == 0)
+        if (maxResults <= 0 || !TryResolveValidDirectory(folderPath, checkSkipped: true, out DirectoryInfo? rootInfo))
+            return new List<DiskFolderInfo>();
+
+        List<(string Path, string Label)> candidates = CollectSubfolderCandidates(rootInfo!, ct);
+        return MeasureAndSortCandidates(candidates, maxResults, ct);
+    }
+
+    /// <summary>
+    /// Inspects <paramref name="folderPath"/> and returns the total size of direct files in that folder
+    /// along with all non-empty subfolders sorted by size descending.
+    /// </summary>
+    public static DiskFolderContents ScanFolderContents(string folderPath, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        if (!TryResolveValidDirectory(folderPath, checkSkipped: true, out DirectoryInfo? rootInfo))
+            return new DiskFolderContents(folderPath ?? string.Empty, 0, Array.Empty<DiskFolderInfo>());
+
+        long directFilesBytes = MeasureDirectFiles(rootInfo!, ct);
+        List<(string Path, string Label)> candidates = CollectSubfolderCandidates(rootInfo!, ct);
+        List<DiskFolderInfo> subfolders = MeasureAndSortCandidates(candidates, int.MaxValue, ct);
+        return new DiskFolderContents(rootInfo!.FullName, directFilesBytes, subfolders);
+    }
+
+    /// <summary>
+    /// Safely sums sizes of direct non-reparse files inside <paramref name="folderPath"/> (excluding subfolders).
+    /// </summary>
+    public static long MeasureDirectFiles(string folderPath, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        if (!TryResolveValidDirectory(folderPath, checkSkipped: true, out DirectoryInfo? rootInfo))
+            return 0;
+
+        return MeasureDirectFiles(rootInfo!, ct);
+    }
+
+    private static List<DiskFolderInfo> MeasureAndSortCandidates(
+        List<(string Path, string Label)> candidates,
+        int maxResults,
+        CancellationToken ct)
+    {
+        if (candidates.Count == 0 || maxResults <= 0)
             return new List<DiskFolderInfo>();
 
         var results = new ConcurrentBag<DiskFolderInfo>();
@@ -153,6 +197,44 @@ public static class DiskAnalyzer
             .ToList();
     }
 
+    private static bool TryResolveValidDirectory(string path, bool checkSkipped, out DirectoryInfo? dirInfo)
+    {
+        dirInfo = null;
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        string normalized = NormalizeInputRoot(path);
+        if (!SafeFs.IsLocal(normalized))
+            return false;
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(normalized);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or SecurityException)
+        {
+            return false;
+        }
+
+        if (!SafeFs.IsLocal(fullPath))
+            return false;
+
+        try
+        {
+            var info = new DirectoryInfo(fullPath);
+            if (!info.Exists || IsReparsePoint(info) || !SafeFs.IsLocalNoLinks(fullPath) || (checkSkipped && IsSkippedDirectory(info)))
+                return false;
+
+            dirInfo = info;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Быстро оценивает, сколько места на диске занимают системные файлы/папки и программы/игры.
     /// Остальное занятое место относится к пользовательским файлам и данным.
@@ -161,30 +243,10 @@ public static class DiskAnalyzer
     {
         ct.ThrowIfCancellationRequested();
 
-        if (string.IsNullOrWhiteSpace(rootDir))
+        if (!TryResolveValidDirectory(rootDir, checkSkipped: false, out DirectoryInfo? resolvedRoot))
             return new DriveStorageBreakdown(0, 0);
 
-        string fullRoot;
-        try
-        {
-            fullRoot = Path.GetFullPath(NormalizeInputRoot(rootDir));
-        }
-        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or SecurityException)
-        {
-            return new DriveStorageBreakdown(0, 0);
-        }
-
-        DirectoryInfo rootInfo;
-        try
-        {
-            rootInfo = new DirectoryInfo(fullRoot);
-            if (!rootInfo.Exists || IsReparsePoint(rootInfo))
-                return new DriveStorageBreakdown(0, 0);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-        {
-            return new DriveStorageBreakdown(0, 0);
-        }
+        DirectoryInfo rootInfo = resolvedRoot!;
 
         long systemBytes = 0;
         try
@@ -261,6 +323,13 @@ public static class DiskAnalyzer
         }
     }
 
+    private static readonly EnumerationOptions RecursiveMeasureOptions = new()
+    {
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+        RecurseSubdirectories = true
+    };
+
     /// <summary>
     /// Безопасно подсчитывает суммарный размер всех доступных файлов внутри <paramref name="path"/>,
     /// пропуская reparse points, WinSxS, корзину и System Volume Information.
@@ -285,67 +354,75 @@ public static class DiskAnalyzer
         }
 
         long totalBytes = 0;
-        int fileCounter = 0;
-        var stack = new Stack<DirectoryInfo>();
-        stack.Push(rootInfo);
-
-        while (stack.Count > 0)
+        int entryCounter = 0;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            DirectoryInfo current = stack.Pop();
-
-            try
+            var enumerable = new FileSystemEnumerable<long>(
+                rootInfo.FullName,
+                (ref FileSystemEntry entry) => entry.Length,
+                RecursiveMeasureOptions)
             {
-                foreach (FileInfo file in current.EnumerateFiles("*", FlatDirectoryOptions))
+                ShouldRecursePredicate = (ref FileSystemEntry entry) =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                        return false;
+                    return !IsSkippedDirectoryName(entry.FileName, entry.Directory);
+                },
+                ShouldIncludePredicate = (ref FileSystemEntry entry) =>
+                {
+                    if ((++entryCounter & 0xFF) == 0)
+                        ct.ThrowIfCancellationRequested();
+                    return !entry.IsDirectory && (entry.Attributes & FileAttributes.ReparsePoint) == 0;
+                }
+            };
+
+            foreach (long length in enumerable)
+                totalBytes += length;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            // Inaccessible directory - ignore silently.
+        }
+
+        return totalBytes;
+    }
+
+    private static long MeasureDirectFiles(DirectoryInfo dir, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        long totalBytes = 0;
+        int fileCounter = 0;
+
+        try
+        {
+            var enumerable = new FileSystemEnumerable<long>(
+                dir.FullName,
+                (ref FileSystemEntry entry) => entry.Length,
+                FlatDirectoryOptions)
+            {
+                ShouldIncludePredicate = (ref FileSystemEntry entry) =>
                 {
                     if ((++fileCounter & 0xFF) == 0)
                         ct.ThrowIfCancellationRequested();
-
-                    try
-                    {
-                        if ((file.Attributes & FileAttributes.ReparsePoint) == 0)
-                            totalBytes += file.Length;
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-                    {
-                        // Пропускаем исчезнувшие или заблокированные файлы.
-                    }
+                    return !entry.IsDirectory && (entry.Attributes & FileAttributes.ReparsePoint) == 0;
                 }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-            {
-                // Недоступный каталог — пропускаем молча.
-            }
+            };
 
-            try
-            {
-                foreach (DirectoryInfo subDir in current.EnumerateDirectories("*", FlatDirectoryOptions))
-                {
-                    ct.ThrowIfCancellationRequested();
-
-                    try
-                    {
-                        if (!IsReparsePoint(subDir) && !IsSkippedDirectory(subDir))
-                            stack.Push(subDir);
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-                    {
-                        // Пропускаем недоступную подпапку.
-                    }
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
-            {
-                // Недоступный каталог — пропускаем молча.
-            }
+            foreach (long length in enumerable)
+                totalBytes += length;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            // Inaccessible directory - ignore silently.
         }
 
         return totalBytes;
@@ -386,6 +463,54 @@ public static class DiskAnalyzer
             }
 
             AddCandidate(topDir.FullName, topDir.Name);
+        }
+
+        return candidates;
+    }
+
+    private static List<(string Path, string Label)> CollectSubfolderCandidates(DirectoryInfo rootInfo, CancellationToken ct)
+    {
+        var candidates = new List<(string Path, string Label)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddCandidate(string candidatePath, string label)
+        {
+            if (seen.Add(candidatePath))
+                candidates.Add((candidatePath, label));
+        }
+
+        bool isSteamAppsRoot = string.Equals(rootInfo.Name, "steamapps", StringComparison.OrdinalIgnoreCase);
+
+        foreach (DirectoryInfo subDir in EnumerateChildDirectoriesSafe(rootInfo, ct))
+        {
+            if (isSteamAppsRoot && string.Equals(subDir.Name, "common", StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (DirectoryInfo gameDir in EnumerateChildDirectoriesSafe(subDir, ct))
+                    AddCandidate(gameDir.FullName, gameDir.Name);
+                continue;
+            }
+
+            if (string.Equals(subDir.Name, "steamapps", StringComparison.OrdinalIgnoreCase))
+            {
+                List<DirectoryInfo> steamAppsChildren = EnumerateChildDirectoriesSafe(subDir, ct).ToList();
+                DirectoryInfo? commonDir = steamAppsChildren.FirstOrDefault(
+                    d => string.Equals(d.Name, "common", StringComparison.OrdinalIgnoreCase));
+
+                if (commonDir != null)
+                {
+                    foreach (DirectoryInfo gameDir in EnumerateChildDirectoriesSafe(commonDir, ct))
+                        AddCandidate(gameDir.FullName, gameDir.Name);
+
+                    foreach (DirectoryInfo otherSteamDir in steamAppsChildren)
+                    {
+                        if (!string.Equals(otherSteamDir.Name, "common", StringComparison.OrdinalIgnoreCase))
+                            AddCandidate(otherSteamDir.FullName, $@"{subDir.Name}\{otherSteamDir.Name}");
+                    }
+                    continue;
+                }
+            }
+
+            AddCandidate(subDir.FullName, subDir.Name);
         }
 
         return candidates;
@@ -495,6 +620,26 @@ public static class DiskAnalyzer
 
     private static bool IsReparsePoint(FileSystemInfo info) =>
         (info.Attributes & FileAttributes.ReparsePoint) != 0;
+
+    private static bool IsSkippedDirectoryName(ReadOnlySpan<char> name, ReadOnlySpan<char> parentDir)
+    {
+        if (name.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("System Volume Information", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (name.Equals("WinSxS", StringComparison.OrdinalIgnoreCase))
+        {
+            ReadOnlySpan<char> trimmed = parentDir.TrimEnd("\\/".AsSpan());
+            int sep = trimmed.LastIndexOfAny('\\', '/');
+            ReadOnlySpan<char> parentName = sep >= 0 ? trimmed[(sep + 1)..] : trimmed;
+            if (parentName.Equals("Windows", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
 
     private static bool IsSkippedDirectory(DirectoryInfo dir)
     {

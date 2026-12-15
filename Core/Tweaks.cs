@@ -3,6 +3,8 @@
 
 #nullable enable
 
+using System.IO.Enumeration;
+using System.Runtime.InteropServices;
 using System.Xml.Linq;
 using Microsoft.Win32;
 
@@ -127,7 +129,7 @@ public class Tweak
 
     public bool Applicable(SysInfo? s) => Cond == null || (s != null && Cond(s));
 
-    public bool IsApplied(Ctx? c) => IsApplied(c, QueryTaskXml);
+    public bool IsApplied(Ctx? c) => IsAppliedCore(c, queryTaskXml: null);
 
     internal static (int Code, string Output) QueryTaskXml(string task) =>
         Sh.Run(Sh.Sys32("schtasks.exe"), $"/Query /TN \"{task}\" /XML", 20_000, quiet: true);
@@ -154,7 +156,111 @@ public class Tweak
         return !xml.Contains("<Enabled>false</Enabled>", StringComparison.OrdinalIgnoreCase);
     }
 
-    internal bool IsApplied(Ctx? c, Func<string, (int Code, string Output)> queryTaskXml)
+    private static (string FolderPath, string TaskName) SplitTaskPath(string taskPath)
+    {
+        string normalized = taskPath.Trim();
+        if (!normalized.StartsWith('\\')) normalized = "\\" + normalized;
+        int slash = normalized.LastIndexOf('\\');
+        string folderPath = slash <= 0 ? "\\" : normalized[..slash];
+        string taskName = slash >= 0 ? normalized[(slash + 1)..] : normalized;
+        return (folderPath, taskName);
+    }
+
+    /// <summary>
+    /// Queries enabled state for multiple scheduled tasks over a single COM Schedule.Service connection.
+    /// Value: true = enabled, false = disabled, null = task not found. Returns null per task if COM fails and caller should fall back.
+    /// </summary>
+    private static bool TryQueryTasksEnabledCom(IReadOnlyList<string> taskPaths, Dictionary<string, bool?> results)
+    {
+        object? svcObj = null;
+        try
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service");
+            if (type == null) return false;
+            svcObj = Activator.CreateInstance(type);
+            if (svcObj == null) return false;
+            dynamic svc = svcObj;
+            svc.Connect();
+
+            foreach (var taskPath in taskPaths)
+            {
+                var (folderPath, taskName) = SplitTaskPath(taskPath);
+                object? folderObj = null;
+                object? taskObj = null;
+                try
+                {
+                    folderObj = svc.GetFolder(folderPath);
+                    if (folderObj == null) { results[taskPath] = null; continue; }
+                    taskObj = ((dynamic)folderObj).GetTask(taskName);
+                    if (taskObj == null) { results[taskPath] = null; continue; }
+                    results[taskPath] = (bool)((dynamic)taskObj).Enabled;
+                }
+                catch (FileNotFoundException) { results[taskPath] = null; }
+                catch (DirectoryNotFoundException) { results[taskPath] = null; }
+                catch (COMException cex) when (cex.HResult == unchecked((int)0x80070002) || cex.HResult == unchecked((int)0x80070003))
+                {
+                    results[taskPath] = null;
+                }
+                catch
+                {
+                    // Unknown COM error for this task: let caller fall back to QueryTaskXml.
+                }
+                finally
+                {
+                    if (taskObj != null) try { Marshal.ReleaseComObject(taskObj); } catch { }
+                    if (folderObj != null) try { Marshal.ReleaseComObject(folderObj); } catch { }
+                }
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (svcObj != null) try { Marshal.ReleaseComObject(svcObj); } catch { }
+        }
+    }
+
+    private static bool TryDisableTaskCom(string taskPath)
+    {
+        object? svcObj = null;
+        object? folderObj = null;
+        object? taskObj = null;
+        try
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service");
+            if (type == null) return false;
+            svcObj = Activator.CreateInstance(type);
+            if (svcObj == null) return false;
+            dynamic svc = svcObj;
+            svc.Connect();
+            var (folderPath, taskName) = SplitTaskPath(taskPath);
+            folderObj = svc.GetFolder(folderPath);
+            if (folderObj == null) return false;
+            taskObj = ((dynamic)folderObj).GetTask(taskName);
+            if (taskObj == null) return false;
+            dynamic task = taskObj;
+            task.Enabled = false;
+            return !(bool)task.Enabled;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (taskObj != null) try { Marshal.ReleaseComObject(taskObj); } catch { }
+            if (folderObj != null) try { Marshal.ReleaseComObject(folderObj); } catch { }
+            if (svcObj != null) try { Marshal.ReleaseComObject(svcObj); } catch { }
+        }
+    }
+
+    internal bool IsApplied(Ctx? c, Func<string, (int Code, string Output)> queryTaskXml) =>
+        IsAppliedCore(c, queryTaskXml);
+
+    private bool IsAppliedCore(Ctx? c, Func<string, (int Code, string Output)>? queryTaskXml)
     {
         try
         {
@@ -171,11 +277,26 @@ public class Tweak
                 var cur = Core.Reg.ServiceStart(svc);
                 if (cur != null && cur != start) return false;
             }
-            foreach (var task in Tasks)
+            if (Tasks.Count > 0)
             {
-                var (qc, xml) = queryTaskXml(task);
-                if (qc != 0) continue;
-                if (IsTaskXmlEnabled(xml)) return false;
+                Dictionary<string, bool?>? comStates = null;
+                if (queryTaskXml == null)
+                {
+                    comStates = new Dictionary<string, bool?>(Tasks.Count, StringComparer.OrdinalIgnoreCase);
+                    TryQueryTasksEnabledCom(Tasks, comStates);
+                }
+
+                foreach (var task in Tasks)
+                {
+                    if (comStates != null && comStates.TryGetValue(task, out bool? enabled))
+                    {
+                        if (enabled == true) return false;
+                        continue;
+                    }
+                    var (qc, xml) = (queryTaskXml ?? QueryTaskXml)(task);
+                    if (qc != 0) continue;
+                    if (IsTaskXmlEnabled(xml)) return false;
+                }
             }
             return true;
         }
@@ -199,15 +320,33 @@ public class Tweak
         foreach (var r in Reg.Where(r => r.Applicable(c?.S))) if (!Core.Reg.Set(r.Hive, r.Path, r.Name,
             r.ClearBits == 0 ? r.ExpectedValue(c?.S) : RegOp.ClearFlags(Core.Reg.Get(r.Hive, r.Path, r.Name), r.ClearBits), r.Kind)) failed++;
         foreach (var (svc, start) in Svc) if (!Core.Reg.SetService(svc, start)) failed++;
-        foreach (var t in Tasks)
+        if (Tasks.Count > 0)
         {
-            // XML-вид не зависит от языка Windows: запоминаем только задачи, которые были включены
-            var (qc, xml) = QueryTaskXml(t);
-            if (qc != 0) continue;
-            if (!IsTaskXmlEnabled(xml)) continue;
-            Backup.AddTask(t);
-            var (code, _) = Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{t}\" /Disable", 20_000);
-            if (code != 0) failed++;
+            var comStates = new Dictionary<string, bool?>(Tasks.Count, StringComparer.OrdinalIgnoreCase);
+            TryQueryTasksEnabledCom(Tasks, comStates);
+            foreach (var t in Tasks)
+            {
+                bool isEnabled;
+                if (comStates.TryGetValue(t, out bool? comEnabled))
+                {
+                    if (comEnabled != true) continue;
+                    isEnabled = true;
+                }
+                else
+                {
+                    // XML-вид не зависит от языка Windows: запоминаем только задачи, которые были включены
+                    var (qc, xml) = QueryTaskXml(t);
+                    if (qc != 0 || !IsTaskXmlEnabled(xml)) continue;
+                    isEnabled = true;
+                }
+                if (!isEnabled) continue;
+                Backup.AddTask(t);
+                if (!TryDisableTaskCom(t))
+                {
+                    var (code, _) = Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{t}\" /Disable", 20_000);
+                    if (code != 0) failed++;
+                }
+            }
         }
         if (!DoFirst) Do?.Invoke(c!);
         if (failed > 0)
@@ -246,9 +385,54 @@ public static class Catalog
     const string USB_SUB = "2a737441-1930-4402-8d77-b2bebba308a3", USB_SET = "48e6b7a6-50f5-4782-a5d4-53bb8f07e226";
     const string PCIE_SUB = "501a4d13-42af-4429-9fd1-a8218c268e20", PCIE_SET = "ee12f906-d277-404b-b6da-e5fa1a576df5";
 
-    /// <summary>Текущее значение параметра питания «от сети». Первое число вида 0x... в выводе — это AC (не зависит от языка).</summary>
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerGetActiveScheme(IntPtr userRootPowerKey, out IntPtr activePolicyGuid);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerReadACValueIndex(
+        IntPtr rootPowerKey,
+        ref Guid schemeGuid,
+        ref Guid subGroupOfPowerSettingsGuid,
+        ref Guid powerSettingGuid,
+        out uint acValueIndex);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    private static bool TryGetActiveSchemeGuid(out Guid scheme)
+    {
+        scheme = Guid.Empty;
+        try
+        {
+            if (PowerGetActiveScheme(IntPtr.Zero, out IntPtr ptr) == 0 && ptr != IntPtr.Zero)
+            {
+                try
+                {
+                    scheme = Marshal.PtrToStructure<Guid>(ptr);
+                    return scheme != Guid.Empty;
+                }
+                finally { LocalFree(ptr); }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    /// <summary>Текущее значение параметра питания «от сети». Сначала через powrprof.dll (без запуска powercfg.exe).</summary>
     static int? PowerAc(string sub, string setting)
     {
+        try
+        {
+            if (Guid.TryParse(sub, out Guid subGuid) &&
+                Guid.TryParse(setting, out Guid setGuid) &&
+                TryGetActiveSchemeGuid(out Guid schemeGuid) &&
+                PowerReadACValueIndex(IntPtr.Zero, ref schemeGuid, ref subGuid, ref setGuid, out uint val) == 0)
+            {
+                return unchecked((int)val);
+            }
+        }
+        catch { }
+
         var (code, o) = Sh.Run(Sh.Sys32("powercfg.exe"), $"/query SCHEME_CURRENT {sub} {setting}", 10_000);
         if (code != 0) return null;
         var m = System.Text.RegularExpressions.Regex.Match(o, "0x([0-9a-fA-F]{8})");
@@ -263,6 +447,8 @@ public static class Catalog
 
     static string? ActiveScheme()
     {
+        if (TryGetActiveSchemeGuid(out Guid g))
+            return g.ToString("D");
         var (_, o) = Sh.Run(Sh.Sys32("powercfg.exe"), "/getactivescheme", 10_000);
         var m = System.Text.RegularExpressions.Regex.Match(o, "[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}");
         return m.Success ? m.Value : null;
@@ -271,6 +457,65 @@ public static class Catalog
     static void RemoveAppx(params string[] patterns) => RemoveAppxCore(true, patterns);
     /// <summary>Удаление только для текущего пользователя, без снятия подготовленных пакетов.</summary>
     static void RemoveAppxUser(params string[] patterns) => RemoveAppxCore(false, patterns);
+
+    private const string CurrentUserAppxRepo = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+
+    internal static bool MatchesAppxPattern(string packageName, string pattern)
+    {
+        if (string.IsNullOrEmpty(packageName) || string.IsNullOrEmpty(pattern)) return false;
+        if (!pattern.Contains('*') && !pattern.Contains('?'))
+            return string.Equals(packageName, pattern, StringComparison.OrdinalIgnoreCase);
+        return FileSystemName.MatchesSimpleExpression(pattern, packageName, ignoreCase: true);
+    }
+
+    internal static bool MatchesAnyAppx(IEnumerable<string> installedNames, IReadOnlyList<string> patterns)
+    {
+        foreach (var pkg in installedNames)
+        {
+            for (int i = 0; i < patterns.Count; i++)
+            {
+                if (MatchesAppxPattern(pkg, patterns[i])) return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool TryReadCurrentUserAppxFromRegistry(out HashSet<string> names)
+    {
+        names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var repo = Registry.CurrentUser.OpenSubKey(CurrentUserAppxRepo);
+            if (repo == null) return false;
+            var subKeys = repo.GetSubKeyNames();
+            if (subKeys.Length == 0) return false;
+            foreach (var full in subKeys)
+            {
+                int us = full.IndexOf('_');
+                if (us > 0) names.Add(full[..us]);
+            }
+            return names.Count > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Быстрая проверка Appx-пакетов текущего пользователя без запуска PowerShell (кэш Ctx / HKCU AppModel).</summary>
+    private static bool UserHasAppxFast(Ctx? c, params string[] patterns)
+    {
+        if (c != null && c.AppxKnown)
+        {
+            if (!ProcessEnvironment.Elevated)
+                return MatchesAnyAppx(c.Appx, patterns);
+            if (!MatchesAnyAppx(c.Appx, patterns))
+                return false;
+        }
+        if (TryReadCurrentUserAppxFromRegistry(out var regNames))
+            return MatchesAnyAppx(regNames, patterns);
+        return UserHasAppx(patterns);
+    }
 
     /// <summary>Есть ли хоть один из пакетов у текущего пользователя.</summary>
     static bool UserHasAppx(params string[] names)
@@ -742,7 +987,7 @@ if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path "
             Hint="Также удаляются: Bing, Люди, Кино и ТВ, Советы, Центр отзывов, 3D/VR-средства, хаб Microsoft 365 (сам Office останется), Power Automate, Dev Home и предустановленные соцсети, стриминг и игры King. " +
                  "Калькулятор, Фотографии, Блокнот и Магазин останутся. Вернуть удалённое можно только вручную (и не всё есть в Store).",
             // удаляем только у текущего пользователя, поэтому и проверяем только его (у -AllUsers пакеты остаются «подготовленными»)
-            Test = c => !UserHasAppx(DebloatPackages),
+            Test = c => !UserHasAppxFast(c, DebloatPackages),
             Do = c => { try { RemoveAppxUser(DebloatPackages); } finally { c?.InvalidateAppxCache(); } } },
         new Tweak { Id="widgets", Cat="Приложения", Rec=false, Game=true, CanRevert=false,
             Name="Удалить виджеты",

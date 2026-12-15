@@ -122,7 +122,7 @@ internal static class ProtectedCode
         if (raw.DiscretionaryAcl == null || raw.DiscretionaryAcl.Count == 0) return false;
         if (requireProtected && !security.AreAccessRulesProtected) return false;
         if (security.GetOwner(typeof(SecurityIdentifier)) is not SecurityIdentifier owner) return false;
-        bool ownerLimited = false, hasAdmins = false, hasSystem = false;
+        bool ownerLimited = false, hasTrustedAuthority = false, hasSystem = false;
         foreach (FileSystemAccessRule rule in security.GetAccessRules(true, true, typeof(SecurityIdentifier)))
         {
             if ((rule.PropagationFlags & PropagationFlags.InheritOnly) != 0) continue;
@@ -134,11 +134,12 @@ internal static class ProtectedCode
             {
                 if (((rule.FileSystemRights & mutation) != 0 || ((uint)rule.FileSystemRights & 0x50000000u) != 0) &&
                     !TrustedDataDirectory.TrustedOwner(sid)) return false;
-                if (sid == Admins) hasAdmins = true;
+                // WindowsApps package files (e.g. winget.exe) are protected by TrustedInstaller + SYSTEM without an Administrators ACE.
+                if (sid == Admins || sid == TrustedDataDirectory.TrustedInstallerSid) hasTrustedAuthority = true;
                 if (sid == SystemSid) hasSystem = true;
             }
         }
-        return (TrustedDataDirectory.TrustedOwner(owner) || ownerLimited) && hasAdmins && hasSystem;
+        return (TrustedDataDirectory.TrustedOwner(owner) || ownerLimited) && hasTrustedAuthority && hasSystem;
     }
 
     internal static bool IsTrustedFile(string path, string anchor)
@@ -147,7 +148,7 @@ internal static class ProtectedCode
         {
             string? file = CleanupPaths.Normalize(path), root = CleanupPaths.Normalize(anchor);
             if (file == null || root == null || !file.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase) || !File.Exists(file)) return false;
-            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0 || !TrustedAcl(new FileInfo(file).GetAccessControl(), requireProtected: false)) return false;
+            if (!SafeFs.IsPlainOrWofFile(file) || !TrustedAcl(new FileInfo(file).GetAccessControl(), requireProtected: false)) return false;
             string? parent = Path.GetDirectoryName(file);
             if (parent == null) return false;
             return IsTrustedDirectory(parent, root);

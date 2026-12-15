@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
@@ -25,12 +26,55 @@ internal static class Helper
     const string Arg = "--helper";
     const int Size = 64, Stride = Size * 4, Bytes = Size * Size * 4;
     private const int TransientFailureThreshold = 3;
+    private const int IdleTimeoutMs = 30_000;
+    private const int ClientIdleTimeoutMs = 60_000;
+    private const int MaxFrameBytes = 1024 * 1024;
     private static readonly long CooldownTicks = TimeSpan.FromSeconds(30).Ticks;
-    static readonly SemaphoreSlim IconGate = new(3, 3);
+    private static readonly SemaphoreSlim SessionGate = new(1, 1);
+    private static readonly Timer IdleTimer = new(_ => CloseIdleSession(), null, Timeout.Infinite, Timeout.Infinite);
+    private static NamedPipeServerStream? _session;
+    private static long _lastUsedTick;
     static volatile bool _untrustedBuild;
     static int _consecutiveFailures;
     static long _cooldownUntilTicks;
     static string? _exe;
+
+    static Helper()
+    {
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            IdleTimer.Change(Timeout.Infinite, Timeout.Infinite);
+            if (SessionGate.Wait(200))
+            {
+                try { CloseSessionCore(); }
+                finally { SessionGate.Release(); }
+            }
+            else
+            {
+                CloseSessionCore();
+            }
+        };
+    }
+
+    private static void CloseSessionCore()
+    {
+        var s = Interlocked.Exchange(ref _session, null);
+        if (s != null)
+        {
+            try { s.Dispose(); } catch { }
+        }
+    }
+
+    private static void CloseIdleSession()
+    {
+        if (!SessionGate.Wait(0)) return;
+        try
+        {
+            if (_session != null && Environment.TickCount64 - Volatile.Read(ref _lastUsedTick) >= IdleTimeoutMs - 1000)
+                CloseSessionCore();
+        }
+        finally { SessionGate.Release(); }
+    }
 
     internal static bool IsInCooldown(long cooldownUntilTicks, long nowTicks) => nowTicks < cooldownUntilTicks;
 
@@ -102,13 +146,8 @@ internal static class Helper
     /// <summary>Значок 64×64 BGRA или null. Вызывается только из административного процесса.</summary>
     internal static byte[]? IconBytes(string file, int index)
     {
-        IconGate.Wait();
-        try
-        {
-            var r = Exchange(1, file, index);
-            return r.Ok ? r.Icon : null;
-        }
-        finally { IconGate.Release(); }
+        var r = Exchange(1, file, index);
+        return r.Ok ? r.Icon : null;
     }
 
     /// <summary>Короткое описание файла или null. Вызывается только из административного процесса.</summary>
@@ -140,6 +179,76 @@ internal static class Helper
         return true;
     }
 
+    private static bool ReadExact(Stream stream, byte[] buffer, int count, CancellationToken ct)
+    {
+        int offset = 0;
+        while (offset < count)
+        {
+            int n = stream.ReadAsync(buffer, offset, count - offset, ct).GetAwaiter().GetResult();
+            if (n == 0) return false;
+            offset += n;
+        }
+        return true;
+    }
+
+    private static byte[]? ReadFrame(Stream stream, CancellationToken ct)
+    {
+        var lenBuf = new byte[4];
+        if (!ReadExact(stream, lenBuf, 4, ct)) return null;
+        int len = BinaryPrimitives.ReadInt32LittleEndian(lenBuf);
+        if (len <= 0 || len > MaxFrameBytes) return null;
+        var payload = new byte[len];
+        return ReadExact(stream, payload, len, ct) ? payload : null;
+    }
+
+    private static void WriteFrame(Stream stream, byte[] payload, CancellationToken ct)
+    {
+        var packet = new byte[4 + payload.Length];
+        BinaryPrimitives.WriteInt32LittleEndian(packet, payload.Length);
+        Buffer.BlockCopy(payload, 0, packet, 4, payload.Length);
+        stream.WriteAsync(packet, 0, packet.Length, ct).GetAwaiter().GetResult();
+        stream.FlushAsync(ct).GetAwaiter().GetResult();
+    }
+
+    private static bool EnsureSessionLocked(string exe)
+    {
+        if (_session != null && _session.IsConnected) return true;
+        CloseSessionCore();
+        if (IsInCooldown(Volatile.Read(ref _cooldownUntilTicks), DateTime.UtcNow.Ticks)) return false;
+
+        string pipe = "Merno.Helper." + Guid.NewGuid().ToString("N");
+        var server = new NamedPipeServerStream(pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        try
+        {
+            using var connectCts = new CancellationTokenSource(10_000);
+            var wait = server.WaitForConnectionAsync(connectCts.Token);
+            var launch = Task.Run(() => Unelevated.RunAndWait(exe, $"{Arg} {pipe}", 0, out _));
+            var first = Task.WhenAny(wait, launch).GetAwaiter().GetResult();
+            if (first == launch && !launch.GetAwaiter().GetResult())
+            {
+                connectCts.Cancel();
+                try { wait.GetAwaiter().GetResult(); } catch { }
+                RecordTransientFailure(ref _consecutiveFailures, ref _cooldownUntilTicks, DateTime.UtcNow.Ticks);
+                server.Dispose();
+                return false;
+            }
+            wait.GetAwaiter().GetResult();
+            _session = server;
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            server.Dispose();
+            RecordTransientFailure(ref _consecutiveFailures, ref _cooldownUntilTicks, DateTime.UtcNow.Ticks);
+            return false;
+        }
+        catch
+        {
+            server.Dispose();
+            return false;
+        }
+    }
+
     static (bool Ok, byte[]? Icon, string? Text) Exchange(byte kind, string path, int index)
     {
         if (_untrustedBuild || string.IsNullOrWhiteSpace(path)) return default;
@@ -150,74 +259,132 @@ internal static class Helper
             _untrustedBuild = true;
             return default;
         }
-        string pipe = "Merno.Helper." + Guid.NewGuid().ToString("N");
-        Task<bool>? launch = null;
+
+        byte[] req;
+        using (var ms = new MemoryStream())
+        using (var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
+        {
+            w.Write(kind);
+            w.Write(index);
+            w.Write(path);
+            w.Flush();
+            req = ms.ToArray();
+        }
+
+        SessionGate.Wait();
         try
         {
-            using var server = new NamedPipeServerStream(pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-            launch = Task.Run(() => Unelevated.RunAndWait(exe, $"--helper {pipe}", 20_000, out _));
-            using var cts = new CancellationTokenSource(10_000);
-            var wait = server.WaitForConnectionAsync(cts.Token);
-            var first = Task.WhenAny(wait, launch).GetAwaiter().GetResult();
-            if (launch != null && first == launch && !launch.GetAwaiter().GetResult())
+            for (int attempt = 0; attempt < 2; attempt++)
             {
-                RecordTransientFailure(ref _consecutiveFailures, ref _cooldownUntilTicks, DateTime.UtcNow.Ticks);
-                return default;
+                bool reused = _session != null && _session.IsConnected;
+                if (!EnsureSessionLocked(exe)) return default;
+                try
+                {
+                    using var ioCts = new CancellationTokenSource(10_000);
+                    WriteFrame(_session!, req, ioCts.Token);
+                    byte[]? resp = ReadFrame(_session!, ioCts.Token);
+                    if (resp == null)
+                    {
+                        CloseSessionCore();
+                        if (reused && attempt == 0) continue;
+                        return default;
+                    }
+
+                    RecordSuccess(ref _consecutiveFailures, ref _cooldownUntilTicks);
+                    using var ms = new MemoryStream(resp);
+                    using var r = new BinaryReader(ms, Encoding.UTF8, leaveOpen: true);
+                    if (r.ReadByte() == 0) return default;
+                    if (kind == 1)
+                    {
+                        int n = r.ReadInt32();
+                        if (n != Bytes) return default;
+                        var bytes = r.ReadBytes(n);
+                        return bytes.Length == n ? (true, bytes, null) : default;
+                    }
+                    return (true, null, r.ReadString());
+                }
+                catch (OperationCanceledException)
+                {
+                    CloseSessionCore();
+                    RecordTransientFailure(ref _consecutiveFailures, ref _cooldownUntilTicks, DateTime.UtcNow.Ticks);
+                    return default;
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+                {
+                    CloseSessionCore();
+                    if (reused && attempt == 0) continue;
+                    return default;
+                }
+                catch
+                {
+                    CloseSessionCore();
+                    return default;
+                }
             }
-            wait.GetAwaiter().GetResult();
-            using var w = new BinaryWriter(server, Encoding.UTF8, true);
-            using var r = new BinaryReader(server, Encoding.UTF8, true);
-            w.Write(kind); w.Write(index); w.Write(path); w.Flush();
-            RecordSuccess(ref _consecutiveFailures, ref _cooldownUntilTicks);
-            if (r.ReadByte() == 0) return default;
-            if (kind == 1)
-            {
-                int n = r.ReadInt32();
-                if (n != Bytes) return default;
-                var bytes = r.ReadBytes(n);
-                return bytes.Length == n ? (true, bytes, null) : default;
-            }
-            return (true, null, r.ReadString());
-        }
-        catch (OperationCanceledException)
-        {
-            RecordTransientFailure(ref _consecutiveFailures, ref _cooldownUntilTicks, DateTime.UtcNow.Ticks);
             return default;
         }
-        catch { return default; }
         finally
         {
-            try { launch?.Wait(2000); } catch { }
+            Volatile.Write(ref _lastUsedTick, Environment.TickCount64);
+            if (_session != null) IdleTimer.Change(IdleTimeoutMs, Timeout.Infinite);
+            SessionGate.Release();
         }
     }
 
     static void Client(string pipe)
     {
-        using var client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut);
+        using var client = new NamedPipeClientStream(".", pipe, PipeDirection.InOut, PipeOptions.Asynchronous);
         client.Connect(5000);
-        using var r = new BinaryReader(client, Encoding.UTF8, true);
-        using var w = new BinaryWriter(client, Encoding.UTF8, true);
-        byte kind = r.ReadByte(); int index = r.ReadInt32(); string path = r.ReadString();
-        if (path.Length > 4096 || (kind != 3 && (!SafeFs.IsLocal(path) || !SafeFs.IsLocalNoLinks(path)))) { w.Write((byte)0); w.Flush(); return; }
-        if (kind == 1)
+        while (true)
         {
-            var bytes = RenderIcon(path, index);
-            if (bytes == null) { w.Write((byte)0); }
-            else { w.Write((byte)1); w.Write(bytes.Length); w.Write(bytes); }
+            using var idleCts = new CancellationTokenSource(ClientIdleTimeoutMs);
+            byte[]? req = ReadFrame(client, idleCts.Token);
+            if (req == null) break;
+
+            byte kind;
+            int index;
+            string path;
+            using (var ms = new MemoryStream(req))
+            using (var r = new BinaryReader(ms, Encoding.UTF8, leaveOpen: true))
+            {
+                kind = r.ReadByte();
+                index = r.ReadInt32();
+                path = r.ReadString();
+            }
+
+            byte[] resp;
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true))
+            {
+                if (path.Length > 4096 || (kind != 3 && (!SafeFs.IsLocal(path) || !SafeFs.IsLocalNoLinks(path))))
+                {
+                    w.Write((byte)0);
+                }
+                else if (kind == 1)
+                {
+                    var bytes = RenderIcon(path, index);
+                    if (bytes == null) w.Write((byte)0);
+                    else { w.Write((byte)1); w.Write(bytes.Length); w.Write(bytes); }
+                }
+                else if (kind == 3)
+                {
+                    var text = Indirect(path);
+                    if (text == null) w.Write((byte)0);
+                    else { w.Write((byte)1); w.Write(text); }
+                }
+                else
+                {
+                    var text = Describe(path);
+                    if (text == null) w.Write((byte)0);
+                    else { w.Write((byte)1); w.Write(text); }
+                }
+                w.Flush();
+                resp = ms.ToArray();
+            }
+
+            using var writeCts = new CancellationTokenSource(10_000);
+            WriteFrame(client, resp, writeCts.Token);
         }
-        else if (kind == 3)
-        {
-            var text = Indirect(path);
-            if (text == null) { w.Write((byte)0); }
-            else { w.Write((byte)1); w.Write(text); }
-        }
-        else
-        {
-            var text = Describe(path);
-            if (text == null) { w.Write((byte)0); }
-            else { w.Write((byte)1); w.Write(text); }
-        }
-        w.Flush();
     }
 
     static string? Describe(string file)
