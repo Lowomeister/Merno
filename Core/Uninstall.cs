@@ -109,6 +109,46 @@ public static class Uninstall
         return cmd.Contains("MsiExec", StringComparison.OrdinalIgnoreCase) ? null : cmd;
     }
 
+    /// <summary>Быстрый поиск локального значка установленной программы по реестру Uninstall (без PowerShell).</summary>
+    internal static string? FindLocalIcon(string? name, string? match)
+    {
+        if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(match)) return null;
+        var keys = new (RegistryHive Hive, RegistryView View, string Sub)[]
+        {
+            (RegistryHive.LocalMachine, RegistryView.Registry64, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (RegistryHive.LocalMachine, RegistryView.Registry32, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (RegistryHive.CurrentUser, RegistryView.Registry64, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (RegistryHive.CurrentUser, RegistryView.Registry32, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")
+        };
+        foreach (var k in keys)
+        {
+            try
+            {
+                using var baseKey = RegistryKey.OpenBaseKey(k.Hive, k.View);
+                using var root = baseKey.OpenSubKey(k.Sub);
+                if (root == null) continue;
+                foreach (var subName in root.GetSubKeyNames())
+                {
+                    using var sub = root.OpenSubKey(subName);
+                    var dn = (sub?.GetValue("DisplayName") as string)?.Trim();
+                    if (string.IsNullOrEmpty(dn)) continue;
+                    bool matched = (!string.IsNullOrWhiteSpace(match) && dn.StartsWith(match, StringComparison.OrdinalIgnoreCase)) ||
+                                   (!string.IsNullOrWhiteSpace(name) && (string.Equals(dn, name, StringComparison.OrdinalIgnoreCase) ||
+                                                                         dn.StartsWith(name + " ", StringComparison.OrdinalIgnoreCase) ||
+                                                                         dn.StartsWith(name + "-", StringComparison.OrdinalIgnoreCase)));
+                    if (!matched) continue;
+                    var rawIcon = sub?.GetValue("DisplayIcon") as string;
+                    var cmd = sub?.GetValue("UninstallString") as string ?? "";
+                    var dir = AppDir(sub?.GetValue("InstallLocation") as string, rawIcon, cmd);
+                    var resolved = ResolveProgramIcon(rawIcon, cmd, dir, dn);
+                    if (!string.IsNullOrWhiteSpace(resolved)) return resolved;
+                }
+            }
+            catch { }
+        }
+        return null;
+    }
+
     static string? FindAppExe(string? dir, string name)
     {
         if (string.IsNullOrEmpty(dir) || !SafeFs.IsLocalNoLinks(dir)) return null;
@@ -116,7 +156,20 @@ public static class Uninstall
         {
             var words = name.Split(new[] { ' ', '-', '_', '.', '(', ')' }, StringSplitOptions.RemoveEmptyEntries)
                             .Where(w => w.Length >= 3).ToArray();
-            var dirs = new[] { dir, Path.Combine(dir, "bin") };
+            var dirs = new List<string>
+            {
+                dir,
+                Path.Combine(dir, "bin"),
+                Path.Combine(dir, "bin64"),
+                Path.Combine(dir, "current"),
+                Path.Combine(dir, "Binaries", "Win64")
+            };
+            try
+            {
+                foreach (var appDir in Directory.EnumerateDirectories(dir, "app-*").OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase).Take(4))
+                    dirs.Add(appDir);
+            }
+            catch { }
             string? best = null;
             int bestScore = int.MaxValue;
             foreach (var d in dirs)
@@ -237,9 +290,12 @@ public static class Uninstall
   ForEach-Object { $logo = ''; $sq = ''; $appId = 'App'
     try { $m = Join-Path $_.InstallLocation 'AppxManifest.xml'; if (Test-Path -LiteralPath $m) {
       $x = [xml][IO.File]::ReadAllText($m); $logo = [string]$x.Package.Properties.Logo
-      $app = $x.Package.Applications.Application | Select-Object -First 1
+      $app = $x.Package.Applications.Application | Where-Object { $_.VisualElements.AppListEntry -ne 'none' } | Select-Object -First 1
+      if (-not $app) { $app = $x.Package.Applications.Application | Select-Object -First 1 }
       if ($app.Id) { $appId = [string]$app.Id }
       $sq = [string]$app.VisualElements.Square44x44Logo
+      if (-not $sq) { $sq = [string]$app.VisualElements.Square150x150Logo }
+      if (-not $sq) { $sq = [string]$app.VisualElements.Square30x30Logo }
     } } catch { }
     [pscustomobject]@{ Name = $_.Name; PackageFullName = $_.PackageFullName; Pfn = $_.PackageFamilyName; Publisher = $_.Publisher; Version = [string]$_.Version; Dir = $_.InstallLocation; Logo = $logo; Sq = $sq; AppId = $appId } } |
   ConvertTo-Json -Compress", 180_000);

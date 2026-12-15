@@ -3,8 +3,10 @@
 
 #nullable enable
 
-using System.Reflection;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows.Media.Imaging;
@@ -1163,8 +1165,19 @@ public static class Apps
         (c >= 0xFF00 && c <= 0xFF60) || (c >= 0xFFE0 && c <= 0xFFE6) || (c >= 0x1F300 && c <= 0x1FAFF) || (c >= 0x20000 && c <= 0x3FFFD));
 
     // ---------- иконки (значок сайта, кэш в C:\ProgramData\Merno\icons) ----------
-    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
-        { Timeout = TimeSpan.FromSeconds(6), MaxResponseContentBufferSize = 2 * 1024 * 1024 };
+    private static readonly HttpClientHandler IconHttpHandler = new() { AllowAutoRedirect = false };
+    private static readonly HttpClient Http = CreateIconHttpClient();
+
+    static HttpClient CreateIconHttpClient()
+    {
+        var client = new HttpClient(IconHttpHandler, disposeHandler: false)
+        {
+            Timeout = TimeSpan.FromSeconds(6),
+            MaxResponseContentBufferSize = 2 * 1024 * 1024
+        };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+        return client;
+    }
     // установщик Spotify весит больше 150 МБ — короткий таймаут значков здесь не подходит
     private static readonly HttpClient SpotHttp = new() { Timeout = TimeSpan.FromMinutes(20) };
     public static async Task<string?> IconAsync(AppItem? a)
@@ -1232,9 +1245,111 @@ public static class Apps
         {
             if (!File.Exists(file) || new FileInfo(file).Length <= 100) return false;
             var bytes = File.ReadAllBytes(file);
+            if (Path.GetFileName(file).StartsWith("store_", StringComparison.OrdinalIgnoreCase))
+                return ToHighResPng(bytes, minSize: 16) != null;
             return ToHighResPng(bytes, minSize: 32) != null;
         }
         catch { return false; }
+    }
+
+    static readonly Dictionary<string, BitmapSource> BitmapCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Загружает и кэширует в памяти уменьшенный (64px) BitmapSource, чтобы UI не декодировал PNG заново.</summary>
+    public static BitmapSource? LoadCachedBitmap(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        lock (BitmapCache) if (BitmapCache.TryGetValue(path, out var cached)) return cached;
+        try
+        {
+            if (!File.Exists(path)) return null;
+            var bmp = new BitmapImage();
+            bmp.BeginInit();
+            bmp.CacheOption = BitmapCacheOption.OnLoad;
+            bmp.UriSource = new Uri(Path.GetFullPath(path), UriKind.Absolute);
+            bmp.DecodePixelWidth = 64;
+            bmp.EndInit();
+            bmp.Freeze();
+            lock (BitmapCache) BitmapCache[path] = bmp;
+            return bmp;
+        }
+        catch { return null; }
+    }
+
+    internal static bool IsSafeRedirectUri(Uri? uri)
+    {
+        if (uri == null || !uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps) return false;
+        var host = uri.Host;
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (IPAddress.TryParse(host, out var ip))
+            return IsPublicIp(ip);
+        return true;
+    }
+
+    static bool IsPublicIp(IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.Broadcast))
+            return false;
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            byte[] b = ip.GetAddressBytes();
+            if (b[0] == 10 || b[0] == 127 || b[0] == 0 || b[0] >= 224) return false;
+            if (b[0] == 169 && b[1] == 254) return false;
+            if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return false;
+            if (b[0] == 192 && b[1] == 168) return false;
+            if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return false;
+            return true;
+        }
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+            return !(ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || ip.IsIPv6UniqueLocal);
+        return false;
+    }
+
+    static async Task<HttpResponseMessage?> SafeSendAsync(string url, Func<Uri, bool>? extraCheck = null, int maxRedirects = 4)
+    {
+        string currentUrl = url;
+        for (int hop = 0; hop <= maxRedirects; hop++)
+        {
+            if (!Uri.TryCreate(currentUrl, UriKind.Absolute, out var curUri) || !IsSafeRedirectUri(curUri))
+                return null;
+            if (extraCheck != null && !extraCheck(curUri))
+                return null;
+
+            var resp = await Http.GetAsync(curUri, HttpCompletionOption.ResponseHeadersRead);
+            if ((int)resp.StatusCode is 301 or 302 or 303 or 307 or 308)
+            {
+                var loc = resp.Headers.Location;
+                resp.Dispose();
+                if (loc == null) return null;
+                var nextUri = loc.IsAbsoluteUri ? loc : new Uri(curUri, loc);
+                currentUrl = nextUri.ToString();
+                continue;
+            }
+            if (!resp.IsSuccessStatusCode)
+            {
+                resp.Dispose();
+                return null;
+            }
+            return resp;
+        }
+        return null;
+    }
+
+    static async Task<byte[]?> SafeGetBytesAsync(string url, Func<Uri, bool>? extraCheck = null)
+    {
+        using var resp = await SafeSendAsync(url, extraCheck);
+        return resp == null ? null : await resp.Content.ReadAsByteArrayAsync();
+    }
+
+    static async Task<(string? Text, Uri? FinalUri)> SafeGetStringWithUriAsync(string url, Func<Uri, bool>? extraCheck = null)
+    {
+        using var resp = await SafeSendAsync(url, extraCheck);
+        if (resp == null) return (null, null);
+        return (await resp.Content.ReadAsStringAsync(), resp.RequestMessage?.RequestUri);
     }
 
     static async Task<byte[]?> FetchBestWebIconPngAsync(string site)
@@ -1262,8 +1377,8 @@ public static class Apps
         {
             try
             {
-                var bytes = await Http.GetByteArrayAsync(url);
-                if (bytes.Length < 100) continue;
+                var bytes = await SafeGetBytesAsync(url);
+                if (bytes == null || bytes.Length < 100) continue;
                 var png = ToHighResPng(bytes, minSize: 32);
                 if (png != null) return png;
             }
@@ -1277,8 +1392,8 @@ public static class Apps
             {
                 try
                 {
-                    var bytes = await Http.GetByteArrayAsync(pageIconUrl);
-                    if (bytes.Length < 100) continue;
+                    var bytes = await SafeGetBytesAsync(pageIconUrl);
+                    if (bytes == null || bytes.Length < 100) continue;
                     var png = ToHighResPng(bytes, minSize: 32);
                     if (png != null) return png;
                 }
@@ -1297,9 +1412,9 @@ public static class Apps
         var urls = new List<(int Rank, string Url)>();
         try
         {
-            using var resp = await Http.GetAsync(baseUri, HttpCompletionOption.ResponseHeadersRead);
-            if (!resp.IsSuccessStatusCode) return new();
-            var html = await resp.Content.ReadAsStringAsync();
+            var (html, finalUri) = await SafeGetStringWithUriAsync(baseUri.ToString());
+            if (string.IsNullOrEmpty(html)) return new();
+            var resolveBase = finalUri ?? baseUri;
             if (html.Length > 80_000) html = html[..80_000];
             foreach (Match m in HtmlLinkRx.Matches(html))
             {
@@ -1311,7 +1426,7 @@ public static class Apps
                 if (rank < 0) continue;
                 var href = HrefAttrRx.Match(tag).Groups[1].Value.Trim();
                 if (string.IsNullOrEmpty(href) || href.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) continue;
-                if (Uri.TryCreate(baseUri, href, out var abs) && abs.Scheme == Uri.UriSchemeHttps)
+                if (Uri.TryCreate(resolveBase, href, out var abs) && abs.Scheme == Uri.UriSchemeHttps)
                 {
                     if ((abs.Host.EndsWith("google.com", StringComparison.OrdinalIgnoreCase) || abs.Host.EndsWith("gstatic.com", StringComparison.OrdinalIgnoreCase)) &&
                         !baseUri.Host.EndsWith("google.com", StringComparison.OrdinalIgnoreCase))
@@ -1352,30 +1467,33 @@ public static class Apps
         try
         {
             if (a == null) return null;
-            var dir = Path.Combine(Log.DataDir, "icons"); Directory.CreateDirectory(dir);
-            var file = Path.Combine(dir, "store_" + Regex.Replace(a.winget ?? a.name, @"[^\w]+", "_") + ".png");
-            if (File.Exists(file) && new FileInfo(file).Length > 100) return file;
-            var json = await Http.GetStringAsync($"https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={a.winget}&market=US&languages=en-us");
+            var fileName = "store_" + Regex.Replace(a.winget ?? a.name, @"[^\w]+", "_") + ".png";
+            var cached = FindCachedIcon(fileName);
+            if (cached != null) return cached;
+            var (json, _) = await SafeGetStringWithUriAsync($"https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={a.winget}&market=US&languages=en-us");
+            if (string.IsNullOrEmpty(json)) return null;
             using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("Products", out var prods) || prods.GetArrayLength() == 0) return null;
             string? uri = null;
-            foreach (var img in doc.RootElement.GetProperty("Products")[0].GetProperty("LocalizedProperties")[0].GetProperty("Images").EnumerateArray())
+            foreach (var img in prods[0].GetProperty("LocalizedProperties")[0].GetProperty("Images").EnumerateArray())
             {
                 var purpose = img.GetProperty("ImagePurpose").GetString();
-                if (purpose == "Logo" || (uri == null && (purpose == "Tile" || purpose == "BoxArt"))) uri = img.GetProperty("Uri").GetString();
+                if (purpose == "Logo" || (uri == null && purpose is "Tile" or "BoxArt" or "Icon" or "BrandedKeyArt")) uri = img.GetProperty("Uri").GetString();
+                if (uri == null) uri = img.GetProperty("Uri").GetString();
                 if (purpose == "Logo") break;
             }
             if (string.IsNullOrEmpty(uri)) return null;
             if (uri.StartsWith("//")) uri = "https:" + uri;
             if (!Uri.TryCreate(uri, UriKind.Absolute, out var imageUri) || imageUri.Scheme != Uri.UriSchemeHttps ||
                 !StoreImageHost(imageUri.Host)) return null;
-            var bytes = await Http.GetByteArrayAsync(uri + (uri.Contains('?') ? "&" : "?") + "w=64&h=64");
-            if (bytes.Length < 100) return null;
-            await File.WriteAllBytesAsync(file, bytes);
-            return file;
+            var bytes = await SafeGetBytesAsync(uri + (uri.Contains('?') ? "&" : "?") + "w=64&h=64", u => StoreImageHost(u.Host));
+            if (bytes == null || bytes.Length < 100) return null;
+            var png = ToHighResPng(bytes, minSize: 16) ?? bytes;
+            return await SaveCachedIconAsync(fileName, png);
         }
         catch { return null; }
     }
-    internal static bool StoreImageHost(string host) => new[] { "microsoft.com", "s-microsoft.com", "microsoftstore.com", "xboxlive.com" }
+    internal static bool StoreImageHost(string host) => new[] { "microsoft.com", "s-microsoft.com", "microsoftstore.com", "xboxlive.com", "img-prod-cms-rt-microsoft-com.akamaized.net" }
         .Any(domain => string.Equals(host, domain, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Есть ли на компьютере сам Microsoft Store (без него приложения не вернуть).</summary>

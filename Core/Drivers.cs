@@ -528,7 +528,7 @@ public static class Drivers
         public string LegacyLast = NvLegacyLast;
         public string Fps = NvFps;
         public int StableAfterDays = 14;
-        public HashSet<string> NvGood = new(StringComparer.OrdinalIgnoreCase) { NvNew, NvLegacyLast, "581.80", "581.94", "591.86", "610.88" };
+        public HashSet<string> NvGood = new(StringComparer.OrdinalIgnoreCase) { NvNew, NvLegacyLast, "581.80", "581.94", "591.86", "596.36", "610.88" };
         public List<BadDriver> NvBad = new()
         {
             new("621.01", @"RTX\s*50\d\d", "С RTX 50 этот драйвер даёт чёрный экран и зависания видео. NVIDIA признала ошибку. Поставьте другой из списка ниже."),

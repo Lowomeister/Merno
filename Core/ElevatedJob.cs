@@ -62,6 +62,8 @@ public sealed class ElevatedJob
     public bool RestartExplorer { get; set; }
     /// <summary>repair, disks, netreset, safemode_on, safemode_off, restorepoint.</summary>
     public string? Tool { get; set; }
+    /// <summary>Bitmask of MemoryCleanAreas to clean via Windows Native API.</summary>
+    public int? CleanMemoryMask { get; set; }
 }
 
 public sealed class SoundDeviceCommand
@@ -430,6 +432,39 @@ internal static class ElevatedJobRunner
                     }
                 }
                 catch (Exception ex) { errors.Add("Инструмент: " + ex.Message); }
+            }
+
+            if (job.CleanMemoryMask is int ramMask)
+            {
+                try
+                {
+                    var areas = MemoryCleaner.SanitizeAreas(ramMask, fallbackToDefault: false);
+                    if (areas == MemoryCleanAreas.None)
+                    {
+                        result.Ok = false;
+                        errors.Add("Очистка ОЗУ: выберите хотя бы одну область памяти");
+                    }
+                    else
+                    {
+                        ReportProgress("Очищаю оперативную память…");
+                        var mr = MemoryCleaner.Clean(areas);
+                        result.Freed += mr.FreedBytes;
+                        if (!mr.Ok)
+                        {
+                            result.Ok = false;
+                            errors.Add("Очистка ОЗУ: " + (mr.Error ?? "не удалось очистить память"));
+                        }
+                        else if (!string.IsNullOrWhiteSpace(mr.Error))
+                        {
+                            errors.Add("Очистка ОЗУ: " + mr.Error);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    result.Ok = false;
+                    errors.Add("Очистка ОЗУ: " + ex.Message);
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(job.RollbackFile))

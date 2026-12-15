@@ -288,8 +288,17 @@ public class SysInfo
             Issues.Add(new Issue { Severity = 0, Text = "Проблем с железом не найдено", Advice = "Всё в порядке." });
     }
 
-    public string OneLine() =>
-        $"{Cpu} • {RamGB} ГБ ОЗУ • {(string.IsNullOrEmpty(Gpu) ? "встроенная графика" : Gpu)} • {SysDisk} • {(Laptop ? "Ноутбук" : "Настольный")}";
+    public string OneLine()
+    {
+        var parts = new List<string>(5);
+        if (!string.IsNullOrWhiteSpace(Cpu)) parts.Add(Cpu.Trim());
+        if (RamGB > 0) parts.Add($"{RamGB} ГБ ОЗУ");
+        if (!string.IsNullOrWhiteSpace(Gpu)) parts.Add(Gpu.Trim());
+        else if (parts.Count > 0) parts.Add("встроенная графика");
+        if (!string.IsNullOrWhiteSpace(SysDisk)) parts.Add(SysDisk.Trim());
+        if (parts.Count > 0) parts.Add(Laptop ? "Ноутбук" : "Настольный");
+        return string.Join(" • ", parts);
+    }
 
     public string ToText()
     {

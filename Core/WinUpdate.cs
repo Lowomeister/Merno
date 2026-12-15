@@ -15,19 +15,30 @@ namespace Merno.Core;
 public class WinPending { public string? Title, Size, Id; }
 
 /// <summary>Установленное обновление Windows из журнала обновлений (WUA COM / Win32_QuickFixEngineering).</summary>
-public sealed record InstalledWinUpdate(string Kb, string Title, string Description, DateTime? InstalledOn)
+public sealed record InstalledWinUpdate(
+    string Kb,
+    string Title,
+    string Description,
+    DateTime? InstalledOn,
+    string? DirectSupportUrl = null)
 {
     /// <summary>Дата установки в русском формате (10.12.2026) или пустая строка, если дата неизвестна.</summary>
     public string DateText => InstalledOn.HasValue
         ? InstalledOn.Value.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture)
         : "";
 
-    /// <summary>Безопасная ссылка на статью Microsoft Support (только цифры после KB), либо null.</summary>
-    public string? SupportUrl => WinUpdate.BuildKbSupportUrl(Kb);
+    /// <summary>Безопасная и рабочая ссылка на статью или поиск KB на сайте Microsoft, либо null.</summary>
+    public string? SupportUrl => WinUpdate.BuildKbSupportUrl(Kb, DirectSupportUrl, Title);
 }
 
 /// <summary>Сырая запись журнала обновлений до нормализации, сортировки и дедупликации.</summary>
-public sealed record RawWinUpdateHistory(string? Kb, string? Title, string? Description, string? InstalledOnRaw, DateTime? InstalledOn = null);
+public sealed record RawWinUpdateHistory(
+    string? Kb,
+    string? Title,
+    string? Description,
+    string? InstalledOnRaw,
+    DateTime? InstalledOn = null,
+    string? SupportUrl = null);
 
 /// <summary>Этап установки обновлений Windows — для подробного хода в интерфейсе.</summary>
 public enum WinStage { Searching, Downloading, Installing, Done }
@@ -320,12 +331,110 @@ public static class WinUpdate
         return "";
     }
 
-    /// <summary>Строит безопасный URL статьи Microsoft Support только из строго проверенного KB с цифрами.</summary>
-    public static string? BuildKbSupportUrl(string? kb)
+    private static readonly Regex BareSupportHelpRegex = new(@"^/(?:[a-z]{2}-[a-z]{2}/)?(?:help|kb)/\d+/?$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex BrokenZeroKbPathRegex = new(@"/(?:kb|help)/0+(?:/|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex ZeroLinkIdQueryRegex = new(@"(?:^|[?&])linkid=0(?:&|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly HashSet<string> TrustedSupportHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "support.microsoft.com",
+        "learn.microsoft.com",
+        "catalog.update.microsoft.com",
+        "www.catalog.update.microsoft.com",
+        "go.microsoft.com",
+        "microsoft.com",
+        "www.microsoft.com"
+    };
+
+    /// <summary>
+    /// Проверяет и нормализует URL поддержки: разрешает только доверенные домены Microsoft,
+    /// повышает http:// до https:// и отсекает пустые/заглушечные пути вроде /kb/0 или /help/0.
+    /// </summary>
+    public static string? NormalizeSupportUrl(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl)) return null;
+        string trimmed = rawUrl.Trim();
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)) return null;
+
+        if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+            && !uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        if (!string.IsNullOrEmpty(uri.UserInfo) || !uri.IsDefaultPort) return null;
+        if (!TrustedSupportHosts.Contains(uri.Host)) return null;
+
+        string path = uri.AbsolutePath.TrimEnd('/');
+        if (path.Length == 0) return null;
+        if (path.Equals("/help", StringComparison.OrdinalIgnoreCase) || path.Equals("/kb", StringComparison.OrdinalIgnoreCase))
+            return null;
+        if (BrokenZeroKbPathRegex.IsMatch(path)) return null;
+        if (!string.IsNullOrEmpty(uri.Query) && ZeroLinkIdQueryRegex.IsMatch(uri.Query)) return null;
+
+        if (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+        {
+            var builder = new UriBuilder(uri)
+            {
+                Scheme = Uri.UriSchemeHttps,
+                Port = -1
+            };
+            return builder.Uri.AbsoluteUri;
+        }
+
+        return uri.AbsoluteUri;
+    }
+
+    private static bool IsBareSupportHelpUrl(string normalizedUrl)
+    {
+        if (!Uri.TryCreate(normalizedUrl, UriKind.Absolute, out var uri)) return false;
+        return uri.Host.Equals("support.microsoft.com", StringComparison.OrdinalIgnoreCase)
+            && BareSupportHelpRegex.IsMatch(uri.AbsolutePath);
+    }
+
+    private static bool IsServicingOrDynamicUpdate(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return false;
+        return title.Contains("servicing stack", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("SSU", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("dynamic update", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("динамическое обновление", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("стек обслуживания", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsBareHelpProneTo404(string digits, string? title)
+    {
+        // KB2267602 (Defender Security Intelligence) и KB890830 (MSRT) на support.microsoft.com/help/<digits> отдают 404
+        if (digits is "2267602" or "890830") return true;
+        if (string.IsNullOrWhiteSpace(title)) return false;
+
+        if (IsServicingOrDynamicUpdate(title)) return true;
+
+        return title.Contains("defender", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("security intelligence", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("обнаружения угроз", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("malicious software", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("вредоносных программ", StringComparison.OrdinalIgnoreCase)
+            || (title.Contains(".net", StringComparison.OrdinalIgnoreCase) && title.Contains("preview", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Строит безопасный и не ведущий на 404 URL поддержки Microsoft:
+    /// сначала проверяет прямую ссылку из WUA COM, а при её отсутствии (или для категорий, где /help/&lt;digits&gt; даёт 404)
+    /// ведёт на поиск KB на support.microsoft.com или в каталог Microsoft Update.
+    /// </summary>
+    public static string? BuildKbSupportUrl(string? kb, string? rawSupportUrl = null, string? title = null)
     {
         if (string.IsNullOrWhiteSpace(kb)) return null;
         var m = KbExactRegex.Match(kb.Trim());
-        return m.Success ? "https://support.microsoft.com/help/" + m.Groups[1].Value : null;
+        if (!m.Success) return null;
+
+        string digits = m.Groups[1].Value;
+        string? normalized = NormalizeSupportUrl(rawSupportUrl);
+        if (normalized != null && !(IsBareSupportHelpUrl(normalized) && IsBareHelpProneTo404(digits, title)))
+            return normalized;
+
+        if (IsServicingOrDynamicUpdate(title))
+            return "https://www.catalog.update.microsoft.com/Search.aspx?q=KB" + digits;
+
+        return "https://support.microsoft.com/search/results?query=KB" + digits;
     }
 
     /// <summary>Разбирает дату установки из WMI/US/ISO/русского форматов или 16-символьного hex FILETIME.</summary>
@@ -407,6 +516,19 @@ public static class WinUpdate
     private static bool IsGenericCategory(string category) =>
         string.Equals(category, "Обновление системы", StringComparison.OrdinalIgnoreCase);
 
+    private static string? PickBestDirectSupportUrl(string? existingUrl, string? candidateUrl, bool preferCandidate)
+    {
+        if (existingUrl == null) return candidateUrl;
+        if (candidateUrl == null) return existingUrl;
+
+        bool existingBare = IsBareSupportHelpUrl(existingUrl);
+        bool candidateBare = IsBareSupportHelpUrl(candidateUrl);
+        if (existingBare && !candidateBare) return candidateUrl;
+        if (!existingBare && candidateBare) return existingUrl;
+
+        return preferCandidate ? candidateUrl : existingUrl;
+    }
+
     /// <summary>
     /// Чистая нормализация сырого журнала обновлений: извлекает KB, переводит категорию, разбирает дату,
     /// объединяет дубликаты по KB (предпочитая более подробный заголовок и самую свежую дату) и сортирует от новых к старым.
@@ -433,7 +555,8 @@ public static class WinUpdate
             if (!specificTitle)
                 cleanedTitle = category;
 
-            var candidate = new InstalledWinUpdate(kb, cleanedTitle, category, installedOn);
+            string? directSupportUrl = NormalizeSupportUrl(raw.SupportUrl);
+            var candidate = new InstalledWinUpdate(kb, cleanedTitle, category, installedOn, directSupportUrl);
             if (!byKb.TryGetValue(kb, out var existing))
             {
                 byKb[kb] = (candidate, specificTitle);
@@ -457,8 +580,9 @@ public static class WinUpdate
             string bestDesc = IsGenericCategory(existing.Item.Description) && !IsGenericCategory(candidate.Description)
                 ? candidate.Description
                 : existing.Item.Description;
+            string? bestDirectUrl = PickBestDirectSupportUrl(existing.Item.DirectSupportUrl, candidate.DirectSupportUrl, pickCandidateTitle);
 
-            byKb[kb] = (new InstalledWinUpdate(kb, bestTitle, bestDesc, bestDate), bestSpecific);
+            byKb[kb] = (new InstalledWinUpdate(kb, bestTitle, bestDesc, bestDate, bestDirectUrl), bestSpecific);
         }
 
         return byKb.Values
@@ -548,7 +672,14 @@ public static class WinUpdate
                     if (entryType.InvokeMember("Date", BindingFlags.GetProperty, null, entry, null) is DateTime utcDate && IsPlausibleDate(utcDate))
                         installedOn = DateTime.SpecifyKind(utcDate, DateTimeKind.Utc).ToLocalTime();
 
-                    target.Add(new RawWinUpdateHistory(null, title, null, null, installedOn));
+                    string? supportUrl = null;
+                    try
+                    {
+                        supportUrl = entryType.InvokeMember("SupportUrl", BindingFlags.GetProperty, null, entry, null)?.ToString()?.Trim();
+                    }
+                    catch { }
+
+                    target.Add(new RawWinUpdateHistory(null, title, null, null, installedOn, supportUrl));
                 }
                 catch { }
                 finally

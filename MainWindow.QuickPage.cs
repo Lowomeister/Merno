@@ -89,15 +89,40 @@ public partial class MainWindow
     {
         try
         {
+            ImageSource? src = null;
+            bool isWeb = false;
             var file = await Apps.IconAsync(a);
-            if (file == null) return;
-            var bmp = new System.Windows.Media.Imaging.BitmapImage();
-            bmp.BeginInit(); bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bmp.UriSource = new Uri(file); bmp.EndInit(); bmp.Freeze();
-            box.Background = B("Surface2");   // светлая подложка: тёмные значки (Ubisoft, Epic) не тонут в фоне
-            box.Child = new Image { Source = bmp, Width = 24, Height = 24, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            RenderOptions.SetBitmapScalingMode(box.Child, BitmapScalingMode.HighQuality);
+            if (file != null)
+            {
+                src = await Task.Run(() => Apps.LoadCachedBitmap(file));
+                if (src != null) isWeb = true;
+            }
+            if (src == null)
+            {
+                var localSpec = FindLocalCatalogIconSpec(a) ?? await Task.Run(() => Uninstall.FindLocalIcon(a.name, a.match));
+                if (!string.IsNullOrWhiteSpace(localSpec))
+                    src = await Task.Run(() => FileIcons.Get(localSpec));
+            }
+            if (src == null) return;
+            double sz = double.IsNaN(box.Width) || box.Width <= 0 ? 24 : Math.Max(16, box.Width - 4);
+            box.Background = isWeb ? B("Surface2") : Brushes.Transparent;   // светлая подложка: тёмные веб-значки не тонут в фоне
+            var img = new Image { Source = src, Width = sz, Height = sz, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            box.Child = img;
         }
         catch { }
+    }
+
+    private string? FindLocalCatalogIconSpec(AppItem a)
+    {
+        if (!_unLoaded || _unApps.Count == 0) return null;
+        var match = _unApps.FirstOrDefault(u => !string.IsNullOrEmpty(u.Icon) &&
+            ((!string.IsNullOrWhiteSpace(a.match) && u.Name.StartsWith(a.match, StringComparison.OrdinalIgnoreCase)) ||
+             (!string.IsNullOrWhiteSpace(a.name) && (string.Equals(u.Name, a.name, StringComparison.OrdinalIgnoreCase) ||
+                                                     u.Name.StartsWith(a.name + " ", StringComparison.OrdinalIgnoreCase))) ||
+             (!string.IsNullOrWhiteSpace(a.winget) && !string.IsNullOrEmpty(u.Pkg) &&
+              a.winget.Contains(u.Pkg, StringComparison.OrdinalIgnoreCase))));
+        return match?.Icon;
     }
 
     /// <summary>Меняет строку списка на новую на том же месте.</summary>

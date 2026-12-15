@@ -498,17 +498,23 @@ public partial class MainWindow
     /// <summary>Кнопки наборов: название, пояснение и сколько набор ещё отметит.</summary>
     private void UpdatePresetButtons()
     {
+        var namesById = new Dictionary<string, string>(_tweaks.Count, StringComparer.Ordinal);
+        foreach (var t in _tweaks) namesById[t.Id] = t.Name;
+
         foreach (var (b, name, desc, id) in new[] {
             (PRec, "Обычный", "Безопасные улучшения", "recommended"),
-            (PGame, "Игровой", "Больше FPS, меньше задержек", "gaming"),
+            (PGame, "Игровой", "Игровые параметры и фоновые службы", "gaming"),
             (PMin, "Бережный", "Только самое безопасное", "minimal") })
         {
             int? add = null; bool allOn = false;
+            IReadOnlyList<string> toAddNames = Array.Empty<string>();
             if (_tweakChecks.Count > 0)
             {
                 var ids = Catalog.Preset(id, _tweaks).Where(x => _tweakChecks.TryGetValue(x, out var cb) && cb.IsEnabled && !TweakOn(x)).ToList();
                 allOn = ids.Count == 0;
-                add = ids.Count(x => !_tweakSel.Contains(x));
+                var toAddIds = ids.Where(x => !_tweakSel.Contains(x)).ToList();
+                add = toAddIds.Count;
+                toAddNames = toAddIds.Select(x => namesById.TryGetValue(x, out var n) ? n : x).ToList();
             }
             var dp = new DockPanel();
             if (add != null)
@@ -524,8 +530,28 @@ public partial class MainWindow
             dp.Children.Add(sp);
             b.Content = dp;
             b.IsEnabled = add != 0;
-            b.ToolTip = add > 0 ? $"Отметит ещё {add} {Plural(add.Value, "настройку", "настройки", "настроек")}." : null;
+            b.ToolTip = FormatPresetTooltip(toAddNames);
         }
+    }
+
+    /// <summary>Текст подсказки для кнопки набора: сколько настроек добавит и какие именно.</summary>
+    internal static string? FormatPresetTooltip(IReadOnlyList<string> toAddNames)
+    {
+        if (toAddNames == null || toAddNames.Count == 0) return null;
+        var names = toAddNames.Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        if (names.Count == 0) return null;
+
+        const int maxShown = 6;
+        var lines = new List<string>(Math.Min(names.Count, maxShown) + 2)
+        {
+            $"Отметит ещё {names.Count} {Plural(names.Count, "настройку", "настройки", "настроек")}:"
+        };
+        int shown = Math.Min(names.Count, maxShown);
+        for (int i = 0; i < shown; i++)
+            lines.Add("• " + names[i]);
+        if (names.Count > maxShown)
+            lines.Add($"… и ещё {names.Count - maxShown}");
+        return string.Join("\n", lines);
     }
 
     /// <summary>Отмеченное: что включить (сейчас выключено) и что выключить (сейчас включено и можно отменить).</summary>

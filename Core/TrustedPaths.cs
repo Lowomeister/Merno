@@ -12,23 +12,34 @@ namespace Merno.Core;
 /// </summary>
 internal static class TrustedPaths
 {
-    static readonly Dictionary<string, string> User = new(StringComparer.OrdinalIgnoreCase)
+    static readonly Dictionary<string, string> User = BuildUserMap();
+
+    static Dictionary<string, string> BuildUserMap()
     {
-        ["LOCALAPPDATA"] = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        ["APPDATA"] = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        ["USERPROFILE"] = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        ["TEMP"] = ProcessEnvironment.UserTemp.TrimEnd('\\'),
-        ["TMP"] = ProcessEnvironment.UserTemp.TrimEnd('\\'),
-        ["SystemRoot"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-        ["windir"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-        ["SystemDrive"] = Path.GetPathRoot(Environment.SystemDirectory)?.TrimEnd('\\') ?? "",
-        ["ProgramFiles"] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-        ["ProgramW6432"] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-        ["ProgramFiles(x86)"] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-        ["CommonProgramFiles"] = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles),
-        ["CommonProgramFiles(x86)"] = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86),
-        ["ProgramData"] = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
-    };
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["LOCALAPPDATA"] = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            ["APPDATA"] = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            ["USERPROFILE"] = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ["TEMP"] = ProcessEnvironment.UserTemp.TrimEnd('\\'),
+            ["TMP"] = ProcessEnvironment.UserTemp.TrimEnd('\\'),
+            ["SystemRoot"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            ["windir"] = Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            ["SystemDrive"] = Path.GetPathRoot(Environment.SystemDirectory)?.TrimEnd('\\') ?? "",
+            ["ProgramFiles"] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            ["ProgramW6432"] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            ["ProgramFiles(x86)"] = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            ["CommonProgramFiles"] = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles),
+            ["CommonProgramFiles(x86)"] = Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86),
+            ["ProgramData"] = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
+        };
+        foreach (var name in new[] { "PUBLIC", "ALLUSERSPROFILE", "HOMEDRIVE", "HOMEPATH", "ONEDRIVE" })
+        {
+            var val = Environment.GetEnvironmentVariable(name);
+            if (!string.IsNullOrEmpty(val)) map[name] = val;
+        }
+        return map;
+    }
 
     /// <summary>Путь из HKLM/общей записи: только системные переменные.</summary>
     public static string? FromSystem(string value) => Expand(value, false);

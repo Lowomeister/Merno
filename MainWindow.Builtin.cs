@@ -107,6 +107,16 @@ public partial class MainWindow
             var cb = new CheckBox { Style = (Style)FindResource("Check"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
             cb.Checked += (_, _) => Upd(); cb.Unchecked += (_, _) => Upd();
             DockPanel.SetDock(cb, Dock.Left);
+            var pkgIcon = Uninstall.PackagesOf(b, _unApps)
+                .Select(p => p.Icon)
+                .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
+            if (string.IsNullOrWhiteSpace(pkgIcon))
+            {
+                if (b.TweakId == "edge" || b.Name.Contains("Edge", StringComparison.OrdinalIgnoreCase)) pkgIcon = "msedge.exe";
+                else if (b.TweakId == "onedrive" || b.Name.Contains("OneDrive", StringComparison.OrdinalIgnoreCase)) pkgIcon = "OneDrive.exe";
+            }
+            var ico = CompactFileIcon(b.Name, pkgIcon ?? "");
+            DockPanel.SetDock(ico, Dock.Left);
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             // название ужимается «…» раньше метки — метка не вылезает за строку
             var name = new TextBlock { Text = b.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
@@ -114,7 +124,7 @@ public partial class MainWindow
             sp.Children.Add(new ExpandText(Typo.Nbsp(b.Desc) ?? "") { Margin = new Thickness(0, 3, 0, 0) });
             if (b.Danger != null)
                 sp.Children.Add(new TextBlock { Text = Typo.Nbsp(b.Danger), Foreground = B("Bad"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
-            dp.Children.Add(del); dp.Children.Add(cb); dp.Children.Add(sp);
+            dp.Children.Add(del); dp.Children.Add(cb); dp.Children.Add(ico); dp.Children.Add(sp);
             row.Child = dp;
             UnList.Children.Add(row);
             _builtinChecks[b] = cb;

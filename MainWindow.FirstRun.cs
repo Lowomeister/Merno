@@ -63,12 +63,12 @@ public partial class MainWindow
 
     private static readonly (string Title, string Body)[] FrTips =
     {
-        ("Всё, что меняет Merno, можно откатить",
-         "Перед правкой реестра и служб Merno сохраняет исходные значения. Любую настройку можно вернуть в один клик в разделе «Инструменты» → «Откат изменений»."),
+        ("Настройки Windows можно откатить",
+         "Перед правкой реестра и служб Merno сохраняет исходные значения — их можно вернуть в один клик в разделе «Инструменты» → «Откат изменений». Удаление встроенных приложений откатить нельзя."),
         ("Можно спокойно переключаться по вкладкам",
          "Пока мастер ставит компоненты, программы и обновления, ход работы виден в нижней полоске окна. Вернётесь сюда — экран покажет актуальный этап."),
         ("Драйвер видеокарты лучше ставить отдельно",
-         "Windows Update часто ставит старую базовую версию драйвера. После перезагрузки откройте «Драйверы» — там подберётся свежая стабильная версия."),
+         "Windows Update часто ставит старую базовую версию драйвера. После перезагрузки откройте «Система → Драйверы» — там подберётся свежая стабильная версия."),
         ("Проверьте автозагрузку после установки своих программ",
          "Многие лаунчеры и утилиты тихо добавляют себя в автозапуск при первом запуске. Загляните потом в «Система» → «Автозагрузка», чтобы убрать лишнее."),
         ("Настройки Merno можно сохранить для переноса",
@@ -125,6 +125,7 @@ public partial class MainWindow
     private TextBlock? _frTipTitleTb, _frTipBodyTb, _frTipCounterTb;
     private StackPanel? _frTipDotsPanel;
     private bool _frDoneNeedsReboot;
+    private bool _frDoneAppliedTweaks;
     private List<string> _frDoneLines = new();
     private List<string> _frDoneErrors = new();
 
@@ -148,20 +149,25 @@ public partial class MainWindow
         double w = FirstRunPanel.ActualWidth > 0 ? FirstRunPanel.ActualWidth : FirstRunStepper.ActualWidth;
         if (w <= 0) return;
 
-        bool compactHeader = w < 740;
-        bool compactStepper = w < 720;
+        double stepperW = FirstRunStepper.ActualWidth > 0 ? FirstRunStepper.ActualWidth : w;
+        bool compactHeader = stepperW < 740;
+        bool compactStepper = stepperW < 720;
         bool compactModes = w < 640;
         bool compactApps = w < 560;
 
         if (FirstRunHeaderSub != null)
             FirstRunHeaderSub.Visibility = compactHeader ? Visibility.Collapsed : Visibility.Visible;
-        FirstRunStepper.Columns = compactStepper ? 2 : 4;
+        // FirstRunStepper wraps a single GroupedSurface child; keep 1 column so it spans full width.
+        FirstRunStepper.Columns = 1;
 
+        bool needStepperRefresh = _frBuilt && _frView == FrView.Wizard && compactStepper != _frCompactStepper;
         bool needBodyRefresh = _frBuilt && _frView == FrView.Wizard && (compactModes != _frCompactModes || compactApps != _frCompactApps);
         _frCompactHeader = compactHeader;
         _frCompactStepper = compactStepper;
         _frCompactModes = compactModes;
         _frCompactApps = compactApps;
+        if (needStepperRefresh)
+            RenderStepper();
         if (needBodyRefresh)
             RenderStepBody();
     }
@@ -379,18 +385,19 @@ public partial class MainWindow
 
     private void FrAutoUnskip(int stepIdx) => _frSkipped.Remove(stepIdx);
 
-    private bool FrStepHasSelection(int idx)
-    {
-        if (_frSkipped.Contains(idx)) return false;
-        return idx switch
-        {
-            0 => FrActiveModeTweaks().Count > 0 || _frRestorePoint,
-            1 => FrSelectedLookItems().Count > 0 || FrSelectedDebloatItems().Count > 0,
-            2 => FrSelectedRuntimeItems().Count > 0 || FrSelectedAllApps().Count > 0,
-            3 => _frWinUpdates || _frDriversWu || (_frHasGpuSoundOption && _frMuteGpuSound),
-            _ => false
-        };
-    }
+    private FirstRunPlan BuildFirstRunPlan() => FirstRunPlan.Build(
+        FrActiveModeTweaks(),
+        FrSelectedLookItems(),
+        FrSelectedDebloatItems(),
+        FrSelectedRuntimeItems(),
+        FrSelectedAllApps(),
+        restorePointRequested: _frRestorePoint,
+        installDrivers: _frDriversWu,
+        muteGpuSound: _frHasGpuSoundOption && _frMuteGpuSound,
+        installWindowsUpdates: _frWinUpdates,
+        skippedSteps: _frSkipped);
+
+    private bool FrStepHasSelection(int idx) => BuildFirstRunPlan().StepHasSelection(idx);
 
     private List<Tweak> FrSelectedLookItems() =>
         _frLookTweaks.Where(t => !_frAppliedTweaks.Contains(t.Id) && _frSelectedLook.Contains(t.Id)).ToList();
@@ -423,51 +430,33 @@ public partial class MainWindow
         return list;
     }
 
-    private int FrPlannedStageCount()
-    {
-        int n = 0;
-        var modeTw = !_frSkipped.Contains(0) ? FrActiveModeTweaks() : new();
-        var lookTw = !_frSkipped.Contains(1) ? FrSelectedLookItems() : new();
-        var debTw = !_frSkipped.Contains(1) ? FrSelectedDebloatItems() : new();
-        var rts = !_frSkipped.Contains(2) ? FrSelectedRuntimeItems() : new();
-        var apps = !_frSkipped.Contains(2) ? FrSelectedAllApps() : new();
-        bool drv = !_frSkipped.Contains(3) && _frDriversWu;
-        bool snd = !_frSkipped.Contains(3) && _frHasGpuSoundOption && _frMuteGpuSound;
-        bool wu = !_frSkipped.Contains(3) && _frWinUpdates;
-        var allTw = modeTw.Concat(lookTw).Concat(debTw).ToList();
-        bool rp = !_frSkipped.Contains(0) && _frRestorePoint && (allTw.Any(t => t.Risk >= 1 || !t.CanRevert) || drv);
-
-        if (rp) n++;
-        if (modeTw.Count > 0) n++;
-        if (lookTw.Count + debTw.Count > 0) n++;
-        if (rts.Count > 0) n++;
-        if (apps.Count > 0) n++;
-        if (drv) n++;
-        if (snd) n++;
-        if (wu) n++;
-        return n;
-    }
+    private int FrPlannedStageCount() => BuildFirstRunPlan().StageCount;
 
     // ─────────────────────────── СТЕППЕР ───────────────────────────
 
     private void RenderStepper()
     {
         FirstRunStepper.Children.Clear();
+        var plan = BuildFirstRunPlan();
+        var surface = new Border { Style = (Style)FindResource("GroupedSurface") };
+        int cols = _frCompactStepper ? 2 : FrStepMeta.Length;
+        var grid = new UniformGrid { Columns = cols };
         for (int i = 0; i < FrStepMeta.Length; i++)
         {
             int idx = i;
             bool isActive = _frStep == idx;
             bool isSkipped = _frSkipped.Contains(idx);
-            bool isDone = !isActive && !isSkipped && _frVisited.Contains(idx) && FrStepHasSelection(idx);
+            bool isDone = !isActive && !isSkipped && _frVisited.Contains(idx) && plan.StepHasSelection(idx);
 
-            var card = new Border
+            bool rightBorder = cols == 2 ? (i % 2 == 0) : (i < FrStepMeta.Length - 1);
+            bool bottomBorder = cols == 2 && i < 2;
+            var cell = new Border
             {
-                Background = isActive ? B("AccentSoft") : B("Panel"),
-                BorderBrush = isActive ? B("Accent") : B("Line"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(11, 9, 11, 9),
-                Margin = new Thickness(0, 0, 8, 6),
+                Background = isActive ? B("AccentSoft") : Brushes.Transparent,
+                BorderBrush = B("Line"),
+                BorderThickness = new Thickness(0, 0, rightBorder ? 1 : 0, bottomBorder ? 1 : 0),
+                CornerRadius = new CornerRadius(0),
+                Padding = new Thickness(12, 9, 12, 9),
                 Opacity = isSkipped ? 0.62 : 1.0,
                 Cursor = Cursors.Hand,
                 SnapsToDevicePixels = true
@@ -487,7 +476,7 @@ public partial class MainWindow
                 Child = new TextBlock
                 {
                     Text = isDone ? "\uE73E" : isSkipped ? "—" : (idx + 1).ToString(),
-                    FontFamily = isDone ? (FontFamily)FindResource("Icons") : FontFamily,
+                    FontFamily = isDone ? (FontFamily)FindResource("Icons") : MonoFont,
                     FontSize = isDone ? 11 : 12,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = isActive ? B("OnAccent") : isDone ? B("Ok") : B("Sub"),
@@ -515,13 +504,15 @@ public partial class MainWindow
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
             dp.Children.Add(sp);
-            card.Child = dp;
+            cell.Child = dp;
 
-            card.MouseEnter += (_, _) => { if (!isActive) card.Background = B("CardHover"); };
-            card.MouseLeave += (_, _) => { if (!isActive) card.Background = B("Panel"); };
-            card.MouseLeftButtonUp += (_, _) => FrGoStep(idx);
-            FirstRunStepper.Children.Add(card);
+            cell.MouseEnter += (_, _) => { if (!isActive) cell.Background = B("CardHover"); };
+            cell.MouseLeave += (_, _) => { if (!isActive) cell.Background = Brushes.Transparent; };
+            cell.MouseLeftButtonUp += (_, _) => FrGoStep(idx);
+            grid.Children.Add(cell);
         }
+        surface.Child = grid;
+        FirstRunStepper.Children.Add(surface);
     }
 
     private void FrGoStep(int idx)
@@ -529,7 +520,7 @@ public partial class MainWindow
         _frStep = Math.Clamp(idx, 0, FrStepMeta.Length - 1);
         _frVisited.Add(_frStep);
         RenderFirstRunAll();
-        if (PageFirstRun.IsVisible) PageFirstRun.ScrollToTop();
+        if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();
     }
 
     // ─────────────────────────── ТЕЛО ТЕКУЩЕГО ШАГА ───────────────────────────
@@ -613,7 +604,7 @@ public partial class MainWindow
                     _frVisited.Add(_frStep);
                 }
                 RenderFirstRunAll();
-                if (PageFirstRun.IsVisible) PageFirstRun.ScrollToTop();
+                if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();
             }
         };
 
@@ -653,6 +644,7 @@ public partial class MainWindow
     // ───────── ШАГ 1: ОПТИМИЗАЦИЯ ─────────
     private void BuildStep1Optimize(StackPanel host)
     {
+        host.Children.Add(new TextBlock { Text = "РЕЖИМ ОПТИМИЗАЦИИ", Style = (Style)FindResource("RailSecTitle"), Margin = new Thickness(0, 0, 0, 8) });
         var modesGrid = new UniformGrid { Columns = _frCompactModes ? 1 : 3, Margin = new Thickness(0, 0, _frCompactModes ? 0 : -10, 8) };
         var defs = new (string Id, string Name, string Badge, string Desc)[]
         {
@@ -727,12 +719,8 @@ public partial class MainWindow
 
         var expBox = new Border
         {
-            Background = B("Panel"),
-            BorderBrush = B("Line"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Margin = new Thickness(0, 0, 0, 12),
-            SnapsToDevicePixels = true
+            Style = (Style)FindResource("GroupedSurface"),
+            Margin = new Thickness(0, 0, 0, 12)
         };
         var expStack = new StackPanel();
         var expHead = new Border { Padding = new Thickness(14, 11, 14, 11), Cursor = Cursors.Hand, Background = Brushes.Transparent };
@@ -1400,37 +1388,36 @@ public partial class MainWindow
     private void RenderPlanSide()
     {
         FirstRunSide.Children.Clear();
-        var card = new Border
-        {
-            Background = B("Panel"),
-            BorderBrush = B("Line"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(18, 16, 18, 16),
-            SnapsToDevicePixels = true
-        };
-        var sp = new StackPanel();
+        var sp = FirstRunSide;
 
-        int stages = FrPlannedStageCount();
+        var plan = BuildFirstRunPlan();
+        int stages = plan.StageCount;
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var cnt = new TextBlock { Text = stages > 0 ? $"Этапов: {stages}" : "Пусто", FontSize = 12, FontWeight = FontWeights.Medium, Foreground = stages > 0 ? B("Accent") : B("Sub"), VerticalAlignment = VerticalAlignment.Center };
+        var cnt = new TextBlock
+        {
+            Text = stages > 0 ? $"{stages} ЭТАП." : "ПУСТО",
+            FontFamily = MonoFont,
+            FontSize = 11,
+            Foreground = stages > 0 ? B("Accent") : B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center
+        };
         DockPanel.SetDock(cnt, Dock.Right);
         head.Children.Add(cnt);
-        head.Children.Add(new TextBlock { Text = "План настройки", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(new TextBlock { Text = "ПЛАН НАСТРОЙКИ", Style = (Style)FindResource("RailSecTitle"), Margin = new Thickness(0), VerticalAlignment = VerticalAlignment.Center });
         sp.Children.Add(head);
 
         string modeName = _frMode switch { "gaming" => "Игровой", "minimal" => "Бережный", _ => "Обычный" };
-        var modeTw = FrActiveModeTweaks();
-        var lookTw = FrSelectedLookItems();
-        var debTw = FrSelectedDebloatItems();
-        var rts = FrSelectedRuntimeItems();
-        var apps = FrSelectedAllApps();
+        var modeTw = plan.ModeTweaks;
+        var lookTw = plan.LookTweaks;
+        var debTw = plan.DebloatTweaks;
+        var rts = plan.Runtimes;
+        var apps = plan.Apps;
 
         string s1Text = _frSkipped.Contains(0)
             ? "Пропущено"
             : modeTw.Count > 0
-                ? $"{modeName} ({modeTw.Count} настр.){(_frRestorePoint ? " + точка восст." : "")}"
-                : _frRestorePoint ? "Только точка восстановления" : "Ничего не выбрано";
+                ? $"{modeName} ({modeTw.Count} настр.){(plan.WillCreateRestorePoint ? " + точка восст." : "")}"
+                : plan.WillCreateRestorePoint ? "Только точка восстановления" : "Ничего не выбрано";
 
         string s2Text = _frSkipped.Contains(1)
             ? "Пропущено"
@@ -1445,17 +1432,17 @@ public partial class MainWindow
                 : string.Join(", ", new[] { rts.Count > 0 ? $"компоненты: {rts.Count}" : null, apps.Count > 0 ? $"программ: {apps.Count}" : null }.Where(x => x != null)));
 
         var s4Parts = new List<string>();
-        if (_frWinUpdates) s4Parts.Add("обновления Windows");
-        if (_frDriversWu) s4Parts.Add("драйверы WU");
-        if (_frHasGpuSoundOption && _frMuteGpuSound) s4Parts.Add("выкл. звук GPU");
+        if (plan.InstallWindowsUpdates) s4Parts.Add("обновления Windows");
+        if (plan.InstallDrivers) s4Parts.Add("драйверы WU");
+        if (plan.MuteGpuSound) s4Parts.Add("выкл. звук GPU");
         string s4Text = _frSkipped.Contains(3) ? "Пропущено" : s4Parts.Count > 0 ? string.Join(", ", s4Parts) : "Ничего не выбрано";
 
         var planRows = new (int Idx, string Label, string Val, bool Active)[]
         {
-            (0, "1. Оптимизация", s1Text, FrStepHasSelection(0)),
-            (1, "2. Вид и лишнее", s2Text, FrStepHasSelection(1)),
-            (2, "3. Компоненты и софт", s3Text, FrStepHasSelection(2)),
-            (3, "4. Драйверы и Windows", s4Text, FrStepHasSelection(3))
+            (0, "1. Оптимизация", s1Text, plan.StepHasSelection(0)),
+            (1, "2. Вид и лишнее", s2Text, plan.StepHasSelection(1)),
+            (2, "3. Компоненты и софт", s3Text, plan.StepHasSelection(2)),
+            (3, "4. Драйверы и Windows", s4Text, plan.StepHasSelection(3))
         };
 
         foreach (var pr in planRows)
@@ -1474,14 +1461,13 @@ public partial class MainWindow
 
         // Контекстные предупреждения (только то, что реально выбрано)
         var warns = new List<string>();
-        bool needReboot = (!_frSkipped.Contains(0) && modeTw.Count > 0) || (!_frSkipped.Contains(3) && (_frWinUpdates || _frDriversWu));
-        if (needReboot) warns.Add("После завершения потребуется перезагрузка ПК.");
-        if (!_frSkipped.Contains(1) && debTw.Count > 0) warns.Add("Удаление встроенных приложений нельзя откатить.");
-        if (!_frSkipped.Contains(3) && _frWinUpdates) warns.Add("Обновления Windows могут занять 15–30 минут.");
+        if (plan.NeedsReboot) warns.Add("После завершения потребуется перезагрузка ПК.");
+        if (plan.HasIrreversibleChanges) warns.Add("Удаление встроенных приложений нельзя откатить.");
+        if (plan.InstallWindowsUpdates) warns.Add("Обновления Windows могут занять 15–30 минут.");
 
         if (warns.Count > 0)
         {
-            sp.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 10) });
+            sp.Children.Add(new Border { Style = (Style)FindResource("RailDivider"), Margin = new Thickness(0, 12, 0, 12) });
             foreach (var w in warns)
             {
                 var wp = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
@@ -1493,7 +1479,7 @@ public partial class MainWindow
             }
         }
 
-        sp.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 12) });
+        sp.Children.Add(new Border { Style = (Style)FindResource("RailDivider"), Margin = new Thickness(0, 12, 0, 14) });
         _frStartSideBtn = new Button
         {
             Content = "Начать настройку",
@@ -1513,9 +1499,6 @@ public partial class MainWindow
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 9, 0, 0)
         });
-
-        card.Child = sp;
-        FirstRunSide.Children.Add(card);
 
         if (_frNextBtn != null && _frStep == FrStepMeta.Length - 1)
             _frNextBtn.IsEnabled = stages > 0;
@@ -1926,10 +1909,10 @@ public partial class MainWindow
             sp.Children.Add(errBox);
         }
 
-        var btns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
+        var btns = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
         if (_frDoneNeedsReboot)
         {
-            var rebootBtn = new Button { Content = "Перезагрузить компьютер", Style = (Style)FindResource("Primary"), Margin = new Thickness(0, 0, 10, 0) };
+            var rebootBtn = new Button { Content = "Перезагрузить компьютер", Style = (Style)FindResource("Primary"), Margin = new Thickness(0, 0, 10, 8) };
             rebootBtn.Click += (_, _) =>
             {
                 if (!Ask("Перезагрузить компьютер сейчас? Закройте открытые документы перед перезагрузкой.", "Перезагрузка", MessageBoxImage.Question, "Перезагрузить")) return;
@@ -1939,11 +1922,18 @@ public partial class MainWindow
             btns.Children.Add(rebootBtn);
         }
 
-        var backBtn = new Button { Content = "Вернуться к мастеру", Style = (Style)FindResource("Outline"), Margin = new Thickness(0, 0, 10, 0) };
+        if (_frDoneAppliedTweaks)
+        {
+            var rollbackBtn = new Button { Content = "Откат изменений", Style = (Style)FindResource("Outline"), Margin = new Thickness(0, 0, 10, 8) };
+            rollbackBtn.Click += (_, _) => ShowPageByName("PageRollback");
+            btns.Children.Add(rollbackBtn);
+        }
+
+        var backBtn = new Button { Content = "Вернуться к мастеру", Style = (Style)FindResource("Outline"), Margin = new Thickness(0, 0, 10, 8) };
         backBtn.Click += (_, _) => { _frView = FrView.Wizard; _frStep = 0; RenderFirstRunAll(); };
         btns.Children.Add(backBtn);
 
-        var homeBtn = new Button { Content = "Перейти к обзору", Style = (Style)FindResource("Ghost") };
+        var homeBtn = new Button { Content = "Перейти к обзору", Style = (Style)FindResource("Ghost"), Margin = new Thickness(0, 0, 0, 8) };
         homeBtn.Click += (_, _) => ShowPageByName("PageHome");
         btns.Children.Add(homeBtn);
 
@@ -1960,24 +1950,24 @@ public partial class MainWindow
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
 
-        var modeTweaks = !_frSkipped.Contains(0) ? FrActiveModeTweaks() : new();
-        var lookTweaks = !_frSkipped.Contains(1) ? FrSelectedLookItems() : new();
-        var debTweaks = !_frSkipped.Contains(1) ? FrSelectedDebloatItems() : new();
-        var allTweaks = modeTweaks.Concat(lookTweaks).Concat(debTweaks).GroupBy(t => t.Id).Select(g => g.First()).ToList();
+        var plan = BuildFirstRunPlan();
+        var modeTweaks = plan.ModeTweaks;
+        var lookTweaks = plan.LookTweaks;
+        var debTweaks = plan.DebloatTweaks;
+        var allTweaks = plan.AllTweaks;
+        var runtimes = plan.Runtimes;
+        var apps = plan.Apps;
+        bool drivers = plan.InstallDrivers;
+        bool muteGpu = plan.MuteGpuSound;
+        bool winUpdates = plan.InstallWindowsUpdates;
 
-        var runtimes = !_frSkipped.Contains(2) ? FrSelectedRuntimeItems() : new();
-        var apps = !_frSkipped.Contains(2) ? FrSelectedAllApps() : new();
-        bool drivers = !_frSkipped.Contains(3) && _frDriversWu;
-        bool muteGpu = !_frSkipped.Contains(3) && _frHasGpuSoundOption && _frMuteGpuSound;
-        bool winUpdates = !_frSkipped.Contains(3) && _frWinUpdates;
-
-        if (allTweaks.Count + runtimes.Count + apps.Count == 0 && !drivers && !muteGpu && !winUpdates)
+        if (plan.StageCount == 0)
         {
             SetStatus("Ничего не выбрано");
             return;
         }
 
-        bool rp = !_frSkipped.Contains(0) && _frRestorePoint && (allTweaks.Any(t => t.Risk >= 1 || !t.CanRevert) || drivers);
+        bool rp = plan.WillCreateRestorePoint;
 
         string timeHint = winUpdates
             ? "В плане есть обновления Windows — настройка может занять 15–40 минут."
@@ -2004,9 +1994,10 @@ public partial class MainWindow
         _frDoneLines = new();
         _frDoneErrors = new();
         _frDoneNeedsReboot = false;
+        _frDoneAppliedTweaks = false;
         _frView = FrView.Running;
         RenderFirstRunAll();
-        if (PageFirstRun.IsVisible) PageFirstRun.ScrollToTop();
+        if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();
 
         // Вариант 1: без прав администратора -> ElevatedJob
         if (!App.IsAdmin)
@@ -2042,7 +2033,11 @@ public partial class MainWindow
             if (NeedsAppxRefresh(allTweaks))
                 await Task.Run(() => _ctx.RefreshAppx(force: true));
 
-            if (jr.Applied > 0) _frDoneLines.Add($"Применено настроек Windows: {jr.Applied}");
+            if (jr.Applied > 0)
+            {
+                _frDoneAppliedTweaks = true;
+                _frDoneLines.Add($"Применено настроек Windows: {jr.Applied}");
+            }
             int totalPkgs = catalogInstall.Count + wingetInstall.Count;
             if (totalPkgs > 0) _frDoneLines.Add($"Установлено программ и компонентов: {jr.AppsInstalled} из {totalPkgs}");
             if (drivers) _frDoneLines.Add(jr.DriversInstalled > 0 ? $"Установлено драйверов: {jr.DriversInstalled}" : "Новых драйверов от Windows нет");
@@ -2321,6 +2316,7 @@ public partial class MainWindow
         if (sndErr != null) _frDoneErrors.Add(sndErr.StartsWith("Звук видеокарты", StringComparison.OrdinalIgnoreCase) ? sndErr : "Звук видеокарты: " + sndErr);
         if (wuErr != null) _frDoneErrors.Add("Обновления Windows: " + wuErr);
 
+        _frDoneAppliedTweaks = optOk > 0 || lookOk > 0;
         _frDoneNeedsReboot = optOk > 0 || lookOk > 0 || drvReboot || sndReboot || wuReboot;
         await FinishFirstRunAsync();
     }
@@ -2331,7 +2327,7 @@ public partial class MainWindow
         if (!_settings.FirstRunDone) { _settings.FirstRunDone = true; _settings.Save(); }
         _frView = FrView.Done;
         RenderFirstRunAll();
-        if (PageFirstRun.IsVisible) PageFirstRun.ScrollToTop();
+        if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();
 
         _appsBuilt = false;
         await BuildTweaksAsync();

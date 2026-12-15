@@ -691,7 +691,13 @@ public static class Startup
                                             try
                                             {
                                                 dynamic act = actObj;
-                                                if ((int)act.Type == 0) cmd = (string?)act.Path ?? ""; // TASK_ACTION_EXEC=0
+                                                if ((int)act.Type == 0)
+                                                {
+                                                    var actPath = ((string?)act.Path ?? "").Trim();
+                                                    var actArgs = "";
+                                                    try { actArgs = ((string?)act.Arguments ?? "").Trim(); } catch { }
+                                                    cmd = string.IsNullOrEmpty(actArgs) ? actPath : $"{actPath} {actArgs}";
+                                                } // TASK_ACTION_EXEC=0
                                             }
                                             finally { if (actObj != null) Marshal.ReleaseComObject(actObj); }
                                         }

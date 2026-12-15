@@ -226,7 +226,7 @@ public partial class MainWindow
 
         section.Children.Add(new TextBlock
         {
-            Text = Typo.Nbsp("Последние обновления из журнала Windows. Нажмите на запись, чтобы открыть описание в базе Microsoft."),
+            Text = Typo.Nbsp("Последние обновления из журнала Windows. Нажмите на запись, чтобы открыть статью или найти KB на сайте Microsoft."),
             Style = (Style)FindResource("SubText"),
             FontSize = 12,
             Margin = new Thickness(2, 0, 2, 10),
@@ -277,7 +277,11 @@ public partial class MainWindow
             };
             if (url != null)
             {
-                row.ToolTip = $"Открыть {item.Kb} на сайте Microsoft";
+                row.ToolTip = url.Contains("catalog.update.microsoft.com/Search.aspx", StringComparison.OrdinalIgnoreCase)
+                    ? $"Найти {item.Kb} в каталоге Microsoft Update"
+                    : url.Contains("support.microsoft.com/search", StringComparison.OrdinalIgnoreCase)
+                        ? $"Найти {item.Kb} на сайте Microsoft"
+                        : $"Открыть статью {item.Kb} на сайте Microsoft";
                 row.MouseLeftButtonUp += (_, _) => Sh.Open(url);
             }
 

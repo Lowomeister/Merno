@@ -152,7 +152,7 @@ public partial class MainWindow
         return "file";
     }
 
-    private FrameworkElement QuickIcon(string glyph, ImageSource? img = null)
+    private Border QuickIcon(string glyph, ImageSource? img = null)
     {
         var box = new Border
         {
@@ -170,6 +170,43 @@ public partial class MainWindow
             box.Child = new TextBlock { Text = glyph, Style = (Style)FindResource("IconGlyph"), FontSize = 14 };
         }
         return box;
+    }
+
+    private void LoadQuickTileIconAsync(Border box, string kind, string name, string target)
+    {
+        if (kind == "file")
+        {
+            string path = TrustedPaths.ExpandUserText(target.Trim().Trim('"'));
+            if (string.IsNullOrWhiteSpace(path)) return;
+            _ = Task.Run(() => FileIcons.Get(path)).ContinueWith(t =>
+            {
+                if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
+                var image = new Image { Source = t.Result, Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+                box.Child = image;
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+        else if (kind == "web")
+        {
+            string url = target.Trim().Trim('"');
+            if (url.StartsWith("www.", StringComparison.OrdinalIgnoreCase)) url = "https://" + url;
+            _ = LoadQuickWebIconAsync(box, name, url);
+        }
+    }
+
+    private async Task LoadQuickWebIconAsync(Border box, string name, string url)
+    {
+        try
+        {
+            var file = await Apps.IconAsync(new AppItem { name = name, url = url });
+            if (file == null) return;
+            var bmp = await Task.Run(() => Apps.LoadCachedBitmap(file));
+            if (bmp == null) return;
+            var image = new Image { Source = bmp, Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
+            box.Child = image;
+        }
+        catch { }
     }
 
     private void QuickOpen(string name, string file, string? args)
@@ -256,6 +293,11 @@ public partial class MainWindow
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var icon = QuickIcon(it.Glyph, it.Img);
+        if (it.Img == null && !string.IsNullOrWhiteSpace(it.File))
+        {
+            var k = QuickKind(it.File);
+            if (k is "file" or "web") LoadQuickTileIconAsync(icon, k, it.Name, it.File);
+        }
         Grid.SetColumn(icon, 0);
 
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
@@ -451,7 +493,7 @@ public partial class MainWindow
                 var kind = QuickKind(cTarget);
                 string path = TrustedPaths.ExpandUserText(cTarget.Trim().Trim('"'));
                 var glyph = kind switch { "web" => "\uE774", "dir" => "\uE8B7", "uri" => "\uE71B", _ => "\uE8E5" };
-                ImageSource? img = kind == "file" ? FileIcons.Get(path) : null;
+                ImageSource? img = null;
                 var menu = new List<(string, Action, string?)>();
                 if (kind is "file" or "dir")
                     menu.Add(("Открыть расположение", () =>

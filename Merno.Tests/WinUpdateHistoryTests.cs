@@ -27,8 +27,8 @@ public class WinUpdateHistoryTests
         Assert.Equal(expected, WinUpdate.ExtractKb(rawKb, title));
 
     [Theory]
-    [InlineData("KB5048667", "https://support.microsoft.com/help/5048667")]
-    [InlineData("  kb890830 ", "https://support.microsoft.com/help/890830")]
+    [InlineData("KB5048667", "https://support.microsoft.com/search/results?query=KB5048667")]
+    [InlineData("  kb890830 ", "https://support.microsoft.com/search/results?query=KB890830")]
     [InlineData("KB5048667&evil=1", null)]
     [InlineData("KB5048667/../../x", null)]
     [InlineData("https://evil.example/KB5048667", null)]
@@ -37,6 +37,45 @@ public class WinUpdateHistoryTests
     [InlineData(null, null)]
     public void Безопасная_ссылка_Microsoft_Support(string kb, string expected) =>
         Assert.Equal(expected, WinUpdate.BuildKbSupportUrl(kb));
+
+    [Theory]
+    [InlineData("https://support.microsoft.com/help/5048667", "https://support.microsoft.com/help/5048667")]
+    [InlineData("http://support.microsoft.com/help/5048667", "https://support.microsoft.com/help/5048667")]
+    [InlineData("http://go.microsoft.com/fwlink/?LinkId=2110541", "https://go.microsoft.com/fwlink/?LinkId=2110541")]
+    [InlineData("https://learn.microsoft.com/en-us/windows/release-health/", "https://learn.microsoft.com/en-us/windows/release-health/")]
+    [InlineData("http://catalog.update.microsoft.com/v7/site/ScopedViewInline.aspx?updateid=1", "https://catalog.update.microsoft.com/v7/site/ScopedViewInline.aspx?updateid=1")]
+    [InlineData("https://www.catalog.update.microsoft.com/Search.aspx?q=KB5048667", "https://www.catalog.update.microsoft.com/Search.aspx?q=KB5048667")]
+    [InlineData("https://microsoft.com/security", "https://microsoft.com/security")]
+    [InlineData("http://www.microsoft.com/download/details.aspx?id=1", "https://www.microsoft.com/download/details.aspx?id=1")]
+    [InlineData("https://evil.example/help/5048667", null)]
+    [InlineData("https://support.microsoft.com.evil.com/help/5048667", null)]
+    [InlineData("javascript:alert(1)", null)]
+    [InlineData("file:///C:/Windows/System32/cmd.exe", null)]
+    [InlineData("https://user@support.microsoft.com/help/5048667", null)]
+    [InlineData("https://support.microsoft.com:8080/help/5048667", null)]
+    [InlineData("https://support.microsoft.com", null)]
+    [InlineData("https://support.microsoft.com/", null)]
+    [InlineData("https://support.microsoft.com/help", null)]
+    [InlineData("https://support.microsoft.com/kb/0", null)]
+    [InlineData("https://support.microsoft.com/help/0", null)]
+    [InlineData("https://support.microsoft.com/en-us/help/0", null)]
+    [InlineData("https://go.microsoft.com/fwlink/?LinkId=0", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void Проверка_и_нормализация_SupportUrl(string rawUrl, string expected) =>
+        Assert.Equal(expected, WinUpdate.NormalizeSupportUrl(rawUrl));
+
+    [Theory]
+    [InlineData("KB5048667", "http://support.microsoft.com/help/5048667", "2026-12 Cumulative Update (KB5048667)", "https://support.microsoft.com/help/5048667")]
+    [InlineData("KB2267602", "http://go.microsoft.com/fwlink/?LinkId=2110541", "Security Intelligence Update - KB2267602", "https://go.microsoft.com/fwlink/?LinkId=2110541")]
+    [InlineData("KB2267602", "https://support.microsoft.com/help/2267602", "Security Intelligence Update for Microsoft Defender Antivirus - KB2267602", "https://support.microsoft.com/search/results?query=KB2267602")]
+    [InlineData("KB890830", "https://support.microsoft.com/help/890830", "Windows Malicious Software Removal Tool - KB890830", "https://support.microsoft.com/search/results?query=KB890830")]
+    [InlineData("KB5043080", "https://support.microsoft.com/help/5043080", "2026-12 Servicing Stack Update for Windows 11 (KB5043080)", "https://www.catalog.update.microsoft.com/Search.aspx?q=KB5043080")]
+    [InlineData("KB5045555", null, "2026-12 Dynamic Update for Windows 11 (KB5045555)", "https://www.catalog.update.microsoft.com/Search.aspx?q=KB5045555")]
+    [InlineData("KB5049999", "https://support.microsoft.com/help/5049999", "2026-12 .NET 10.0 Preview Update (KB5049999)", "https://support.microsoft.com/search/results?query=KB5049999")]
+    [InlineData("KB5048667", "https://evil.example/kb/5048667", "2026-12 Cumulative Update (KB5048667)", "https://support.microsoft.com/search/results?query=KB5048667")]
+    public void Ссылка_поддержки_учитывает_COM_URL_и_обходит_404_категории(string kb, string rawUrl, string title, string expected) =>
+        Assert.Equal(expected, WinUpdate.BuildKbSupportUrl(kb, rawUrl, title));
 
     [Theory]
     [InlineData("12/10/2026", 2026, 12, 10)]
@@ -142,7 +181,26 @@ public class WinUpdateHistoryTests
         Assert.DoesNotContain("KB5143579", result[1].Title);
         Assert.Equal("Обновление безопасности", result[1].Description);
         Assert.Equal("12.12.2026", result[1].DateText);
-        Assert.Equal("https://support.microsoft.com/help/5143579", result[1].SupportUrl);
+        Assert.Equal("https://support.microsoft.com/search/results?query=KB5143579", result[1].SupportUrl);
+    }
+
+    [Fact]
+    public void Дедупликация_сохраняет_валидный_COM_SupportUrl()
+    {
+        var raw = new[]
+        {
+            new RawWinUpdateHistory(null, "2026-12 Обновление безопасности (KB5143579)", null, null, new DateTime(2026, 12, 11), "http://go.microsoft.com/fwlink/?LinkId=12345"),
+            new RawWinUpdateHistory("KB5143579", null, "Security Update", "12/12/2026", null, null),
+            new RawWinUpdateHistory("KB2267602", "Security Intelligence Update - KB2267602", null, null, new DateTime(2026, 12, 13), "https://support.microsoft.com/help/2267602")
+        };
+
+        var result = WinUpdate.ParseHistoryEntries(raw, maxCount: 12);
+
+        Assert.Equal(2, result.Count);
+        Assert.Equal("KB2267602", result[0].Kb);
+        Assert.Equal("https://support.microsoft.com/search/results?query=KB2267602", result[0].SupportUrl);
+        Assert.Equal("KB5143579", result[1].Kb);
+        Assert.Equal("https://go.microsoft.com/fwlink/?LinkId=12345", result[1].SupportUrl);
     }
 
     [Fact]

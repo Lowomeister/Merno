@@ -243,6 +243,7 @@ public partial class MainWindow
         menu.Items.Add(new Separator());
         Item("Очистить корзину", TrayRecycle, true);
         Item("Быстрая очистка", TrayQuickClean, true);
+        Item("Очистить ОЗУ", TrayCleanRam, true);
         Item("Очистить кэш DNS", () => TrayRun("Кэш DNS", "Очищаю кэш DNS…", () =>
         {
             var (code, _) = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000);
@@ -303,6 +304,31 @@ public partial class MainWindow
         }, adminRequired: false);
     }
 
+    private async Task<ElevatedResult?> RunTrayElevatedJobAsync(ElevatedJob job, string status, string title)
+    {
+        ElevatedResult? result = null;
+        bool ran = await Busy(status, () => result = Elevation.Run(
+            job,
+            onStatus: msg => Dispatcher.BeginInvoke(() => SetStatus(msg, detectError: false)),
+            onLog: (line, level) => Dispatcher.BeginInvoke(() => OnLog(line, level))),
+            adminRequired: false);
+        if (!ran) { Balloon("Merno занят. Подождите немного.", title); return null; }
+
+        bool hidden = Visibility != Visibility.Visible || WindowState == WindowState.Minimized;
+        if (result == null || !result.Ok)
+        {
+            string err = string.IsNullOrWhiteSpace(result?.Message)
+                ? "Повышенный процесс не вернул результат."
+                : result.Message;
+            SetStatus(err);
+            if (hidden) Balloon(err, title);
+            else Warn(err, title);
+            return null;
+        }
+        if (!string.IsNullOrWhiteSpace(result.Message)) Log.Warn("Повышенный процесс: " + result.Message);
+        return result;
+    }
+
     private async void TrayQuickClean()
     {
         if (_busy) { Balloon("Merno занят. Подождите немного.", "Быстрая очистка"); return; }
@@ -310,13 +336,45 @@ public partial class MainWindow
         try
         {
             var ids = Cleaner.Targets().Where(x => x.Default && !x.Recycle && !x.Dism && !x.Leftovers).Select(x => x.Id).ToList();
-            var r = await RunElevatedJobAsync(new ElevatedJob { Clean = ids }, "Быстрая очистка с правами администратора…");
+            var r = await RunTrayElevatedJobAsync(new ElevatedJob { Clean = ids }, "Быстрая очистка с правами администратора…", "Быстрая очистка");
             if (r == null) return;
             string msg = $"Готово. Освобождено {Sh.Size(r.Freed)}.";
+            if (!string.IsNullOrWhiteSpace(r.Message)) msg = $"{msg} {r.Message}";
             SetStatus(msg);
             Balloon(msg, "Быстрая очистка");
         }
         catch (Exception ex) { Log.Warn($"Трей (Быстрая очистка): {ex.Message}"); }
+    }
+
+    private async void TrayCleanRam()
+    {
+        if (_busy) { Balloon("Merno занят. Подождите немного.", "Очистка ОЗУ"); return; }
+        var areas = MemoryCleaner.SanitizeAreas(_settings.RamCleanMask);
+        if (App.IsAdmin)
+        {
+            TrayRun("Очистка ОЗУ", "Очищаю оперативную память…", () =>
+            {
+                var mr = MemoryCleaner.Clean(areas);
+                Dispatcher.BeginInvoke(RefreshToolsRamSnapshot);
+                if (!mr.Ok) return mr.Error ?? "Не удалось очистить оперативную память.";
+                return MemoryCleaner.FormatResultMessage(mr.FreedBytes);
+            }, adminRequired: true);
+            return;
+        }
+        try
+        {
+            var r = await RunTrayElevatedJobAsync(
+                new ElevatedJob { CleanMemoryMask = (int)areas },
+                "Очищаю оперативную память с правами администратора…",
+                "Очистка ОЗУ");
+            if (r == null) return;
+            RefreshToolsRamSnapshot();
+            string msg = MemoryCleaner.FormatResultMessage(r.Freed);
+            if (!string.IsNullOrWhiteSpace(r.Message)) msg = $"{msg} {r.Message}";
+            SetStatus(msg);
+            Balloon(msg, "Очистка ОЗУ");
+        }
+        catch (Exception ex) { Log.Warn($"Трей (Очистка ОЗУ): {ex.Message}"); }
     }
 
     /// <summary>Безопасные пункты очистки по умолчанию — без корзины, долгой очистки компонентов Windows и остатков программ (их лучше видеть в «Очистке»).</summary>

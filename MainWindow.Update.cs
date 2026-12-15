@@ -41,7 +41,14 @@ public partial class MainWindow
         SetAutoUpdate.Unchecked += (_, _) => { _settings.AutoUpdateCheck = false; _settings.Save(); };
         BtnUpdCheck.Click += (_, _) => Fire(() => CheckUpdateAsync(false), "Обновления");
         UpdBtnInstall.Click += (_, _) => Fire(InstallUpdateAsync, "Обновление");
-        UpdBtnNotes.Click += (_, _) => ShowWhatsNew();
+        UpdBtnNotes.Click += (_, _) =>
+        {
+            if (_update == null) { ShowWhatsNew(); return; }
+            if (!string.IsNullOrWhiteSpace(_update.Notes))
+                Info(_update.Notes, $"Что нового в Merno {_update.Version}");
+            else
+                Sh.Open($"https://github.com/{Updater.Repo}/releases");
+        };
         UpdBtnLater.Click += (_, _) => UpdBanner.Visibility = Visibility.Collapsed;   // до следующего запуска
         ShowUpdStatus();
 

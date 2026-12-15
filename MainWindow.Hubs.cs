@@ -133,6 +133,14 @@ public partial class MainWindow
         _navSync = true;
         try
         {
+            foreach (var r in new System.Windows.Controls.Primitives.ToggleButton?[]
+            {
+                NavHome, NavClean, NavTools, NavContact, NavApps, NavDrivers, NavUpdates,
+                NavRollback, NavLog, NavStartup, NavRuntime, NavStore, NavTweaks, NavMenu, NavQuick, NavSystem
+            })
+            {
+                if (r != null) r.IsChecked = false;
+            }
             NavSearch.IsChecked = page == PageSearch;
             NavHelp.IsChecked = page == PageHelp;
             NavSettings.IsChecked = page == PageSettings;

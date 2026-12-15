@@ -47,14 +47,14 @@ public partial class MainWindow
         }, "Кэш DNS");
         QaDisk.Click += (_, _) =>
         {
-            NavClean.IsChecked = true;
+            ShowPage(PageClean);
             Fire(AnalyzeDiskAsync, "Анализ диска");
         };
         QaShutdown.Click += (_, _) => OpenShutdownTimerMenu();
-        QaTools.Click += (_, _) => NavTools.IsChecked = true;
+        QaTools.Click += (_, _) => ShowPage(PageTools);
 
         BtnHomeCheckUpdates.Click += (_, _) => Fire(() => RefreshHomeUpdatesAsync(force: true), "Обновления программ");
-        BtnHomeOpenApps.Click += (_, _) => ShowPageByName("PageApps");
+        BtnHomeOpenApps.Click += (_, _) => ShowPageByName("PageAppUpdates");
         BtnHomeUpdateAll.Click += (_, _) => Fire(UpdateAllFromHomeAsync, "Обновление программ");
         _actionButtons.Add(BtnHomeUpdateAll);
         SetOwn(BtnHomeUpdateAll, false);
@@ -173,6 +173,9 @@ public partial class MainWindow
             {
                 _wingetOk = true;
                 _updLast = all;
+                var (updatable, _) = GetHomeUpdatableApps();
+                _appUpdatesCount = updatable.Count;
+                OnAppUpdatesCountChanged(_appUpdatesCount);
             }
         }
         catch (Exception ex)
@@ -186,9 +189,6 @@ public partial class MainWindow
             _appUpdChecking = false;
             RenderHomeUpdates();
         }
-
-        if (_appsBuilt && AppsUpdBar.Children.Count == 0 && _homeWingetAvailable == true)
-            _ = BuildUpdatesCardAsync();
     }
 
     private (List<Apps.WingetUpdate> Updatable, int StuckCount) GetHomeUpdatableApps()
@@ -233,7 +233,7 @@ public partial class MainWindow
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(14, 0, 0, 0)
             };
-            openBtn.Click += (_, _) => ShowPageByName("PageApps");
+            openBtn.Click += (_, _) => ShowPageByName("PageAppUpdates");
             DockPanel.SetDock(openBtn, Dock.Right);
             dp.Children.Add(openBtn);
 
@@ -369,11 +369,11 @@ public partial class MainWindow
                 Padding = new Thickness(8, 6, 8, 6),
                 Margin = new Thickness(-8, 0, -8, 0),
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = $"{u.Name}: {u.From} → {u.To}\nНажмите, чтобы открыть раздел «Программы»"
+                ToolTip = $"{u.Name}: {u.From} → {u.To}\nНажмите, чтобы открыть обновления программ"
             };
             rowBorder.MouseEnter += (_, _) => rowBorder.Background = B("CardHover");
             rowBorder.MouseLeave += (_, _) => rowBorder.Background = Brushes.Transparent;
-            rowBorder.MouseLeftButtonUp += (_, _) => ShowPageByName("PageApps");
+            rowBorder.MouseLeftButtonUp += (_, _) => ShowPageByName("PageAppUpdates");
             HomeUpdatesList.Children.Add(rowBorder);
         }
 
@@ -407,6 +407,9 @@ public partial class MainWindow
         AddOpt("Через 30 минут", 30);
         AddOpt("Через 1 час", 60);
         AddOpt("Через 2 часа", 120);
+        var customItem = new MenuItem { Header = "Своё время…" };
+        customItem.Click += (_, _) => PromptCustomShutdownTimer();
+        menu.Items.Add(customItem);
         if (_shutdownMinutes > 0)
         {
             menu.Items.Add(new Separator());
@@ -417,37 +420,142 @@ public partial class MainWindow
         menu.IsOpen = true;
     }
 
-    private void SetShutdownTimer(int minutes)
+    private void PromptCustomShutdownTimer()
     {
-        if (minutes <= 0)
+        var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
+        root.Children.Add(new TextBlock
         {
-            var (code, _) = Sh.Run(Sh.Sys32("shutdown.exe"), "/a", 10_000, quiet: true);
-            _shutdownMinutes = 0;
-            _toolsLastShutdownMinutes = 0;
-            _toolsShutdownDeadline = null;
-            QaShutdownSub.Text = "Выкл";
-            QaShutdownSub.Foreground = B("Sub");
-            if (ToolsShutdownStatus != null) UpdateToolsShutdownUi();
-            SetStatus(code == 0 ? "Таймер выключения отменён" : "Активного таймера выключения нет");
-            return;
+            Text = "Таймер выключения ПК",
+            Style = (Style)FindResource("H2"),
+            FontSize = 18,
+            Margin = new Thickness(0, 0, 0, 8)
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = "Укажите время в минутах или часах (например: 45, 1:30 или 2 ч, до 24 часов).",
+            Foreground = B("Sub"),
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+
+        var box = new TextBox
+        {
+            Height = 36,
+            Padding = new Thickness(10, 6, 10, 6),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            FontSize = 14
+        };
+        root.Children.Add(box);
+
+        var errTb = new TextBlock
+        {
+            Foreground = B("Bad"),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 6, 0, 0),
+            Visibility = Visibility.Collapsed
+        };
+        root.Children.Add(errTb);
+
+        var btns = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 18, 0, 0)
+        };
+        var cancelBtn = new Button { Content = "Отмена", Style = (Style)FindResource("Outline"), MinWidth = 92, IsCancel = true };
+        var okBtn = new Button { Content = "Задать", Style = (Style)FindResource("Primary"), MinWidth = 92, Margin = new Thickness(8, 0, 0, 0), IsDefault = true };
+        btns.Children.Add(cancelBtn);
+        btns.Children.Add(okBtn);
+        root.Children.Add(btns);
+
+        var win = new Window
+        {
+            Title = "Таймер выключения",
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 420,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            Background = B("Bg"),
+            Foreground = B("Text"),
+            FontFamily = FontFamily,
+            FontSize = 14,
+            Content = root
+        };
+        if (IsLoaded && IsVisible) win.Owner = this; else win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        win.SourceInitialized += (_, _) => DarkTitleBar(win);
+
+        int parsedMinutes = 0;
+        okBtn.Click += (_, _) =>
+        {
+            if (!TryParseShutdownDuration(box.Text, out parsedMinutes, out string err))
+            {
+                errTb.Text = err;
+                errTb.Visibility = Visibility.Visible;
+                box.Focus();
+                box.SelectAll();
+                return;
+            }
+            win.DialogResult = true;
+        };
+        box.TextChanged += (_, _) =>
+        {
+            if (errTb.Visibility == Visibility.Visible) errTb.Visibility = Visibility.Collapsed;
+        };
+        win.Loaded += (_, _) => box.Focus();
+
+        try
+        {
+            if (win.ShowDialog() == true && parsedMinutes > 0)
+                SetShutdownTimer(parsedMinutes);
         }
-        Sh.Run(Sh.Sys32("shutdown.exe"), "/a", 10_000, quiet: true);
-        int seconds = minutes * 60;
-        var (rc, _) = Sh.Run(Sh.Sys32("shutdown.exe"), $"/s /t {seconds}", 10_000);
-        if (rc == 0)
+        catch (Exception ex) { Log.Warn("Диалог таймера: " + ex.Message); }
+    }
+
+    private async void SetShutdownTimer(int minutes)
+    {
+        try
         {
-            _shutdownMinutes = minutes;
-            _toolsLastShutdownMinutes = minutes;
-            _toolsShutdownDeadline = DateTime.Now.AddMinutes(minutes);
-            QaShutdownSub.Text = minutes < 60 ? $"Через {minutes} мин" : $"Через {minutes / 60} ч";
-            QaShutdownSub.Foreground = B("Accent");
-            if (ToolsShutdownStatus != null) UpdateToolsShutdownUi();
-            SetStatus($"Компьютер выключится через {(minutes < 60 ? $"{minutes} мин" : $"{minutes / 60} ч")}");
-            Log.Ok("Таймер выключения: " + QaShutdownSub.Text);
+            if (minutes <= 0)
+            {
+                var (code, _) = await Task.Run(() => Sh.Run(Sh.Sys32("shutdown.exe"), "/a", 10_000, quiet: true));
+                _shutdownMinutes = 0;
+                _toolsLastShutdownMinutes = 0;
+                _toolsShutdownDeadline = null;
+                QaShutdownSub.Text = "Выкл";
+                QaShutdownSub.Foreground = B("Sub");
+                if (ToolsShutdownStatus != null) UpdateToolsShutdownUi();
+                SetStatus(code == 0 ? "Таймер выключения отменён" : "Активного таймера выключения нет");
+                return;
+            }
+            int seconds = minutes * 60;
+            var (rc, _) = await Task.Run(() =>
+            {
+                Sh.Run(Sh.Sys32("shutdown.exe"), "/a", 10_000, quiet: true);
+                return Sh.Run(Sh.Sys32("shutdown.exe"), $"/s /t {seconds}", 10_000);
+            });
+            if (rc == 0)
+            {
+                _shutdownMinutes = minutes;
+                _toolsLastShutdownMinutes = minutes;
+                _toolsShutdownDeadline = DateTime.Now.AddMinutes(minutes);
+                string span = FormatShutdownRemaining(minutes);
+                QaShutdownSub.Text = $"Через {span}";
+                QaShutdownSub.Foreground = B("Accent");
+                if (ToolsShutdownStatus != null) UpdateToolsShutdownUi();
+                SetStatus($"Компьютер выключится через {span}");
+                Log.Ok("Таймер выключения: " + QaShutdownSub.Text);
+            }
+            else
+            {
+                SetStatus("Не удалось поставить таймер выключения");
+            }
         }
-        else
+        catch (Exception ex)
         {
-            SetStatus("Не удалось поставить таймер выключения");
+            Log.Warn("Таймер выключения: " + ex.Message);
         }
     }
 
@@ -588,7 +696,7 @@ public partial class MainWindow
             }
 
             string driveRoot = d.Name;
-            box.MouseLeftButtonUp += (_, _) => { NavClean.IsChecked = true; Fire(() => AnalyzeDiskAsync(driveRoot), "Анализ диска"); };
+            box.MouseLeftButtonUp += (_, _) => { ShowPage(PageClean); Fire(() => AnalyzeDiskAsync(driveRoot), "Анализ диска"); };
             HomeDisksList.Children.Add(box);
         }
     }
@@ -692,19 +800,40 @@ public partial class MainWindow
         else if (!string.IsNullOrWhiteSpace(_ctx.S?.Gpu))
             AddRow("Видеокарта", _ctx.S.Gpu, onClick: () => HomeTabPc.IsChecked = true);
 
-        bool drvBad = _health.TryGetValue("drivers", out var dh) && dh.Sev >= 2;
-        AddRow("Драйверы", drvBad ? "Есть проблема" : "В порядке", drvBad ? B("Bad") : B("Ok"), () => NavDrivers.IsChecked = true);
+        string drvText;
+        Brush drvBrush;
+        if (!_health.TryGetValue("drivers", out var dh))
+        {
+            drvText = "Не проверено";
+            drvBrush = B("Sub");
+        }
+        else if (dh.Sev >= 2)
+        {
+            drvText = "Есть проблемы";
+            drvBrush = B("Bad");
+        }
+        else if (dh.Sev == 1)
+        {
+            drvText = "Есть совет";
+            drvBrush = B("Warn");
+        }
+        else
+        {
+            drvText = "В порядке";
+            drvBrush = B("Ok");
+        }
+        AddRow("Драйверы", drvText, drvBrush, () => ShowPageByName("PageDrivers"));
 
         string winVal = act.Active == true ? "Активирована" : act.Active == false ? "Не активирована" : "Неизвестно";
-        AddRow("Windows", winVal, act.Active == true ? B("Ok") : act.Active == false ? B("Warn") : B("Sub"), () => NavUpdates.IsChecked = true);
+        AddRow("Windows", winVal, act.Active == true ? B("Ok") : act.Active == false ? B("Warn") : B("Sub"), () => ShowPageByName("WinUpdate"));
 
         int startupCount = _startup.Count(x => x.Enabled);
         if (startupCount > 0)
-            AddRow("Автозагрузка", $"{startupCount} {Plural(startupCount, "программа", "программы", "программ")} ›", onClick: () => NavStartup.IsChecked = true);
+            AddRow("Автозагрузка", $"{startupCount} {Plural(startupCount, "программа", "программы", "программ")} ›", onClick: () => ShowPageByName("PageStartup"));
 
         string rpVal = rp.Found
             ? (rp.When.Date == DateTime.Today ? $"Сегодня, {rp.When:HH:mm}" : rp.When.Date == DateTime.Today.AddDays(-1) ? $"Вчера, {rp.When:HH:mm}" : rp.When.ToString("dd.MM, HH:mm"))
             : "Нет";
-        AddRow("Точка восстановления", rpVal, onClick: () => NavRollback.IsChecked = true);
+        AddRow("Точка восстановления", rpVal, onClick: () => ShowPageByName("PageRollback"));
     }
 }
