@@ -109,10 +109,49 @@ public static class Uninstall
         return cmd.Contains("MsiExec", StringComparison.OrdinalIgnoreCase) ? null : cmd;
     }
 
-    /// <summary>Быстрый поиск локального значка установленной программы по реестру Uninstall (без PowerShell).</summary>
-    internal static string? FindLocalIcon(string? name, string? match)
+    sealed class LocalIconEntry
     {
-        if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(match)) return null;
+        public required string DisplayName;
+        public string? RawIcon;
+        public required string Cmd;
+        public string? InstallLocation;
+        public string? Resolved;
+        public bool IsResolved;
+    }
+
+    static readonly object IconIndexLock = new();
+    static List<LocalIconEntry>? _iconIndex;
+    static long _iconIndexTick;
+    const long IconIndexTtlMs = 60_000;
+
+    static long _mutationVersion;
+    internal static long MutationVersion => Interlocked.Read(ref _mutationVersion);
+
+    internal static void NotifyMutated()
+    {
+        Interlocked.Increment(ref _mutationVersion);
+        lock (IconIndexLock)
+        {
+            _iconIndex = null;
+            _iconIndexTick = 0;
+        }
+        lock (ListCacheLock)
+        {
+            _cachedList = null;
+            _cachedListTick = 0;
+        }
+    }
+
+    static List<LocalIconEntry> GetIconIndex()
+    {
+        lock (IconIndexLock)
+        {
+            long elapsed = Environment.TickCount64 - _iconIndexTick;
+            if (_iconIndex != null && elapsed >= 0 && elapsed < IconIndexTtlMs)
+                return _iconIndex;
+        }
+
+        var entries = new List<LocalIconEntry>(128);
         var keys = new (RegistryHive Hive, RegistryView View, string Sub)[]
         {
             (RegistryHive.LocalMachine, RegistryView.Registry64, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
@@ -132,21 +171,55 @@ public static class Uninstall
                     using var sub = root.OpenSubKey(subName);
                     var dn = (sub?.GetValue("DisplayName") as string)?.Trim();
                     if (string.IsNullOrEmpty(dn)) continue;
-                    bool matched = (!string.IsNullOrWhiteSpace(match) && dn.StartsWith(match, StringComparison.OrdinalIgnoreCase)) ||
-                                   (!string.IsNullOrWhiteSpace(name) && (string.Equals(dn, name, StringComparison.OrdinalIgnoreCase) ||
-                                                                         dn.StartsWith(name + " ", StringComparison.OrdinalIgnoreCase) ||
-                                                                         dn.StartsWith(name + "-", StringComparison.OrdinalIgnoreCase)));
-                    if (!matched) continue;
-                    var rawIcon = sub?.GetValue("DisplayIcon") as string;
-                    var cmd = sub?.GetValue("UninstallString") as string ?? "";
-                    var dir = AppDir(sub?.GetValue("InstallLocation") as string, rawIcon, cmd);
-                    var resolved = ResolveProgramIcon(rawIcon, cmd, dir, dn);
-                    if (!string.IsNullOrWhiteSpace(resolved)) return resolved;
+                    entries.Add(new LocalIconEntry
+                    {
+                        DisplayName = dn,
+                        RawIcon = sub?.GetValue("DisplayIcon") as string,
+                        Cmd = sub?.GetValue("UninstallString") as string ?? "",
+                        InstallLocation = sub?.GetValue("InstallLocation") as string
+                    });
                 }
             }
             catch { }
         }
+
+        lock (IconIndexLock)
+        {
+            _iconIndex = entries;
+            _iconIndexTick = Environment.TickCount64;
+        }
+        return entries;
+    }
+
+    /// <summary>Быстрый поиск локального значка установленной программы по кэшированному реестру Uninstall (без PowerShell).</summary>
+    internal static string? FindLocalIcon(string? name, string? match)
+    {
+        if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(match)) return null;
+        foreach (var entry in GetIconIndex())
+        {
+            var dn = entry.DisplayName;
+            bool matched = (!string.IsNullOrWhiteSpace(match) && dn.StartsWith(match, StringComparison.OrdinalIgnoreCase)) ||
+                           (!string.IsNullOrWhiteSpace(name) && (string.Equals(dn, name, StringComparison.OrdinalIgnoreCase) ||
+                                                                 dn.StartsWith(name + " ", StringComparison.OrdinalIgnoreCase) ||
+                                                                 dn.StartsWith(name + "-", StringComparison.OrdinalIgnoreCase)));
+            if (!matched) continue;
+            string? resolved = ResolveCachedIconEntry(entry);
+            if (!string.IsNullOrWhiteSpace(resolved)) return resolved;
+        }
         return null;
+    }
+
+    static string? ResolveCachedIconEntry(LocalIconEntry entry)
+    {
+        if (entry.IsResolved) return entry.Resolved;
+        lock (entry)
+        {
+            if (entry.IsResolved) return entry.Resolved;
+            var dir = AppDir(entry.InstallLocation, entry.RawIcon, entry.Cmd);
+            entry.Resolved = ResolveProgramIcon(entry.RawIcon, entry.Cmd, dir, entry.DisplayName);
+            entry.IsResolved = true;
+            return entry.Resolved;
+        }
     }
 
     static string? FindAppExe(string? dir, string name)
@@ -239,7 +312,62 @@ public static class Uninstall
         return sum;
     }
 
-    public static List<InstalledApp> List()
+    static readonly object ListCacheLock = new();
+    static List<InstalledApp>? _cachedList;
+    static long _cachedListTick;
+    static Task<List<InstalledApp>>? _listInFlight;
+    const long ListCacheTtlMs = 30_000;
+
+    /// <summary>Есть ли уже готовый список установленного в памяти (чтобы не запускать PowerShell ради пары значков).</summary>
+    internal static List<InstalledApp>? TryGetCachedList()
+    {
+        lock (ListCacheLock)
+            return _cachedList != null ? new List<InstalledApp>(_cachedList) : null;
+    }
+
+    public static List<InstalledApp> List() => List(force: false);
+
+    public static List<InstalledApp> List(bool force)
+    {
+        Task<List<InstalledApp>> task;
+        bool owner = false;
+        lock (ListCacheLock)
+        {
+            if (!force && _cachedList != null)
+            {
+                long elapsed = Environment.TickCount64 - _cachedListTick;
+                if (elapsed >= 0 && elapsed < ListCacheTtlMs)
+                    return new List<InstalledApp>(_cachedList);
+            }
+            if (_listInFlight != null)
+            {
+                task = _listInFlight;
+            }
+            else
+            {
+                owner = true;
+                task = _listInFlight = Task.Run(ListCore);
+            }
+        }
+        try
+        {
+            var result = task.GetAwaiter().GetResult();
+            return new List<InstalledApp>(result);
+        }
+        finally
+        {
+            if (owner)
+            {
+                lock (ListCacheLock)
+                {
+                    if (ReferenceEquals(_listInFlight, task))
+                        _listInFlight = null;
+                }
+            }
+        }
+    }
+
+    private static List<InstalledApp> ListCore()
     {
         var res = new List<InstalledApp>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -327,7 +455,13 @@ public static class Uninstall
             }
         }
         catch (Exception ex) { Log.Warn("Список приложений Windows: " + ex.Message); }
-        return res.OrderBy(a => a.System).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        var sorted = res.OrderBy(a => a.System).ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        lock (ListCacheLock)
+        {
+            _cachedList = sorted;
+            _cachedListTick = Environment.TickCount64;
+        }
+        return sorted;
     }
 
     // Встроенные приложения, которые можно удалить без вреда для Windows. Только те, что есть в этом списке;
@@ -621,6 +755,7 @@ public static class Uninstall
         }
         catch (Exception ex) { Log.Warn($"{name}: {ex.Message}"); }
         if (Directory.Exists(pkg)) return (false, $"Не удалось удалить {name}: файлы заняты. Закройте программу и повторите.");
+        NotifyMutated();
         Log.Ok($"Удалено: {name}");
         return (true, null);
     }
@@ -779,7 +914,9 @@ public static class Uninstall
             var deadline = started.AddMinutes(30);
             while (DateTime.Now < deadline && UninstallerRunning(started)) Thread.Sleep(1000);
             Log.Write($"Окно удаления «{a.Name}» закрыто");
-            return ConfirmRemoval(StillInstalled(a));
+            var confirmed = ConfirmRemoval(StillInstalled(a));
+            if (confirmed.Ok) NotifyMutated();
+            return confirmed;
         }
         catch (Exception ex)
         {

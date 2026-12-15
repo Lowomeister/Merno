@@ -13,11 +13,11 @@ internal static class TrustedDataDirectory
 {
     private static readonly SecurityIdentifier Admins = new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private static readonly SecurityIdentifier SystemSid = new(WellKnownSidType.LocalSystemSid, null);
-    private static readonly SecurityIdentifier Installer = new("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
+    internal static readonly SecurityIdentifier TrustedInstallerSid = new("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
     private static readonly SecurityIdentifier OwnerRights = new("S-1-3-4");
 
     internal static bool TrustedOwner(SecurityIdentifier owner) => owner != null &&
-        (owner == Admins || owner == SystemSid || owner == Installer);
+        (owner == Admins || owner == SystemSid || owner == TrustedInstallerSid);
 
     internal static DirectorySecurity Security()
     {

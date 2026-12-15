@@ -28,6 +28,32 @@ public static class WingetSetup
     static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(40) };
     static WingetSetup() { try { Http.DefaultRequestHeaders.UserAgent.ParseAdd("Merno/" + App.Version); } catch { } }
 
+    static readonly object CacheLock = new();
+    static readonly long CacheTtlMs = (long)TimeSpan.FromMinutes(2).TotalMilliseconds;
+    static State? _cachedState;
+    static System.Version? _cachedVersion;
+    static long _cachedTick;
+
+    /// <summary>Последнее известное состояние winget без запуска процессов (для UI-потока).</summary>
+    internal static State? CachedState
+    {
+        get
+        {
+            if (MainWindow.ShotDir != null && Environment.GetEnvironmentVariable("MERNO_SHOT_NOWINGET") == "1") return State.Missing;
+            lock (CacheLock) return _cachedState;
+        }
+    }
+
+    internal static void ResetCache()
+    {
+        lock (CacheLock)
+        {
+            _cachedState = null;
+            _cachedVersion = null;
+            _cachedTick = 0;
+        }
+    }
+
     public static int Build => Environment.OSVersion.Version.Build;
 
     /// <summary>Версия из вывода winget: «v1.29.380» → 1.29.380; null — версии в тексте нет.</summary>
@@ -42,21 +68,75 @@ public static class WingetSetup
     public static bool IsSupported(System.Version? v) => v != null && v >= MinVersion;
 
     /// <summary>Версия winget («v1.29.380» → 1.29.380); null — не запускается.</summary>
-    public static System.Version? Version()
+    public static System.Version? Version() => Version(force: false);
+
+    public static System.Version? Version(bool force)
     {
+        if (!force)
+        {
+            lock (CacheLock)
+            {
+                long elapsed = Environment.TickCount64 - _cachedTick;
+                if (_cachedState != null && elapsed >= 0 && elapsed < CacheTtlMs)
+                    return _cachedVersion;
+            }
+        }
         try
         {
-            var (code, o) = Sh.Run(Apps.Exe, "--version", 20_000);
-            return code != 0 ? null : ParseVersion(o);
+            string? exe = Apps.Exe;
+            if (string.IsNullOrEmpty(exe))
+            {
+                Log.Skip($"winget не найден (admin={Environment.IsPrivilegedProcess}).");
+                CacheResult(Build < MinBuild ? State.Unsupported : State.Missing, null);
+                return null;
+            }
+            var (code, o) = Sh.Run(exe, "--version", 20_000);
+            var v = code == 0 ? ParseVersion(o) : null;
+            if (v == null)
+            {
+                string snippet = (o ?? "").Trim();
+                if (snippet.Length > 200) snippet = snippet[..200] + "…";
+                Log.Skip($"winget --version не ответил (admin={Environment.IsPrivilegedProcess}, code={code}, exe={exe}): {snippet}");
+                CacheResult(Build < MinBuild ? State.Unsupported : State.Missing, null);
+                return null;
+            }
+            CacheResult(IsSupported(v) ? State.Ok : State.Old, v);
+            return v;
         }
-        catch { return null; }
+        catch (Exception ex)
+        {
+            Log.Skip("winget --version ошибка: " + ex.Message);
+            CacheResult(Build < MinBuild ? State.Unsupported : State.Missing, null);
+            return null;
+        }
     }
 
-    public static State Check()
+    static void CacheResult(State state, System.Version? version)
+    {
+        lock (CacheLock)
+        {
+            _cachedState = state;
+            _cachedVersion = version;
+            _cachedTick = Environment.TickCount64;
+        }
+    }
+
+    public static State Check() => Check(force: false);
+
+    public static State Check(bool force)
     {
         // только для режима снимков: показать, как выглядит плашка без winget
         if (MainWindow.ShotDir != null && Environment.GetEnvironmentVariable("MERNO_SHOT_NOWINGET") == "1") return State.Missing;
-        var v = Version();
+        if (!force)
+        {
+            lock (CacheLock)
+            {
+                long elapsed = Environment.TickCount64 - _cachedTick;
+                if (_cachedState is State s && elapsed >= 0 && elapsed < CacheTtlMs)
+                    return s;
+            }
+        }
+        var v = Version(force: true);
         if (v != null) return IsSupported(v) ? State.Ok : State.Old;
         return Build < MinBuild ? State.Unsupported : State.Missing;
     }
@@ -139,7 +219,7 @@ try {{
 
             // ярлык winget появляется не сразу
             Apps.ResetWinget();
-            for (int i = 0; i < 15 && Check() != State.Ok; i++)
+            for (int i = 0; i < 15 && Check(force: true) != State.Ok; i++)
             {
                 Thread.Sleep(2000);
                 Apps.ResetWinget();

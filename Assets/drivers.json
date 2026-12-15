@@ -39,6 +39,7 @@
         "gpus": "RTX\\s*[23]0\\d\\d|GTX\\s*16\\d\\d|TITAN\\s*RTX",
         "title": "Проверенный игровой (ветка 581)",
         "text": "Стабильный выпуск для RTX 20/30 и GTX 16 без лишней нагрузки новых веток и с хорошим 1% low.",
+        "url": "https://international.download.nvidia.com/Windows/581.94hf/581.94-desktop-notebook-win10-win11-64bit-international-dch.hf.exe",
         "expertOnly": false
       },
       {
@@ -63,7 +64,7 @@
         "gpus": "RX\\s*(6\\d\\d\\d|7\\d\\d\\d|9\\d\\d\\d)",
         "title": "Рекомендуемый игровой (Adrenalin)",
         "text": "Стабильный выпуск по отзывам игроков без частых таймаутов и статтеров. При установке можно выбрать «Driver Only», если не нужна панель Adrenalin.",
-        "url": "https://www.amd.com/ru/support/download/drivers.html",
+        "url": "https://www.amd.com/en/support/download/drivers.html",
         "expertOnly": false
       },
       {
@@ -71,7 +72,7 @@
         "gpus": "RX\\s*(5\\d\\d\\d|6\\d\\d\\d|7\\d\\d\\d)",
         "title": "Запасной стабильный (Adrenalin)",
         "text": "Проверенная более ранняя версия для RX 5000–7000, если на свежих драйверах есть просадки или сброс профилей.",
-        "url": "https://www.amd.com/ru/support/download/drivers.html",
+        "url": "https://www.amd.com/en/support/download/drivers.html",
         "expertOnly": true
       }
     ]

@@ -88,6 +88,93 @@ public static class WinUpdate
         return false;
     }
 
+    /// <summary>Поиск ожидающих обновлений Windows и драйверов за один проход Windows Update Agent (вместо двух параллельных сессий PowerShell/WUA).</summary>
+    public static (List<WinPending> Software, List<DriverUpdate> Drivers, string? Error) FindAllPending()
+    {
+        var (code, o) = Sh.PS(@"try {
+  $s = New-Object -ComObject Microsoft.Update.Session
+  $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and IsHidden=0"")
+  @($r.Updates | ForEach-Object {
+    $isDrv = ([int]$_.Type -eq 2)
+    [pscustomobject]@{
+      Kind = $(if ($isDrv) { 'D' } else { 'S' })
+      Id = [string]$_.Identity.UpdateID
+      Title = [string]$_.Title
+      Class = $(if ($isDrv) { [string]$_.DriverClass } else { '' })
+      Date = $(if ($isDrv -and $_.DriverVerDate) { ([datetime]$_.DriverVerDate).ToString('dd.MM.yyyy') } else { '' })
+      Size = [math]::Round($_.MaxDownloadSize / 1MB, 1)
+    }
+  }) | ConvertTo-Json -Compress
+} catch { 'ERR:' + $_.Exception.Message }", 300_000);
+        return ParseAllPendingOutput(code, o);
+    }
+
+    internal static (List<WinPending> Software, List<DriverUpdate> Drivers, string? Error) ParseAllPendingOutput(int code, string? rawOutput)
+    {
+        string o = (rawOutput ?? "").Trim();
+        if (o.StartsWith("ERR:")) return (new(), new(), o[4..].Trim());
+        if (o.Length == 0) return (new(), new(), code != 0 ? "Не удалось проверить обновления" : null);
+        if (o[0] != '[' && o[0] != '{') return (new(), new(), o == Sh.TimedOut ? "Windows долго не отвечает. Попробуйте позже" : o);
+
+        var software = new List<WinPending>();
+        var drivers = new List<DriverUpdate>();
+        try
+        {
+            using var doc = JsonDocument.Parse(o);
+            var items = doc.RootElement.ValueKind == JsonValueKind.Array
+                ? doc.RootElement.EnumerateArray().ToList()
+                : new List<JsonElement> { doc.RootElement };
+            foreach (var e in items)
+            {
+                static string Str(JsonElement el, string prop) =>
+                    el.TryGetProperty(prop, out var v) && v.ValueKind != JsonValueKind.Null ? v.ToString() : "";
+
+                string kind = Str(e, "Kind");
+                string id = Str(e, "Id");
+                string title = Str(e, "Title");
+                double mb = 0;
+                if (e.TryGetProperty("Size", out var sz))
+                {
+                    if (sz.ValueKind == JsonValueKind.Number) mb = sz.GetDouble();
+                    else double.TryParse(sz.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out mb);
+                }
+                string sizeText = mb > 0 ? $"{mb:0.#} МБ" : "";
+
+                if (string.Equals(kind, "D", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.IsNullOrEmpty(id))
+                    {
+                        string cls = Str(e, "Class");
+                        drivers.Add(new DriverUpdate
+                        {
+                            Id = id,
+                            Raw = title,
+                            Title = Drivers.NiceUpdateTitle(title, cls),
+                            Class = cls,
+                            Date = Str(e, "Date"),
+                            Size = sizeText
+                        });
+                    }
+                }
+                else if (title.Length > 0)
+                {
+                    software.Add(new WinPending
+                    {
+                        Title = Drivers.CleanWinTitle(title),
+                        Size = sizeText,
+                        Id = id.Length > 0 ? id : null
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Обновления Windows: " + ex.Message);
+            return (new(), new(), "не удалось получить список");
+        }
+        return (software, drivers, null);
+    }
+
     /// <summary>Поиск ожидающих обновлений Windows (без драйверов). Может занять несколько минут.</summary>
     public static (List<WinPending> List, string? Error) FindPending()
     {
@@ -96,25 +183,8 @@ public static class WinUpdate
   $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and Type='Software' and IsHidden=0"")
   @($r.Updates | ForEach-Object { [pscustomobject]@{ Title = $_.Title; Size = [math]::Round($_.MaxDownloadSize / 1MB, 1); Id = [string]$_.Identity.UpdateID } }) | ConvertTo-Json -Compress
 } catch { 'ERR:' + $_.Exception.Message }", 300_000);
-        o = (o ?? "").Trim();
-        if (o.StartsWith("ERR:")) return (new(), o[4..].Trim());
-        if (o.Length == 0) return (new(), code != 0 ? "Не удалось проверить обновления" : null);
-        if (o[0] != '[' && o[0] != '{') return (new(), o == Sh.TimedOut ? "Windows долго не отвечает" : o);
-        var list = new List<WinPending>();
-        try
-        {
-            using var doc = JsonDocument.Parse(o);
-            var items = doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.EnumerateArray().ToList() : new List<JsonElement> { doc.RootElement };
-            foreach (var e in items)
-            {
-                string title = e.TryGetProperty("Title", out var t) ? t.ToString() : "";
-                double mb = 0;
-                if (e.TryGetProperty("Size", out var sz) && sz.ValueKind == JsonValueKind.Number) mb = sz.GetDouble();
-                if (title.Length > 0) list.Add(new WinPending { Title = Drivers.CleanWinTitle(title), Size = mb > 0 ? $"{mb:0.#} МБ" : "", Id = e.TryGetProperty("Id", out var id) ? id.ToString() : null });
-            }
-        }
-        catch (Exception ex) { Log.Warn("Обновления Windows: " + ex.Message); return (new(), "не удалось получить список"); }
-        return (list, null);
+        var (software, _, err) = ParseAllPendingOutput(code, o);
+        return (software, err);
     }
 
     /// <summary>Скачать и установить все ожидающие обновления Windows (без драйверов).</summary>

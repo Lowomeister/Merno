@@ -10,13 +10,21 @@ namespace Merno.Core;
 /// <summary>Прямые WMI/CIM-запросы через System.Management без запуска powershell.exe.</summary>
 internal static class Wmi
 {
+    private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(5);
+
     public static bool TryQuery(string wql, Action<ManagementBaseObject> onRow, string? scopePath = null)
     {
         try
         {
-            using var searcher = scopePath == null
-                ? new ManagementObjectSearcher(wql)
-                : new ManagementObjectSearcher(new ManagementScope(scopePath), new ObjectQuery(wql));
+            var options = new System.Management.EnumerationOptions
+            {
+                Timeout = DefaultTimeout,
+                ReturnImmediately = true,
+                Rewindable = false
+            };
+            var scope = new ManagementScope(scopePath ?? @"root\cimv2");
+            scope.Options.Timeout = DefaultTimeout;
+            using var searcher = new ManagementObjectSearcher(scope, new ObjectQuery(wql), options);
             using var results = searcher.Get();
             foreach (ManagementBaseObject row in results)
             {

@@ -19,7 +19,7 @@ namespace Merno.Core;
 /// Системные сбои (нарушение доступа в чужой DLL) ловятся отдельно через SetUnhandledExceptionFilter:
 /// для них AppDomain.UnhandledException не вызывается.
 /// </summary>
-public static class CrashReport
+public static partial class CrashReport
 {
     internal static string CompactException(string? text) => Sanitize(string.Join("\n", (text ?? "").Split('\n')
         .Where(line => !line.TrimStart().StartsWith("at System.Windows.", StringComparison.Ordinal) &&
@@ -223,10 +223,42 @@ public static class CrashReport
         return "";
     }
 
+    private static readonly string _userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    private static readonly string _userProfileSlash = string.IsNullOrEmpty(_userProfile) ? "" : _userProfile.Replace('\\', '/');
+    private static readonly Regex? _userMaskRx = CreateMaskRegex(Environment.UserName);
+    private static readonly Regex? _machineMaskRx = CreateMaskRegex(Environment.MachineName);
+
+    private static Regex? CreateMaskRegex(string? word)
+    {
+        if (string.IsNullOrEmpty(word) || word.Length < 3 || word.Equals("Merno", StringComparison.OrdinalIgnoreCase)) return null;
+        return new Regex(@"(?<![\w])" + Regex.Escape(word) + @"(?![\w])", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    }
+
+    [GeneratedRegex(@"\d+")]
+    private static partial Regex DigitsRx();
+    [GeneratedRegex(@"(?:\\\\\?\\)?[A-Za-z]:[\\/]Users[\\/][^\\/\r\n]+(?=[\\/])", RegexOptions.IgnoreCase)]
+    private static partial Regex UserProfilePathRx();
+    [GeneratedRegex(@"(?:https?://|file:///)[^\s<>""']+", RegexOptions.IgnoreCase)]
+    private static partial Regex UrlRx();
+    [GeneratedRegex(@"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")]
+    private static partial Regex EmailRx();
+    [GeneratedRegex(@"\\\\[^\\\s]+\\[^\s""<>]+")]
+    private static partial Regex NetworkPathRx();
+    [GeneratedRegex(@"(?<![\w\\/:])[A-ZА-Я0-9_-]+\\[A-Za-zА-Яа-я0-9_.-]+(?=\s|$)")]
+    private static partial Regex AccountRx();
+    [GeneratedRegex(@"OneDrive - [^\\/\r\n]+(?=[\\/])", RegexOptions.IgnoreCase)]
+    private static partial Regex OneDriveRx();
+    [GeneratedRegex(@" in [A-Za-z]:\\[^\r\n:]+:line \d+")]
+    private static partial Regex SourceLineRx();
+    [GeneratedRegex(@"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]")]
+    private static partial Regex ControlCharsRx();
+    [GeneratedRegex(@"^NATIVE\|([0-9A-F]{8})\|([0-9A-F]{1,16})\|([^\r\n]*)$")]
+    private static partial Regex NativeLineRx();
+
     /// <summary>Отпечаток ошибки: тип + обезличенный текст + место. По нему одну и ту же ошибку не предлагаем при каждом запуске.</summary>
     internal static string Signature(Exception ex)
     {
-        string norm = Regex.Replace(ex.Message ?? "", @"\d+", "#");
+        string norm = DigitsRx().Replace(ex.Message ?? "", "#");
         string data = ex.GetType().FullName + "|" + norm + "|" + FirstMernoFrame(ex);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(data)));
     }
@@ -235,25 +267,24 @@ public static class CrashReport
     internal static string Sanitize(string text, int max)
     {
         if (string.IsNullOrEmpty(text)) return "";
-        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (!string.IsNullOrEmpty(profile))
+        if (!string.IsNullOrEmpty(_userProfile))
         {
-            text = text.Replace(profile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase)
-                .Replace(profile.Replace('\\', '/'), "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
+            text = text.Replace(_userProfile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase)
+                .Replace(_userProfileSlash, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
         }
-        text = Regex.Replace(text, @"(?:\\\\\?\\)?[A-Za-z]:[\\/]Users[\\/][^\\/\r\n]+(?=[\\/])", "%USERPROFILE%", RegexOptions.IgnoreCase);
-        text = Regex.Replace(text, @"(?i)(?:https?://|file:///)[^\s<>""']+", "%URL%");
-        text = Regex.Replace(text, @"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "%EMAIL%");
-        text = Regex.Replace(text, @"\\\\[^\\\s]+\\[^\s""<>]+", "%NETWORK_PATH%");
-        text = Regex.Replace(text, @"(?<![\w\\/:])[A-ZА-Я0-9_-]+\\[A-Za-zА-Яа-я0-9_.-]+(?=\s|$)", "%ACCOUNT%");
-        text = Regex.Replace(text, @"(?i)OneDrive - [^\\/\r\n]+(?=[\\/])", "OneDrive");
+        text = UserProfilePathRx().Replace(text, "%USERPROFILE%");
+        text = UrlRx().Replace(text, "%URL%");
+        text = EmailRx().Replace(text, "%EMAIL%");
+        text = NetworkPathRx().Replace(text, "%NETWORK_PATH%");
+        text = AccountRx().Replace(text, "%ACCOUNT%");
+        text = OneDriveRx().Replace(text, "OneDrive");
         // отдельно стоящее имя пользователя (в путях оно уже заменено)
-        text = MaskWord(text, Environment.UserName, "%USER%");
-        text = MaskWord(text, Environment.MachineName, "%PC%");
+        if (_userMaskRx != null) text = _userMaskRx.Replace(text, "%USER%");
+        if (_machineMaskRx != null) text = _machineMaskRx.Replace(text, "%PC%");
         // пути к исходникам в стеке (в release их обычно нет, но на всякий случай)
-        text = Regex.Replace(text, @" in [A-Za-z]:\\[^\r\n:]+:line \d+", "");
+        text = SourceLineRx().Replace(text, "");
         // управляющие символы, которые испортят текст при вставке в сообщение Telegram
-        text = Regex.Replace(text, @"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]", "");
+        text = ControlCharsRx().Replace(text, "");
         if (text.Length > max) text = text[..max] + "…";
         return text;
     }
@@ -289,7 +320,7 @@ public static class CrashReport
     {
         string signature = "";
         // системный сбой: в момент падения записана только строка NATIVE|код|адрес|модуль — отчёт собираем сейчас
-        var nat = Regex.Match(raw, @"^NATIVE\|([0-9A-F]{8})\|([0-9A-F]{1,16})\|([^\r\n]*)$");
+        var nat = NativeLineRx().Match(raw);
         if (nat.Success)
         {
             uint code = Convert.ToUInt32(nat.Groups[1].Value, 16);

@@ -112,14 +112,15 @@ public static class Program
         }
         catch { /* без защиты от второй копии программа всё равно работает */ }
 
-        // Рабочие папки прошлых запусков (установщики, TEMP дочерних программ): только когда мы единственная копия и админ,
+        // Рабочие папки прошлых запусков (установщики, TEMP дочерних программ): только когда мы единственная копия,
         // в фоне, чтобы не задерживать окно.
-        if (owned && App.IsAdmin)
+        if (owned)
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
                 {
-                    int removed = Merno.Core.TrustedDataDirectory.RemoveStaleWorkDirectories(Merno.Core.Log.DataDir);
+                    string dir = App.IsAdmin ? Merno.Core.Log.DataDir : Merno.Core.Log.UserDataDir;
+                    int removed = Merno.Core.TrustedDataDirectory.RemoveStaleWorkDirectories(dir);
                     if (removed > 0) Merno.Core.Log.Skip($"Удалены рабочие папки прошлых запусков: {removed}");
                 }
                 catch (Exception ex) { Merno.Core.Log.Warn("Уборка рабочих папок: " + ex.Message); }

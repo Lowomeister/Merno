@@ -344,7 +344,7 @@
     "name": "Display Driver Uninstaller (DDU)",
     "category": "Проверка железа и разгон",
     "winget": "Wagnardsoft.DisplayDriverUninstaller",
-    "url": "https://www.wagnardsoft.com/display-driver-uninstaller-DDU-",
+    "url": "https://www.wagnardsoft.com/display-driver-uninstaller-ddu",
     "desc": "Начисто удаляет драйвер видеокарты, когда обычная переустановка не помогает. Запускайте в безопасном режиме («Инструменты»).",
     "match": "Display Driver Uninstaller",
     "tuning": true
@@ -624,7 +624,7 @@
     "category": "Для игр",
     "winget": "Nvidia.PhysX",
     "match": "NVIDIA PhysX",
-    "url": "https://www.nvidia.com/drivers/physx/physx-9-21-0713-driver/",
+    "url": "https://www.nvidia.com/en-us/drivers/",
     "desc": "Физика в старых играх вроде Borderlands 2. Обычно уже стоит вместе с драйвером NVIDIA."
   },
   {

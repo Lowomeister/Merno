@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -57,7 +58,11 @@ public static class Apps
     public static string? Exe => _exe ??= ResolveWinget();
     private static string? _exe;
     /// <summary>Пересчитать путь к winget (после того как Merno поставил его сам).</summary>
-    public static void ResetWinget() => _exe = null;
+    public static void ResetWinget()
+    {
+        _exe = null;
+        WingetSetup.ResetCache();
+    }
 
     internal static readonly TimeSpan AppxCacheTtl = TimeSpan.FromSeconds(60);
     private static readonly object AppxCacheLock = new();
@@ -72,6 +77,7 @@ public static class Apps
             _cachedUserAppx = null;
             _cachedUserAppxTick = 0;
         }
+        Merno.Core.Uninstall.NotifyMutated();
     }
 
     internal static HashSet<string> GetUserAppxPackages(
@@ -162,16 +168,19 @@ public static class Apps
         // Ответ команды сам по себе не даёт доверия: проверяем точный файл и ACL всех родителей.
         try
         {
-            var (code, output) = Sh.PS("Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction Stop | " +
+            string scope = Environment.IsPrivilegedProcess ? "-AllUsers " : "";
+            var (code, output) = Sh.PS($"Get-AppxPackage {scope}-Name Microsoft.DesktopAppInstaller -ErrorAction Stop | " +
                 "Where-Object { $_.PackageFamilyName -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe' -and -not $_.IsFramework } | " +
                 "Sort-Object { [version]$_.Version } -Descending | ForEach-Object { $_.InstallLocation }", 30_000);
             if (code == 0)
             {
                 var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
-                foreach (var location in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                foreach (var location in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     var file = Path.Combine(location, "winget.exe");
                     if (ProtectedCode.IsTrustedFile(file, root)) return file;
+                    Log.Skip("Пакет winget не прошёл проверку доверия: " + file);
                 }
             }
         }
@@ -181,16 +190,55 @@ public static class Apps
         return null;
     }
 
+    private static readonly object CatalogCacheLock = new();
+    private static AppItem[]? _catalogCache;
+    private static HashSet<string>? _trustedIdsCache;
+
+    static AppItem CloneItem(AppItem src) => new()
+    {
+        name = src.name,
+        category = src.category,
+        winget = src.winget,
+        url = src.url,
+        desc = src.desc,
+        author = src.author,
+        match = src.match,
+        detectVersion = src.detectVersion,
+        tab = src.tab,
+        rec = src.rec,
+        source = src.source,
+        version = src.version,
+        trusted = src.trusted,
+        forGpu = src.forGpu,
+        forCpu = src.forCpu,
+        minRam = src.minRam,
+        desktopOnly = src.desktopOnly,
+        tuning = src.tuning,
+        forOs = src.forOs,
+        loader = src.loader
+    };
+
     public static List<AppItem> Load()
     {
-        try
+        AppItem[]? cached;
+        lock (CatalogCacheLock) cached = _catalogCache;
+        if (cached == null)
         {
-            using var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("apps.json");
-            if (st == null) return new();
-            using var rd = new StreamReader(st);
-            return JsonSerializer.Deserialize<List<AppItem>>(rd.ReadToEnd()) ?? new();
+            try
+            {
+                using var st = Assembly.GetExecutingAssembly().GetManifestResourceStream("apps.json");
+                if (st == null) return new();
+                using var rd = new StreamReader(st);
+                var loaded = JsonSerializer.Deserialize<List<AppItem>>(rd.ReadToEnd());
+                if (loaded == null) return new();
+                cached = loaded.ToArray();
+                lock (CatalogCacheLock) _catalogCache ??= cached;
+            }
+            catch (Exception ex) { Log.Warn("Список программ не загрузился: " + ex.Message); return new(); }
         }
-        catch (Exception ex) { Log.Warn("Список программ не загрузился: " + ex.Message); return new(); }
+        var copy = new List<AppItem>(cached.Length);
+        for (int i = 0; i < cached.Length; i++) copy.Add(CloneItem(cached[i]));
+        return copy;
     }
 
     /// <summary>winget есть и достаточно свежий (старый не понимает команды Merno — для него предлагаем обновить).</summary>
@@ -253,31 +301,38 @@ public static class Apps
     /// После удаления не включать: от программы могла остаться папка.</param>
     public static HashSet<string> Installed(IEnumerable<AppItem> apps, bool onDisk = true, Action? onAppxFailed = null, bool forceAppxRefresh = false)
     {
+        var appList = apps as IList<AppItem> ?? apps.ToList();
+        var res = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (appList.Count == 0) return res;
+
+        bool needsWin32 = appList.Any(a => a.match?.StartsWith("appx:") != true && a.match?.StartsWith("file:") != true);
         var names = new List<string>();
         var versions = new List<(string Name, string? Version)>();
-        foreach (var hive in new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser })
-        foreach (var view in new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 })
+        if (needsWin32)
         {
-            try
+            foreach (var hive in new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser })
+            foreach (var view in new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 })
             {
-                using var root = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, view);
-                using var un = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
-                if (un == null) continue;
-                foreach (var sub in un.GetSubKeyNames())
+                try
                 {
-                    try { using var k = un.OpenSubKey(sub); if (k?.GetValue("DisplayName") is string dn && dn.Length > 0) {
-                        dn = dn.Replace("®", "").Replace("™", ""); names.Add(dn);
-                        versions.Add((dn, k.GetValue("DisplayVersion") as string));
-                    } }
-                    catch { }
+                    using var root = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, view);
+                    using var un = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
+                    if (un == null) continue;
+                    foreach (var sub in un.GetSubKeyNames())
+                    {
+                        try { using var k = un.OpenSubKey(sub); if (k?.GetValue("DisplayName") is string dn && dn.Length > 0) {
+                            dn = dn.Replace("®", "").Replace("™", ""); names.Add(dn);
+                            versions.Add((dn, k.GetValue("DisplayVersion") as string));
+                        } }
+                        catch { }
+                    }
                 }
+                catch { }
             }
-            catch { }
         }
-        var res = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         // приложения Магазина не видны в реестре — проверяем через Get-AppxPackage (с кэшем на 60 с)
         HashSet<string>? appx = null;
-        if (apps.Any(a => a.match?.StartsWith("appx:") == true))
+        if (appList.Any(a => a.match?.StartsWith("appx:") == true))
         {
             appx = GetUserAppxPackages(forceAppxRefresh, out bool appxOk);
             if (!appxOk)
@@ -286,7 +341,7 @@ public static class Apps
                 onAppxFailed?.Invoke();
             }
         }
-        foreach (var a in apps)
+        foreach (var a in appList)
             if (a.match?.StartsWith("appx:") == true)
             { if (a.match[5..].Split('|').Any(n => appx?.Contains(n) == true)) res.Add(a.name); }
             else if (a.match?.StartsWith("file:") == true)   // компонент без записи в «Программах» — проверяем по файлу
@@ -298,8 +353,11 @@ public static class Apps
             else if (string.IsNullOrEmpty(a.detectVersion) ? NameMatches(names, a.match) :
                 versions.Any(v => NameMatches(new[] { v.Name }, a.match) && VersionMatches(v.Version, a.detectVersion)))
                 res.Add(a.name);
-        ExtraDetect(apps, names, res);
-        if (onDisk) DiskDetect(apps, res);
+        if (needsWin32)
+        {
+            ExtraDetect(appList, names, res);
+            if (onDisk) DiskDetect(appList, res);
+        }
         return res;
     }
 
@@ -534,7 +592,7 @@ public static class Apps
         if (a.loader == "spotify")
         {
             var sp = InstallSpotify(a);
-            if (sp.Ok) return sp;
+            if (sp.Ok) { InvalidateAppxCache(); return sp; }
             Log.Warn("Spotify через LoaderSpot: " + sp.Message + ". Пробую winget.");
         }
         string? winget = a.winget;
@@ -1062,9 +1120,15 @@ public static class Apps
     /// <summary>Все приложения, которые Merno считает проверенными (каталог + подборки).</summary>
     public static HashSet<string> TrustedIds()
     {
-        var set = new HashSet<string>(Topics.SelectMany(t => t.Apps.Select(a => a.Id)), StringComparer.OrdinalIgnoreCase);
-        foreach (var a in Load()) if (!string.IsNullOrEmpty(a.winget)) foreach (var id in a.winget.Split(';')) set.Add(id.Trim());
-        return set;
+        HashSet<string>? cached;
+        lock (CatalogCacheLock) cached = _trustedIdsCache;
+        if (cached == null)
+        {
+            var set = new HashSet<string>(Topics.SelectMany(t => t.Apps.Select(a => a.Id)), StringComparer.OrdinalIgnoreCase);
+            foreach (var a in Load()) if (!string.IsNullOrEmpty(a.winget)) foreach (var id in a.winget.Split(';')) set.Add(id.Trim());
+            lock (CatalogCacheLock) cached = _trustedIdsCache ??= set;
+        }
+        return new HashSet<string>(cached, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Если запрос — тип программы («браузер»), вернуть подборку Merno.</summary>
@@ -1180,34 +1244,100 @@ public static class Apps
     }
     // установщик Spotify весит больше 150 МБ — короткий таймаут значков здесь не подходит
     private static readonly HttpClient SpotHttp = new() { Timeout = TimeSpan.FromMinutes(20) };
+    private static readonly SemaphoreSlim WebIconGate = new(6, 6);
+    private static readonly Regex IconSafeNameRx = new(@"[^\w]+", RegexOptions.Compiled);
+    private static readonly ConcurrentDictionary<string, Task<string?>> IconInFlight = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, long> WebIconMissTick = new(StringComparer.OrdinalIgnoreCase);
+    private const long WebIconMissTtlMs = 300_000; // 5 минут
+
+    internal static string? IconCacheFileName(AppItem? a)
+    {
+        if (a == null || string.IsNullOrEmpty(a.url)) return null;
+        if (a.url.StartsWith("ms-windows-store:", StringComparison.OrdinalIgnoreCase))
+            return "store_" + IconSafeNameRx.Replace(a.winget ?? a.name, "_") + ".png";
+        if (a.url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        {
+            bool fromSearch = a.url.Contains("winstall.app", StringComparison.OrdinalIgnoreCase);
+            return IconSafeNameRx.Replace(fromSearch ? a.winget ?? a.name : a.name, "_") + ".png";
+        }
+        return null;
+    }
+
+    /// <summary>Мгновенная проверка уже декодированного значка в памяти (без диска и фоновых задач).</summary>
+    public static BitmapSource? TryGetMemoryCachedIcon(AppItem? a)
+    {
+        string? fileName = IconCacheFileName(a);
+        if (string.IsNullOrEmpty(fileName)) return null;
+        lock (BitmapCache)
+            return BitmapCacheByFileName.TryGetValue(fileName, out var bmp) ? bmp : null;
+    }
+
     public static async Task<string?> IconAsync(AppItem? a)
     {
         if (a == null || string.IsNullOrEmpty(a.url)) return null;
-        // встроенных значков программ нет: берём из Microsoft Store или с сайта программы
-        // и кладём в кэш C:\ProgramData\Merno\icons (или LocalAppData при запуске без прав)
-        if (a.url.StartsWith("ms-windows-store:")) return await StoreIconAsync(a);
-        if (!a.url.StartsWith("http")) return null;
+        string? fileName = IconCacheFileName(a);
+        if (string.IsNullOrEmpty(fileName)) return null;
+
+        if (WebIconMissTick.TryGetValue(fileName, out long missAt))
+        {
+            if (Environment.TickCount64 - missAt < WebIconMissTtlMs) return null;
+            WebIconMissTick.TryRemove(fileName, out _);
+        }
+
+        // Дедупликация параллельных запросов одного и того же значка + перенос дисковых/сетевых операций с UI-потока
+        var task = IconInFlight.GetOrAdd(fileName, fn => Task.Run(() => IconCoreAsync(a, fn)));
+        try { return await task.ConfigureAwait(false); }
+        finally { IconInFlight.TryRemove(new KeyValuePair<string, Task<string?>>(fileName, task)); }
+    }
+
+    private static async Task<string?> IconCoreAsync(AppItem a, string fileName)
+    {
+        var cached = FindCachedIconFast(fileName);
+        if (cached != null) return cached;
+
+        if (a.url!.StartsWith("ms-windows-store:", StringComparison.OrdinalIgnoreCase))
+        {
+            var storePath = await StoreIconCoreAsync(a, fileName).ConfigureAwait(false);
+            if (storePath == null) WebIconMissTick[fileName] = Environment.TickCount64;
+            return storePath;
+        }
+        if (!a.url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return null;
         try
         {
-            bool fromSearch = a.url.Contains("winstall.app");
-            var fileName = Regex.Replace(fromSearch ? a.winget ?? a.name : a.name, @"[^\w]+", "_") + ".png";
-            var cached = FindCachedIcon(fileName);
-            if (cached != null) return cached;
-
+            bool fromSearch = a.url.Contains("winstall.app", StringComparison.OrdinalIgnoreCase);
             string? site = a.url;
             if (fromSearch)
             {
                 // для найденных программ узнаём сайт через winget show (не больше 3 одновременно)
-                await ShowGate.WaitAsync();
-                try { site = await Task.Run(() => Homepage(a.winget)); } finally { ShowGate.Release(); }
-                if (string.IsNullOrEmpty(site)) return null;
+                await ShowGate.WaitAsync().ConfigureAwait(false);
+                try { site = Homepage(a.winget); } finally { ShowGate.Release(); }
+                if (string.IsNullOrEmpty(site)) { WebIconMissTick[fileName] = Environment.TickCount64; return null; }
             }
 
-            var png = await FetchBestWebIconPngAsync(site);
-            if (png == null) return null;
-            return await SaveCachedIconAsync(fileName, png);
+            byte[]? png;
+            await WebIconGate.WaitAsync().ConfigureAwait(false);
+            try { png = await FetchBestWebIconPngAsync(site).ConfigureAwait(false); }
+            finally { WebIconGate.Release(); }
+
+            if (png == null) { WebIconMissTick[fileName] = Environment.TickCount64; return null; }
+            return await SaveCachedIconAsync(fileName, png).ConfigureAwait(false);
         }
         catch { return null; }
+    }
+
+    static string? FindCachedIconFast(string fileName)
+    {
+        foreach (var root in new[] { Log.DataDir, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Merno") })
+        {
+            if (string.IsNullOrEmpty(root)) continue;
+            var path = Path.Combine(root, "icons", fileName);
+            try
+            {
+                if (File.Exists(path) && new FileInfo(path).Length > 100) return path;
+            }
+            catch { }
+        }
+        return null;
     }
 
     static string? FindCachedIcon(string fileName)
@@ -1231,7 +1361,7 @@ public static class Apps
                 var dir = Path.Combine(root, "icons");
                 Directory.CreateDirectory(dir);
                 var path = Path.Combine(dir, fileName);
-                await File.WriteAllBytesAsync(path, png);
+                await File.WriteAllBytesAsync(path, png).ConfigureAwait(false);
                 return path;
             }
             catch { }
@@ -1253,12 +1383,18 @@ public static class Apps
     }
 
     static readonly Dictionary<string, BitmapSource> BitmapCache = new(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, BitmapSource> BitmapCacheByFileName = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Загружает и кэширует в памяти уменьшенный (64px) BitmapSource, чтобы UI не декодировал PNG заново.</summary>
     public static BitmapSource? LoadCachedBitmap(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
-        lock (BitmapCache) if (BitmapCache.TryGetValue(path, out var cached)) return cached;
+        string fn = Path.GetFileName(path);
+        lock (BitmapCache)
+        {
+            if (BitmapCache.TryGetValue(path, out var cached)) return cached;
+            if (!string.IsNullOrEmpty(fn) && BitmapCacheByFileName.TryGetValue(fn, out cached)) return cached;
+        }
         try
         {
             if (!File.Exists(path)) return null;
@@ -1269,10 +1405,18 @@ public static class Apps
             bmp.DecodePixelWidth = 64;
             bmp.EndInit();
             bmp.Freeze();
-            lock (BitmapCache) BitmapCache[path] = bmp;
+            lock (BitmapCache)
+            {
+                BitmapCache[path] = bmp;
+                if (!string.IsNullOrEmpty(fn)) BitmapCacheByFileName[fn] = bmp;
+            }
             return bmp;
         }
-        catch { return null; }
+        catch
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+            return null;
+        }
     }
 
     internal static bool IsSafeRedirectUri(Uri? uri)
@@ -1462,34 +1606,40 @@ public static class Apps
         catch { return null; }
     }
     /// <summary>Значок приложения из каталога Microsoft Store (тот же, что показывает сам Store).</summary>
-    private static async Task<string?> StoreIconAsync(AppItem? a)
+    private static async Task<string?> StoreIconCoreAsync(AppItem a, string fileName)
     {
         try
         {
-            if (a == null) return null;
-            var fileName = "store_" + Regex.Replace(a.winget ?? a.name, @"[^\w]+", "_") + ".png";
-            var cached = FindCachedIcon(fileName);
+            var cached = FindCachedIconFast(fileName);
             if (cached != null) return cached;
-            var (json, _) = await SafeGetStringWithUriAsync($"https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={a.winget}&market=US&languages=en-us");
-            if (string.IsNullOrEmpty(json)) return null;
-            using var doc = JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("Products", out var prods) || prods.GetArrayLength() == 0) return null;
-            string? uri = null;
-            foreach (var img in prods[0].GetProperty("LocalizedProperties")[0].GetProperty("Images").EnumerateArray())
+
+            byte[]? bytes;
+            await WebIconGate.WaitAsync().ConfigureAwait(false);
+            try
             {
-                var purpose = img.GetProperty("ImagePurpose").GetString();
-                if (purpose == "Logo" || (uri == null && purpose is "Tile" or "BoxArt" or "Icon" or "BrandedKeyArt")) uri = img.GetProperty("Uri").GetString();
-                if (uri == null) uri = img.GetProperty("Uri").GetString();
-                if (purpose == "Logo") break;
+                var (json, _) = await SafeGetStringWithUriAsync($"https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={a.winget}&market=US&languages=en-us").ConfigureAwait(false);
+                if (string.IsNullOrEmpty(json)) return null;
+                using var doc = JsonDocument.Parse(json);
+                if (!doc.RootElement.TryGetProperty("Products", out var prods) || prods.GetArrayLength() == 0) return null;
+                string? uri = null;
+                foreach (var img in prods[0].GetProperty("LocalizedProperties")[0].GetProperty("Images").EnumerateArray())
+                {
+                    var purpose = img.GetProperty("ImagePurpose").GetString();
+                    if (purpose == "Logo" || (uri == null && purpose is "Tile" or "BoxArt" or "Icon" or "BrandedKeyArt")) uri = img.GetProperty("Uri").GetString();
+                    if (uri == null) uri = img.GetProperty("Uri").GetString();
+                    if (purpose == "Logo") break;
+                }
+                if (string.IsNullOrEmpty(uri)) return null;
+                if (uri.StartsWith("//")) uri = "https:" + uri;
+                if (!Uri.TryCreate(uri, UriKind.Absolute, out var imageUri) || imageUri.Scheme != Uri.UriSchemeHttps ||
+                    !StoreImageHost(imageUri.Host)) return null;
+                bytes = await SafeGetBytesAsync(uri + (uri.Contains('?') ? "&" : "?") + "w=64&h=64", u => StoreImageHost(u.Host)).ConfigureAwait(false);
             }
-            if (string.IsNullOrEmpty(uri)) return null;
-            if (uri.StartsWith("//")) uri = "https:" + uri;
-            if (!Uri.TryCreate(uri, UriKind.Absolute, out var imageUri) || imageUri.Scheme != Uri.UriSchemeHttps ||
-                !StoreImageHost(imageUri.Host)) return null;
-            var bytes = await SafeGetBytesAsync(uri + (uri.Contains('?') ? "&" : "?") + "w=64&h=64", u => StoreImageHost(u.Host));
+            finally { WebIconGate.Release(); }
+
             if (bytes == null || bytes.Length < 100) return null;
             var png = ToHighResPng(bytes, minSize: 16) ?? bytes;
-            return await SaveCachedIconAsync(fileName, png);
+            return await SaveCachedIconAsync(fileName, png).ConfigureAwait(false);
         }
         catch { return null; }
     }

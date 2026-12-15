@@ -102,9 +102,44 @@ public static class Cleaner
     internal static CleanTarget? CanonicalTarget(CleanTarget? requested, IEnumerable<CleanTarget> catalog) =>
         requested == null ? null : catalog.FirstOrDefault(t => t.Id == requested.Id);
 
-    // ---- состояние служб (номер состояния в выводе sc не зависит от языка: 4 — RUNNING) ----
+    [StructLayout(LayoutKind.Sequential)]
+    struct SERVICE_STATUS
+    {
+        public uint dwServiceType, dwCurrentState, dwControlsAccepted, dwWin32ExitCode, dwServiceSpecificExitCode, dwCheckPoint, dwWaitHint;
+    }
+
+    const uint SC_MANAGER_CONNECT = 0x0001;
+    const uint SERVICE_QUERY_STATUS = 0x0004;
+    const uint SERVICE_RUNNING = 4;
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr OpenSCManagerW(string? machineName, string? databaseName, uint dwAccess);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr OpenServiceW(IntPtr hSCManager, string lpServiceName, uint dwDesiredAccess);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool QueryServiceStatus(IntPtr hService, out SERVICE_STATUS lpServiceStatus);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool CloseServiceHandle(IntPtr hSCObject);
+
+    // ---- состояние служб через Win32 SCM (без запуска sc.exe) ----
     static bool ServiceRunning(string svc)
     {
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+        if (scm != IntPtr.Zero)
+        {
+            IntPtr hSvc = IntPtr.Zero;
+            try
+            {
+                hSvc = OpenServiceW(scm, svc, SERVICE_QUERY_STATUS);
+                if (hSvc == IntPtr.Zero) return false;
+                return QueryServiceStatus(hSvc, out var status) && status.dwCurrentState == SERVICE_RUNNING;
+            }
+            finally
+            {
+                if (hSvc != IntPtr.Zero) CloseServiceHandle(hSvc);
+                CloseServiceHandle(scm);
+            }
+        }
         var (code, o) = Sh.Run(Sh.Sys32("sc.exe"), $"query {svc}", 15_000);
         if (code != 0) return false;
         return System.Text.RegularExpressions.Regex.IsMatch(o ?? "", @":\s*4\s+\w");
@@ -126,12 +161,12 @@ public static class Cleaner
     }
 
     /// <summary>Файл занят или только что менялся — им пользуется запущенная программа, удалять нельзя.</summary>
-    internal static bool Busy(FileInfo f, CleanTarget target, DateTime utcNow)
+    internal static bool Busy(FileInfo f, CleanTarget target, DateTime utcNow, bool checkLock = true)
     {
         try
         {
             if (f.LastWriteTimeUtc > utcNow.AddHours(-Math.Max(target.MinAgeHours, target.SkipBusy ? 2 : 0))) return true;
-            if (!target.SkipBusy) return false;
+            if (!checkLock || !target.SkipBusy) return false;
             if (f.Length < 1L << 20) return false;   // маленькие не проверяем — быстрее
             using var s = f.Open(FileMode.Open, FileAccess.Read, FileShare.None);
             return false;
@@ -139,22 +174,21 @@ public static class Cleaner
         catch { return true; }
     }
 
-    internal static IEnumerable<FileInfo> Files(string dir, CleanTarget target, IEnumerable<string> allowedRoots)
+    internal static IEnumerable<FileInfo> Files(string dir, CleanTarget target, IEnumerable<string> allowedRoots, bool checkLock = true)
     {
         if (!Safe(dir, allowedRoots)) yield break;
         var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint, MatchType = MatchType.Simple };
-        IEnumerator<string> it;
-        try { it = Directory.EnumerateFiles(dir, target.Filter, opts).GetEnumerator(); } catch { yield break; }
+        IEnumerator<FileInfo> it;
+        try { it = new DirectoryInfo(dir).EnumerateFiles(target.Filter, opts).GetEnumerator(); } catch { yield break; }
+        DateTime utcNow = DateTime.UtcNow;
         using (it)
         {
             while (true)
             {
                 // перебор может упасть на середине (папку удалили, диск занят) — тогда просто заканчиваем, а не роняем очистку
-                string f;
-                try { if (!it.MoveNext()) break; f = it.Current; } catch { break; }
-                FileInfo? fi = null;
-                try { fi = new FileInfo(f); } catch { }
-                if (fi != null && !Busy(fi, target, DateTime.UtcNow)) yield return fi;
+                FileInfo fi;
+                try { if (!it.MoveNext()) break; fi = it.Current; } catch { break; }
+                if (!Busy(fi, target, utcNow, checkLock)) yield return fi;
             }
         }
     }
@@ -173,7 +207,8 @@ public static class Cleaner
             return MeasureRecycleBin();
         }
         long sum = 0;
-        foreach (var p in t.Paths) foreach (var f in Files(p, t, catalog.SelectMany(c => c.Paths))) { try { sum += f.Length; } catch { } }
+        var allowedRoots = catalog.SelectMany(c => c.Paths).ToArray();
+        foreach (var p in t.Paths) foreach (var f in Files(p, t, allowedRoots, checkLock: false)) { try { sum += f.Length; } catch { } }
         return sum;
     }
 
@@ -198,17 +233,41 @@ public static class Cleaner
         {
             string? root = CleanupPaths.ApprovedRoot(path, allowedRoots);
             if (root == null) continue;
-            foreach (var file in Files(path, target, allowedRoots))
-            {
-                file.Refresh();
-                if (!Busy(file, target, DateTime.UtcNow)) SafeFs.DeleteUnder(file.FullName, root);
-            }
+            // Files(..., checkLock: true) уже отфильтровал свежие и занятые файлы, а SafeFs.DeleteUnder безопасно пропустит занятые.
+            foreach (var file in Files(path, target, allowedRoots, checkLock: true))
+                SafeFs.DeleteUnder(file.FullName, root);
             // Не повторяем удаление всего дерева: там могли остаться свежие/занятые или новые файлы.
             if (target.Filter == "*") SafeFs.PruneEmpty(path, root);
         }
     }
 
     static long FreeSpace() => new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!).AvailableFreeSpace;
+
+    static void EmptyRecycleBinSta()
+    {
+        try
+        {
+            var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
+            if (SHQueryRecycleBin(null, ref info) == 0 && info.i64NumItems == 0 && info.i64Size == 0)
+                return;
+        }
+        catch { }
+
+        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+        {
+            SHEmptyRecycleBin(IntPtr.Zero, null, 0x7);
+            return;
+        }
+
+        // SHEmptyRecycleBin uses Shell COM objects; running on STA avoids MTA marshaling stalls.
+        var thread = new Thread(() => SHEmptyRecycleBin(IntPtr.Zero, null, 0x7))
+        {
+            IsBackground = true
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+    }
 
     /// <summary>Название пункта для строки состояния: «временные файлы Windows» (без пояснения в скобках).</summary>
     static string StepName(CleanTarget t)
@@ -258,7 +317,7 @@ public static class Cleaner
             Log.Skip("  Чищу остатки старых обновлений…");
             Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup /Quiet", 1_800_000);
         }
-        else if (t.Recycle) { P("Чищу корзину…"); SHEmptyRecycleBin(IntPtr.Zero, null, 0x7); }
+        else if (t.Recycle) { P("Чищу корзину…"); EmptyRecycleBinSta(); }
         else if (t.Leftovers) { P("Ищу остатки удалённых программ…"); Leftovers.Clean(P); }
         else
         {
@@ -403,20 +462,43 @@ public static class Startup
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
     static extern int SHLoadIndirectString(string src, StringBuilder buf, int size, IntPtr reserved);
 
+    /// <summary>Индексирует HKCU\...\Repository\Packages один раз за проход Startup.List() по ключу семейства (Name_PublisherId).</summary>
+    static Dictionary<string, List<string>> BuildPackageFamilyIndex(RegistryKey? repo)
+    {
+        var index = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        if (repo == null) return index;
+        try
+        {
+            foreach (var full in repo.GetSubKeyNames())
+            {
+                int firstUs = full.IndexOf('_');
+                int lastUs = full.LastIndexOf('_');
+                if (firstUs <= 0 || lastUs <= firstUs || lastUs + 1 >= full.Length) continue;
+                string fam = string.Concat(full.AsSpan(0, firstUs), "_", full.AsSpan(lastUs + 1));
+                if (!index.TryGetValue(fam, out var list))
+                {
+                    list = new List<string>(2);
+                    index[fam] = list;
+                }
+                list.Add(full);
+            }
+        }
+        catch { }
+        return index;
+    }
+
     /// <summary>Название приложения Microsoft Store, как в меню «Пуск» и на языке Windows («MSI Center», «Терминал Windows»).
     /// null — не нашли, тогда остаётся имя из пакета.</summary>
-    static string? StoreTitle(string family)
+    static string? StoreTitle(string family, RegistryKey? repo, Dictionary<string, List<string>> pkgIndex)
     {
         try
         {
+            if (repo == null || !pkgIndex.TryGetValue(family, out var matches)) return null;
             int us = family.LastIndexOf('_');
             if (us <= 0) return null;
-            string name = family[..us], pub = family[(us + 1)..];
-            using var repo = Registry.CurrentUser.OpenSubKey(Packages);
-            if (repo == null) return null;
-            foreach (var full in repo.GetSubKeyNames())
+            string name = family[..us];
+            foreach (var full in matches)
             {
-                if (!full.StartsWith(name + "_", StringComparison.OrdinalIgnoreCase) || !full.EndsWith("_" + pub, StringComparison.OrdinalIgnoreCase)) continue;
                 using var k = repo.OpenSubKey(full);
                 if (k?.GetValue("PackageRootFolder") is not string dir || !SafeFs.IsLocal(dir) || !Directory.Exists(dir)) continue;   // старая версия пакета, её уже нет
                 if (!InProtectedPackageRoot(dir, full, family)) continue;   // HKCU пишет любая программа: ресурсы из папки пользователя не разбираем
@@ -569,6 +651,8 @@ public static class Startup
             }
         }
         // 3. Приложения из Microsoft Store (Discord, Spotify, Teams…) — их не видно в реестре Run
+        using var repo = Registry.CurrentUser.OpenSubKey(Packages);
+        var pkgIndex = BuildPackageFamilyIndex(repo);
         try
         {
             using var root = Registry.CurrentUser.OpenSubKey(AppData);
@@ -583,7 +667,7 @@ public static class Startup
                         if (tk?.GetValue("State") is not int state) continue;
                         // название из пакета; не нашли — из имени пакета: SpotifyAB.SpotifyMusic_zpdnekdrzrea0 → SpotifyMusic
                         var fam = pkg.Split('_')[0]; var nice = fam.Contains('.') ? fam[(fam.LastIndexOf('.') + 1)..] : fam;
-                        res.Add(new StartupItem { Name = task, Title = StoreTitle(pkg) ?? NameFromKey(nice) ?? nice, Command = pkg, Scope = "приложение Microsoft Store", Kind = StartKind.Store,
+                        res.Add(new StartupItem { Name = task, Title = StoreTitle(pkg, repo, pkgIndex) ?? NameFromKey(nice) ?? nice, Command = pkg, Scope = "приложение Microsoft Store", Kind = StartKind.Store,
                                                   TaskPath = AppData + "\\" + pkg + "\\" + task, Enabled = state == 2 || state == 4 });
                     }
                 }
@@ -594,7 +678,7 @@ public static class Startup
         catch { }
         // убрать совсем можно всё, кроме системного и приложений Store (их можно только выключить)
         foreach (var x in res) x.Removable = !x.Protected && x.Kind != StartKind.Store;
-        ResolveFiles(res);
+        ResolveFiles(res, repo, pkgIndex);
         // известные записи — по-русски; после ResolveFiles, он сам дописывает Title из exe
         foreach (var x in res) { var t = KnownTitle(x); if (t != null) x.Title = t; }
         // описания нет (или файла уже нет): вместо «GoogleChromeAutoLaunch_27E7…» — «Google Chrome»; сырое имя остаётся в подсказке
@@ -855,39 +939,36 @@ public static class Startup
     }
 
     /// <summary>Логотип приложения Microsoft Store по имени семейства пакета (Name_PublisherId).</summary>
-    static string? StoreLogo(string family)
+    static string? StoreLogo(string family, RegistryKey? repo, Dictionary<string, List<string>> pkgIndex)
     {
         try
         {
-            int us = family.LastIndexOf('_');
-            if (us <= 0) return null;
-            string name = family[..us], pub = family[(us + 1)..];
-            using var repo = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
-            if (repo == null) return null;
-            foreach (var full in repo.GetSubKeyNames())
+            if (repo != null && pkgIndex.TryGetValue(family, out var matches))
             {
-                if (!full.StartsWith(name + "_", StringComparison.OrdinalIgnoreCase) || !full.EndsWith("_" + pub, StringComparison.OrdinalIgnoreCase)) continue;
-                using var k = repo.OpenSubKey(full);
-                var dir = k?.GetValue("PackageRootFolder") as string;
-                // HKCU пишет любая программа: читаем манифест только из настоящей защищённой папки пакета
-                if (dir == null || !InProtectedPackageRoot(dir, full, family)) continue;
-                var manifest = Path.Combine(dir, "AppxManifest.xml");
-                if (!SafeFs.IsLocal(manifest) || !SafeFs.IsLocalNoLinks(manifest) || !File.Exists(manifest)) continue;
-                long size;
-                try { size = new FileInfo(manifest).Length; } catch { continue; }
-                if (size > 256 * 1024) continue;   // обычный манифест меньше; не разбираем гигантский файл
-                var xml = File.ReadAllText(manifest);
-                // значок из списка приложений (квадратный) лучше, чем логотип магазина
-                foreach (var pat in new[] { @"Square44x44Logo=""([^""]+)""", @"<Logo>([^<]+)</Logo>" })
+                foreach (var full in matches)
                 {
-                    var m = System.Text.RegularExpressions.Regex.Match(xml, pat);
-                    if (!m.Success) continue;
-                    var logo = FileIcons.AppxLogo(dir, m.Groups[1].Value.Trim());
-                    if (logo != null) return logo;
+                    using var k = repo.OpenSubKey(full);
+                    var dir = k?.GetValue("PackageRootFolder") as string;
+                    // HKCU пишет любая программа: читаем манифест только из настоящей защищённой папки пакета
+                    if (dir == null || !InProtectedPackageRoot(dir, full, family)) continue;
+                    var manifest = Path.Combine(dir, "AppxManifest.xml");
+                    if (!SafeFs.IsLocal(manifest) || !SafeFs.IsLocalNoLinks(manifest) || !File.Exists(manifest)) continue;
+                    long size;
+                    try { size = new FileInfo(manifest).Length; } catch { continue; }
+                    if (size > 256 * 1024) continue;   // обычный манифест меньше; не разбираем гигантский файл
+                    var xml = File.ReadAllText(manifest);
+                    // значок из списка приложений (квадратный) лучше, чем логотип магазина
+                    foreach (var pat in new[] { @"Square44x44Logo=""([^""]+)""", @"<Logo>([^<]+)</Logo>" })
+                    {
+                        var m = System.Text.RegularExpressions.Regex.Match(xml, pat);
+                        if (!m.Success) continue;
+                        var logo = FileIcons.AppxLogo(dir, m.Groups[1].Value.Trim());
+                        if (logo != null) return logo;
+                    }
+                    var appIdMatch = System.Text.RegularExpressions.Regex.Match(xml, @"<Application\b[^>]*\bId=""([^""]+)""");
+                    string appId = appIdMatch.Success ? appIdMatch.Groups[1].Value.Trim() : "App";
+                    return $"shell:AppsFolder\\{family}!{appId}";
                 }
-                var appIdMatch = System.Text.RegularExpressions.Regex.Match(xml, @"<Application\b[^>]*\bId=""([^""]+)""");
-                string appId = appIdMatch.Success ? appIdMatch.Groups[1].Value.Trim() : "App";
-                return $"shell:AppsFolder\\{family}!{appId}";
             }
         }
         catch { }
@@ -895,17 +976,23 @@ public static class Startup
     }
 
     /// <summary>Находит для каждой записи настоящий файл и значок.</summary>
-    static void ResolveFiles(List<StartupItem> items)
+    static void ResolveFiles(List<StartupItem> items, RegistryKey? repo, Dictionary<string, List<string>> pkgIndex)
     {
         List<(string Dir, string Icon)>? uninstall = null;
         foreach (var it in items)
         {
             try
             {
-                if (it.Kind == StartKind.Store) { it.IconPath = StoreLogo(it.Command); continue; }
+                if (it.Kind == StartKind.Store) { it.IconPath = StoreLogo(it.Command, repo, pkgIndex); continue; }
                 it.FilePath = it.Kind == StartKind.Folder ? (File.Exists(it.Command) ? it.Command : null) : FileOf(it.Command);
                 if (it.FilePath == null) continue;
-                if (it.Title == null && it.FilePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) it.Title = Describe("\"" + it.FilePath + "\"");
+                // Не вызываем Describe повторно для того же exe, который уже проверялся при чтении Run/Task.
+                if (it.Title == null && it.FilePath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    var origExe = it.Kind is StartKind.Registry or StartKind.Task ? ExeOf(it.Command) : null;
+                    if (origExe == null || !string.Equals(origExe, it.FilePath, StringComparison.OrdinalIgnoreCase))
+                        it.Title = Describe("\"" + it.FilePath + "\"");
+                }
                 if (Helper.IsSystemPath(it.FilePath))
                     try { var c = (System.Diagnostics.FileVersionInfo.GetVersionInfo(it.FilePath).CompanyName ?? "").Trim(); if (c.Length >= 2) it.Company = c; } catch { }
                 it.IconPath = it.FilePath;
@@ -929,6 +1016,63 @@ public static class Startup
     /// тестируемость и делало состояние недетерминированным).</summary>
     public static long DisabledRunPlaceholder => (long)1 << 62;
 
+    /// <summary>Быстрое переключение задачи Планировщика через COM Schedule.Service (без запуска двух schtasks.exe).</summary>
+    private static (bool Handled, bool Ok) TrySetTaskEnabledCom(string? taskPath, bool enable)
+    {
+        if (string.IsNullOrWhiteSpace(taskPath)) return (true, false);
+        object? svcObj = null;
+        object? folderObj = null;
+        object? taskObj = null;
+        try
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service");
+            if (type == null) return (false, false);
+            svcObj = Activator.CreateInstance(type);
+            if (svcObj == null) return (false, false);
+            dynamic svc = svcObj;
+            svc.Connect();
+
+            string normalized = taskPath.Trim();
+            if (!normalized.StartsWith('\\')) normalized = "\\" + normalized;
+            int slash = normalized.LastIndexOf('\\');
+            string folderPath = slash <= 0 ? "\\" : normalized[..slash];
+            string taskName = slash >= 0 ? normalized[(slash + 1)..] : normalized;
+
+            try
+            {
+                folderObj = svc.GetFolder(folderPath);
+                if (folderObj == null) return (true, false);
+                taskObj = ((dynamic)folderObj).GetTask(taskName);
+                if (taskObj == null) return (true, false);
+            }
+            catch (FileNotFoundException) { return (true, false); }
+            catch (DirectoryNotFoundException) { return (true, false); }
+            catch (COMException cex) when (cex.HResult == unchecked((int)0x80070002) || cex.HResult == unchecked((int)0x80070003))
+            {
+                return (true, false);
+            }
+
+            dynamic task = taskObj;
+            bool wasEnabled = (bool)task.Enabled;
+            if (wasEnabled != enable)
+            {
+                if (enable) Backup.AddTaskOff(taskPath); else Backup.AddTask(taskPath);
+            }
+            task.Enabled = enable;
+            return (true, (bool)task.Enabled == enable);
+        }
+        catch
+        {
+            return (false, false);
+        }
+        finally
+        {
+            if (taskObj != null) try { Marshal.ReleaseComObject(taskObj); } catch { }
+            if (folderObj != null) try { Marshal.ReleaseComObject(folderObj); } catch { }
+            if (svcObj != null) try { Marshal.ReleaseComObject(svcObj); } catch { }
+        }
+    }
+
     /// <summary>Включение/отключение как в Диспетчере задач — полностью обратимо.
     /// false — Windows не подтвердила изменение; состояние строки в этом случае не меняется.</summary>
     public static bool SetEnabled(StartupItem it, bool enable)
@@ -937,6 +1081,12 @@ public static class Startup
         switch (it.Kind)
         {
             case StartKind.Task:
+                var (comHandled, comOk) = TrySetTaskEnabledCom(it.TaskPath, enable);
+                if (comHandled)
+                {
+                    ok = comOk;
+                    break;
+                }
                 bool wasEnabled = true;
                 var (qc, xml) = Sh.Run(Sh.Sys32("schtasks.exe"), $"/Query /TN \"{it.TaskPath}\" /XML", 20_000, quiet: true);
                 if (qc == 0) wasEnabled = !xml.Contains("<Enabled>false</Enabled>", StringComparison.OrdinalIgnoreCase);
