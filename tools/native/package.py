@@ -72,9 +72,11 @@ if STAGE in ("all", "binaries"):
                     copied.append(name)
         if package and not any(re.search(r"-LICENSE(?:\.|$)", name, re.IGNORECASE) for name in copied):
             # пакеты .NET 10 (например, System.Management) указывают MIT только строкой в .nuspec, без файла.
-            # Если пакет собран из того же коммита dotnet/dotnet, что и runtime, берём текст MIT из runtime.
+            # Если пакет из того же репозитория dotnet/dotnet и под MIT, берём текст MIT из runtime
+            # (точные patch-коммиты SDK и NuGet-пакета могут отличаться при rollForward: latestPatch).
             origin, spec = source_commit(package)
-            if '<license type="expression">MIT</license>' in spec and origin and origin == source_commit(runtime_dir)[0]:
+            runtime_origin, _ = source_commit(runtime_dir)
+            if '<license type="expression">MIT</license>' in spec and origin and runtime_origin and origin[0] == runtime_origin[0]:
                 name = library.replace("/", "-") + "-LICENSE.TXT"
                 shutil.copyfile(runtime_dir / "LICENSE.TXT", licenses / name)
                 copied.append(name)
