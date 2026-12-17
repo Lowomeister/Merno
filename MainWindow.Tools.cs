@@ -99,39 +99,57 @@ public partial class MainWindow
 
     private void ApplyToolsWorkbenchLayout(double width)
     {
-        if (width <= 0 || ToolsWorkbenchCol2 == null || ToolsWorkbenchGap == null || ToolsQuickPanel == null) return;
-        bool stack = width < 640;
+        if (width <= 0 || ToolsWorkbenchCol2 == null || ToolsWorkbenchGap == null || ToolsShutdownPanel == null) return;
+        bool stack = width < 700;
         if (stack)
         {
             if (ToolsWorkbenchCol2.Width.Value != 0)
             {
+                ToolsWorkbenchCol2.MinWidth = 0;
                 ToolsWorkbenchCol2.Width = new GridLength(0);
                 ToolsWorkbenchGap.Width = new GridLength(0);
-                Grid.SetRow(ToolsQuickPanel, 1);
-                Grid.SetColumn(ToolsQuickPanel, 0);
-                Grid.SetColumnSpan(ToolsQuickPanel, 3);
-                ToolsQuickPanel.Margin = new Thickness(0, 16, 0, 0);
+                if (ToolsWorkbenchSplitter != null) ToolsWorkbenchSplitter.Visibility = Visibility.Collapsed;
+                Grid.SetRow(ToolsShutdownPanel, 1);
+                Grid.SetColumn(ToolsShutdownPanel, 0);
+                Grid.SetColumnSpan(ToolsShutdownPanel, 3);
+                ToolsShutdownPanel.Margin = new Thickness(0, 14, 0, 0);
             }
         }
         else
         {
             if (ToolsWorkbenchCol2.Width.Value == 0)
             {
+                ToolsWorkbenchCol2.MinWidth = 260;
                 ToolsWorkbenchCol2.Width = new GridLength(1, GridUnitType.Star);
-                ToolsWorkbenchGap.Width = new GridLength(16);
-                Grid.SetRow(ToolsQuickPanel, 0);
-                Grid.SetColumn(ToolsQuickPanel, 2);
-                Grid.SetColumnSpan(ToolsQuickPanel, 1);
-                ToolsQuickPanel.Margin = new Thickness(0);
+                ToolsWorkbenchGap.Width = new GridLength(12);
+                if (ToolsWorkbenchSplitter != null) ToolsWorkbenchSplitter.Visibility = Visibility.Visible;
+                Grid.SetRow(ToolsShutdownPanel, 0);
+                Grid.SetColumn(ToolsShutdownPanel, 2);
+                Grid.SetColumnSpan(ToolsShutdownPanel, 1);
+                ToolsShutdownPanel.Margin = new Thickness(0);
             }
         }
         if (ToolsRamAreasGrid != null)
             ToolsRamAreasGrid.Columns = stack ? 1 : 2;
+        if (ToolsQuickPanel != null)
+            ToolsQuickPanel.Columns = width < 700 ? 2 : 4;
+        if (ToolList != null)
+            ToolList.Columns = width < 700 ? 2 : 3;
     }
 
     private void InitToolsRam()
     {
         if (BtnToolsCleanRam == null) return;
+
+        if (BtnToolsRamAreasToggle != null && ToolsRamAreasWrap != null)
+        {
+            BtnToolsRamAreasToggle.Click += (_, _) =>
+            {
+                bool open = ToolsRamAreasWrap.Visibility != Visibility.Visible;
+                ToolsRamAreasWrap.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                BtnToolsRamAreasToggle.Content = open ? "Скрыть области ▴" : "Настроить области ▾";
+            };
+        }
 
         ApplyRamAreaCheckboxes(MemoryCleaner.SanitizeAreas(_settings.RamCleanMask));
 

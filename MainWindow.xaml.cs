@@ -170,10 +170,22 @@ public partial class MainWindow : Window
             if (k == System.Windows.Input.Key.Snapshot || (win && shift && k == System.Windows.Input.Key.S))
             { Sh.Open("ms-screenclip:"); e.Handled = true; }
         };
-        AppSearch.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) Fire(SearchAppsAsync, "Поиск программ"); };
+        AppSearch.KeyDown += (_, e) =>
+        {
+            if (e.Key == System.Windows.Input.Key.Enter)
+            {
+                _appsSearchDebounceCts?.Cancel();
+                Fire(SearchAppsAsync, "Поиск программ");
+            }
+            else if (e.Key == System.Windows.Input.Key.Escape && AppSearch.Text.Length > 0)
+            {
+                AppSearch.Text = "";
+                e.Handled = true;
+            }
+        };
         void SyncHint() => AppSearchHint.Visibility = AppSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         // подсказка прячется, как только в поле встаёт курсор, — иначе курсор мигает поверх текста подсказки
-        AppSearch.TextChanged += (_, _) => SyncHint();
+        AppSearch.TextChanged += (_, _) => { SyncHint(); OnAppSearchTextChanged(); };
         AppSearch.GotKeyboardFocus += (_, _) => SyncHint();
         AppSearch.LostKeyboardFocus += (_, _) => SyncHint();
         BtnTour.Click += (_, _) => StartTour();
@@ -186,11 +198,21 @@ public partial class MainWindow : Window
         TourNext.Click += (_, _) => { if (TourNext.IsEnabled) NextTour(); };
         TourSkip.Click += (_, _) => EndTour();
         AboutText.Text = $"Merno {App.Version}";
+        Elevation.IsBusyCheck = () => HasActiveTasks;
+        System.Windows.Controls.ToolTipService.SetShowOnDisabled(AdminLogin, true);
         if (!App.IsAdmin)
         {
             AdminBanner.Visibility = Visibility.Visible;
             AdminBannerText.Text = "Merno работает без прав администратора: просмотр и настройки интерфейса доступны сразу, изменения Windows запрашивают права.";
-            AdminLogin.Click += (_, _) => Elevation.RestartAsAdmin();
+            AdminLogin.Click += (_, _) =>
+            {
+                if (HasActiveTasks)
+                {
+                    Info("Сначала дождитесь завершения текущих задач, а затем перезапустите Merno от администратора.");
+                    return;
+                }
+                Elevation.RestartAsAdmin();
+            };
         }
         BuildLook();   // «Внешний вид» — после загрузки настроек, чтобы отметить выбранную тему
         SetSide(true, false);   // при каждом запуске меню развёрнуто; свернуть можно стрелкой на время работы
@@ -484,6 +506,11 @@ public partial class MainWindow : Window
 
     private void ShowPage(FrameworkElement page)
     {
+        if (page == PageStore)
+        {
+            UnViewBuiltin.IsChecked = true;
+            page = PageUninstall;
+        }
         var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
         int from = Array.FindIndex(pages, p => p.Visibility == Visibility.Visible), to = Array.IndexOf(pages, page);
         // история для «Назад»
@@ -586,13 +613,24 @@ public partial class MainWindow : Window
         });
     }
 
+    private bool HasActiveTasks => _busy || _qRunning || _winInstalling || _externalJobActive;
+
+    private void UpdateAdminLoginEnabled()
+    {
+        bool blocked = HasActiveTasks;
+        AdminLogin.IsEnabled = !blocked;
+        AdminLogin.ToolTip = blocked ? "Сначала дождитесь завершения текущих задач" : null;
+    }
+
     private void SetBusy(bool busy, string? status = null)
     {
         _busy = busy;
         _busyText = busy ? (status ?? "") : "";
-        foreach (var b in _actionButtons) b.IsEnabled = !busy && (!_own.TryGetValue(b, out var own) || own);
-        BusyIcon.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        StatusDot.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;   // пока работаем — крутится значок, кружок прячем
+        bool locked = busy || _externalJobActive;
+        foreach (var b in _actionButtons) b.IsEnabled = !locked && (!_own.TryGetValue(b, out var own) || own);
+        UpdateAdminLoginEnabled();
+        BusyIcon.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+        StatusDot.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;   // пока работаем — крутится значок, кружок прячем
         if (busy)
         {
             _error = null;   // новое действие — старая ошибка больше не актуальна
@@ -695,7 +733,7 @@ public partial class MainWindow : Window
     /// <summary>Выполняет работу в фоне, пока окно «занято». false — не запущено: уже идёт другая операция.</summary>
     private async Task<bool> Busy(string status, Action work, bool adminRequired = true)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return false; }
+        if (_busy || _externalJobActive) { SetStatus("Подождите, Merno ещё занят"); return false; }
         if (adminRequired && !App.IsAdmin) { Elevation.Ensure(status.TrimEnd('…', ':')); return false; }
         SetBusy(true, status);
         Exception? error = null;
@@ -1508,12 +1546,6 @@ public partial class MainWindow : Window
              "2. Проверит системные файлы и заменит испорченные.\n\n" +
              "Займёт от 10 до 30 минут, компьютером можно пользоваться. Ваши файлы, программы и настройки не трогаются. После окончания лучше перезагрузить компьютер.\n\n" +
              "Когда помогает: Windows выдаёт ошибки, вылетают встроенные программы, не открываются Параметры или Пуск.");
-        Tool("", "Оптимизировать диски", "Оптимизирует диски, чтобы файлы читались быстрее. На SSD это безопасно. Несколько минут.", "Запустить",
-             () => RunToolAsync("disks", "Оптимизирую диски…", () => Busy("Оптимизирую диски…", Tools.OptimizeDisks)),
-             "Что сделает Merno:\n" +
-             "Windows выберет подходящий способ для каждого встроенного диска. На SSD выполнит встроенную оптимизацию Windows. На обычном жёстком диске упорядочит расположение файлов.\n\n" +
-             "Флешки и внешние диски не трогаются. Файлы не удаляются и не перемещаются между дисками.\n\n" +
-             "Займёт от пары минут (SSD) до часа (большой жёсткий диск). Компьютером можно пользоваться, но игры во время дефрагментации могут подтормаживать.");
         Tool("", "Починить интернет", "Помогает, если интернет есть, а сайты не открываются. Нужна перезагрузка. VPN, возможно, придётся настроить заново.", "Сбросить",
              () => RunToolAsync("netreset", "Чиню интернет…", () => Busy("Чиню интернет…", Tools.NetReset)),
              "Что сделает Merno:\n" +
@@ -1645,20 +1677,19 @@ public partial class MainWindow : Window
         var secs = new (string Glyph, string Title, string Sub, string Page, string? Target)[]
         {
             ("", "Обзор: Главная", "Состояние компьютера, быстрая проверка, обновления и последние изменения.", "PageHome", null),
-            ("", "Обзор: Мой компьютер", "Процессор, память, видеокарта, диски, сеть, монитор и температура.", "Pc", null),
             ("", "Обзор: Мастер настройки", "Пошаговая настройка Windows: оптимизация, вид и лишнее, компоненты и программы, драйверы и обновления.", "PageFirstRun", null),
-            ("", "Программы: Каталог", "Установка нужных программ. Можно отметить несколько сразу.", "PageApps", "AppsList"),
+            ("", "Программы: Установить", "Автопоиск по winget и быстрый набор программ. Можно отметить несколько сразу.", "PageApps", "AppsList"),
             ("", "Программы: Обновления", "Проверка и обновление установленных программ.", "PageAppUpdates", null),
+            ("", "Программы: Установленные и Приложения Windows", "Удаление установленных программ, встроенных приложений Windows и возврат удалённых из Microsoft Store.", "PageUninstall", null),
             ("", "Программы: Компоненты и DLL", "То, без чего не запускаются игры: Visual C++, DirectX, .NET.", "PageRuntime", null),
-            ("", "Программы: Установленные", "Удаление установленных программ и встроенных компонентов.", "PageUninstall", null),
-            ("", "Программы: Microsoft Store", "Встроенные приложения Microsoft и магазин.", "PageStore", null),
-            ("", "Диск: Очистка и тяжёлые папки", "Ненужные файлы, остатки программ и анализ больших папок. Личные файлы не трогает.", "PageClean", "CleanList"),
+            ("", "Диск: Очистка и тяжёлые папки", "Ненужные файлы, остатки программ, обслуживание диска и анализ больших папок. Личные файлы не трогает.", "PageClean", "CleanList"),
+            ("", "Система: Мой компьютер", "Процессор, память, видеокарта, диски, сеть, монитор и температура.", "Pc", null),
             ("", "Система: Автозагрузка", "Что запускается вместе с Windows. Меньше программ может ускорить загрузку.", "PageStartup", "StartList"),
             ("", "Система: Драйверы", "Скачайте драйверы видеокарты, звука и других устройств со страницы производителя.", "PageDrivers", "DrvCardGpu"),
             ("", "Система: Обновления Windows", "Обновления системы и драйверов от Windows. Показывает, активирована ли Windows.", "Windows", null),
             ("", "Система: Настройки Windows", "Для опытных: каждая настройка по отдельности. Нужен «Расширенный режим».", "PageTweaks", null),
             ("", "Система: Контекстное меню", "Для опытных: лишние пункты меню правой кнопки мыши. Нужен «Расширенный режим».", "PageMenu", null),
-            ("", "Инструменты: Восстановление", "Починить Windows и интернет, оптимизировать диски, очистить ОЗУ, точка восстановления.", "PageTools", null),
+            ("", "Инструменты: Обслуживание", "Починить Windows и интернет, очистить ОЗУ, таймер выключения, точка восстановления.", "PageTools", null),
             ("", "Инструменты: Быстрый доступ", "Нужные окна Windows в один клик.", "PageQuick", null),
             ("", "Инструменты: Откат изменений", "Вернуть настройки, которые поменял Merno.", "PageRollback", "BakList"),
             ("", "Инструменты: Журнал", "Всё, что делал Merno, по шагам.", "PageLog", null),

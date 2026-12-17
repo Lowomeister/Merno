@@ -559,7 +559,34 @@ foreach ($a in @({list})) {{
         }
     }
 
-    public static List<Tweak> All() => new()
+    /// <summary>16 safe, reversible tweaks (Risk == 0) for the Ordinary ("Обычный") profile.</summary>
+    public static readonly HashSet<string> OrdinaryPresetIds = new(StringComparer.Ordinal)
+    {
+        "telemetry", "ads", "activity", "copilot", "delivery_opt",
+        "gamedvr_off", "gamemode", "windowed_opt", "sticky_keys", "menu_delay",
+        "end_task", "file_ext", "this_pc", "svc_misc", "remote_reg", "no_auto_reboot"
+    };
+
+    /// <summary>8 extra performance/gaming tweaks added on top of Ordinary for the Gaming ("Игровой") profile.</summary>
+    public static readonly HashSet<string> GamingExtraPresetIds = new(StringComparer.Ordinal)
+    {
+        "power_high", "usb_pcie_power", "power_throttling", "hibernate_off",
+        "mouse_accel", "mmcss", "hags", "sysmain"
+    };
+
+    public static List<Tweak> All()
+    {
+        var list = AllRaw();
+        foreach (var t in list)
+        {
+            t.Rec = OrdinaryPresetIds.Contains(t.Id);
+            t.Game = t.Rec || GamingExtraPresetIds.Contains(t.Id);
+            t.Min = t.Rec;
+        }
+        return list;
+    }
+
+    private static List<Tweak> AllRaw() => new()
     {
         // ================= ПРОИЗВОДИТЕЛЬНОСТЬ =================
         new Tweak { Id="power_high", Cat="Производительность", Rec=true, Game=true,
@@ -1101,7 +1128,7 @@ if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path "
     public static IEnumerable<string> Preset(string name, List<Tweak> all) => name switch
     {
         "gaming" => all.Where(t => t.Game && t.CanRevert && t.Risk < 2).Select(t => t.Id),
-        "minimal" => all.Where(t => t.Min && t.CanRevert && t.Risk < 2).Select(t => t.Id),
-        _ => all.Where(t => t.Rec && t.CanRevert && t.Risk < 2).Select(t => t.Id)
+        "minimal" => all.Where(t => t.Rec && t.CanRevert && t.Risk == 0).Select(t => t.Id),
+        _ => all.Where(t => t.Rec && t.CanRevert && t.Risk == 0).Select(t => t.Id)
     };
 }

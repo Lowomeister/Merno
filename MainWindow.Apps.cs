@@ -232,18 +232,43 @@ public partial class MainWindow
         return b;
     }
 
-    private async Task SearchAppsAsync()
+    private CancellationTokenSource? _appsSearchDebounceCts;
+    private int _appsSearchGen;
+
+    private async void OnAppSearchTextChanged()
+    {
+        _appsSearchDebounceCts?.Cancel();
+        _appsSearchDebounceCts?.Dispose();
+        _appsSearchDebounceCts = null;
+        if (_searchBox == null) return;
+        string q = AppSearch.Text.Trim();
+        if (q.Length == 0) { _appsSearchGen++; _searchBox.Children.Clear(); return; }
+        if (q.Length < 2) return;
+        var cts = new CancellationTokenSource();
+        _appsSearchDebounceCts = cts;
+        try
+        {
+            await Task.Delay(450, cts.Token);
+            if (!cts.Token.IsCancellationRequested && _wingetOk)
+                await SearchAppsAsync(cts.Token);
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private Task SearchAppsAsync() => SearchAppsAsync(CancellationToken.None);
+
+    private async Task SearchAppsAsync(CancellationToken ct)
     {
         var q = AppSearch.Text.Trim();
         if (_searchBox == null) { SetStatus("Подождите, список ещё загружается"); return; }
         if (q.Length == 0) { _searchBox.Children.Clear(); return; }   // пустой запрос + «Найти» = скрыть результаты
         if (q.Length < 2) { SetStatus("Введите хотя бы две буквы"); return; }
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
-        if (!BtnAppSearch.IsEnabled) return;   // поиск уже идёт (Enter во время поиска) или winget недоступен
+        int sgen = ++_appsSearchGen;
         _searchBox.Children.Clear();
         var head = new DockPanel { Margin = new Thickness(0, 22, 0, 2) };
         var close = new Button { Content = "Скрыть результаты", VerticalAlignment = VerticalAlignment.Center };
-        close.Click += (_, _) => { _searchBox.Children.Clear(); AppSearch.Text = ""; };
+        close.Click += (_, _) => { _appsSearchDebounceCts?.Cancel(); _appsSearchGen++; _searchBox.Children.Clear(); AppSearch.Text = ""; };
         DockPanel.SetDock(close, Dock.Right); head.Children.Add(close);
         var headText = new TextBlock { Style = (Style)FindResource("H2"), FontSize = 18 };
         head.Children.Add(headText);
@@ -263,7 +288,8 @@ public partial class MainWindow
             _searchBox.Children.Add(new TextBlock { Text = "Вместо этого можно поставить:",
                                                     Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 2, 0, 8) });
             HashSet<string> ia = new();
-            await Task.Run(() => ia = Apps.Installed(alt));
+            await Task.Run(() => ia = Apps.Installed(alt), ct);
+            if (ct.IsCancellationRequested || sgen != _appsSearchGen) return;
             var altSurface = MakeGroupedSurface(out var altStack);
             foreach (var a in alt) altStack.Children.Add(AppRow(a, ia.Contains(a.name), "Подробнее", showUninstall: true, grouped: true));
             UpdateGroupDividers(altStack);
@@ -276,20 +302,29 @@ public partial class MainWindow
         List<AppItem> found = new();
         if (picks == null)
         {
-            _searchBox.Children.Add(new TextBlock { Text = $"Ищу «{q}»…", Foreground = B("Sub"), Margin = new Thickness(0, 16, 0, 0) });
-            SetOwn(BtnAppSearch, false);
+            var spinRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };
+            spinRow.Children.Add(new ProgressBar { IsIndeterminate = true, Width = 54, Height = 4, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+            spinRow.Children.Add(new TextBlock { Text = $"Ищу «{q}» в winget…", Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center });
+            _searchBox.Children.Add(spinRow);
             HashSet<string> trusted = new();
-            try { await Task.Run(() => { found = Apps.Search(q) ?? new(); trusted = Apps.TrustedIds() ?? new(); }); }
+            try { await Task.Run(() => { found = Apps.Search(q) ?? new(); trusted = Apps.TrustedIds() ?? new(); }, ct); }
+            catch (OperationCanceledException) { return; }
             catch (Exception ex)
             {
+                if (sgen != _appsSearchGen) return;
                 Log.Warn("Поиск программ: " + ex.Message);
                 _searchBox.Children.Clear();
                 _searchBox.Children.Add(new TextBlock { Text = "Поиск не удался. Проверьте интернет и попробуйте ещё раз.", Foreground = B("Warn"), Margin = new Thickness(0, 16, 0, 0) });
                 return;
             }
-            finally { SetOwn(BtnAppSearch, _wingetOk); }
+            if (ct.IsCancellationRequested || sgen != _appsSearchGen) return;
             foreach (var a in found) a.trusted = a.winget != null && trusted.Contains(a.winget);
-            found = found.OrderByDescending(a => a.trusted).ToList();   // проверенные — наверх
+            found = found
+                .Where(a => !Apps.IsYandex(a.name ?? "") && !Apps.IsYandex(a.winget ?? ""))
+                .GroupBy(a => a.winget ?? a.name, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .OrderByDescending(a => a.trusted)
+                .ToList();   // проверенные — наверх
             _searchBox.Children.Clear();
         }
         else found = picks;
@@ -312,7 +347,9 @@ public partial class MainWindow
         });
         var apps = found;
         HashSet<string> inst = new();
-        await Task.Run(() => { foreach (var a in apps) a.match ??= (a.name ?? "").Length >= 4 ? a.name : null; inst = Apps.Installed(apps); });
+        try { await Task.Run(() => { foreach (var a in apps) a.match ??= (a.name ?? "").Length >= 4 ? a.name : null; inst = Apps.Installed(apps); }, ct); }
+        catch (OperationCanceledException) { return; }
+        if (ct.IsCancellationRequested || sgen != _appsSearchGen) return;
         var searchSurface = MakeGroupedSurface(out var searchStack);
         foreach (var a in found) searchStack.Children.Add(AppRow(a, inst.Contains(a.name), "Подробнее", showUninstall: true, grouped: true));
         UpdateGroupDividers(searchStack);

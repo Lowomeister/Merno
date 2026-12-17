@@ -40,13 +40,12 @@ public class CleanerTests
     [InlineData(@"c:\windows\TEMP\")]
     [InlineData(@"C:\Windows\SoftwareDistribution\Download")]
     [InlineData(@"C:\Users\Example\AppData\Local\Temp")]
-    [InlineData(@"C:\Users\Example\AppData\Local\Microsoft\Windows\Explorer")]
     public void CatalogRootsAreAllowed(string path) => Assert.True(CleanupPaths.Allowed(path, Allowed()));
 
     [Fact]
     public void TempAndAppDataAreDerivedFromProfileInsteadOfEnvironment()
     {
-        Assert.Equal(Profile + @"\AppData\Local\Temp", Catalog().Single(t => t.Id == "tmp_user").Paths.Single());
+        Assert.Contains(Profile + @"\AppData\Local\Temp", Catalog().Single(t => t.Id == "tmp").Paths);
         Assert.Equal(Profile + @"\AppData\Roaming\discord", CleanupPaths.Expand(@"%APPDATA%\discord", Profile, @"C:\Windows", @"C:\ProgramData"));
         Assert.Equal(Profile + @"\AppData\Local\Temp\Battlestate Games", CleanupPaths.Expand(@"%TEMP%\Battlestate Games", Profile, @"C:\Windows", @"C:\ProgramData"));
         Assert.Throws<ArgumentException>(() => CleanupPaths.Expand(@"%UNKNOWN%\Temp", Profile, @"C:\Windows", @"C:\ProgramData"));
@@ -56,20 +55,21 @@ public class CleanerTests
     public void MutableTargetCannotOverridePathFilterAgeOrOperation()
     {
         var catalog = Catalog();
-        var requested = new CleanTarget { Id = "thumbs", Filter = "*", Paths = new[] { @"C:\Windows\Installer" }, Dism = true };
+        var requested = new CleanTarget { Id = "tmp", Filter = "*.exe", Paths = new[] { @"C:\Windows\Installer" }, Dism = true };
         var canonical = Cleaner.CanonicalTarget(requested, catalog);
-        Assert.Equal("thumbcache_*.db", canonical.Filter);
+        Assert.NotNull(canonical);
+        Assert.Equal("*", canonical!.Filter);
         Assert.False(canonical.Dism);
-        Assert.Equal(Profile + @"\AppData\Local\Microsoft\Windows\Explorer", canonical.Paths.Single());
+        Assert.Contains(Profile + @"\AppData\Local\Temp", canonical.Paths);
         Assert.Null(Cleaner.CanonicalTarget(new CleanTarget { Id = "unknown" }, catalog));
         Assert.Null(Cleaner.CanonicalTarget(null, catalog));
-        Assert.Equal(168, Cleaner.CanonicalTarget(new CleanTarget { Id = "logs", MinAgeHours = 0 }, catalog).MinAgeHours);
+        Assert.Equal(168, Cleaner.CanonicalTarget(new CleanTarget { Id = "dumps_logs", MinAgeHours = 0 }, catalog)!.MinAgeHours);
     }
 
     [Theory]
-    [InlineData("logs")]
-    [InlineData("dumps")]
+    [InlineData("dumps_logs")]
     [InlineData("leftovers")]
+    [InlineData("recycle")]
     public void DiagnosticAndPersonalDataRequireExplicitSelection(string id) => Assert.False(Catalog().Single(t => t.Id == id).Default);
 
     [Fact]
@@ -172,18 +172,14 @@ public class CleanerTests
     {
         var targets = Cleaner.Targets(@"C:\Users\Test", @"C:\Windows", @"C:\ProgramData").ToDictionary(t => t.Id);
         Assert.False(targets["recycle"].NeedsAdmin);
-        Assert.False(targets["tmp_user"].NeedsAdmin);
-        Assert.False(targets["thumbs"].NeedsAdmin);
-        Assert.False(targets["shader"].NeedsAdmin);
         Assert.False(targets["browser_cache"].NeedsAdmin);
         Assert.False(targets["app_cache"].NeedsAdmin);
         Assert.False(targets["browser_cache"].Default);
         Assert.False(targets["app_cache"].Default);
-        Assert.True(targets["tmp_win"].NeedsAdmin);
-        Assert.True(targets["wu"].NeedsAdmin);
-        Assert.True(targets["do"].NeedsAdmin);
-        Assert.True(targets["winsxs"].NeedsAdmin);
-        Assert.True(targets["logs"].NeedsAdmin);
+        Assert.True(targets["tmp"].NeedsAdmin);
+        Assert.True(targets["wu_cache"].NeedsAdmin);
+        Assert.True(targets["dumps_logs"].NeedsAdmin);
+        Assert.True(targets["leftovers"].NeedsAdmin);
     }
 
     [Fact]

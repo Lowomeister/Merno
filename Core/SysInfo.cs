@@ -4,6 +4,9 @@
 #nullable enable
 
 using System.Management;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 using System.Text;
 
 namespace Merno.Core;
@@ -275,27 +278,78 @@ public class SysInfo
             // Диски и тома
             () =>
             {
-                var diskInfo = new List<(string DeviceId, string Media, string Bus)>();
-                Query("SELECT FriendlyName, MediaType, BusType, Size, DeviceId FROM MSFT_PhysicalDisk", pdisks =>
+                var disks = QueryDiskDrivesCimv2();
+                var letterToDisk = QueryDriveToDiskIndexCimv2();
+                var diskToLetter = new Dictionary<int, char>();
+                foreach (var kv in letterToDisk)
+                    if (!diskToLetter.ContainsKey(kv.Value)) diskToLetter[kv.Value] = kv.Key;
+
+                var storageMeta = new Dictionary<int, (string Media, string Bus)>();
+                if (Environment.IsPrivilegedProcess)
                 {
-                    string Media(ManagementObject d) => L(d, "MediaType") switch { 3 => "HDD", 4 => "SSD", 5 => "SCM", _ => (L(d, "BusType") == 17 ? "SSD" : UnknownDisk) };
-                    string Bus(ManagementObject d) => L(d, "BusType") switch { 17 => "NVMe", 11 => "SATA", 7 => "USB", 8 => "RAID", 10 => "SAS", _ => "" };
-                    s.Disks = string.Join("; ", pdisks.Select(d => $"{S(d, "FriendlyName")} [{Media(d)} {Bus(d)}, {L(d, "Size") / 1_000_000_000} ГБ]"));
-                    foreach (var d in pdisks) diskInfo.Add((S(d, "DeviceId"), Media(d), Bus(d)));
-                }, @"root\Microsoft\Windows\Storage");
+                    Query("SELECT MediaType, BusType, DeviceId FROM MSFT_PhysicalDisk", pdisks =>
+                    {
+                        string Media(ManagementObject d) => L(d, "MediaType") switch { 3 => "HDD", 4 => "SSD", 5 => "SCM", _ => (L(d, "BusType") == 17 ? "SSD" : UnknownDisk) };
+                        string Bus(ManagementObject d) => L(d, "BusType") switch { 17 => "NVMe", 11 => "SATA", 7 => "USB", 8 => "RAID", 10 => "SAS", _ => "" };
+                        foreach (var d in pdisks)
+                            if (int.TryParse(S(d, "DeviceId"), out int idx))
+                                storageMeta[idx] = (Media(d), Bus(d));
+                    }, @"root\Microsoft\Windows\Storage");
+                }
+
+                var formattedDisks = new List<string>();
+                var diskResolved = new Dictionary<int, (string Media, string Bus)>();
+                foreach (var d in disks)
+                {
+                    string media = UnknownDisk;
+                    string bus = "";
+                    if (diskToLetter.TryGetValue(d.Index, out char letter))
+                    {
+                        bool? seekPenalty = TryDetectSeekPenalty(letter);
+                        if (seekPenalty == false) media = "SSD";
+                        else if (seekPenalty == true) media = "HDD";
+                    }
+                    if (d.Model.Contains("NVMe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bus = "NVMe";
+                        if (media == UnknownDisk) media = "SSD";
+                    }
+                    else if (d.InterfaceType.Contains("USB", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bus = "USB";
+                    }
+                    else if (d.InterfaceType.Contains("SCSI", StringComparison.OrdinalIgnoreCase) ||
+                             d.InterfaceType.Contains("IDE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        bus = "SATA";
+                    }
+
+                    if (storageMeta.TryGetValue(d.Index, out var sm))
+                    {
+                        if (media == UnknownDisk && sm.Media != UnknownDisk) media = sm.Media;
+                        if (!string.IsNullOrEmpty(sm.Bus)) bus = sm.Bus;
+                    }
+
+                    diskResolved[d.Index] = (media, bus);
+                    string tag = string.IsNullOrEmpty(bus) ? media : $"{media} {bus}";
+                    formattedDisks.Add($"{d.Model} [{tag}, {d.Size / 1_000_000_000} ГБ]");
+                }
+                if (formattedDisks.Count > 0) s.Disks = string.Join("; ", formattedDisks);
+
                 try
                 {
-                    char sysLetter = Environment.GetFolderPath(Environment.SpecialFolder.Windows)[0];
-                    Query("SELECT DriveLetter, DiskNumber FROM MSFT_Partition", parts =>
+                    char sysLetter = char.ToUpperInvariant(Environment.GetFolderPath(Environment.SpecialFolder.Windows)[0]);
+                    if (letterToDisk.TryGetValue(sysLetter, out int sysDiskIdx) && diskResolved.TryGetValue(sysDiskIdx, out var sd))
                     {
-                        var part = parts.FirstOrDefault(p => string.Equals(S(p, "DriveLetter"), sysLetter.ToString(), StringComparison.OrdinalIgnoreCase));
-                        if (part != null)
-                        {
-                            string num = S(part, "DiskNumber");
-                            var sd = diskInfo.FirstOrDefault(d => d.DeviceId == num);
-                            if (!string.IsNullOrEmpty(sd.DeviceId)) { s.SysDisk = sd.Media; s.SysBus = sd.Bus; }
-                        }
-                    }, @"root\Microsoft\Windows\Storage");
+                        s.SysDisk = sd.Media;
+                        s.SysBus = sd.Bus;
+                    }
+                    else
+                    {
+                        bool? sp = TryDetectSeekPenalty(sysLetter);
+                        if (sp == false) s.SysDisk = "SSD";
+                        else if (sp == true) s.SysDisk = "HDD";
+                    }
                 }
                 catch { }
                 try
@@ -435,5 +489,146 @@ public class SysInfo
         sb.AppendLine("ЗАМЕЧАНИЯ:");
         foreach (var i in Issues) sb.AppendLine($"  • {i.Text.Replace('\n', ' ').TrimEnd('.')}. {i.Advice}");
         return sb.ToString();
+    }
+
+    private sealed record CimDiskDrive(int Index, string Model, long Size, string InterfaceType);
+
+    private static List<CimDiskDrive> QueryDiskDrivesCimv2()
+    {
+        var list = new List<CimDiskDrive>();
+        Query("SELECT Index, Model, Size, InterfaceType FROM Win32_DiskDrive", rows =>
+        {
+            foreach (var r in rows)
+            {
+                int idx = (int)L(r, "Index");
+                string model = S(r, "Model");
+                if (string.IsNullOrWhiteSpace(model)) model = $"Диск {idx}";
+                list.Add(new CimDiskDrive(idx, model, L(r, "Size"), S(r, "InterfaceType")));
+            }
+        });
+        return list.OrderBy(d => d.Index).ToList();
+    }
+
+    private static readonly Regex RxAssocId = new("DeviceID=\"([^\"]+)\"", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex RxDiskNum = new(@"PHYSICALDRIVE(\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>Maps uppercase drive letter ('C') to physical disk index (0, 1, ...) via root\cimv2 (no admin required).</summary>
+    private static Dictionary<char, int> QueryDriveToDiskIndexCimv2()
+    {
+        var partToDisk = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        Query("SELECT Antecedent, Dependent FROM Win32_DiskDriveToDiskPartition", rows =>
+        {
+            foreach (var r in rows)
+            {
+                var ant = S(r, "Antecedent");
+                var dep = S(r, "Dependent");
+                var dm = RxDiskNum.Match(ant);
+                var pm = RxAssocId.Match(dep);
+                if (dm.Success && pm.Success && int.TryParse(dm.Groups[1].Value, out int diskIdx))
+                    partToDisk[pm.Groups[1].Value] = diskIdx;
+            }
+        });
+
+        var map = new Dictionary<char, int>();
+        if (partToDisk.Count == 0) return map;
+
+        Query("SELECT Antecedent, Dependent FROM Win32_LogicalDiskToPartition", rows =>
+        {
+            foreach (var r in rows)
+            {
+                var ant = S(r, "Antecedent");
+                var dep = S(r, "Dependent");
+                var pm = RxAssocId.Match(ant);
+                var lm = RxAssocId.Match(dep);
+                if (pm.Success && lm.Success && partToDisk.TryGetValue(pm.Groups[1].Value, out int diskIdx))
+                {
+                    string logical = lm.Groups[1].Value;
+                    if (logical.Length >= 1 && char.IsLetter(logical[0]))
+                        map[char.ToUpperInvariant(logical[0])] = diskIdx;
+                }
+            }
+        });
+        return map;
+    }
+
+    /// <summary>Maps drive root ("C:\") to disk model via root\cimv2 (works without admin rights).</summary>
+    public static Dictionary<string, string> QueryDriveDiskModels()
+    {
+        var drives = QueryDiskDrivesCimv2().ToDictionary(d => d.Index, d => d.Model);
+        var letters = QueryDriveToDiskIndexCimv2();
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in letters)
+        {
+            if (drives.TryGetValue(kv.Value, out string? model) && !string.IsNullOrWhiteSpace(model))
+                map[$"{kv.Key}:\\"] = model;
+        }
+        return map;
+    }
+
+    private const uint IOCTL_STORAGE_QUERY_PROPERTY = 0x002D1400;
+    private const uint FILE_SHARE_READ = 0x00000001;
+    private const uint FILE_SHARE_WRITE = 0x00000002;
+    private const uint OPEN_EXISTING = 3;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct STORAGE_PROPERTY_QUERY
+    {
+        public uint PropertyId;
+        public uint QueryType;
+        public byte AdditionalParameters;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DEVICE_SEEK_PENALTY_DESCRIPTOR
+    {
+        public uint Version;
+        public uint Size;
+        [MarshalAs(UnmanagedType.U1)]
+        public bool IncursSeekPenalty;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(
+        string lpFileName, uint dwDesiredAccess, uint dwShareMode,
+        IntPtr lpSecurityAttributes, uint dwCreationDisposition,
+        uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(
+        SafeFileHandle hDevice, uint dwIoControlCode,
+        ref STORAGE_PROPERTY_QUERY lpInBuffer, uint nInBufferSize,
+        out DEVICE_SEEK_PENALTY_DESCRIPTOR lpOutBuffer, uint nOutBufferSize,
+        out uint lpBytesReturned, IntPtr lpOverlapped);
+
+    /// <summary>Returns false for SSD (no seek penalty), true for HDD (seek penalty), or null if unavailable. Works without admin.</summary>
+    public static bool? TryDetectSeekPenalty(char driveLetter)
+    {
+        if (!char.IsLetter(driveLetter)) return null;
+        try
+        {
+            using var handle = CreateFileW(
+                $@"\\.\{char.ToUpperInvariant(driveLetter)}:",
+                0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                IntPtr.Zero,
+                OPEN_EXISTING,
+                0,
+                IntPtr.Zero);
+            if (handle.IsInvalid) return null;
+
+            var query = new STORAGE_PROPERTY_QUERY { PropertyId = 7 /* StorageDeviceSeekPenaltyProperty */, QueryType = 0 };
+            if (!DeviceIoControl(
+                    handle,
+                    IOCTL_STORAGE_QUERY_PROPERTY,
+                    ref query,
+                    (uint)Marshal.SizeOf<STORAGE_PROPERTY_QUERY>(),
+                    out var desc,
+                    (uint)Marshal.SizeOf<DEVICE_SEEK_PENALTY_DESCRIPTOR>(),
+                    out _,
+                    IntPtr.Zero))
+                return null;
+            return desc.IncursSeekPenalty;
+        }
+        catch { return null; }
     }
 }

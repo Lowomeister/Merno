@@ -56,6 +56,7 @@ public partial class MainWindow : Window
 
         var gpu = new List<TempReading>();
         var disks = new List<TempReading>();
+        bool diskNeedsAdmin = false;
         var values = new Dictionary<string, (TextBlock Value, TextBlock Sub)>();
         string? layout = null;
         bool reading = false, first = true;
@@ -142,9 +143,13 @@ public partial class MainWindow : Window
                 rows.Children.Add(row);
             }
             if (all.Count == 0 || all.All(t => !t.C.HasValue))
-                hint.Text = "Windows не отдаёт температуру на этом компьютере — это не поломка. Подробные датчики покажет OCCT («Программы» → «Проверка железа и разгон»).";
+                hint.Text = diskNeedsAdmin
+                    ? "Температура и износ дисков доступны при запуске от администратора. Подробные датчики также покажет HWiNFO."
+                    : "Windows не отдаёт температуру на этом компьютере — это не поломка. Подробные датчики покажет HWiNFO.";
             else
-                hint.Text = "Обновляется автоматически. Температуру процессора и материнской платы Windows не отдаёт — её покажет OCCT.";
+                hint.Text = diskNeedsAdmin
+                    ? "Обновляется автоматически. Температура и износ дисков доступны при запуске от администратора."
+                    : "Обновляется автоматически. Температуру процессора и материнской платы Windows не отдаёт — её покажет HWiNFO.";
         }
 
         async void Tick()
@@ -157,7 +162,11 @@ public partial class MainWindow : Window
             {
                 var r = await Task.Run(() => Temps.Read(gpu: true, disks: readDisks));
                 gpu = r.Items.Where(i => i.Gpu).ToList();
-                if (readDisks) disks = r.Items.Where(i => !i.Gpu).ToList();
+                if (readDisks)
+                {
+                    disks = r.Items.Where(i => !i.Gpu).ToList();
+                    diskNeedsAdmin = r.NeedsAdmin;
+                }
                 Show();
             }
             catch (Exception ex) { Log.Skip("Температура: " + ex.Message); }

@@ -95,13 +95,14 @@ public partial class MainWindow
         var menu = (d.hiddenContextMenu ?? new()).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         if (tweaks.Count + apps.Count + menu.Count == 0) { Info("В файле нет ничего, что можно применить на этом компьютере."); return; }
+        bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.TransferImport);
         if (!Ask($"Файл переноса от {d.date:dd.MM.yyyy}.\n\n" +
                  $"• Настроек: {tweaks.Count}" + (ids.Count - skipped > tweaks.Count ? $" (ещё {ids.Count - skipped - tweaks.Count} не подходят этому компьютеру)" : "") + "\n" +
                  (skipped > 0 ? $"• Пропущено рискованных: {skipped}\n" : "") +
                  $"• Программ: {apps.Count} (установленные будут пропущены)\n" +
                  $"• Скрыть пунктов меню: {menu.Count}\n" +
                  "\nОформление, лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа» не переносятся — их нужно настроить отдельно.\n\n" +
-                 "Сначала Merno создаст точку восстановления, чтобы всё можно было вернуть. Продолжить?",
+                 (needsRp ? RestorePointPolicy.ConfirmNotice + " " : "") + "Продолжить?",
                  "Перенос", MessageBoxImage.Question, "Перенести")) return;
 
         if (!App.IsAdmin)
@@ -111,7 +112,7 @@ public partial class MainWindow
                 Apply = tweaks.Select(t => t.Id).Distinct().ToList(),
                 InstallApps = apps.Select(a => a.name).ToList(),
                 HideMenu = menu.ToList(),
-                RestorePoint = true
+                RestorePoint = needsRp
             };
             var jr = await RunElevatedJobAsync(job, "Переношу настройки с правами администратора…");
             if (jr == null) return;
@@ -123,11 +124,17 @@ public partial class MainWindow
             return;
         }
 
+        if (needsRp)
+        {
+            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            if (!proceed) return;
+        }
+
         int tOk = 0, hidden = 0, menuFail = 0; var aOk = new List<string>(); var aFail = new List<string>(); bool noWinget = false;
-        int total = 1 + tweaks.Count + apps.Count + (menu.Count > 0 ? 1 : 0), step = 0;
+        int total = tweaks.Count + apps.Count + (menu.Count > 0 ? 1 : 0), step = 0;
         void Step(string text) { step++; Dispatcher.Invoke(() => SetStatus($"{step} из {total}: {text}")); }
-        // полоска внизу: точка, настройки одним пунктом, программы по одной, меню
-        var qn = new List<string> { "Точка восстановления" };
+        // полоска внизу: настройки одним пунктом, программы по одной, меню
+        var qn = new List<string>();
         int qTw = tweaks.Count > 0 ? qn.Count : -1; if (tweaks.Count > 0) qn.Add($"Настройки Windows ({tweaks.Count})");
         int qApps = qn.Count; qn.AddRange(apps.Select(a => a.name));
         int qMenu = menu.Count > 0 ? qn.Count : -1; if (menu.Count > 0) qn.Add("Контекстное меню");
@@ -135,11 +142,6 @@ public partial class MainWindow
         bool ran = await Busy("Переношу настройки…", () =>
         {
             Log.Head("Перенос с другого компьютера");
-            Step("Создаю точку восстановления…");
-            QueueSet(0, QState.Now);
-            bool pointCreated = Backup.CreateRestorePoint();
-            QueueSet(0, pointCreated ? QState.Done : QState.Fail);
-            if (!pointCreated) throw new IOException("Точка восстановления не создана. Перенос остановлен; проверьте защиту системы.");
             if (tweaks.Count > 0)
             {
                 QueueSet(qTw, QState.Now);

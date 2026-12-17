@@ -90,7 +90,8 @@ public sealed class FirstRunPlan
 
         bool willCreateRestorePoint = !skip0
             && restorePointRequested
-            && (allTweaks.Any(t => t.Risk >= 1 || !t.CanRevert) || activeDrivers);
+            && (RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, allTweaks)
+                || (activeDrivers && RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverUpdate)));
 
         int stages = 0;
         if (willCreateRestorePoint) stages++;

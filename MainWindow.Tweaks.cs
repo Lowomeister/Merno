@@ -51,7 +51,9 @@ public partial class MainWindow
     {
         PRec.Click += (_, _) => SetPreset(Catalog.Preset("recommended", _tweaks));
         PGame.Click += (_, _) => SetPreset(Catalog.Preset("gaming", _tweaks));
-        PMin.Click += (_, _) => SetPreset(Catalog.Preset("minimal", _tweaks));
+        PMin.Click += (_, _) => SetPreset(Catalog.Preset("recommended", _tweaks));
+        BtnTweakPresetRec.Click += (_, _) => SetPreset(Catalog.Preset("recommended", _tweaks));
+        BtnTweakPresetGame.Click += (_, _) => SetPreset(Catalog.Preset("gaming", _tweaks));
         PSave.Click += (_, _) => SavePreset();
         PLoad.Click += (_, _) => LoadPreset();
         TweakMore.Click += (_, _) =>
@@ -514,9 +516,8 @@ public partial class MainWindow
         foreach (var t in _tweaks) namesById[t.Id] = t.Name;
 
         foreach (var (b, name, desc, id) in new[] {
-            (PRec, "Обычный", "Безопасные улучшения", "recommended"),
-            (PGame, "Игровой", "Игровые параметры и фоновые службы", "gaming"),
-            (PMin, "Бережный", "Только самое безопасное", "minimal") })
+            (PRec, "Обычный", "16 безопасных настроек", "recommended"),
+            (PGame, "Игровой", "Обычный + 8 игровых и питательных", "gaming") })
         {
             int? add = null; bool allOn = false;
             IReadOnlyList<string> toAddNames = Array.Empty<string>();
@@ -770,7 +771,8 @@ public partial class MainWindow
             if (t.Confirm is string confirm && !MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", "Да, включить", "Отмена", true, B("Bad"), confirm)) return;
         // точка восстановления — если среди изменений есть «Осторожно»/«Риск» или необратимое действие:
         // обычные настройки и так откатываются из копии Merno, а точка — это минута ожидания и место на диске
-        bool rp = TweakRP.IsChecked == true && UI.TweaksPlanner.NeedsRestorePoint(sel), rep = TweakReport.IsChecked == true;
+        bool rp = TweakRP.IsChecked == true && RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, sel), rep = TweakReport.IsChecked == true;
+        if (rp && !Ask($"Применить выбранные настройки ({sel.Count + undo.Count})?\n\n{RestorePointPolicy.ConfirmNotice}", "Настройки Windows", MessageBoxImage.Question, "Применить")) return;
         if (!App.IsAdmin)
         {
             var job = UI.TweaksPlanner.BuildElevatedJob(sel, undo, rp, rep);
@@ -787,13 +789,17 @@ public partial class MainWindow
             SetStatus(status);
             return;
         }
+        if (rp)
+        {
+            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            if (!proceed) return;
+        }
         var applied = new List<Tweak>(); var reverted = new List<string>();
         var failedApply = new List<string>(); var failedRevert = new List<string>();
         // полоска внизу: сначала то, что выключается, потом то, что включается
         QueueStart("Настройки Windows", undo.Select(t => "Выключить: " + t.Name).Concat(sel.Select(t => t.Name)));
         bool started = await Busy("Применяю изменения…", () =>
         {
-            if (rp && !Backup.CreateRestorePoint()) throw new IOException("Точка восстановления не создана. Применение остановлено; проверьте защиту системы или снимите эту галочку.");
             int qi = 0;
             foreach (var t in undo)
             {
