@@ -106,7 +106,7 @@ public partial class MainWindow
 
         BuildDiskAnalyzeHeader();
 
-        DiskWorkbenchGrid.SizeChanged += (_, e) => ApplyDiskWorkbenchLayout(e.NewSize.Width);
+        DiskWorkbenchGrid.SizeChanged += (_, e) => { if (e.WidthChanged) ApplyDiskWorkbenchLayout(e.NewSize.Width); };
         PageClean.ModeChanged += _ => ApplyDiskWorkbenchLayout(DiskWorkbenchGrid.ActualWidth);
         DiskStorageTopGrid.SizeChanged += (_, e) => ApplyDiskStorageTopLayout(e.NewSize.Width);
         CleanPaneHeaderGrid.SizeChanged += (_, e) => ApplyCleanPaneHeaderLayout(e.NewSize.Width);
@@ -139,6 +139,7 @@ public partial class MainWindow
             {
                 DiskSplitColLeft.Width = new GridLength(1, GridUnitType.Star);
                 DiskSplitColGap.Width = new GridLength(0);
+                DiskSplitter.Visibility = Visibility.Collapsed;
                 DiskSplitColRight.Width = new GridLength(0);
                 DiskSplitRowTop.Height = GridLength.Auto;
                 DiskSplitRowGap.Height = new GridLength(16);
@@ -152,6 +153,7 @@ public partial class MainWindow
             {
                 DiskSplitColLeft.Width = new GridLength(1, GridUnitType.Star);
                 DiskSplitColGap.Width = new GridLength(20);
+                DiskSplitter.Visibility = Visibility.Visible;
                 DiskSplitColRight.Width = new GridLength(1, GridUnitType.Star);
                 DiskSplitRowTop.Height = new GridLength(1, GridUnitType.Star);
                 DiskSplitRowGap.Height = new GridLength(0);

@@ -19,9 +19,22 @@ public partial class MainWindow
     {
         InitSort(UnSort, UnSortOpts, () => _settings.SortUninstall, i => _settings.SortUninstall = i, RenderUninstall);
         InitSort(StartSort, StartSortOpts, () => _settings.SortStartup, i => _settings.SortStartup = i, RenderStartup);
+        int unSort = Math.Clamp(_settings.SortUninstall, 0, 2);
+        UnSortName.IsChecked = unSort == 0;
+        UnSortSize.IsChecked = unSort == 1;
+        UnSortDate.IsChecked = unSort == 2;
         BuildUnSelBar();
         UnViewAll.Checked += (_, _) => RenderUninstall();
         UnViewBuiltin.Checked += (_, _) => RenderUninstall();
+    }
+
+    private void OnUnSortModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || sender is not RadioButton rb || rb.Tag is not string s || !int.TryParse(s, out int mode)) return;
+        if (_settings.SortUninstall == mode) return;
+        _settings.SortUninstall = mode;
+        _settings.Save();
+        RenderUninstall();
     }
 
     /// <summary>Кнопка «Сортировка: …» с тёмным выпадающим меню. Выбор запоминается в настройках Merno.</summary>

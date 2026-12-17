@@ -36,6 +36,7 @@ public sealed class Theme
     public double AccentLight { get; init; }
 
     public bool IsBase => Id == "teal";
+    public bool IsNewYear => Id == "newyear";
 
     public static readonly Theme[] All =
     {
@@ -46,6 +47,7 @@ public sealed class Theme
         new() { Id = "lavender", Name = "Лаванда", Hint = "Тёмно-фиолетовый фон, сиреневый акцент", NeutralHue = 258, NeutralSat = 1.1, AccentHue = 262, AccentSat = 0.95, AccentLight = 0.11 },
         new() { Id = "sakura", Name = "Сакура", Hint = "Тёплый тёмный фон, розовый акцент", NeutralHue = 335, NeutralSat = 0.9, AccentHue = 340, AccentSat = 1.0, AccentLight = 0.06 },
         new() { Id = "peach", Name = "Персик", Hint = "Глубокий чёрный фон, мягкий персиковый акцент", NeutralSat = 0, NeutralDark = 0.58, AccentHue = 22, AccentSat = 1.40, AccentLight = 0.13 },
+        new() { Id = "newyear", Name = "Новогодняя", Hint = "Зимняя ночь, ледяной акцент и мандаринка", NeutralHue = 212, NeutralSat = 1.35, NeutralDark = 0.90, AccentHue = 198, AccentSat = 1.05, AccentLight = 0.14 },
     };
 
     public static Theme Get(string id) => All.FirstOrDefault(t => t.Id == id) ?? All[0];
@@ -110,7 +112,7 @@ public sealed class Theme
     /// луна и блики (светлее 80%) остаются белыми.</summary>
     public BitmapSource? Logo(BitmapSource? src)
     {
-        if (IsBase || src == null) return src;
+        if (IsBase || IsNewYear || src == null) return src;
         var b = new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
         int w = b.PixelWidth, h = b.PixelHeight, stride = w * 4;
         var px = new byte[stride * h];

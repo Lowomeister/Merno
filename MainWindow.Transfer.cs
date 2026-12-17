@@ -32,6 +32,27 @@ public partial class MainWindow
         load.Click += (_, _) => Fire(ImportTransferAsync, "Перенос");
         _actionButtons.Add(save); _actionButtons.Add(load);
         sp.Children.Add(save); sp.Children.Add(load);
+
+        sp.Children.Add(new Border { Style = (Style)FindResource("RailDivider"), Margin = new Thickness(0, 16, 0, 16) });
+        sp.Children.Add(new TextBlock
+        {
+            Text = "КАСТОМНЫЙ КОНФИГ МАСТЕРА",
+            Style = (Style)FindResource("RailSecTitle"),
+            Margin = new Thickness(0, 0, 0, 8),
+            TextWrapping = TextWrapping.Wrap
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = Typo.Nbsp("Сохраните свой сценарий настройки из мастера в .json или загрузите готовый конфиг в пресет «Кастомный»."),
+            Style = (Style)FindResource("SubText")
+        });
+        var savePreset = new Button { Content = "Скачать конфиг мастера", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
+        var loadPreset = new Button { Content = "Загрузить конфиг в мастер", Style = (Style)FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6, 0, 0) };
+        savePreset.Click += (_, _) => ExportFirstRunPresetDialog();
+        loadPreset.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: true), "Кастомный конфиг");
+        _actionButtons.Add(savePreset); _actionButtons.Add(loadPreset);
+        sp.Children.Add(savePreset); sp.Children.Add(loadPreset);
+
         RowTransfer.Child = sp;
     }
 

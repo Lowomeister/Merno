@@ -11,6 +11,138 @@ namespace Merno;
 // Программы: каталог, поиск, заголовки групп и категории; общая строка программы AppRow (её используют и Компоненты, и Драйверы)
 public partial class MainWindow
 {
+    private static readonly Brush MoreIceBrush = CreateMoreIceBrush();
+
+    private static Brush CreateMoreIceBrush()
+    {
+        var b = new SolidColorBrush(Color.FromRgb(142, 212, 255));
+        b.Freeze();
+        return b;
+    }
+
+    private int _appsViewColumns = 3;
+    private int _runtimeViewColumns = 1;
+    private int _storeViewColumns = 1;
+    private int _unViewColumns = 1;
+
+    private Border MakeGroupedFlowSurface(out StackPanel stack, int forcedCols)
+    {
+        var fc = new FlowColumns { ForcedColumns = forcedCols, Gap = 10 };
+        stack = fc;
+        return new Border
+        {
+            Style = (Style)FindResource("GroupedSurface"),
+            Margin = new Thickness(0, 0, 0, 4),
+            SnapsToDevicePixels = true,
+            Child = fc
+        };
+    }
+
+    private static int CalcShowcaseColumns(int mode, double width) => mode switch
+    {
+        1 => 1,
+        2 => width >= 560 || width <= 0 ? 2 : 1,
+        _ => width >= 740 || width <= 0 ? 3 : width >= 500 ? 2 : 1
+    };
+
+    private void OnFlowViewChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton rb || rb.Tag is not string tag || !int.TryParse(tag, out int cols)) return;
+        if (rb.GroupName == "appsView")
+        {
+            _appsViewColumns = cols;
+            if (AppsList != null)
+            {
+                double w = AppsList.ActualWidth;
+                int actual = CalcShowcaseColumns(cols, w);
+                foreach (var g in AppsList.Children.OfType<System.Windows.Controls.Primitives.UniformGrid>())
+                    g.Columns = actual;
+            }
+            return;
+        }
+        FlowColumns? target = null;
+        switch (rb.GroupName)
+        {
+            case "runtimeView": _runtimeViewColumns = cols; target = RuntimeList; break;
+            case "storeView": _storeViewColumns = cols; target = StoreList; break;
+            case "unLayoutView": _unViewColumns = cols; target = UnList; break;
+        }
+        if (target == null) return;
+        target.ForcedColumns = cols;
+        foreach (var b in target.Children.OfType<Border>())
+            if (b.Child is FlowColumns fc) fc.ForcedColumns = cols;
+    }
+
+    private int _appsSortMode, _runtimeSortMode, _storeSortMode;
+
+    private void OnCatalogSortChanged(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded || sender is not RadioButton rb || rb.Tag is not string s || !int.TryParse(s, out int mode)) return;
+        switch (rb.GroupName)
+        {
+            case "appsSort":
+                if (_appsSortMode == mode) return;
+                _appsSortMode = mode;
+                if (_appsBuilt) RenderAppsCatalog();
+                break;
+            case "runtimeSort":
+                if (_runtimeSortMode == mode) return;
+                _runtimeSortMode = mode;
+                if (_runtimeBuilt) RenderRuntimeList();
+                break;
+            case "storeSort":
+                if (_storeSortMode == mode) return;
+                _storeSortMode = mode;
+                if (_storeBuilt) RenderStoreList();
+                break;
+        }
+    }
+
+    private void RenderAppsCatalog()
+    {
+        AppsList.Children.Clear();
+        _searchBox = new StackPanel();
+        AppsList.Children.Add(_searchBox);
+        if (!_wingetOk)
+            AppsList.Children.Add(WingetBanner(WingetSetup.Check()));
+        AppsCats.Children.Clear();
+        _appChecks.Clear();
+        var cmp = StringComparer.CurrentCultureIgnoreCase;
+
+        if (_appsSortMode == 0)
+        {
+            bool firstCat = true;
+            foreach (var grp in _appsAll.GroupBy(a => a.category))
+            {
+                string cat = grp.Key ?? "";
+                var head = GroupHeader(cat, grp.Count(), grp.Count(a => _appsInstalled.Contains(a.name)), firstCat);
+                firstCat = false;
+                AppsList.Children.Add(head);
+                AppsCats.Children.Add(CategoryLink(cat, grp.Count(), head));
+                var grid = MakeShowcaseGrid(forApps: true);
+                foreach (var a in grp) grid.Children.Add(AppRow(a, _appsInstalled.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
+                    register: cb => _appChecks[a.name] = cb, grouped: true, card: true));
+                AppsList.Children.Add(grid);
+            }
+        }
+        else
+        {
+            IEnumerable<AppItem> ordered = _appsSortMode switch
+            {
+                1 => _appsAll.OrderBy(a => a.name, cmp),
+                2 => _appsAll.OrderByDescending(a => a.name, cmp),
+                _ => _appsAll.OrderByDescending(a => _appsInstalled.Contains(a.name)).ThenBy(a => a.name, cmp)
+            };
+            string title = _appsSortMode switch { 1 => "Все программы (А–Я)", 2 => "Все программы (Я–А)", _ => "Все программы (по статусу)" };
+            AppsList.Children.Add(GroupHeader(title, _appsAll.Count, _appsAll.Count(a => _appsInstalled.Contains(a.name)), first: true));
+            var grid = MakeShowcaseGrid(forApps: true);
+            foreach (var a in ordered) grid.Children.Add(AppRow(a, _appsInstalled.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
+                register: cb => _appChecks[a.name] = cb, grouped: true, card: true));
+            AppsList.Children.Add(grid);
+        }
+        UpdateSelBars();
+    }
+
     private async Task BuildAppsAsync()
     {
         int gen = ++_genApps;
@@ -28,28 +160,9 @@ public partial class MainWindow
         _appsInstalled = installed;
         _appSel.IntersectWith(apps.Select(a => a.name));
         BuildAppsSelBar();
-        AppsList.Children.Clear();
-        _searchBox = new StackPanel();
-        AppsList.Children.Add(_searchBox);
-        if (!_wingetOk)
-            AppsList.Children.Add(WingetBanner(wgState));   // нет или старый winget — Merno поставит его сам
         AppSearch.IsEnabled = _wingetOk;
         SetOwn(BtnAppSearch, _wingetOk);
-        AppsCats.Children.Clear();
-        bool firstCat = true;
-        foreach (var grp in apps.GroupBy(a => a.category))
-        {
-            string cat = grp.Key ?? "";
-            var head = GroupHeader(cat, grp.Count(), grp.Count(a => installed.Contains(a.name)), firstCat);
-            firstCat = false;
-            AppsList.Children.Add(head);
-            AppsCats.Children.Add(CategoryLink(cat, grp.Count(), head));
-            var grid = MakeShowcaseGrid();
-            foreach (var a in grp) grid.Children.Add(AppRow(a, installed.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
-                register: cb => _appChecks[a.name] = cb, grouped: true, card: true));
-            AppsList.Children.Add(grid);
-        }
-        UpdateSelBars();
+        RenderAppsCatalog();
         _appsBuilt = true;
         if (_wingetOk) _ = BuildUpdatesCardAsync();
         else
@@ -494,6 +607,17 @@ public partial class MainWindow
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     ToolTip = u.Name
                 });
+                var noteTb = new TextBlock
+                {
+                    FontSize = 12,
+                    Foreground = B("Accent"),
+                    Opacity = 0.9,
+                    Margin = new Thickness(0, 2, 0, 0),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Visibility = Visibility.Collapsed
+                };
+                sp.Children.Add(noteTb);
+                _ = LoadReleaseHighlightIntoAsync(upd, noteTb);
                 if (!string.IsNullOrWhiteSpace(u.Id))
                 {
                     sp.Children.Add(new TextBlock
@@ -594,6 +718,19 @@ public partial class MainWindow
         AppUpdList.Children.Add(surface);
     }
 
+    private async Task LoadReleaseHighlightIntoAsync(Apps.WingetUpdate u, TextBlock target)
+    {
+        try
+        {
+            string? note = await Task.Run(() => Apps.GetReleaseHighlight(u.Id, u.To));
+            if (string.IsNullOrWhiteSpace(note)) return;
+            target.Text = note;
+            target.ToolTip = note;
+            target.Visibility = Visibility.Visible;
+        }
+        catch { }
+    }
+
     private async Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
@@ -669,16 +806,18 @@ public partial class MainWindow
     }
 
     /// <summary>Компактная адаптивная витрина программ: 3 колонки на широком экране, 2 на обычном, 1 на узком.</summary>
-    private static System.Windows.Controls.Primitives.UniformGrid MakeShowcaseGrid()
+    private System.Windows.Controls.Primitives.UniformGrid MakeShowcaseGrid(bool forApps = false)
     {
         var g = new System.Windows.Controls.Primitives.UniformGrid
         {
-            Columns = 3,
+            Columns = forApps ? CalcShowcaseColumns(_appsViewColumns, AppsList?.ActualWidth ?? 1200) : 3,
             Margin = new Thickness(0, 0, -8, 4)
         };
         g.SizeChanged += (_, e) =>
         {
-            int cols = e.NewSize.Width >= 1080 ? 3 : e.NewSize.Width >= 620 ? 2 : 1;
+            int cols = forApps
+                ? CalcShowcaseColumns(_appsViewColumns, e.NewSize.Width)
+                : (e.NewSize.Width >= 1080 ? 3 : e.NewSize.Width >= 620 ? 2 : 1);
             if (g.Columns != cols) g.Columns = cols;
         };
         return g;
@@ -799,6 +938,22 @@ public partial class MainWindow
         else
             Fire(() => LoadIcon(a, box), "Значок программы");
         return box;
+    }
+
+    private static string? BuildAppInfoTip(AppItem a, bool isInst)
+    {
+        var lines = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(a.category))
+            lines.Add("Раздел: " + a.category);
+        if (!string.IsNullOrWhiteSpace(a.winget))
+            lines.Add("Установка: через winget (" + a.winget + ")");
+        else if (!string.IsNullOrWhiteSpace(a.url))
+            lines.Add("Установка: с официального сайта");
+        if (isInst)
+            lines.Add("Статус: уже установлено на этом ПК");
+        else if (!string.IsNullOrWhiteSpace(a.url) && Uri.TryCreate(a.url, UriKind.Absolute, out var u))
+            lines.Add("Сайт: " + u.Host.Replace("www.", "", StringComparison.OrdinalIgnoreCase));
+        return lines.Count > 0 ? string.Join("\n", lines) : null;
     }
 
     private Border AppRow(AppItem a, bool isInst, string siteLabel, List<(AppItem App, Action? MarkDone)>? track = null, string installLabel = "Установить", bool removable = false, bool showUninstall = false,
@@ -944,7 +1099,8 @@ public partial class MainWindow
             }
             else
             {
-                var more = new Button { Content = "", FontFamily = (FontFamily)FindResource("Icons"), Style = (Style)FindResource("Ghost"), Width = 24, Height = 24, MinHeight = 0, Padding = new Thickness(0), Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Ещё" };
+                var more = new Button { Content = "\uE712", FontFamily = (FontFamily)FindResource("Icons"), Style = (Style)FindResource("Ghost"), Width = 24, Height = 24, MinHeight = 0, Padding = new Thickness(0), Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Ещё" };
+                if (ActiveTheme.IsNewYear) more.Foreground = MoreIceBrush;
                 var menu = new ContextMenu();
                 var mi = new MenuItem { Header = siteLabel == "Сайт" ? "Открыть сайт программы" : siteLabel };
                 mi.Click += (_, _) => Sh.Open(url);
@@ -1017,8 +1173,7 @@ public partial class MainWindow
                     TextWrapping = TextWrapping.NoWrap
                 });
             }
-            string tip = string.IsNullOrEmpty(cardSub) ? (a.name ?? "") : $"{a.name}\n{cardSub}";
-            row.ToolTip = tip;
+            row.ToolTip = BuildAppInfoTip(a, isInst);
 
             tile.Children.Add(info);
             row.Child = tile;
@@ -1058,7 +1213,7 @@ public partial class MainWindow
                 FontSize = 12,
                 Foreground = B("Sub")
             });
-            row.ToolTip = string.IsNullOrEmpty(a.name) ? sub : $"{a.name}\n{sub}";
+            row.ToolTip = BuildAppInfoTip(a, isInst);
         }
         // «★ Проверено» и «Установлено» не сжимаются: раньше них ужимается название
         var trusted = a.trusted ? TagText("★ Проверено", "Accent") : null;
@@ -1078,9 +1233,9 @@ public partial class MainWindow
                     Opacity = 0.82,
                     Margin = new Thickness(0, 1, 0, 0),
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap,
-                    ToolTip = sub
+                    TextWrapping = TextWrapping.NoWrap
                 });
+                row.ToolTip = BuildAppInfoTip(a, isInst);
             }
             else
             {

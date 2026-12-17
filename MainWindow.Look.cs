@@ -23,6 +23,7 @@ public partial class MainWindow
     {
         ("smooth", "Плавный", "Сглаженный логотип", "logo.png"),
         ("pixel", "Пиксельный", "Чёткий пиксель-арт", "logo-pixel.png"),
+        ("tangerine", "Мандаринка", "Новогодний значок", "logo-tangerine.png"),
     };
 
     /// <summary>Выбранный значок; неизвестное значение — базовый.</summary>
@@ -54,14 +55,389 @@ public partial class MainWindow
     private BitmapSource? CurrentLogo()
     {
         var b = BaseLogo();
-        return ActiveTheme.IsBase ? b : ActiveTheme.Logo(b);
+        return (ActiveTheme.IsBase || LogoId == "tangerine") ? b : ActiveTheme.Logo(b);
     }
 
     /// <summary>Значок в цветах темы: в меню, в «Настройках» и на панели задач.</summary>
     private void ApplyThemeLogo()
     {
         SetLogos();
+        InitAppSnow();
         BtnLookRestart.Click += (_, _) => RestartMerno();
+    }
+
+    private static readonly Brush[] SnowFadeBrushes = CreateFadeBrushes(240, 250, 255);
+    private static readonly Brush[] SnowGlowBrushes = CreateFadeBrushes(185, 228, 255, maxAlpha: 96);
+
+    private static Brush[] CreateFadeBrushes(byte r, byte g, byte b, byte maxAlpha = 224)
+    {
+        var arr = new Brush[8];
+        for (int i = 0; i < arr.Length; i++)
+        {
+            byte a = (byte)(12 + (maxAlpha - 12) * i / (arr.Length - 1));
+            var br = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            br.Freeze();
+            arr[i] = br;
+        }
+        return arr;
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _appSnowTimer;
+    private long _appSnowLastTs;
+    private int _appSnowBurstSeed;
+    private SnowBurstOverlay? _snowBurstOverlay;
+    private readonly List<(System.Windows.Shapes.Ellipse Flake, TranslateTransform Tx, double XRatio, double Y, double SpeedY, double DriftPhase, double DriftAmp)> _appSnow = new();
+    private bool _appSnowClickHooked;
+
+    private void InitAppSnow()
+    {
+        if (AppSnowLayer == null) return;
+        StopAppSnowRendering();
+        _appSnow.Clear();
+        _snowBurstOverlay = null;
+        AppSnowLayer.Children.Clear();
+
+        if (!_appSnowClickHooked)
+        {
+            _appSnowClickHooked = true;
+            AddHandler(PreviewMouseLeftButtonDownEvent, new System.Windows.Input.MouseButtonEventHandler(OnWindowMouseDownSnowBurst), handledEventsToo: true);
+            EventManager.RegisterClassHandler(typeof(Button), FrameworkElement.LoadedEvent, new RoutedEventHandler(OnButtonLoadedSnowCap));
+            Closed += (_, _) => StopAppSnowRendering();
+        }
+
+        if (!ActiveTheme.IsNewYear)
+        {
+            AppSnowLayer.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        AppSnowLayer.Visibility = Visibility.Visible;
+
+        for (int i = 0; i < 24; i++)
+        {
+            double sz = 2.2 + (i % 4) * 0.7;
+            var tx = new TranslateTransform(0, -10);
+            var el = new System.Windows.Shapes.Ellipse
+            {
+                Width = sz,
+                Height = sz,
+                Fill = SnowFadeBrushes[6],
+                Opacity = 0.28 + (i % 5) * 0.08,
+                RenderTransform = tx
+            };
+            double xRatio = ((i * 73 + 19) % 100) / 100.0;
+            double y = (i * 47) % 700;
+            double speedY = 28.0 + (i % 5) * 9.0;
+            AppSnowLayer.Children.Add(el);
+            _appSnow.Add((el, tx, xRatio, y, speedY, i * 0.9, 8.0 + (i % 3) * 5.0));
+        }
+
+        _snowBurstOverlay = new SnowBurstOverlay();
+        AppSnowLayer.Children.Add(_snowBurstOverlay);
+
+        _appSnowLastTs = System.Diagnostics.Stopwatch.GetTimestamp();
+        _appSnowTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(24) // ~42 FPS без нагрузки на UI-поток
+        };
+        _appSnowTimer.Tick += OnAppSnowTick;
+        _appSnowTimer.Start();
+    }
+
+    private void StopAppSnowRendering()
+    {
+        _appSnowTimer?.Stop();
+        _appSnowTimer = null;
+    }
+
+    private void OnAppSnowTick(object? sender, EventArgs e)
+    {
+        if (WindowState == WindowState.Minimized || AppSnowLayer == null || AppSnowLayer.ActualWidth <= 0 || AppSnowLayer.ActualHeight <= 0) return;
+
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        double dt = Math.Min(0.05, (now - _appSnowLastTs) / (double)System.Diagnostics.Stopwatch.Frequency);
+        _appSnowLastTs = now;
+        if (dt <= 0) return;
+
+        double w = AppSnowLayer.ActualWidth;
+        double h = AppSnowLayer.ActualHeight;
+        for (int i = 0; i < _appSnow.Count; i++)
+        {
+            var f = _appSnow[i];
+            f.Y += f.SpeedY * dt;
+            f.DriftPhase += dt * 1.4;
+            if (f.Y > h + 6) f.Y = -6;
+            f.Tx.X = f.XRatio * w + Math.Sin(f.DriftPhase) * f.DriftAmp;
+            f.Tx.Y = f.Y;
+            _appSnow[i] = f;
+        }
+
+        _snowBurstOverlay?.Step(dt);
+    }
+
+    private void OnWindowMouseDownSnowBurst(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (!ActiveTheme.IsNewYear || _easterPlaying || _snowBurstOverlay == null || AppSnowLayer == null || AppSnowLayer.Visibility != Visibility.Visible) return;
+
+        Point origin = e.GetPosition(AppSnowLayer);
+        if (origin.X < 0 || origin.Y < 0 || origin.X > AppSnowLayer.ActualWidth || origin.Y > AppSnowLayer.ActualHeight) return;
+
+        _snowBurstOverlay.Spawn(origin.X, origin.Y, ++_appSnowBurstSeed);
+    }
+
+    private sealed class SnowBurstOverlay : FrameworkElement
+    {
+        private struct Particle
+        {
+            public bool Active;
+            public bool Fluffy;
+            public double X, Y, Vx, Vy, Size, Age, Life, Phase;
+        }
+
+        private readonly Particle[] _pool = new Particle[72];
+        private int _cursor;
+        private bool _hasActive;
+
+        public SnowBurstOverlay()
+        {
+            IsHitTestVisible = false;
+        }
+
+        public void Spawn(double x, double y, int seed)
+        {
+            _hasActive = true;
+            const int count = 12;
+            double baseAngle = (seed * 0.73) % (Math.PI * 2.0);
+            for (int i = 0; i < count; i++)
+            {
+                // Deterministic pseudo-random per flake (zero allocations)
+                uint h = (uint)(seed * 73856093 ^ i * 19349663 ^ 0x9E3779B9);
+                h ^= h >> 13;
+                h *= 1274126177u;
+                double r1 = (h & 0xFFFF) / 65535.0;
+                double r2 = ((h >> 16) & 0xFFFF) / 65535.0;
+
+                double angle = baseAngle + (i * (Math.PI * 2.0 / count)) + (r1 - 0.5) * 0.42;
+                double speed = 28.0 + r2 * 52.0;
+                double spawnRadius = 1.5 + r1 * 4.5;
+                bool fluffy = (i % 3 == 0);
+
+                _pool[_cursor] = new Particle
+                {
+                    Active = true,
+                    Fluffy = fluffy,
+                    X = x + Math.Cos(angle) * spawnRadius,
+                    Y = y + Math.Sin(angle) * spawnRadius,
+                    Vx = Math.Cos(angle) * speed,
+                    Vy = Math.Sin(angle) * speed - (18.0 + r1 * 22.0),
+                    Size = fluffy ? (2.1 + r2 * 1.1) : (1.2 + r2 * 0.9),
+                    Age = 0,
+                    Life = 0.46 + r1 * 0.34,
+                    Phase = r2 * Math.PI * 2.0
+                };
+                _cursor = (_cursor + 1) % _pool.Length;
+            }
+            InvalidateVisual();
+        }
+
+        public void Step(double dt)
+        {
+            if (!_hasActive) return;
+            bool any = false;
+            double drag = Math.Max(0.0, 1.0 - 2.3 * dt);
+            for (int i = 0; i < _pool.Length; i++)
+            {
+                if (!_pool[i].Active) continue;
+                _pool[i].Age += dt;
+                if (_pool[i].Age >= _pool[i].Life)
+                {
+                    _pool[i].Active = false;
+                    continue;
+                }
+                any = true;
+                _pool[i].Vx *= drag;
+                _pool[i].Vy = Math.Min(85.0, _pool[i].Vy + 115.0 * dt);
+                _pool[i].X += (_pool[i].Vx + Math.Sin(_pool[i].Age * 8.5 + _pool[i].Phase) * 14.0) * dt;
+                _pool[i].Y += _pool[i].Vy * dt;
+            }
+            _hasActive = any;
+            InvalidateVisual();
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            if (!_hasActive) return;
+            for (int i = 0; i < _pool.Length; i++)
+            {
+                var p = _pool[i];
+                if (!p.Active) continue;
+                double progress = p.Age / p.Life;
+                double fade = 1.0 - progress * progress;
+                int level = Math.Clamp((int)(fade * 7.99), 0, 7);
+                double r = p.Size * (1.0 - progress * 0.25);
+                var pt = new Point(p.X, p.Y);
+                if (p.Fluffy)
+                    dc.DrawEllipse(SnowGlowBrushes[level], null, pt, r * 1.9, r * 1.9);
+                dc.DrawEllipse(SnowFadeBrushes[level], null, pt, r, r);
+            }
+        }
+    }
+
+    private void OnButtonLoadedSnowCap(object sender, RoutedEventArgs e)
+    {
+        if (!ActiveTheme.IsNewYear || sender is not Button btn || !btn.IsVisible) return;
+        if (!btn.IsDescendantOf(this)) return;
+        if (btn.Content is not string txt || txt is not ("Установить" or "Удалить" or "Начать настройку")) return;
+
+        var layer = System.Windows.Documents.AdornerLayer.GetAdornerLayer(btn);
+        if (layer == null) return;
+        var existing = layer.GetAdorners(btn);
+        if (existing != null && existing.OfType<SnowCapAdorner>().Any()) return;
+        layer.Add(new SnowCapAdorner(btn));
+    }
+
+    private sealed class SnowCapAdorner : System.Windows.Documents.Adorner
+    {
+        private static readonly Brush SnowBrush = CreateSnowBrush();
+        private double _cachedW;
+        private StreamGeometry? _cachedGeom;
+
+        private static Brush CreateSnowBrush()
+        {
+            var b = new LinearGradientBrush(
+                Color.FromArgb(238, 248, 252, 255),
+                Color.FromArgb(215, 200, 232, 250),
+                new Point(0, 0),
+                new Point(0, 1));
+            b.Freeze();
+            return b;
+        }
+
+        public SnowCapAdorner(UIElement adornedElement) : base(adornedElement)
+        {
+            IsHitTestVisible = false;
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            double w = AdornedElement.RenderSize.Width;
+            if (w < 36) return;
+
+            if (_cachedGeom == null || Math.Abs(_cachedW - w) > 0.5)
+            {
+                _cachedW = w;
+                var geom = new StreamGeometry();
+                using (var ctx = geom.Open())
+                {
+                    ctx.BeginFigure(new Point(3, 1.5), true, true);
+                    ctx.QuadraticBezierTo(new Point(6, 0), new Point(12, 0), true, false);
+                    ctx.LineTo(new Point(w - 12, 0), true, false);
+                    ctx.QuadraticBezierTo(new Point(w - 6, 0), new Point(w - 3, 1.5), true, false);
+                    ctx.BezierTo(
+                        new Point(w * 0.72, 3.8),
+                        new Point(w * 0.42, 1.8),
+                        new Point(w * 0.22, 3.2),
+                        true, false);
+                    ctx.QuadraticBezierTo(new Point(w * 0.1, 3.6), new Point(3, 1.5), true, false);
+                }
+                geom.Freeze();
+                _cachedGeom = geom;
+            }
+            dc.DrawGeometry(SnowBrush, null, _cachedGeom);
+        }
+    }
+
+    private bool _easterPlaying;
+    private int _easterLogoClicks;
+    private long _easterLastClickTs;
+
+    private bool OnNewYearLogoClick()
+    {
+        if (_easterPlaying) return true;
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_easterLastClickTs != 0 && (now - _easterLastClickTs) / (double)System.Diagnostics.Stopwatch.Frequency > 3.0)
+            _easterLogoClicks = 0;
+
+        _easterLastClickTs = now;
+        _easterLogoClicks++;
+        if (_easterLogoClicks < 5)
+        {
+            if (_easterLogoClicks >= 3)
+                SetStatus($"Ещё {5 - _easterLogoClicks}…");
+            return false;
+        }
+
+        _easterLogoClicks = 0;
+        TriggerNewYearSnowballEasterEgg();
+        return true;
+    }
+
+    private void TriggerNewYearSnowballEasterEgg()
+    {
+        if (_easterPlaying || Content is not Grid rootGrid) return;
+        var sheet = LoadLogo("easter-snowball.png");
+        if (sheet == null) return;
+
+        _easterPlaying = true;
+        const int frameCount = 27;
+        const int frameSize = 128;
+
+        var overlay = new Grid
+        {
+            Background = new SolidColorBrush(Color.FromArgb(95, 6, 12, 20)),
+            IsHitTestVisible = true,
+            Opacity = 0
+        };
+        Grid.SetRow(overlay, 0);
+        Grid.SetRowSpan(overlay, Math.Max(1, rootGrid.RowDefinitions.Count));
+        Panel.SetZIndex(overlay, 9999);
+
+        var scaleTx = new ScaleTransform(0.75, 0.75);
+        var img = new Image
+        {
+            Width = 220,
+            Height = 220,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            RenderTransformOrigin = new Point(0.5, 0.5),
+            RenderTransform = scaleTx,
+            Source = new CroppedBitmap(sheet, new Int32Rect(0, 0, frameSize, frameSize))
+        };
+        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.NearestNeighbor);
+        overlay.Children.Add(img);
+        rootGrid.Children.Add(overlay);
+
+        var easeOut = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+        overlay.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+        scaleTx.BeginAnimation(ScaleTransform.ScaleXProperty, new System.Windows.Media.Animation.DoubleAnimation(0.75, 1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = easeOut });
+        scaleTx.BeginAnimation(ScaleTransform.ScaleYProperty, new System.Windows.Media.Animation.DoubleAnimation(0.75, 1.0, TimeSpan.FromMilliseconds(220)) { EasingFunction = easeOut });
+
+        int frame = 0;
+        double baseLeft = Left;
+        var timer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(68)
+        };
+        timer.Tick += (_, _) =>
+        {
+            frame++;
+            if (frame < frameCount)
+            {
+                img.Source = new CroppedBitmap(sheet, new Int32Rect(frame * frameSize, 0, frameSize, frameSize));
+                // Лёгкая встряска окна при попадании снежка в экран
+                if (frame == 18) Left = baseLeft - 9;
+                else if (frame == 19) Left = baseLeft + 9;
+                else if (frame == 20) Left = baseLeft - 5;
+                else if (frame == 21) Left = baseLeft;
+                return;
+            }
+
+            timer.Stop();
+            App.ForceExit = true;
+            Application.Current.Shutdown();
+        };
+        Closed += (_, _) => timer.Stop();
+        timer.Start();
     }
 
     private void SetLogos()
@@ -80,7 +456,7 @@ public partial class MainWindow
         _settings.Logo = id; _settings.Save();
         try { SetLogos(); } catch (Exception ex) { Log.Skip("Значок: " + ex.Message); }
         try { if (_tray != null) { var (icon, owns) = LoadTrayIcon(); _tray.SetIcon(icon, owns); } } catch (Exception ex) { Log.Skip("Значок трея: " + ex.Message); }
-        BuildLook();
+        BuildIconChoice();
         SetStatus($"Значок: {Icons.First(i => i.Id == id).Name.ToLowerInvariant()}");
     }
 
@@ -126,7 +502,7 @@ public partial class MainWindow
         foreach (var (id, name, hint, file) in Icons)
         {
             var src = LoadLogo(file);
-            if (src != null && !ActiveTheme.IsBase) src = ActiveTheme.Logo(src);
+            if (src != null && !ActiveTheme.IsBase && id != "tangerine") src = ActiveTheme.Logo(src);
 
             // Миниатюрная полоска заголовка окна: [значок] Merno  ─ □ ×
             var bar = new Border
@@ -219,7 +595,8 @@ public partial class MainWindow
     {
         LookList.Children.Clear();
         var chosen = _settings?.Theme ?? ActiveTheme.Id;
-        var baseLogo = BaseLogo();
+        var classicLogo = LoadLogo(LogoId == "pixel" ? "logo-pixel.png" : "logo.png");
+        var tangerineLogo = LoadLogo("logo-tangerine.png");
         foreach (var t in Theme.All)
         {
             SolidColorBrush P(string hex)
@@ -280,7 +657,7 @@ public partial class MainWindow
             topDock.Children.Add(searchPill);
 
             var topLeft = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Stretch };
-            var logo = new Image { Source = t.Logo(baseLogo), Width = 11, Height = 11, VerticalAlignment = VerticalAlignment.Center };
+            var logo = new Image { Source = t.IsNewYear ? tangerineLogo : t.Logo(classicLogo), Width = 11, Height = 11, VerticalAlignment = VerticalAlignment.Center };
             RenderOptions.SetBitmapScalingMode(logo, BitmapScalingMode.HighQuality);
             topLeft.Children.Add(logo);
             topLeft.Children.Add(new Border { Width = 18, Height = 3.5, CornerRadius = new CornerRadius(1.5), Background = cText, Margin = new Thickness(5, 0, 11, 0), VerticalAlignment = VerticalAlignment.Center });
@@ -425,6 +802,8 @@ public partial class MainWindow
         // смена темы пересоздаёт окно: новое не знало бы о фоновой установке и не показало бы её ход
         if (BlockedByWinInstall("Смените тему")) return;
         _settings.Theme = id;
+        if (id == "newyear") _settings.Logo = "tangerine";
+        else if (_settings.Logo == "tangerine") _settings.Logo = "smooth";
         _settings.Save();
         if (!ApplyThemeLive(id))
         {

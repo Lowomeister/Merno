@@ -112,14 +112,14 @@ public partial class MainWindow
 
         var pageAppUpdates = FindName("PageAppUpdates") as FrameworkElement;
 
-        bool isOverview = page == PageHome || page == PageSystem || page == PageFirstRun;
+        bool isOverview = page == PageHome || page == PageFirstRun;
         bool isDisk = page == PageClean;
         bool isApps = page == PageApps
             || (pageAppUpdates != null && page == pageAppUpdates)
             || page == PageRuntime
             || page == PageUninstall
             || page == PageStore;
-        bool isSystem = page == PageStartup || page == PageDrivers || page == PageTweaks || page == PageMenu;
+        bool isSystem = page == PageSystem || page == PageStartup || page == PageDrivers || page == PageTweaks || page == PageMenu;
         bool isTools = page == PageTools || page == PageQuick || page == PageRollback || page == PageLog;
 
         _hubSync = true;
@@ -175,7 +175,6 @@ public partial class MainWindow
 
         if (isApps)
         {
-            AddSubNavTitle("ПРОГРАММЫ");
             AddSubNavItem("Каталог", p => p == PageApps, page, () => ShowPage(PageApps));
             AddSubNavItem(
                 "Обновления",
@@ -189,7 +188,7 @@ public partial class MainWindow
         }
         else if (isSystem)
         {
-            AddSubNavTitle("СИСТЕМА");
+            AddSubNavItem("Мой компьютер", p => p == PageSystem, page, () => ShowPage(PageSystem));
             AddSubNavItem("Автозагрузка", p => p == PageStartup, page, () => ShowPage(PageStartup));
             AddSubNavItem("Драйверы", p => p == PageDrivers && DrvTabWin.IsChecked != true, page, () =>
             {
@@ -209,22 +208,11 @@ public partial class MainWindow
         }
         else if (isTools)
         {
-            AddSubNavTitle("ИНСТРУМЕНТЫ");
             AddSubNavItem("Восстановление", p => p == PageTools, page, () => ShowPage(PageTools));
             AddSubNavItem("Быстрый доступ", p => p == PageQuick, page, () => ShowPage(PageQuick));
             AddSubNavItem("Откат изменений", p => p == PageRollback, page, () => ShowPage(PageRollback));
             AddSubNavItem("Журнал", p => p == PageLog, page, () => ShowPage(PageLog));
         }
-    }
-
-    private void AddSubNavTitle(string text)
-    {
-        HubSubNavList.Children.Add(new TextBlock
-        {
-            Text = text,
-            Style = (Style)FindResource("RailSecTitle"),
-            Margin = new Thickness(12, 0, 0, 10)
-        });
     }
 
     private void AddSubNavItem(string label, Func<FrameworkElement, bool> isActive, FrameworkElement currentPage, Action onSelect, bool withUpdatesBadge = false)

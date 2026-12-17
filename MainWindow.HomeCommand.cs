@@ -64,7 +64,11 @@ public partial class MainWindow
             int cols = e.NewSize.Width < 560 ? 2 : 3;
             if (QaGrid.Columns != cols) QaGrid.Columns = cols;
         };
-        HomeRootGrid.SizeChanged += (_, e) => ApplyHomeResponsiveLayout(e.NewSize.Width);
+        HomeRootGrid.SizeChanged += (_, e) =>
+        {
+            if (e.WidthChanged && !_homeSplitterDragging)
+                ApplyHomeResponsiveLayout(e.NewSize.Width);
+        };
         PendingBox.IsVisibleChanged += (_, _) =>
         {
             if (!_homeChecked && !_settings.CheckDismissed && CheckResults.Visibility != Visibility.Visible)
@@ -80,6 +84,22 @@ public partial class MainWindow
             RefreshHomeStatusFromCache();
         };
 
+        HomeSplitter.DragStarted += (_, _) => _homeSplitterDragging = true;
+        HomeSplitter.DragDelta += (_, _) =>
+        {
+            if (HomeRightCol.Width.IsAbsolute) _homeUserRightW = HomeRightCol.Width.Value;
+        };
+        HomeSplitter.DragCompleted += (_, _) =>
+        {
+            _homeSplitterDragging = false;
+            if (HomeRightCol.Width.IsAbsolute) _homeUserRightW = HomeRightCol.Width.Value;
+        };
+        HomeSplitter.MouseDoubleClick += (_, _) =>
+        {
+            _homeUserRightW = null;
+            ApplyHomeResponsiveLayout(HomeRootGrid.ActualWidth > 0 ? HomeRootGrid.ActualWidth : PageHome.ActualWidth);
+        };
+
         RenderHomeUpdates();
         Loaded += (_, _) =>
         {
@@ -88,10 +108,16 @@ public partial class MainWindow
         };
     }
 
+    private double? _homeUserRightW;
+    private bool _homeSplitterDragging;
+
     private void ApplyHomeResponsiveLayout(double width)
     {
-        if (width <= 0) return;
-        double rightW = width < 960 ? 300 : width >= 1440 ? 368 : 336;
+        if (width <= 0 || _homeSplitterDragging) return;
+        double maxRight = Math.Max(260, Math.Min(540, width - 420 - 8));
+        HomeRightCol.MaxWidth = maxRight;
+        double desired = _homeUserRightW ?? (width < 960 ? 300 : width >= 1440 ? 368 : 336);
+        double rightW = Math.Clamp(desired, 260, maxRight);
         if (Math.Abs(HomeRightCol.Width.Value - rightW) > 1)
             HomeRightCol.Width = new GridLength(rightW);
 
@@ -140,10 +166,13 @@ public partial class MainWindow
         Step1Text.Text = parts.Count > 0 ? string.Join(" · ", parts) : s.OneLine();
     }
 
+    private readonly HashSet<string> _homeHiddenUpdates = new(StringComparer.OrdinalIgnoreCase);
+
     private async Task RefreshHomeUpdatesAsync(bool force)
     {
         if (HomeUpdatesList == null) return;
         if (_homeUpdChecking || _updRunning) return;
+        if (force) _homeHiddenUpdates.Clear();
         if (!force && _updLast != null)
         {
             RenderHomeUpdates();
@@ -195,14 +224,12 @@ public partial class MainWindow
     {
         if (_updLast == null) return (new List<Apps.WingetUpdate>(), 0);
         var stuckMap = _settings.UpdStuck;
-        if (stuckMap == null || stuckMap.Count == 0)
-            return (_updLast.ToList(), 0);
-
         var updatable = new List<Apps.WingetUpdate>(_updLast.Count);
         int stuck = 0;
         foreach (var u in _updLast)
         {
-            if (stuckMap.TryGetValue(u.Id, out var fromVer) && string.Equals(fromVer, u.From, StringComparison.Ordinal))
+            if (_homeHiddenUpdates.Contains(u.Id)) continue;
+            if (stuckMap != null && stuckMap.TryGetValue(u.Id, out var fromVer) && string.Equals(fromVer, u.From, StringComparison.Ordinal))
                 stuck++;
             else
                 updatable.Add(u);
@@ -321,6 +348,7 @@ public partial class MainWindow
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            var leftSp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             var nameTb = new TextBlock
             {
                 Text = u.Name,
@@ -330,8 +358,20 @@ public partial class MainWindow
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            Grid.SetColumn(nameTb, 0);
-            rowGrid.Children.Add(nameTb);
+            leftSp.Children.Add(nameTb);
+            var noteTb = new TextBlock
+            {
+                FontSize = 12,
+                Foreground = B("Accent"),
+                Opacity = 0.9,
+                Margin = new Thickness(0, 2, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Visibility = Visibility.Collapsed
+            };
+            leftSp.Children.Add(noteTb);
+            Grid.SetColumn(leftSp, 0);
+            rowGrid.Children.Add(leftSp);
+            _ = LoadReleaseHighlightIntoAsync(u, noteTb);
 
             var right = new StackPanel
             {
@@ -350,12 +390,34 @@ public partial class MainWindow
             verTb.Inlines.Add(new Run($"{u.From} → ") { Foreground = B("Sub") });
             verTb.Inlines.Add(new Run(u.To) { Foreground = B("Accent"), FontWeight = FontWeights.SemiBold });
             right.Children.Add(verTb);
+
+            var updItem = u;
+            var hideBtn = new Button
+            {
+                Content = "Скрыть",
+                Style = (Style)FindResource("Ghost"),
+                FontSize = 12,
+                MinHeight = 24,
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Скрыть до следующей проверки"
+            };
+            hideBtn.Click += (_, e) =>
+            {
+                e.Handled = true;
+                _homeHiddenUpdates.Add(updItem.Id);
+                RenderHomeUpdates();
+                SetStatus($"«{updItem.Name}» скрыто до следующей проверки");
+            };
+            right.Children.Add(hideBtn);
+
             right.Children.Add(new TextBlock
             {
                 Text = "›",
                 FontSize = 14,
                 Foreground = B("Sub"),
-                Margin = new Thickness(10, -1, 0, 0),
+                Margin = new Thickness(6, -1, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center
             });
             Grid.SetColumn(right, 1);
@@ -565,6 +627,8 @@ public partial class MainWindow
             QaRecycleSub.Text = _adviceRecycle > 0 ? $"{Sh.Size(_adviceRecycle)} · очистить" : "Очистить";
     }
 
+    private int? _driversHealthSev;
+
     private async Task RefreshHomeInspectorAsync()
     {
         if (HomeDisksList == null || HomeStatusList == null) return;
@@ -599,7 +663,8 @@ public partial class MainWindow
                     {
                         var bin = _clean.FirstOrDefault(c => c.Recycle);
                         if (bin != null) try { binSize = Cleaner.Measure(bin); } catch { }
-                    });
+                    },
+                    () => { try { if (_driversHealthSev == null) _driversHealthSev = Drivers.Problems().Count > 0 ? 2 : 0; } catch { } });
             });
 
             _homeTemps = temps;
@@ -803,23 +868,24 @@ public partial class MainWindow
 
         var gpu = temps?.Items.FirstOrDefault(i => i.Gpu);
         if (gpu != null)
-            AddRow("Видеокарта", gpu.C.HasValue ? $"{gpu.Name ?? "GPU"} · {gpu.C} °C" : (gpu.Name ?? "GPU"), onClick: () => HomeTabPc.IsChecked = true);
+            AddRow("Видеокарта", gpu.C.HasValue ? $"{gpu.Name ?? "GPU"} · {gpu.C} °C" : (gpu.Name ?? "GPU"), onClick: () => ShowPage(PageSystem));
         else if (!string.IsNullOrWhiteSpace(_ctx.S?.Gpu))
-            AddRow("Видеокарта", _ctx.S.Gpu, onClick: () => HomeTabPc.IsChecked = true);
+            AddRow("Видеокарта", _ctx.S.Gpu, onClick: () => ShowPage(PageSystem));
 
         string drvText;
         Brush drvBrush;
-        if (!_health.TryGetValue("drivers", out var dh))
+        int? drvSev = _health.TryGetValue("drivers", out var dh) ? dh.Sev : _driversHealthSev;
+        if (!drvSev.HasValue)
         {
             drvText = "Не проверено";
             drvBrush = B("Sub");
         }
-        else if (dh.Sev >= 2)
+        else if (drvSev.Value >= 2)
         {
             drvText = "Есть проблемы";
             drvBrush = B("Bad");
         }
-        else if (dh.Sev == 1)
+        else if (drvSev.Value == 1)
         {
             drvText = "Есть совет";
             drvBrush = B("Warn");

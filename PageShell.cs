@@ -59,6 +59,7 @@ public class PageShell : Grid
     public static void SetPart(UIElement e, ShellPart v) => e.SetValue(PartProperty, v);
 
     public bool Scrolling { get; set; } = true;
+    public bool Resizable { get; set; } = true;
 
     private bool _sideHidden;
     /// <summary>Спрятать правый инспектор (например, вкладки «Внешний вид» и «Связь» в «Настройках») — основная колонка во всю ширину.</summary>
@@ -78,6 +79,7 @@ public class PageShell : Grid
     public event Action<ShellMode>? ModeChanged;
 
     private readonly ColumnDefinition _main = new() { Width = new GridLength(1, GridUnitType.Star) };
+    private readonly ColumnDefinition _splitterCol = new() { Width = GridLength.Auto };
     private readonly ColumnDefinition _side = new() { Width = new GridLength(336) };
     private readonly RowDefinition _rTop = new() { Height = new GridLength(1, GridUnitType.Star) };
     private readonly RowDefinition _rUnder = new() { Height = GridLength.Auto };
@@ -92,9 +94,11 @@ public class PageShell : Grid
     private Grid? _g;
     private Grid? _leftHost;
     private Border? _railHost;
+    private GridSplitter? _splitter;
     private ScrollViewer? _sideSv;
     private Grid L => _g ?? this;
     private bool _whole;
+    private double? _userSideWidth;
 
     public PageShell()
     {
@@ -218,6 +222,7 @@ public class PageShell : Grid
         g.ColumnDefinitions.Clear();
         g.RowDefinitions.Clear();
         g.ColumnDefinitions.Add(_main);
+        g.ColumnDefinitions.Add(_splitterCol);
         g.ColumnDefinitions.Add(_side);
         g.RowDefinitions.Add(_rTop);
         g.RowDefinitions.Add(_rUnder);
@@ -229,8 +234,55 @@ public class PageShell : Grid
         if (_railHost != null)
         {
             SetRow(_railHost, 0);
-            SetColumn(_railHost, 1);
+            SetColumn(_railHost, 2);
             g.Children.Add(_railHost);
+
+            if (Resizable)
+            {
+                _splitter = new GridSplitter
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Stretch,
+                    Width = 8,
+                    Margin = new Thickness(0),
+                    ResizeDirection = GridResizeDirection.Columns,
+                    ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+                    ShowsPreview = false,
+                    Cursor = Cursors.SizeWE,
+                    Visibility = _sideHidden ? Visibility.Collapsed : Visibility.Visible,
+                    ToolTip = "Потяните, чтобы изменить ширину панели (двойной клик — сброс)"
+                };
+                if (TryFindResource("PanelSplitter") is Style splitterStyle)
+                    _splitter.Style = splitterStyle;
+                _splitter.DragStarted += (_, _) => _splitterDragging = true;
+                _splitter.DragDelta += (_, _) =>
+                {
+                    if (_side.Width.IsAbsolute)
+                    {
+                        _userSideWidth = _side.Width.Value;
+                        _lastSideW = _userSideWidth.Value;
+                    }
+                };
+                _splitter.DragCompleted += (_, _) =>
+                {
+                    _splitterDragging = false;
+                    if (_side.Width.IsAbsolute)
+                    {
+                        _userSideWidth = _side.Width.Value;
+                        _lastSideW = _userSideWidth.Value;
+                    }
+                };
+                _splitter.MouseDoubleClick += (_, _) =>
+                {
+                    _userSideWidth = null;
+                    _lastSideW = double.NaN;
+                    Relayout();
+                };
+                SetRow(_splitter, 0);
+                SetColumn(_splitter, 1);
+                Panel.SetZIndex(_splitter, 100);
+                g.Children.Add(_splitter);
+            }
         }
     }
 
@@ -243,13 +295,14 @@ public class PageShell : Grid
     }
 
     private bool _dirty;
+    private bool _splitterDragging;
     private ShellMode? _lastMode;
     private bool? _lastCompact, _lastNoSide, _lastWhole;
     private double _lastPadX = double.NaN, _lastSideW = double.NaN;
 
     private void Relayout()
     {
-        if (!_built || _host == null || _leftHost == null) return;
+        if (!_built || _host == null || _leftHost == null || _splitterDragging) return;
         // Скрытая страница не перекладывается: иначе при растягивании окна все уже открытые
         // разделы вставали бы в очередь раскладки WPF и мерились заново.
         // Переложим, когда страницу покажут.
@@ -265,7 +318,10 @@ public class PageShell : Grid
         bool noSide = _sideHidden || _railHost == null;
         bool whole = narrow && _sv != null;
 
-        double sideW = mode == ShellMode.Wide ? 368 : compact ? 300 : 336;
+        double minSide = 240;
+        double maxSide = Math.Max(minSide, Math.Min(560, total - 380));
+        double defaultSideW = mode == ShellMode.Wide ? 368 : compact ? 300 : 336;
+        double sideW = _userSideWidth.HasValue ? Math.Clamp(_userSideWidth.Value, minSide, maxSide) : defaultSideW;
         double effectiveSideW = narrow || noSide ? 0 : sideW;
 
         double padX = compact ? 20 : 32;
@@ -309,6 +365,21 @@ public class PageShell : Grid
             _rUnder.Height = narrow && !noSide ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
         }
 
+        if (narrow || noSide)
+        {
+            _main.MinWidth = 0;
+            _side.MinWidth = 0;
+            _side.MaxWidth = double.PositiveInfinity;
+            if (_splitter != null) _splitter.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            _main.MinWidth = Math.Min(360, Math.Max(220, total - minSide));
+            _side.MinWidth = minSide;
+            _side.MaxWidth = maxSide;
+            if (_splitter != null) _splitter.Visibility = Visibility.Visible;
+        }
+
         if (sideWChanged)
             _side.Width = new GridLength(effectiveSideW);
 
@@ -331,13 +402,13 @@ public class PageShell : Grid
                     {
                         SetRow(_railHost, 1);
                         SetColumn(_railHost, 0);
-                        SetColumnSpan(_railHost, 2);
+                        SetColumnSpan(_railHost, 3);
                         _railHost.BorderThickness = new Thickness(0, 1, 0, 0);
                     }
                     else
                     {
                         SetRow(_railHost, 0);
-                        SetColumn(_railHost, 1);
+                        SetColumn(_railHost, 2);
                         SetColumnSpan(_railHost, 1);
                         _railHost.BorderThickness = new Thickness(1, 0, 0, 0);
                     }

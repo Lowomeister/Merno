@@ -255,7 +255,7 @@ public partial class MainWindow
     {
         if (!_unLoaded) return;
         bool builtin = UnViewBuiltin.IsChecked == true;
-        UnSort.Visibility = builtin ? Visibility.Collapsed : Visibility.Visible;
+        UnSortBox.Visibility = builtin ? Visibility.Collapsed : Visibility.Visible;
         UnSelCard.Visibility = builtin ? Visibility.Collapsed : Visibility.Visible;   // у встроенных своя панель «Удалить выбранные»
         if (!builtin && ResortUninstallInPlace())
         {
@@ -275,7 +275,7 @@ public partial class MainWindow
             var grp = SortUninstallGroup(all);
             var head = UninstallGroupHeader(src == "Программа" ? "Программы" : "Приложения Windows", grp.Count, firstGroup);
             firstGroup = false;
-            var surface = MakeGroupedSurface(out var stack);
+            var surface = MakeGroupedFlowSurface(out var stack, _unViewColumns);
             _unGroups.Add((head, surface, stack));
             _unSourceGroups.Add((src, head, surface, stack));
             UnList.Children.Add(head);

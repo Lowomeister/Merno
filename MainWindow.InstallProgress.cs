@@ -48,8 +48,8 @@ public partial class MainWindow
         };
     }
 
-    /// <summary>Карточка справа сейчас на экране: очередь программ и открыты «Программы».</summary>
-    private bool CardShown => _qCard && PageApps.IsVisible;
+    /// <summary>Карточка справа сейчас на экране: очередь программ, открыты «Программы» и правая колонка не скрыта.</summary>
+    private bool CardShown => _qCard && PageApps.IsVisible && !PageApps.SideHidden;
 
     /// <summary>Новая очередь (из потока окна) — для любого массового действия: полоска внизу будет всегда.
     /// card — это программы: ещё и карточка в «Программах»; retry — чем повторить для неудавшихся (null — кнопки нет).</summary>

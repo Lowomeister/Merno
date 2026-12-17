@@ -11,7 +11,7 @@
     <StartupObject>Merno.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>2.0.1</Version>
+    <Version>2.1.1</Version>
     <!-- версия без «+хеш коммита»: SignPath сверяет ProductVersion с номером выпуска -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Merno</Product>
@@ -55,6 +55,8 @@
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\logo.png" />
     <Resource Include="Assets\logo-pixel.png" />
+    <Resource Include="Assets\logo-tangerine.png" />
+    <Resource Include="Assets\easter-snowball.png" />
     <Resource Include="Assets\splash-moon.png" />
     <Resource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>

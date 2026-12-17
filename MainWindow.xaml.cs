@@ -86,7 +86,7 @@ public partial class MainWindow : Window
         ShowStartupSplash();   // плавный стартовый экран (пропускается в --shot) — MainWindow.Splash.cs
         Loaded += (_, _) => Fire(InitAsync, "Запуск");
         // новое окно после смены темы — сразу там, где тему выбирали (MainWindow.Look.cs)
-        Loaded += (_, _) => { if (OpenLookOnStart) { NavSettings.IsChecked = true; SetTabLook.IsChecked = true; } };
+        Loaded += (_, _) => { if (OpenLookOnStart) { SetTabLook.IsChecked = true; ShowPage(PageSettings); } };
         if (ShotDir != null) Loaded += (_, _) => Fire(RunShotsAsync, "Снимки");   // служебный режим --shot (MainWindow.Shots.cs)
         SizeChanged += (_, _) =>
         {
@@ -107,7 +107,11 @@ public partial class MainWindow : Window
         NavDrivers.Checked += (_, _) => { if (_navSync) return; DrvTabDrv.IsChecked = true; ShowPage(PageDrivers); };
         NavUpdates.Checked += (_, _) => { if (_navSync) return; DrvTabWin.IsChecked = true; ShowPage(PageDrivers); };
         LinkHelpRun.Click += (_, _) => ShowPageByName("PageHelp");
-        BtnLogo.Click += (_, _) => ShowPage(HomeStart());
+        BtnLogo.Click += (_, _) =>
+        {
+            if (ActiveTheme.IsNewYear && OnNewYearLogoClick()) return;
+            ShowPage(HomeStart());
+        };
         BtnBack.Click += (_, _) => GoBack();
         BtnForward.Click += (_, _) => GoForward();
         // плитки «Инструментов»: 2 или 3 колонки (6 плиток всегда ложатся ровной сеткой 2×3 или 3×2)
@@ -127,9 +131,8 @@ public partial class MainWindow : Window
         // «Главная» делится на две части: оптимизация и сведения о компьютере.
         // У каждой части свой переключатель вверху; «Главная» в меню остаётся подсвеченной
         foreach (var (rb, pg) in new (RadioButton, FrameworkElement)[] {
-            (HomeTabOpt, PageHome), (HomeTabPc, PageSystem), (HomeTabFirst, PageFirstRun),
-            (SysTabOpt, PageHome), (SysTabPc, PageSystem), (SysTabFirst, PageFirstRun),
-            (FrTabOpt, PageHome), (FrTabPc, PageSystem), (FrTabFirst, PageFirstRun) })
+            (HomeTabOpt, PageHome), (HomeTabFirst, PageFirstRun),
+            (FrTabOpt, PageHome), (FrTabFirst, PageFirstRun) })
         { var target = pg; rb.Checked += (_, _) => ToHomePart(target); }
         // «Главная»: проверка и «Настройка Windows» на одной странице
         NavHome.Checked += (_, _) => { if (!_navSync) ShowPage(HomeStart()); };
@@ -510,14 +513,12 @@ public partial class MainWindow : Window
         if (page == PageHome) { HomeTabOpt.IsChecked = true; if (_ready) BuildHomeRecent(); }
         if (page == PageSystem)
         {
-            SysTabPc.IsChecked = true;
             EnsureSystemBuilt();
             BuildMonitors();   // частота могла поменяться — читаем заново (MainWindow.Monitor.cs)
             if (!_sysTempsBuilt) { _sysTempsBuilt = true; AddTempsBlock(SysTemps); }   // живая температура (MainWindow.Temps.cs)
         }
         if (page == PageFirstRun) { FrTabFirst.IsChecked = true; OnFirstRunShown(); }
-        // «Мой компьютер» — часть «Главной»: подсвечиваем её в меню
-        if ((page == PageSystem || page == PageFirstRun) && NavHome.IsChecked != true)
+        if (page == PageFirstRun && NavHome.IsChecked != true)
         { _navSync = true; try { NavHome.IsChecked = true; } finally { _navSync = false; } }
         // «Программы»: три части с общим переключателем
         if (page == PageApps) ApAInst.IsChecked = true;
@@ -949,7 +950,7 @@ public partial class MainWindow : Window
     {
         0 => BtnCheck,
         1 => HomeTabFirst,
-        2 => SysTabPc,   // «Мой компьютер» уже открыт — подсвечиваем вкладку на нём
+        2 => HubSystem,   // «Мой компьютер» в разделе «Система»
         3 => BtnBack,
         4 => HubApps,
         5 => HubDisk,
@@ -964,7 +965,7 @@ public partial class MainWindow : Window
     private Action? TourOpen() => _tourStep switch
     {
         0 or 1 => () => { HomeTabOpt.IsChecked = true; if (PageHome.Visibility != Visibility.Visible) ShowPageByName("PageHome"); },
-        2 => () => { HomeTabPc.IsChecked = true; if (PageSystem.Visibility != Visibility.Visible) ShowPageByName("Pc"); },
+        2 => () => { if (PageSystem.Visibility != Visibility.Visible) ShowPageByName("Pc"); },
         3 => () => { HomeTabOpt.IsChecked = true; if (PageHome.Visibility != Visibility.Visible) ShowPageByName("PageHome"); },
         4 => () => ShowPageByName("PageApps"),
         5 => () => ShowPageByName("PageClean"),

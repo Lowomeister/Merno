@@ -870,13 +870,28 @@ public static class Apps
     /// <summary>Обновляет сам winget (App Installer) — его ставим последним: после него winget какое-то время не отвечает.</summary>
     public static bool IsWingetItself(WingetUpdate u) => u.Id.Equals("Microsoft.AppInstaller", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Обновить одну программу через winget (тихо).</summary>
+    /// <summary>Обновить одну программу через winget (или LoaderSpot для Spotify).</summary>
     public static bool Upgrade(WingetUpdate u)
     {
         using var operation = SystemOperation.Enter();
         if (operation == null) { Log.Skip(SystemOperation.BusyMessage); return false; }
         if (!IsWingetId(u.Id)) return false;
         Log.Write($"Обновляю {u.Name}: {u.From} → {u.To}…");
+
+        // Spotify из России через winget не обновляется — пробуем свежий установщик LoaderSpot
+        if (u.Id.Equals("Spotify.Spotify", StringComparison.OrdinalIgnoreCase)
+            || u.Name.Equals("Spotify", StringComparison.OrdinalIgnoreCase))
+        {
+            var sp = InstallSpotify(new AppItem { name = "Spotify", winget = "Spotify.Spotify", loader = "spotify" });
+            if (sp.Ok)
+            {
+                InvalidateAppxCache();
+                Log.Ok($"Обновлено: {u.Name} (через LoaderSpot)");
+                return true;
+            }
+            Log.Warn("Spotify обновление через LoaderSpot: " + sp.Message + ". Пробую winget…");
+        }
+
         var (code, _) = WingetLive(u.Name, $"upgrade --id {u.Id} --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity", 7_200_000);
         bool ok = code == 0 || code == -1978335189;   // 0x8A15002B — уже последняя версия
         if (IsWingetItself(u))
@@ -888,6 +903,115 @@ public static class Apps
         }
         if (ok) { InvalidateAppxCache(); Log.Ok($"Обновлено: {u.Name}"); } else Log.Warn($"{u.Name}: обновить не получилось (код {code})");
         return ok;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _releaseHighlightCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Запрашивает краткую сводку нововведений из winget show.
+    /// Возвращает null, если в релизе только фиксы багов/мелкие правки или заметок нет.
+    /// </summary>
+    public static string? GetReleaseHighlight(string wingetId, string version)
+    {
+        if (!IsWingetId(wingetId)) return null;
+        string key = wingetId + "@" + version;
+        if (_releaseHighlightCache.TryGetValue(key, out var cached)) return cached;
+
+        try
+        {
+            if (!WingetAvailable()) return null;
+            var (code, output) = Sh.Run(Exe, $"show --id {wingetId} --exact --accept-source-agreements --disable-interactivity", 8_000, quiet: true);
+            if (code != 0 || string.IsNullOrWhiteSpace(output))
+            {
+                _releaseHighlightCache[key] = null;
+                return null;
+            }
+            string? notes = ExtractReleaseNotes(output);
+            string? highlight = FilterReleaseHighlight(notes);
+            _releaseHighlightCache[key] = highlight;
+            return highlight;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static string? ExtractReleaseNotes(string wingetShowOutput)
+    {
+        if (string.IsNullOrWhiteSpace(wingetShowOutput)) return null;
+        var lines = wingetShowOutput.Replace("\r\n", "\n").Split('\n');
+        var collected = new List<string>();
+        bool inNotes = false;
+        foreach (var raw in lines)
+        {
+            var trimmed = raw.Trim();
+            if (!inNotes)
+            {
+                if (trimmed.StartsWith("Release Notes:", StringComparison.OrdinalIgnoreCase)
+                    || trimmed.StartsWith("Заметки о выпуске:", StringComparison.OrdinalIgnoreCase))
+                {
+                    inNotes = true;
+                    int colon = trimmed.IndexOf(':');
+                    string rest = colon >= 0 ? trimmed[(colon + 1)..].Trim() : "";
+                    if (rest.Length > 0) collected.Add(rest);
+                }
+                continue;
+            }
+
+            // Следующее поле winget show без ведущего отступа (например, "Release Notes Url:" / "Installer:")
+            if (raw.Length > 0 && !char.IsWhiteSpace(raw[0]) && trimmed.Contains(':'))
+                break;
+            if (trimmed.Length > 0)
+                collected.Add(trimmed);
+            if (collected.Count >= 12) break;
+        }
+        return collected.Count > 0 ? string.Join("\n", collected) : null;
+    }
+
+    /// <summary>
+    /// Оставляет только заметные изменения (новые функции, редизайн, поддержку);
+    /// отбрасывает релизы, где только багфиксы/стабильность/ссылки.
+    /// </summary>
+    internal static string? FilterReleaseHighlight(string? rawNotes)
+    {
+        if (string.IsNullOrWhiteSpace(rawNotes)) return null;
+
+        string[] notableKeywords =
+        {
+            "new ", "added", "add ", "feature", "redesign", "ui ", "interface", "support for",
+            "introduc", "dark mode", "theme", "plugin", "engine", "rewrite", "overhaul",
+            "добавлен", "новая ", "новые ", "новое ", "редизайн", "интерфейс", "поддержк", "функц", "переработан"
+        };
+        string[] trivialOnlyKeywords =
+        {
+            "bug fix", "bugfix", "fixes", "fixed ", "minor ", "stability", "security fix",
+            "crash", "maintenance", "small improvement", "performance improvement", "under the hood",
+            "исправлен", "исправляет", "мелкие", "стабильност", "ошибок"
+        };
+
+        foreach (var rawLine in rawNotes.Split('\n'))
+        {
+            string line = rawLine.Trim().TrimStart('-', '*', '•', '·', ' ');
+            if (line.Length < 10) continue;
+            if (line.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || line.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string low = line.ToLowerInvariant();
+            bool hasNotable = notableKeywords.Any(k => low.Contains(k, StringComparison.Ordinal));
+            if (!hasNotable) continue;
+
+            // Если строка целиком про фикс ("Fixed new crash..."), пропускаем
+            bool startsWithFix = low.StartsWith("fix", StringComparison.Ordinal)
+                || low.StartsWith("исправ", StringComparison.Ordinal);
+            if (startsWithFix && trivialOnlyKeywords.Any(k => low.Contains(k, StringComparison.Ordinal)))
+                continue;
+
+            if (line.Length > 105) line = line[..102].TrimEnd() + "…";
+            return "Новое: " + line;
+        }
+        return null;
     }
 
     /// <summary>Result of summarizing recommended runtime components for the UI header card.</summary>

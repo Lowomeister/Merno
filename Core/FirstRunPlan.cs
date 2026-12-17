@@ -132,4 +132,94 @@ public sealed class FirstRunPlan
         3 => InstallWindowsUpdates || InstallDrivers || MuteGpuSound,
         _ => false
     };
+
+    public int TotalActionCount =>
+        ModeTweaks.Count
+        + (WillCreateRestorePoint ? 1 : 0)
+        + LookTweaks.Count
+        + DebloatTweaks.Count
+        + Runtimes.Count
+        + Apps.Count
+        + (InstallWindowsUpdates ? 1 : 0)
+        + (InstallDrivers ? 1 : 0)
+        + (MuteGpuSound ? 1 : 0);
+
+    public IReadOnlyList<FirstRunStageOverview> BuildOverview(IReadOnlySet<int>? skippedSteps = null)
+    {
+        bool skip0 = skippedSteps != null && skippedSteps.Contains(0);
+        bool skip1 = skippedSteps != null && skippedSteps.Contains(1);
+        bool skip2 = skippedSteps != null && skippedSteps.Contains(2);
+        bool skip3 = skippedSteps != null && skippedSteps.Contains(3);
+
+        var stage0Groups = new List<FirstRunActionGroup>();
+        if (!skip0)
+        {
+            if (ModeTweaks.Count > 0)
+                stage0Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Optimize, "Оптимизация", ModeTweaks.Select(t => t.Name).ToList()));
+            if (WillCreateRestorePoint)
+                stage0Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Safety, "Защита", new[] { "Точка восстановления системы" }));
+        }
+
+        var stage1Groups = new List<FirstRunActionGroup>();
+        if (!skip1)
+        {
+            if (LookTweaks.Count > 0)
+                stage1Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Optimize, "Оптимизация", LookTweaks.Select(t => t.Name).ToList()));
+            if (DebloatTweaks.Count > 0)
+                stage1Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Remove, "Удаление", DebloatTweaks.Select(t => t.Name).ToList()));
+        }
+
+        var stage2Groups = new List<FirstRunActionGroup>();
+        if (!skip2)
+        {
+            if (Runtimes.Count > 0)
+                stage2Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Install, "Установка · компоненты", Runtimes.Select(r => r.name).ToList()));
+            if (Apps.Count > 0)
+                stage2Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Install, "Установка · программы", Apps.Select(a => a.name).ToList()));
+        }
+
+        var stage3Groups = new List<FirstRunActionGroup>();
+        if (!skip3)
+        {
+            var updates = new List<string>();
+            if (InstallWindowsUpdates) updates.Add("Обновления Windows");
+            if (InstallDrivers) updates.Add("Драйверы устройств через Windows Update");
+            if (updates.Count > 0)
+                stage3Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Update, "Обновление", updates));
+
+            if (MuteGpuSound)
+                stage3Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Optimize, "Оптимизация", new[] { "Отключить HDMI/DisplayPort аудио видеокарты" }));
+        }
+
+        return new[]
+        {
+            new FirstRunStageOverview(0, "1. Оптимизация", skip0, stage0Groups),
+            new FirstRunStageOverview(1, "2. Внешний вид и очистка", skip1, stage1Groups),
+            new FirstRunStageOverview(2, "3. Компоненты и программы", skip2, stage2Groups),
+            new FirstRunStageOverview(3, "4. Драйверы и обновления", skip3, stage3Groups)
+        };
+    }
+}
+
+public enum FirstRunActionKind
+{
+    Optimize,
+    Remove,
+    Install,
+    Update,
+    Safety
+}
+
+public sealed record FirstRunActionGroup(
+    FirstRunActionKind Kind,
+    string Label,
+    IReadOnlyList<string> Items);
+
+public sealed record FirstRunStageOverview(
+    int StepIndex,
+    string Title,
+    bool IsSkipped,
+    IReadOnlyList<FirstRunActionGroup> Groups)
+{
+    public int ItemCount => Groups.Sum(g => g.Items.Count);
 }

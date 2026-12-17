@@ -232,6 +232,42 @@
         <Setter Property="Margin" Value="0,2,0,0"/>
     </Style>
 
+    <!-- Вертикальный разделитель панелей с видимой ручкой и подсветкой при наведении -->
+    <Style x:Key="PanelSplitter" TargetType="GridSplitter">
+        <Setter Property="Width" Value="10"/>
+        <Setter Property="Background" Value="#01000000"/>
+        <Setter Property="Cursor" Value="SizeWE"/>
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="GridSplitter">
+                    <Grid Background="#01000000">
+                        <Border x:Name="grip" Width="2" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                                Background="{StaticResource Line}" Opacity="0.5"/>
+                        <Border x:Name="pill" Width="4" Height="42" CornerRadius="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Background="{StaticResource Sub}" Opacity="0.55"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="grip" Property="Background" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="grip" Property="Opacity" Value="0.75"/>
+                            <Setter TargetName="pill" Property="Background" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="pill" Property="Opacity" Value="1"/>
+                            <Setter TargetName="pill" Property="Height" Value="56"/>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="grip" Property="Background" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="grip" Property="Opacity" Value="1"/>
+                            <Setter TargetName="pill" Property="Background" Value="{StaticResource Accent}"/>
+                            <Setter TargetName="pill" Property="Opacity" Value="1"/>
+                            <Setter TargetName="pill" Property="Height" Value="64"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- Кнопки: единая иерархия (Secondary / Outline / Primary / Danger / Ghost / Link) в 2 размерах: 32px обычный, 26px строковый -->
     <Style TargetType="Button">
         <Setter Property="Foreground" Value="#D6DFDD"/>
