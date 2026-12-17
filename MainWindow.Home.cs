@@ -468,7 +468,7 @@ public partial class MainWindow
         }
         var more = new TextBlock { Margin = new Thickness(28, 0, 0, 4) };
         var h = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("Подробнее о компьютере →")) { Foreground = B("Accent") };
-        h.Click += (_, _) => HomeTabPc.IsChecked = true;
+        h.Click += (_, _) => ShowPage(PageSystem);
         more.Inlines.Add(h);
         HwTags.Children.Add(more);
     }

@@ -53,8 +53,10 @@ internal static class Elevation
         }
     }
 
-    /// <summary>Повышенный запуск — через нативный запускатель: он очищает env до CLR.</summary>
-    static string Launcher => File.Exists(Autostart.InstalledExe) ? Autostart.InstalledExe : (Environment.ProcessPath ?? "");
+    /// <summary>Повышенный запуск — текущего запущенного Merno.exe (или установленного, если путь недоступен).</summary>
+    static string Launcher => !string.IsNullOrEmpty(Environment.ProcessPath) && File.Exists(Environment.ProcessPath)
+        ? Environment.ProcessPath
+        : Autostart.InstalledExe;
 
     internal static PipeSecurity CreatePipeSecurity()
     {

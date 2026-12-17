@@ -79,43 +79,11 @@ public partial class MainWindow
             _runtimeSel.IntersectWith(apps.Select(a => a.name));
             BuildRuntimeSelBar();
 
-            RuntimeList.Children.Clear();
-            _runtimeRows.Clear();
-            _runtimeGroups.Clear();
             SetOwn(BtnRuntimeAll, _wingetOk);
-            if (!_wingetOk)
-                RuntimeList.Children.Add(WingetBanner(wgState));   // нет или старый winget — Merno поставит его сам (MainWindow.Apps.cs)
-
-            bool firstGroup = true;
-            foreach (var grp in apps.GroupBy(a => a.category))
-            {
-                string cat = grp.Key ?? "";
-                var head = GroupHeader(cat, grp.Count(), grp.Count(a => installed.Contains(a.name)), firstGroup);
-                firstGroup = false;
-                var surface = MakeGroupedSurface(out var stack);
-                _runtimeGroups.Add((cat, head, surface, stack));
-                RuntimeList.Children.Add(head);
-                foreach (var a in grp)
-                {
-                    var row = BuildRuntimeRow(a, installed.Contains(a.name));
-                    stack.Children.Add(row);
-                }
-                UpdateGroupDividers(stack);
-                RuntimeList.Children.Add(surface);
-            }
-
-            _runtimeEmptyNote = new TextBlock
-            {
-                Style = (Style)FindResource("SubText"),
-                Margin = new Thickness(4, 16, 4, 0),
-                Visibility = Visibility.Collapsed,
-            };
-            RuntimeList.Children.Add(_runtimeEmptyNote);
-
+            RenderRuntimeList();
             UpdateSelBars();
             UpdateRuntimeAll();
             UpdateRuntimeFilterCounts();
-            FilterRuntime();
             BuildRuntimeDllCard();
             _runtimeBuilt = true;
         }
@@ -125,6 +93,58 @@ public partial class MainWindow
             Log.Skip(ex.ToString());
             if (gen == _genRuntime) ShowError(RuntimeList, "Не получилось проверить компоненты.", BuildRuntimeAsync);
         }
+    }
+
+    private void RenderRuntimeList()
+    {
+        RuntimeList.Children.Clear();
+        _runtimeRows.Clear();
+        _runtimeGroups.Clear();
+        if (!_wingetOk)
+            RuntimeList.Children.Add(WingetBanner(WingetSetup.Check()));
+
+        var cmp = StringComparer.CurrentCultureIgnoreCase;
+        if (_runtimeSortMode == 0)
+        {
+            bool firstGroup = true;
+            foreach (var grp in _runtimeAll.GroupBy(a => a.category))
+            {
+                string cat = grp.Key ?? "";
+                var head = GroupHeader(cat, grp.Count(), grp.Count(a => _runtimeInstalled.Contains(a.name)), firstGroup);
+                firstGroup = false;
+                var surface = MakeGroupedFlowSurface(out var stack, _runtimeViewColumns);
+                _runtimeGroups.Add((cat, head, surface, stack));
+                RuntimeList.Children.Add(head);
+                foreach (var a in grp)
+                    stack.Children.Add(BuildRuntimeRow(a, _runtimeInstalled.Contains(a.name)));
+                UpdateGroupDividers(stack);
+                RuntimeList.Children.Add(surface);
+            }
+        }
+        else
+        {
+            IEnumerable<AppItem> ordered = _runtimeSortMode == 1
+                ? _runtimeAll.OrderBy(a => a.name, cmp)
+                : _runtimeAll.OrderBy(a => _runtimeInstalled.Contains(a.name)).ThenBy(a => a.name, cmp);
+            string title = _runtimeSortMode == 1 ? "Компоненты (А–Я)" : "Компоненты (сначала отсутствующие)";
+            var head = GroupHeader(title, _runtimeAll.Count, _runtimeAll.Count(a => _runtimeInstalled.Contains(a.name)), first: true);
+            var surface = MakeGroupedFlowSurface(out var stack, _runtimeViewColumns);
+            _runtimeGroups.Add((title, head, surface, stack));
+            RuntimeList.Children.Add(head);
+            foreach (var a in ordered)
+                stack.Children.Add(BuildRuntimeRow(a, _runtimeInstalled.Contains(a.name)));
+            UpdateGroupDividers(stack);
+            RuntimeList.Children.Add(surface);
+        }
+
+        _runtimeEmptyNote = new TextBlock
+        {
+            Style = (Style)FindResource("SubText"),
+            Margin = new Thickness(4, 16, 4, 0),
+            Visibility = Visibility.Collapsed,
+        };
+        RuntimeList.Children.Add(_runtimeEmptyNote);
+        FilterRuntime();
     }
 
     private RuntimeFilterMode CurrentRuntimeFilterMode() =>

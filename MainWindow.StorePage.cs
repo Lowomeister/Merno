@@ -116,27 +116,7 @@ public partial class MainWindow
         // галочки: вернуть или удалить несколько приложений разом (MainWindow.Batch.cs)
         _storeGrp.All = apps; _storeGrp.Installed = new HashSet<string>(installed, StringComparer.OrdinalIgnoreCase); _storeGrp.Rebuild = () => BuildStoreAsync(force: true);
         BuildGroupCard(StoreSelBar, _storeGrp);
-        // по группам; внутри группы сначала удалённые — их и хотят вернуть
-        bool firstCat = true;
-        foreach (var grp in apps.GroupBy(a => a.category))
-        {
-            string cat = grp.Key ?? "";
-            var head = GroupHeader(cat, grp.Count(), grp.Count(a => installed.Contains(a.name)), firstCat);
-            firstCat = false;
-            var surface = MakeGroupedSurface(out var stack);
-            _storeGroups.Add((head, surface, stack));
-            StoreList.Children.Add(head);
-            foreach (var a in grp.OrderBy(a => installed.Contains(a.name)))
-            {
-                var r = AppRow(a, installed.Contains(a.name), "В Microsoft Store", installLabel: "Вернуть", showUninstall: true,
-                               selectableSet: _storeGrp.Sel, register: cb => _storeGrp.Checks[a.name] = cb, grouped: true, compactSingleLine: true);
-                r.Tag = a.name + " " + a.desc;
-                stack.Children.Add(r);
-            }
-            UpdateGroupDividers(stack);
-            StoreList.Children.Add(surface);
-        }
-        FilterStore();
+        RenderStoreGroups();
         if (store == true)
         {
             _storeBuilt = true;
@@ -148,6 +128,69 @@ public partial class MainWindow
             Log.Warn("Приложения Windows: " + ex.Message); Log.Skip(ex.ToString());
             if (gen == _genStore) ShowError(StoreList, "Не получилось проверить приложения Windows.", () => BuildStoreAsync(force: true));
         }
+    }
+
+    private void RenderStoreList()
+    {
+        foreach (var (head, surface, _) in _storeGroups)
+        {
+            StoreList.Children.Remove(head);
+            StoreList.Children.Remove(surface);
+        }
+        _storeGroups.Clear();
+        _storeGrp.Checks.Clear();
+        RenderStoreGroups();
+    }
+
+    private void RenderStoreGroups()
+    {
+        var apps = _storeGrp.All;
+        var installed = _storeGrp.Installed;
+        var cmp = StringComparer.CurrentCultureIgnoreCase;
+
+        if (_storeSortMode == 0)
+        {
+            bool firstCat = true;
+            foreach (var grp in apps.GroupBy(a => a.category))
+            {
+                string cat = grp.Key ?? "";
+                var head = GroupHeader(cat, grp.Count(), grp.Count(a => installed.Contains(a.name)), firstCat);
+                firstCat = false;
+                var surface = MakeGroupedFlowSurface(out var stack, _storeViewColumns);
+                _storeGroups.Add((head, surface, stack));
+                StoreList.Children.Add(head);
+                foreach (var a in grp.OrderBy(a => installed.Contains(a.name)))
+                {
+                    var r = AppRow(a, installed.Contains(a.name), "В Microsoft Store", installLabel: "Вернуть", showUninstall: true,
+                                   selectableSet: _storeGrp.Sel, register: cb => _storeGrp.Checks[a.name] = cb, grouped: true, compactSingleLine: true);
+                    r.Tag = a.name + " " + a.desc;
+                    stack.Children.Add(r);
+                }
+                UpdateGroupDividers(stack);
+                StoreList.Children.Add(surface);
+            }
+        }
+        else
+        {
+            IEnumerable<AppItem> ordered = _storeSortMode == 1
+                ? apps.OrderBy(a => a.name, cmp)
+                : apps.OrderBy(a => installed.Contains(a.name)).ThenBy(a => a.name, cmp);
+            string title = _storeSortMode == 1 ? "Приложения Windows (А–Я)" : "Приложения Windows (сначала удалённые)";
+            var head = GroupHeader(title, apps.Count, apps.Count(a => installed.Contains(a.name)), first: true);
+            var surface = MakeGroupedFlowSurface(out var stack, _storeViewColumns);
+            _storeGroups.Add((head, surface, stack));
+            StoreList.Children.Add(head);
+            foreach (var a in ordered)
+            {
+                var r = AppRow(a, installed.Contains(a.name), "В Microsoft Store", installLabel: "Вернуть", showUninstall: true,
+                               selectableSet: _storeGrp.Sel, register: cb => _storeGrp.Checks[a.name] = cb, grouped: true, compactSingleLine: true);
+                r.Tag = a.name + " " + a.desc;
+                stack.Children.Add(r);
+            }
+            UpdateGroupDividers(stack);
+            StoreList.Children.Add(surface);
+        }
+        FilterStore();
     }
 
 }

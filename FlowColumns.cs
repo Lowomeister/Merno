@@ -87,8 +87,30 @@ public class FlowColumns : StackPanel
     }
     public static void SetFull(UIElement e, bool v) => e.SetValue(FullProperty, v);
 
-    private int Columns(double width) =>
-        double.IsInfinity(width) ? 1 : Math.Max(1, Math.Min(2, (int)((width + Gap) / (MinColumnWidth + Gap))));
+    private int _forcedColumns;
+    /// <summary>Принудительный режим колонок: 0 — авто (1–2), 1 — список, 2 — таблица (до 2), 3 — плитки (до 3).</summary>
+    public int ForcedColumns
+    {
+        get => _forcedColumns;
+        set
+        {
+            if (_forcedColumns == value) return;
+            _forcedColumns = value;
+            InvalidateMeasure();
+        }
+    }
+
+    internal int Columns(double width)
+    {
+        if (double.IsInfinity(width) || width <= 0) return 1;
+        return _forcedColumns switch
+        {
+            1 => 1,
+            2 => width < 520 ? 1 : 2,
+            3 => width < 500 ? 1 : width < 740 ? 2 : 3,
+            _ => Math.Max(1, Math.Min(2, (int)((width + Gap) / (MinColumnWidth + Gap))))
+        };
+    }
 
     protected override Size MeasureOverride(Size avail)
     {

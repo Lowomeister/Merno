@@ -178,4 +178,64 @@ public class FirstRunPlanTests
         Assert.True(plan.StepHasSelection(2));
         Assert.True(plan.StepHasSelection(3));
     }
+
+    [Fact]
+    public void BuildOverview_ReturnsAllFourStagesWithExactCategorizedActions()
+    {
+        var plan = FirstRunPlan.Build(
+            modeTweaks: new[] { MakeTweak("perf", risk: 1, canRevert: true) },
+            lookTweaks: new[] { MakeTweak("file_ext", risk: 0, canRevert: true) },
+            debloatTweaks: new[] { MakeTweak("debloat", risk: 0, canRevert: false) },
+            runtimes: new[] { MakeApp("VC++") },
+            apps: new[] { MakeApp("7-Zip") },
+            restorePointRequested: true,
+            installDrivers: true,
+            muteGpuSound: true,
+            installWindowsUpdates: false);
+
+        var overview = plan.BuildOverview();
+
+        Assert.Equal(4, overview.Count);
+        Assert.Equal(8, plan.TotalActionCount);
+
+        Assert.Equal(2, overview[0].Groups.Count);
+        Assert.Equal(FirstRunActionKind.Optimize, overview[0].Groups[0].Kind);
+        Assert.Equal(FirstRunActionKind.Safety, overview[0].Groups[1].Kind);
+
+        Assert.Equal(2, overview[1].Groups.Count);
+        Assert.Equal(FirstRunActionKind.Optimize, overview[1].Groups[0].Kind);
+        Assert.Equal(FirstRunActionKind.Remove, overview[1].Groups[1].Kind);
+
+        Assert.Equal(2, overview[2].Groups.Count);
+        Assert.All(overview[2].Groups, g => Assert.Equal(FirstRunActionKind.Install, g.Kind));
+
+        Assert.Equal(2, overview[3].Groups.Count);
+        Assert.Equal(FirstRunActionKind.Update, overview[3].Groups[0].Kind);
+        Assert.Equal(FirstRunActionKind.Optimize, overview[3].Groups[1].Kind);
+    }
+
+    [Fact]
+    public void BuildOverview_MarksSkippedStageWithoutInventingItems()
+    {
+        var plan = FirstRunPlan.Build(
+            modeTweaks: new[] { MakeTweak("perf", risk: 0, canRevert: true) },
+            lookTweaks: new[] { MakeTweak("file_ext", risk: 0, canRevert: true) },
+            debloatTweaks: Array.Empty<Tweak>(),
+            runtimes: Array.Empty<AppItem>(),
+            apps: Array.Empty<AppItem>(),
+            restorePointRequested: false,
+            installDrivers: false,
+            muteGpuSound: false,
+            installWindowsUpdates: false,
+            skippedSteps: new HashSet<int> { 1 });
+
+        var overview = plan.BuildOverview(new HashSet<int> { 1 });
+
+        Assert.False(overview[0].IsSkipped);
+        Assert.Single(overview[0].Groups);
+        Assert.True(overview[1].IsSkipped);
+        Assert.Empty(overview[1].Groups);
+        Assert.False(overview[2].IsSkipped);
+        Assert.Empty(overview[2].Groups);
+    }
 }

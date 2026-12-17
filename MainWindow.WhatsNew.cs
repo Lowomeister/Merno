@@ -78,10 +78,17 @@ public partial class MainWindow
         _wnPending = true;
         Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
-            _wnPending = false;
-            try { WriteSeenWhatsNewVersion(WnSeenFile, App.Version); } catch { }
-            ShowWhatsNew();
+            if (_splashRoot != null) return;   // откроем сразу после завершения стартовой заставки
+            ShowPendingWhatsNew();
         }));
+    }
+
+    private void ShowPendingWhatsNew()
+    {
+        if (!_wnPending) return;
+        _wnPending = false;
+        try { WriteSeenWhatsNewVersion(WnSeenFile, App.Version); } catch { }
+        ShowWhatsNew();
     }
 
     private static List<WnVersion> LoadWhatsNew()

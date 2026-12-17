@@ -285,10 +285,7 @@ public partial class MainWindow
         SetStatus(partialWarn ?? summary);
         if (ToolsRamResult != null)
         {
-            string baseText = before.IsValid && after.IsValid && freed > 0
-                ? $"{summary} (было {Sh.Size(before.UsedPhysicalBytes)} → стало {Sh.Size(after.UsedPhysicalBytes)})"
-                : summary;
-            ToolsRamResult.Text = string.IsNullOrEmpty(partialWarn) ? baseText : $"{baseText} — {partialWarn}";
+            ToolsRamResult.Text = string.IsNullOrEmpty(partialWarn) ? summary : $"{summary} — {partialWarn}";
             ToolsRamResult.Foreground = !string.IsNullOrEmpty(partialWarn) ? B("Warn") : freed > 0 ? B("Ok") : B("Sub");
         }
         UpdateRamCleanButtonState();

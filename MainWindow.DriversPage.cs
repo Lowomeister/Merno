@@ -1110,8 +1110,18 @@ public partial class MainWindow
                 DrvMain.Children.Add(DrvErrorRow("Отдельных драйверов от производителей не найдено. Драйверы от Windows ищите в разделе «Обновления Windows».", null));
 
             if (listFailed) Note("Список драйверов не получен", "bad");
-            else if (problems.Count == 0) Note("Все устройства работают", "ok");
-            else Note($"Требуют внимания: {problems.Count}", "warn");
+            else if (problems.Count == 0)
+            {
+                Note("Все устройства работают", "ok");
+                _driversHealthSev = 0;
+                RefreshHomeStatusFromCache();
+            }
+            else
+            {
+                Note($"Требуют внимания: {problems.Count}", "warn");
+                _driversHealthSev = 2;
+                RefreshHomeStatusFromCache();
+            }
         }
         catch (Exception ex)
         {

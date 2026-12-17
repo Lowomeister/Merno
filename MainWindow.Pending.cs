@@ -20,6 +20,10 @@ public partial class MainWindow
     private bool _pendingReminder;
     private string? _pendingLead;
     private List<string> _pendingWhat = new();
+    private readonly HashSet<string> _dismissedPending = new(StringComparer.Ordinal);
+    private bool _lastPendingReboot;
+    private List<MonitorInfo> _lastPendingMonitors = new();
+    private List<WinPending>? _lastPendingUpdates;
 
     private async Task RefreshPendingAsync()
     {
@@ -48,32 +52,46 @@ public partial class MainWindow
 
     private void RenderPending(bool reboot, List<MonitorInfo> monitors, List<WinPending>? updates)
     {
+        _lastPendingReboot = reboot;
+        _lastPendingMonitors = monitors;
+        _lastPendingUpdates = updates;
+
         PendingBox.Children.Clear();
         var cards = new List<FrameworkElement>();
         _pendingWhat = new List<string>();
 
-        if (reboot)
+        void Dismiss(string key)
+        {
+            _dismissedPending.Add(key);
+            RenderPending(_lastPendingReboot, _lastPendingMonitors, _lastPendingUpdates);
+        }
+
+        if (reboot && !_dismissedPending.Contains("reboot"))
         {
             _pendingWhat.Add("перезагрузить компьютер");
             cards.Add(PendingCard(Glyph.Sync, B("Warn"),
                 "Нужна перезагрузка",
                 "Перезагрузите компьютер, чтобы применить обновления и настройки.\nПеред этим сохраните открытые документы.",
-                PendingButton("Перезагрузить", true, (_, _) => AskReboot())));
+                PendingButton("Перезагрузить", true, (_, _) => AskReboot()),
+                () => Dismiss("reboot")));
         }
 
         foreach (var m in monitors.Where(m => m.CanFaster))
         {
             var mon = m;
+            string monKey = "mon:" + (mon.Device ?? mon.Name ?? mon.Max.ToString());
+            if (_dismissedPending.Contains(monKey)) continue;
             _pendingWhat.Add($"включить {mon.Max}\u00A0Гц вместо {mon.Now}");
             cards.Add(PendingCard(Glyph.Pulse, B("Warn"),
                 $"Монитор работает на {mon.Now}\u00A0Гц вместо {mon.Max}\u00A0Гц",
                 $"Экран умеет {mon.Max}\u00A0Гц. На такой частоте изображение может выглядеть плавнее. Переключение занимает пару секунд, " +
                 $"а если изображение пропадёт, Merno сам вернёт {mon.Now}\u00A0Гц.",
                 PendingButton($"Включить {mon.Max}\u00A0Гц", true,
-                    (_, _) => Fire(async () => { await RaiseRateAsync(mon, mon.Max); await RefreshPendingAsync(); }, "Частота монитора"))));
+                    (_, _) => Fire(async () => { await RaiseRateAsync(mon, mon.Max); await RefreshPendingAsync(); }, "Частота монитора")),
+                () => Dismiss(monKey)));
         }
 
-        if (updates is { Count: > 0 })
+        if (updates is { Count: > 0 } && !_dismissedPending.Contains("winupdates"))
         {
             _pendingWhat.Add(updates.Count == 1 ? "поставить обновление Windows" : $"поставить обновления Windows ({updates.Count})");
             string sub = updates.Count == 1
@@ -82,7 +100,8 @@ public partial class MainWindow
             cards.Add(PendingCard(Glyph.Download, B("Accent"),
                 "Есть обновления Windows",
                 sub,
-                PendingButton("Открыть обновления", false, (_, _) => ShowPageByName("Windows"))));
+                PendingButton("Открыть обновления", false, (_, _) => ShowPageByName("Windows")),
+                () => Dismiss("winupdates")));
         }
 
         if (cards.Count == 0)
@@ -121,7 +140,7 @@ public partial class MainWindow
         StartHintTimer(15);
     }
 
-    private FrameworkElement PendingCard(string glyph, Brush tone, string title, string sub, Button action)
+    private FrameworkElement PendingCard(string glyph, Brush tone, string title, string sub, Button action, Action? onHide = null)
     {
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
@@ -132,12 +151,36 @@ public partial class MainWindow
         grid.Children.Add(stripe);
 
         var dp = new DockPanel { Margin = new Thickness(16, 13, 16, 13), LastChildFill = true };
+        var rightBtns = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(16, 0, 0, 0)
+        };
+        if (onHide != null)
+        {
+            var hide = new Button
+            {
+                Content = "Скрыть",
+                Style = (Style)FindResource("Ghost"),
+                FontSize = 12,
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Скрыть уведомление"
+            };
+            hide.Click += (_, _) => onHide();
+            rightBtns.Children.Add(hide);
+        }
         if (action != null)
         {
             action.VerticalAlignment = VerticalAlignment.Center;
-            action.Margin = new Thickness(16, 0, 0, 0);
-            DockPanel.SetDock(action, Dock.Right);
-            dp.Children.Add(action);
+            rightBtns.Children.Add(action);
+        }
+        if (rightBtns.Children.Count > 0)
+        {
+            DockPanel.SetDock(rightBtns, Dock.Right);
+            dp.Children.Add(rightBtns);
         }
 
         var ic = new TextBlock

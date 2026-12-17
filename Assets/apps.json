@@ -4,7 +4,7 @@
     "category": "Браузеры и общение",
     "winget": "Google.Chrome",
     "url": "https://www.google.com/chrome/",
-    "desc": "Популярный быстрый браузер для сайтов, видео и расширений.",
+    "desc": "Быстрый и популярный браузер.",
     "match": "Google Chrome"
   },
   {
@@ -12,7 +12,7 @@
     "category": "Браузеры и общение",
     "winget": "Mozilla.Firefox",
     "url": "https://www.mozilla.org/firefox/new/",
-    "desc": "Браузер, который бережёт вашу приватность.",
+    "desc": "Браузер с акцентом на приватность.",
     "match": "Mozilla Firefox"
   },
   {
@@ -20,7 +20,7 @@
     "category": "Браузеры и общение",
     "winget": "Brave.Brave",
     "url": "https://brave.com/",
-    "desc": "Браузер на базе Chromium со встроенной блокировкой рекламы и трекеров.",
+    "desc": "Браузер со встроенным блокировщиком.",
     "match": "Brave"
   },
   {
@@ -28,7 +28,7 @@
     "category": "Браузеры и общение",
     "winget": "Vivaldi.Vivaldi",
     "url": "https://vivaldi.com/",
-    "desc": "Гибкий браузер с множеством настроек интерфейса, вкладок и боковых панелей.",
+    "desc": "Гибкий браузер с боковой панелью.",
     "match": "Vivaldi"
   },
   {
@@ -36,7 +36,7 @@
     "category": "Браузеры и общение",
     "winget": "Opera.Opera",
     "url": "https://www.opera.com/",
-    "desc": "Браузер с боковой панелью для мессенджеров и быстрым доступом к вкладкам.",
+    "desc": "Браузер с боковой панелью и VPN.",
     "match": "Opera"
   },
   {
@@ -44,7 +44,7 @@
     "category": "Браузеры и общение",
     "winget": "Discord.Discord",
     "url": "https://discord.com/download",
-    "desc": "Голосовой и текстовый чат для игр и сообществ.",
+    "desc": "Голосовой и текстовый чат.",
     "match": "Discord"
   },
   {
@@ -54,6 +54,22 @@
     "url": "https://desktop.telegram.org/",
     "desc": "Мессенджер Telegram для компьютера.",
     "match": "Telegram Desktop"
+  },
+  {
+    "name": "TeamSpeak 3",
+    "category": "Браузеры и общение",
+    "winget": "TeamSpeakSystems.TeamSpeakClient",
+    "url": "https://teamspeak.com/",
+    "desc": "Лёгкий голосовой чат для команд.",
+    "match": "TeamSpeak"
+  },
+  {
+    "name": "Zoom Workplace",
+    "category": "Браузеры и общение",
+    "winget": "Zoom.Zoom",
+    "url": "https://zoom.us/",
+    "desc": "Видеозвонки и демонстрация экрана.",
+    "match": "Zoom"
   },
   {
     "name": "Steam",
@@ -68,7 +84,7 @@
     "category": "Игры и лаунчеры",
     "winget": "EpicGames.EpicGamesLauncher",
     "url": "https://store.epicgames.com/download",
-    "desc": "Магазин и лаунчер игр Epic. Часто раздаёт игры бесплатно.",
+    "desc": "Магазин игр Epic и раздачи.",
     "match": "Epic Games Launcher"
   },
   {
@@ -76,7 +92,7 @@
     "category": "Игры и лаунчеры",
     "winget": "Blizzard.BattleNet",
     "url": "https://www.blizzard.com/apps/battle.net/desktop",
-    "desc": "Лаунчер игр Blizzard: Diablo, Overwatch, World of Warcraft.",
+    "desc": "Лаунчер игр Blizzard.",
     "match": "Battle.net"
   },
   {
@@ -84,7 +100,7 @@
     "category": "Игры и лаунчеры",
     "winget": "ElectronicArts.EADesktop",
     "url": "https://www.ea.com/ea-app",
-    "desc": "Лаунчер игр Electronic Arts: EA Sports FC, The Sims, Battlefield.",
+    "desc": "Лаунчер игр Electronic Arts.",
     "match": "EA app"
   },
   {
@@ -92,7 +108,7 @@
     "category": "Игры и лаунчеры",
     "winget": "Ubisoft.Connect",
     "url": "https://www.ubisoft.com/ru-ru/ubisoft-connect/download",
-    "desc": "Лаунчер игр Ubisoft: Assassin's Creed, Far Cry и другие.",
+    "desc": "Лаунчер игр Ubisoft.",
     "match": "Ubisoft Connect"
   },
   {
@@ -100,7 +116,7 @@
     "category": "Игры и лаунчеры",
     "winget": "PrismLauncher.PrismLauncher",
     "url": "https://prismlauncher.org/",
-    "desc": "Удобный лаунчер для Minecraft с поддержкой сборок, модов и нескольких аккаунтов.",
+    "desc": "Лаунчер Minecraft с поддержкой модов.",
     "match": "Prism Launcher"
   },
   {
@@ -108,7 +124,7 @@
     "category": "Полезные утилиты",
     "winget": "7zip.7zip",
     "url": "https://www.7-zip.org/",
-    "desc": "Открывает RAR, ZIP, 7z и другие архивы, создаёт ZIP и 7z.",
+    "desc": "Архиватор для RAR, ZIP и 7z.",
     "match": "7-Zip"
   },
   {
@@ -156,7 +172,7 @@
     "category": "Полезные утилиты",
     "winget": "REALiX.HWiNFO",
     "url": "https://www.hwinfo.com/download/",
-    "desc": "Всё о железе компьютера и его температуре.",
+    "desc": "Мониторинг железа и температур.",
     "match": "HWiNFO"
   },
   {
@@ -165,7 +181,7 @@
     "winget": "Spotify.Spotify",
     "loader": "spotify",
     "url": "https://www.spotify.com/download/windows/",
-    "desc": "Музыка и подкасты. Merno ставит версию из LoaderSpot: обычный установщик из России не работает.",
+    "desc": "Музыка и подкасты (LoaderSpot).",
     "match": "Spotify"
   },
   {
@@ -173,7 +189,7 @@
     "category": "Полезные утилиты",
     "winget": "qBittorrent.qBittorrent",
     "url": "https://www.qbittorrent.org/",
-    "desc": "Лёгкий торрент-клиент с открытым кодом и без рекламы.",
+    "desc": "Лёгкий торрент-клиент без рекламы.",
     "match": "qBittorrent"
   },
   {
@@ -181,7 +197,7 @@
     "category": "Полезные утилиты",
     "winget": "OBSProject.OBSStudio",
     "url": "https://obsproject.com/",
-    "desc": "Бесплатная программа для записи экрана и стримов.",
+    "desc": "Запись экрана и стриминг.",
     "match": "OBS Studio"
   },
   {
@@ -189,7 +205,7 @@
     "category": "Полезные утилиты",
     "winget": "ONLYOFFICE.DesktopEditors",
     "url": "https://www.onlyoffice.com/desktop.aspx",
-    "desc": "Бесплатный офисный пакет для документов, таблиц и презентаций, совместимый с форматами Microsoft Office.",
+    "desc": "Офис для документов и таблиц.",
     "match": "ONLYOFFICE Desktop Editors"
   },
   {
@@ -197,7 +213,7 @@
     "category": "Полезные утилиты",
     "winget": "dotPDN.PaintDotNet",
     "url": "https://www.getpaint.net/",
-    "desc": "Простой и быстрый редактор картинок со слоями и эффектами.",
+    "desc": "Быстрый редактор изображений.",
     "match": "paint.net"
   },
   {
@@ -205,15 +221,31 @@
     "category": "Полезные утилиты",
     "winget": "KeePassXCTeam.KeePassXC",
     "url": "https://keepassxc.org/",
-    "desc": "Менеджер паролей, который хранит базу локально на вашем компьютере без облака.",
+    "desc": "Локальный менеджер паролей.",
     "match": "KeePassXC"
+  },
+  {
+    "name": "MPC-HC",
+    "category": "Полезные утилиты",
+    "winget": "clsid2.mpc-hc",
+    "url": "https://github.com/clsid2/mpc-hc/releases",
+    "desc": "Лёгкий видеоплеер для всех форматов.",
+    "match": "MPC-HC"
+  },
+  {
+    "name": "AIMP",
+    "category": "Полезные утилиты",
+    "winget": "AIMP.AIMP",
+    "url": "https://www.aimp.ru/",
+    "desc": "Аудиоплеер с эквалайзером.",
+    "match": "AIMP"
   },
   {
     "name": "StartAllBack",
     "category": "Улучшения Windows",
     "winget": "StartIsBack.StartAllBack",
     "url": "https://www.startallback.com/",
-    "desc": "Возвращает меню «Пуск», панель задач и Проводник как в Windows 10. Только для Windows 11. Платная, с пробным периодом.",
+    "desc": "Меню «Пуск» как в Windows 10 (Win 11).",
     "match": "StartAllBack",
     "forOs": "11"
   },
@@ -222,7 +254,7 @@
     "category": "Улучшения Windows",
     "winget": "valinet.ExplorerPatcher",
     "url": "https://github.com/valinet/ExplorerPatcher/releases",
-    "desc": "Панель задач и «Пуск» как в Windows 10. Бесплатно. Может сломаться после крупного обновления Windows, а некоторые антивирусы считают её подозрительной.",
+    "desc": "Панель задач и «Пуск» из Windows 10.",
     "match": "ExplorerPatcher",
     "forOs": "11"
   },
@@ -231,7 +263,7 @@
     "category": "Улучшения Windows",
     "winget": "StartIsBack.StartIsBack",
     "url": "https://www.startisback.com/",
-    "desc": "Возвращает меню «Пуск» и панель задач Windows 7/10 на Windows 10. Только для Windows 10. Платная, с пробным периодом. Разработчик тот же, что у StartAllBack.",
+    "desc": "Меню «Пуск» из Windows 7/10 (Win 10).",
     "match": "StartIsBack",
     "forOs": "10"
   },
@@ -240,7 +272,7 @@
     "category": "Улучшения Windows",
     "winget": "Microsoft.PowerToys",
     "url": "https://learn.microsoft.com/windows/powertoys/",
-    "desc": "Набор утилит от Microsoft для Windows: умная раскладка окон, быстрый поиск файлов, пипетка цветов и другие инструменты.",
+    "desc": "Набор системных утилит от Microsoft.",
     "match": "PowerToys"
   },
   {
@@ -249,8 +281,24 @@
     "winget": "9PF4KZ2VN4W9",
     "source": "msstore",
     "url": "ms-windows-store://pdp/?ProductId=9PF4KZ2VN4W9",
-    "desc": "Делает панель задач Windows прозрачной или размытой.",
+    "desc": "Прозрачная или размытая панель задач.",
     "match": "appx:28017CharlesMilette.TranslucentTB"
+  },
+  {
+    "name": "EarTrumpet",
+    "category": "Улучшения Windows",
+    "winget": "File-New-Project.EarTrumpet",
+    "url": "https://eartrumpet.app/",
+    "desc": "Удобный микшер громкости в трее.",
+    "match": "EarTrumpet"
+  },
+  {
+    "name": "Twinkle Tray",
+    "category": "Улучшения Windows",
+    "winget": "xanderfrangos.twinkletray",
+    "url": "https://twinkletray.com/",
+    "desc": "Яркость мониторов из системного трея.",
+    "match": "Twinkle Tray"
   },
   {
     "name": "NVIDIA App",
@@ -267,7 +315,7 @@
     "category": "Драйверы и железо",
     "winget": null,
     "url": "https://www.amd.com/en/support/download/drivers.html",
-    "desc": "Драйвер и настройки для видеокарт AMD Radeon.",
+    "desc": "Драйвер и настройки AMD Radeon.",
     "match": "AMD Software",
     "tab": "drivers",
     "forGpu": "amd"
@@ -277,7 +325,7 @@
     "category": "Драйверы и железо",
     "winget": null,
     "url": "https://www.amd.com/en/support/download/drivers.html",
-    "desc": "Драйвер чипсета для процессоров AMD Ryzen. Нужен, чтобы правильно работали питание, USB и все ядра процессора. Поставьте после переустановки Windows.",
+    "desc": "Драйвер чипсета для AMD Ryzen.",
     "match": "AMD Chipset Software",
     "tab": "drivers",
     "forCpu": "amd"
@@ -287,7 +335,7 @@
     "category": "Драйверы и железо",
     "winget": "Intel.IntelDriverAndSupportAssistant",
     "url": "https://www.intel.com/content/www/us/en/support/detect.html",
-    "desc": "Сам находит новые драйверы для устройств Intel.",
+    "desc": "Поиск свежих драйверов Intel.",
     "match": "Driver & Support Assistant",
     "tab": "drivers",
     "forCpu": "intel"
@@ -297,7 +345,7 @@
     "category": "Проверка железа и разгон",
     "winget": null,
     "url": "https://www.amd.com/en/products/software/ryzen-master.html",
-    "desc": "Показывает частоту, температуру и нагрузку процессора AMD Ryzen. Позволяет разгонять оборудование. Устанавливайте, только если понимаете, зачем.",
+    "desc": "Мониторинг и разгон процессоров Ryzen.",
     "match": "Ryzen Master",
     "forCpu": "amd",
     "desktopOnly": true,
@@ -308,7 +356,7 @@
     "category": "Проверка железа и разгон",
     "winget": "Guru3D.Afterburner",
     "url": "https://www.msi.com/Landing/afterburner/graphics-cards",
-    "desc": "Показывает нагрузку и температуру видеокарты, умеет её разгонять.",
+    "desc": "Разгон GPU и оверлей FPS/температур.",
     "match": "MSI Afterburner",
     "forGpu": "nvidia|amd",
     "tuning": true
@@ -318,7 +366,7 @@
     "category": "Проверка железа и разгон",
     "winget": "OCBase.OCCT.Personal",
     "url": "https://www.ocbase.com/",
-    "desc": "Тест под нагрузкой: проверяет температуру и стабильность процессора и видеокарты. Нужен редко, после проверки программу можно удалить.",
+    "desc": "Стресс-тесты CPU, GPU и памяти.",
     "match": "OCCT",
     "tuning": true
   },
@@ -327,7 +375,7 @@
     "category": "Проверка железа и разгон",
     "winget": "CPUID.CPU-Z",
     "url": "https://www.cpuid.com/softwares/cpu-z.html",
-    "desc": "Точная модель процессора, платы и памяти, частоты. После просмотра сведений программу можно удалить.",
+    "desc": "Подробные сведения о процессоре.",
     "match": "CPUID CPU-Z",
     "tuning": true
   },
@@ -336,7 +384,7 @@
     "category": "Проверка железа и разгон",
     "winget": "TechPowerUp.GPU-Z",
     "url": "https://www.techpowerup.com/gpuz/",
-    "desc": "Всё о видеокарте: модель, память, частоты, температура.",
+    "desc": "Подробные сведения о видеокарте.",
     "match": "TechPowerUp GPU-Z",
     "tuning": true
   },
@@ -345,7 +393,7 @@
     "category": "Проверка железа и разгон",
     "winget": "Wagnardsoft.DisplayDriverUninstaller",
     "url": "https://www.wagnardsoft.com/display-driver-uninstaller-ddu",
-    "desc": "Начисто удаляет драйвер видеокарты, когда обычная переустановка не помогает. Запускайте в безопасном режиме («Инструменты»).",
+    "desc": "Полное удаление видеодрайверов.",
     "match": "Display Driver Uninstaller",
     "tuning": true
   },
@@ -354,7 +402,7 @@
     "category": "Обход блокировок",
     "winget": null,
     "url": "https://github.com/Flowseal/zapret-discord-youtube/releases",
-    "desc": "Помогает, если у вас не работают Discord и YouTube. Ставится вручную по инструкции на сайте.",
+    "desc": "Обход блокировок Discord и YouTube.",
     "match": null,
     "author": "Flowseal"
   },
@@ -365,7 +413,7 @@
     "url": "https://github.com/Flowseal/tg-ws-proxy/releases",
     "author": "Flowseal",
     "match": null,
-    "desc": "Ускоряет Telegram на компьютере, если он плохо грузится. Скачивается с сайта."
+    "desc": "Прокси для работы Telegram."
   },
   {
     "name": "AmneziaVPN",
@@ -374,7 +422,7 @@
     "url": "https://github.com/amnezia-vpn/amnezia-client/releases",
     "author": "Amnezia",
     "match": "AmneziaVPN",
-    "desc": "Open-source VPN-клиент для собственного сервера."
+    "desc": "Клиент для своего VPN-сервера."
   },
   {
     "name": "Hiddify",
@@ -383,7 +431,7 @@
     "url": "https://github.com/hiddify/hiddify-app/releases",
     "author": "Hiddify",
     "match": "Hiddify",
-    "desc": "Open-source клиент для VLESS, Reality и Hysteria2."
+    "desc": "Универсальный прокси и VPN-клиент."
   },
   {
     "name": "v2rayN",
@@ -392,7 +440,7 @@
     "url": "https://github.com/2dust/v2rayN/releases",
     "author": "2dust",
     "match": null,
-    "desc": "Open-source клиент для VLESS и Xray, скачивается с GitHub."
+    "desc": "Клиент VLESS, VMess и Trojan."
   },
   {
     "name": "AmneziaWG",
@@ -401,7 +449,7 @@
     "url": "https://github.com/amnezia-vpn/amneziawg-windows-client/releases",
     "author": "Amnezia",
     "match": "AmneziaWG",
-    "desc": "Клиент WireGuard с обфускацией трафика, скачивается с GitHub."
+    "desc": "Лёгкий клиент AmneziaWG / WireGuard."
   },
   {
     "name": "Python 3.14",
@@ -409,7 +457,7 @@
     "winget": "Python.Python.3.14",
     "match": "Python 3.14",
     "url": "https://www.python.org/downloads/",
-    "desc": "Язык программирования для скриптов, ботов и учёбы."
+    "desc": "Язык Python для скриптов и проектов."
   },
   {
     "name": "Node.js LTS",
@@ -417,7 +465,7 @@
     "winget": "OpenJS.NodeJS.LTS",
     "match": "Node.js",
     "url": "https://nodejs.org/",
-    "desc": "Для разработки сайтов и ботов на JavaScript."
+    "desc": "Среда выполнения JavaScript."
   },
   {
     "name": "Git",
@@ -425,7 +473,7 @@
     "winget": "Git.Git",
     "match": "Git",
     "url": "https://git-scm.com/",
-    "desc": "Хранит историю изменений кода."
+    "desc": "Система контроля версий кода."
   },
   {
     "name": "Sublime Text",
@@ -433,7 +481,7 @@
     "winget": "SublimeHQ.SublimeText.4",
     "match": "Sublime Text",
     "url": "https://www.sublimetext.com/download",
-    "desc": "Быстрый редактор кода и текста, работает даже на слабом компьютере. Бесплатно можно пользоваться с напоминанием о покупке, потом лицензия платная."
+    "desc": "Быстрый текстовый редактор для кода."
   },
   {
     "name": "Visual Studio Code",
@@ -441,7 +489,7 @@
     "winget": "Microsoft.VisualStudioCode",
     "match": "Microsoft Visual Studio Code",
     "url": "https://code.visualstudio.com/",
-    "desc": "Популярный редактор кода."
+    "desc": "Популярный редактор кода с плагинами."
   },
   {
     "name": "Visual Studio Community 2026",
@@ -449,7 +497,7 @@
     "winget": "Microsoft.VisualStudio.Community",
     "match": "Visual Studio Community",
     "url": "https://visualstudio.microsoft.com/",
-    "desc": "Среда для программ на C#, C++ и .NET. Бесплатна для учёбы."
+    "desc": "Среда разработки от Microsoft."
   },
   {
     "name": "JetBrains Toolbox",
@@ -457,7 +505,7 @@
     "winget": "JetBrains.Toolbox",
     "match": "JetBrains Toolbox",
     "url": "https://www.jetbrains.com/toolbox-app/",
-    "desc": "Ставит PyCharm, IntelliJ IDEA и другие программы JetBrains."
+    "desc": "Менеджер IDE от JetBrains."
   },
   {
     "name": "DBeaver",
@@ -465,7 +513,7 @@
     "winget": "dbeaver.dbeaver",
     "match": "DBeaver",
     "url": "https://dbeaver.io/",
-    "desc": "Просмотр и правка баз данных разных видов."
+    "desc": "Клиент для работы с базами данных."
   },
   {
     "name": "SQL Server Management Studio",
@@ -473,7 +521,7 @@
     "winget": "Microsoft.SQLServerManagementStudio.22",
     "match": "Microsoft SQL Server Management Studio",
     "url": "https://learn.microsoft.com/sql/ssms/",
-    "desc": "Управление базами Microsoft SQL Server."
+    "desc": "Управление Microsoft SQL Server."
   },
   {
     "name": "MySQL Workbench",
@@ -481,7 +529,7 @@
     "winget": "Oracle.MySQLWorkbench",
     "match": "MySQL Workbench",
     "url": "https://www.mysql.com/products/workbench/",
-    "desc": "Проектирование и запросы к базам MySQL."
+    "desc": "Работа и запросы к базам MySQL."
   },
   {
     "name": "PostgreSQL 18",
@@ -489,7 +537,7 @@
     "winget": "PostgreSQL.PostgreSQL.18",
     "match": "PostgreSQL 18",
     "url": "https://www.postgresql.org/download/windows/",
-    "desc": "Сервер баз данных PostgreSQL вместе с pgAdmin."
+    "desc": "Сервер баз данных PostgreSQL и pgAdmin."
   },
   {
     "name": "Docker Desktop",
@@ -497,7 +545,7 @@
     "winget": "Docker.DockerDesktop",
     "match": "Docker Desktop",
     "url": "https://www.docker.com/products/docker-desktop/",
-    "desc": "Запускает программы для разработки в отдельных «контейнерах», не засоряя систему. Нужен разработчикам. Для крупных компаний платный."
+    "desc": "Контейнеры для разработки."
   },
   {
     "name": "Postman",
@@ -505,7 +553,23 @@
     "winget": "Postman.Postman",
     "match": "Postman",
     "url": "https://www.postman.com/downloads/",
-    "desc": "Проверка запросов к сайтам и сервисам (API). Для разработчиков."
+    "desc": "Тестирование API и HTTP-запросов."
+  },
+  {
+    "name": "Windows Terminal",
+    "category": "Для разработчиков",
+    "winget": "Microsoft.WindowsTerminal",
+    "url": "https://aka.ms/terminal",
+    "desc": "Терминал с вкладками для PowerShell.",
+    "match": "Windows Terminal"
+  },
+  {
+    "name": "WinSCP",
+    "category": "Для разработчиков",
+    "winget": "WinSCP.WinSCP",
+    "url": "https://winscp.net/",
+    "desc": "SFTP/FTP-клиент для серверов.",
+    "match": "WinSCP"
   },
   {
     "name": "Visual C++ 2015–2022",
@@ -515,7 +579,7 @@
     "winget": "Microsoft.VCRedist.2015+.x64;Microsoft.VCRedist.2015+.x86",
     "match": "Microsoft Visual C++ 2015|Microsoft Visual C++ v14",
     "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
-    "desc": "Нужно почти всем играм и многим программам, например OBS. Ставьте в первую очередь."
+    "desc": "Базовые библиотеки для игр и программ."
   },
   {
     "name": "Visual C++ 2013",
@@ -525,7 +589,7 @@
     "winget": "Microsoft.VCRedist.2013.x64;Microsoft.VCRedist.2013.x86",
     "match": "Microsoft Visual C++ 2013",
     "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
-    "desc": "Нужно играм, если они сообщают «не найден MSVCR120.dll» или «MSVCP120.dll»."
+    "desc": "Библиотеки для игр (MSVCR120.dll)."
   },
   {
     "name": "Visual C++ 2012",
@@ -535,7 +599,7 @@
     "winget": "Microsoft.VCRedist.2012.x64;Microsoft.VCRedist.2012.x86",
     "match": "Microsoft Visual C++ 2012",
     "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
-    "desc": "Нужно играм, если они сообщают «не найден MSVCR110.dll» или «MSVCP110.dll»."
+    "desc": "Библиотеки для игр (MSVCR110.dll)."
   },
   {
     "name": "Visual C++ 2010",
@@ -545,7 +609,7 @@
     "winget": "Microsoft.VCRedist.2010.x64;Microsoft.VCRedist.2010.x86",
     "match": "Microsoft Visual C++ 2010",
     "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
-    "desc": "Нужно играм, если они сообщают «не найден MSVCR100.dll» или «MSVCP100.dll»."
+    "desc": "Библиотеки для игр (MSVCR100.dll)."
   },
   {
     "name": "Visual C++ 2008",
@@ -555,7 +619,7 @@
     "winget": "Microsoft.VCRedist.2008.x64;Microsoft.VCRedist.2008.x86",
     "match": "Microsoft Visual C++ 2008",
     "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
-    "desc": "Нужно старым играм, если они сообщают «не найден MSVCR90.dll» или «MSVCP90.dll»."
+    "desc": "Библиотеки для старых игр (MSVCR90)."
   },
   {
     "name": "Visual C++ 2005",
@@ -565,7 +629,7 @@
     "winget": "Microsoft.VCRedist.2005.x64;Microsoft.VCRedist.2005.x86",
     "match": "Microsoft Visual C++ 2005",
     "url": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
-    "desc": "Нужно очень старым играм, если они сообщают «не найден MSVCR80.dll» или «MSVCP80.dll»."
+    "desc": "Библиотеки для старых игр (MSVCR80)."
   },
   {
     "name": ".NET Desktop Runtime 8",
@@ -575,7 +639,7 @@
     "winget": "Microsoft.DotNet.DesktopRuntime.8",
     "match": "Microsoft Windows Desktop Runtime - 8.",
     "url": "https://dotnet.microsoft.com/download",
-    "desc": "Ставьте, если программа при запуске просит «установить .NET»."
+    "desc": "Среда .NET 8 для десктоп-программ."
   },
   {
     "name": ".NET Desktop Runtime 9",
@@ -585,7 +649,7 @@
     "winget": "Microsoft.DotNet.DesktopRuntime.9",
     "match": "Microsoft Windows Desktop Runtime - 9.",
     "url": "https://dotnet.microsoft.com/download",
-    "desc": "Ставьте, если программа просит именно .NET 9."
+    "desc": "Среда .NET 9 для десктоп-программ."
   },
   {
     "name": ".NET Desktop Runtime 10",
@@ -595,7 +659,7 @@
     "winget": "Microsoft.DotNet.DesktopRuntime.10",
     "match": "Microsoft Windows Desktop Runtime - 10.",
     "url": "https://dotnet.microsoft.com/download",
-    "desc": "Ставьте, если программа просит именно .NET 10."
+    "desc": "Среда .NET 10 для десктоп-программ."
   },
   {
     "name": "DirectX (старые компоненты)",
@@ -605,7 +669,7 @@
     "winget": "Microsoft.DirectX",
     "match": "file:%SystemRoot%\\System32\\d3dx9_43.dll",
     "url": "https://www.microsoft.com/download/details.aspx?id=35",
-    "desc": "Для старых игр, если они пишут «d3dx9_43.dll не найден» или «xinput1_3.dll не найден»."
+    "desc": "Компоненты DirectX для старых игр."
   },
   {
     "name": "XNA Framework 4.0",
@@ -615,7 +679,7 @@
     "winget": "Microsoft.XNARedist",
     "match": "Microsoft XNA Framework",
     "url": "https://www.microsoft.com/download/details.aspx?id=20914",
-    "desc": "Нужно некоторым инди-играм, например старой Terraria."
+    "desc": "Компоненты для старых инди-игр."
   },
   {
     "name": "NVIDIA PhysX",
@@ -625,7 +689,7 @@
     "winget": "Nvidia.PhysX",
     "match": "NVIDIA PhysX",
     "url": "https://www.nvidia.com/en-us/drivers/",
-    "desc": "Физика в старых играх вроде Borderlands 2. Обычно уже стоит вместе с драйвером NVIDIA."
+    "desc": "Физика для старых игр."
   },
   {
     "name": "Java 8",
@@ -635,7 +699,7 @@
     "winget": "EclipseAdoptium.Temurin.8.JRE",
     "match": "with Hotspot 8.",
     "url": "https://adoptium.net/temurin/releases/?version=8",
-    "desc": "Для Minecraft 1.16.5 и старше. Новым версиям Minecraft она не подойдёт. Ставится рядом с другими Java и не мешает им."
+    "desc": "Для Minecraft 1.16.5 и старше."
   },
   {
     "name": "Java 17",
@@ -645,7 +709,7 @@
     "winget": "EclipseAdoptium.Temurin.17.JRE",
     "match": "with Hotspot 17.",
     "url": "https://adoptium.net/temurin/releases/?version=17",
-    "desc": "Для Minecraft с 1.18 по 1.20.4. Установите её, если игра требует Java 17."
+    "desc": "Для Minecraft 1.18–1.20.4."
   },
   {
     "name": "Java 21",
@@ -655,7 +719,7 @@
     "winget": "EclipseAdoptium.Temurin.21.JRE",
     "match": "with Hotspot 21.",
     "url": "https://adoptium.net/temurin/releases/?version=21",
-    "desc": "Подходит для Minecraft с 1.20.5 по 1.21.11, а также большинству программ, которым нужна Java."
+    "desc": "Для Minecraft 1.20.5+ и программ."
   },
   {
     "name": "Java 25",
@@ -665,7 +729,7 @@
     "winget": "EclipseAdoptium.Temurin.25.JRE",
     "match": "with Hotspot 25.",
     "url": "https://adoptium.net/temurin/releases/?version=25",
-    "desc": "Для Minecraft 26.1 и новее. Для старых версий Minecraft не подойдёт."
+    "desc": "Для Minecraft 26.1 и новее."
   },
   {
     "name": "Microsoft Edge WebView2",
@@ -675,7 +739,7 @@
     "winget": "Microsoft.EdgeWebView2Runtime",
     "match": "Microsoft Edge WebView2",
     "url": "https://developer.microsoft.com/microsoft-edge/webview2/",
-    "desc": "Без него не открываются окна во многих программах. В Windows 11 обычно уже есть."
+    "desc": "Движок окон для многих программ."
   },
   {
     "name": "Фотографии",
@@ -685,7 +749,7 @@
     "source": "msstore",
     "match": "appx:Microsoft.Windows.Photos",
     "url": "ms-windows-store://pdp/?ProductId=9WZDNCRFJBH4",
-    "desc": "Просмотр и простое редактирование фото и видео."
+    "desc": "Просмотр и правка фото и видео."
   },
   {
     "name": "Калькулятор",
@@ -695,7 +759,7 @@
     "source": "msstore",
     "match": "appx:Microsoft.WindowsCalculator",
     "url": "ms-windows-store://pdp/?ProductId=9WZDNCRFHVN5",
-    "desc": "Обычный, инженерный и программистский калькулятор."
+    "desc": "Обычный и инженерный калькулятор."
   },
   {
     "name": "Блокнот",
@@ -725,7 +789,7 @@
     "source": "msstore",
     "match": "appx:Microsoft.ScreenSketch",
     "url": "ms-windows-store://pdp/?ProductId=9MZ95KL8MR0L",
-    "desc": "Скриншоты и запись экрана (Win+Shift+S)."
+    "desc": "Скриншоты и запись экрана."
   },
   {
     "name": "Камера",
@@ -745,7 +809,7 @@
     "source": "msstore",
     "match": "appx:Microsoft.WindowsAlarms",
     "url": "ms-windows-store://pdp/?ProductId=9WZDNCRFJ3PR",
-    "desc": "Будильник, таймер, секундомер и фокусировка."
+    "desc": "Будильник, таймер и секундомер."
   },
   {
     "name": "Звукозапись",
@@ -795,7 +859,7 @@
     "source": "msstore",
     "match": "appx:Microsoft.YourPhone",
     "url": "ms-windows-store://pdp/?ProductId=9NMPJ99VJBWV",
-    "desc": "Звонки, сообщения и фото с телефона на компьютере."
+    "desc": "Звонки и фото с телефона на ПК."
   },
   {
     "name": "Xbox",
@@ -805,7 +869,7 @@
     "source": "msstore",
     "match": "appx:Microsoft.GamingApp",
     "url": "ms-windows-store://pdp/?ProductId=9MV0B5HZVK9Z",
-    "desc": "Приложение Xbox и Game Pass для компьютера."
+    "desc": "Приложение Xbox и Game Pass."
   },
   {
     "name": "Outlook",
@@ -825,7 +889,7 @@
     "source": "msstore",
     "match": "appx:MicrosoftCorporationII.QuickAssist",
     "url": "ms-windows-store://pdp/?ProductId=9P7BP5VNWKX5",
-    "desc": "Удалённая помощь: друг может подключиться к вашему экрану."
+    "desc": "Удалённая помощь с экраном."
   },
   {
     "name": "Погода",
@@ -855,7 +919,7 @@
     "source": "msstore",
     "match": "appx:Microsoft.MicrosoftSolitaireCollection",
     "url": "ms-windows-store://pdp/?ProductId=9WZDNCRFHWD2",
-    "desc": "Косынка, Паук, Свободная ячейка и другие пасьянсы."
+    "desc": "Косынка, Паук и другие пасьянсы."
   },
   {
     "name": "Карты",
@@ -895,7 +959,7 @@
     "source": "msstore",
     "match": "appx:Microsoft.MicrosoftOfficeHub",
     "url": "ms-windows-store://pdp/?ProductId=9WZDNCRD29V9",
-    "desc": "Отсюда открываются Word, Excel и другие программы Office."
+    "desc": "Доступ к Word, Excel и Office."
   },
   {
     "name": "Microsoft Teams",
@@ -925,7 +989,7 @@
     "source": "msstore",
     "match": "appx:Microsoft.PowerAutomateDesktop",
     "url": "ms-windows-store://pdp/?ProductId=9NFTCH6J7FHV",
-    "desc": "Автоматизация повторяющихся задач. Для опытных."
+    "desc": "Автоматизация задач в Windows."
   },
   {
     "name": "Техническая поддержка (Get Help)",
@@ -975,7 +1039,7 @@
     "source": "msstore",
     "match": "appx:Microsoft.XboxGamingOverlay",
     "url": "ms-windows-store://pdp/?ProductId=9NZKPSTSNW4P",
-    "desc": "Панель по Win+G: запись экрана и счётчик кадров."
+    "desc": "Запись экрана и FPS по Win+G."
   },
   {
     "name": "Виджеты",
@@ -1055,6 +1119,6 @@
     "source": "msstore",
     "match": "appx:Microsoft.WebMediaExtensions",
     "url": "ms-windows-store://pdp/?ProductId=9N5TDP8VCMHS",
-    "desc": "Чтобы открывались редкие аудио и видео из интернета."
+    "desc": "Поддержка редких форматов медиа."
   }
 ]
