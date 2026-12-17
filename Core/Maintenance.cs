@@ -267,30 +267,41 @@ public static class Cleaner
 
     static long FreeSpace() => new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!).AvailableFreeSpace;
 
-    static void EmptyRecycleBinSta()
+    public readonly record struct CleanOutcome(long Freed, bool Skipped, bool Failed, string? Message);
+
+    static (bool Ok, string? Error) EmptyRecycleBinSta()
     {
         try
         {
             var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
             if (SHQueryRecycleBin(null, ref info) == 0 && info.i64NumItems == 0 && info.i64Size == 0)
-                return;
+                return (true, null);
         }
         catch { }
 
+        int hr;
         if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
         {
-            SHEmptyRecycleBin(IntPtr.Zero, null, 0x7);
-            return;
+            hr = SHEmptyRecycleBin(IntPtr.Zero, null, 0x7);
         }
-
-        // SHEmptyRecycleBin uses Shell COM objects; running on STA avoids MTA marshaling stalls.
-        var thread = new Thread(() => SHEmptyRecycleBin(IntPtr.Zero, null, 0x7))
+        else
         {
-            IsBackground = true
-        };
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
+            int threadHr = 0;
+            // SHEmptyRecycleBin uses Shell COM objects; running on STA avoids MTA marshaling stalls.
+            var thread = new Thread(() => threadHr = SHEmptyRecycleBin(IntPtr.Zero, null, 0x7))
+            {
+                IsBackground = true
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            hr = threadHr;
+        }
+        // S_OK (0) or E_UNEXPECTED (0x8000FFFF, often returned when Recycle Bin is already empty)
+        if (hr == 0 || hr == unchecked((int)0x8000FFFF))
+            return (true, null);
+        Log.Warn($"Корзина: SHEmptyRecycleBin вернул код 0x{hr:X8}");
+        return (false, "Не удалось очистить корзину. Возможно, часть файлов занята.");
     }
 
     /// <summary>Название пункта для строки состояния: «временные файлы Windows» (без пояснения в скобках).</summary>
@@ -303,26 +314,35 @@ public static class Cleaner
     }
 
     /// <summary>Очищает пункт. progress получает текущий шаг для строки состояния (вызывается из фонового потока).</summary>
-    public static long Clean(CleanTarget t, Action<string>? progress = null)
+    public static long Clean(CleanTarget t, Action<string>? progress = null) => CleanDetailed(t, progress).Freed;
+
+    /// <summary>Очищает пункт и возвращает структурированный результат (освобождено / пропущено / ошибка).</summary>
+    public static CleanOutcome CleanDetailed(CleanTarget t, Action<string>? progress = null)
     {
         var catalog = Targets();
         var ct = CanonicalTarget(t, catalog);
-        if (ct == null) return 0;
+        if (ct == null) return new CleanOutcome(0, false, true, "Неизвестный пункт очистки");
         t = ct;
         // С установкой обновлений Windows и драйверов конфликтуют только файлы обновлений и компоненты Windows.
-        // Временные файлы, эскизы и т.п. чистятся и во время установки. Занято: пункт пропускается, без ошибки.
+        // Временные файлы, эскизы и т.п. чистятся и во время установки. Занято: пункт пропускается с явным статусом.
         using var operation = t.StopWU || t.Dism ? SystemOperation.TryEnter() : null;
         if ((t.StopWU || t.Dism) && operation == null)
         {
-            Log.Skip($"{t.Name}: пропущено: идёт установка обновлений или драйверов. Повторите после неё.");
-            return 0;
+            const string skipMsg = "Пропущено: идёт установка обновлений или драйверов. Повторите после неё.";
+            Log.Skip($"{t.Name}: {skipMsg}");
+            return new CleanOutcome(0, true, false, skipMsg);
         }
         void P(string s) { try { progress?.Invoke(s); } catch { } }
         bool wuWasRunning = false, bitsWasRunning = false;
         if (t.StopWU)
         {
             var why = WuBusyReason();
-            if (why != null) { Log.Skip($"{t.Name}: пропущено: {why}"); return 0; }
+            if (why != null)
+            {
+                string skipMsg = "Пропущено: " + why;
+                Log.Skip($"{t.Name}: {skipMsg}");
+                return new CleanOutcome(0, true, false, skipMsg);
+            }
         }
         long before = FreeSpace();
         if (t.StopWU)
@@ -333,21 +353,28 @@ public static class Cleaner
             if (wuWasRunning) Sh.Run(Sh.Sys32("net.exe"), "stop wuauserv /y", 60_000);
             if (bitsWasRunning) Sh.Run(Sh.Sys32("net.exe"), "stop bits /y", 60_000);
         }
+        string? err = null;
         try
         {
-        if (t.Dism)
-        {
-            P("Чищу остатки старых обновлений. Это может занять до получаса…");
-            Log.Skip("  Чищу остатки старых обновлений…");
-            Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup /Quiet", 1_800_000);
-        }
-        else if (t.Recycle) { P("Чищу корзину…"); EmptyRecycleBinSta(); }
-        else if (t.Leftovers) { P("Ищу остатки удалённых программ…"); Leftovers.Clean(P); }
-        else
-        {
-            P(t.StopWU ? "Чищу файлы обновлений…" : $"Чищу: {StepName(t)}…");
-            CleanFiles(t, catalog.SelectMany(c => c.Paths).ToArray());
-        }
+            if (t.Dism)
+            {
+                P("Чищу остатки старых обновлений. Это может занять до получаса…");
+                Log.Skip("  Чищу остатки старых обновлений…");
+                var (dismCode, _) = Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup /Quiet", 1_800_000);
+                if (dismCode != 0) err = $"DISM завершился с кодом {dismCode}";
+            }
+            else if (t.Recycle)
+            {
+                P("Чищу корзину…");
+                var (rbOk, rbErr) = EmptyRecycleBinSta();
+                if (!rbOk) err = rbErr;
+            }
+            else if (t.Leftovers) { P("Ищу остатки удалённых программ…"); Leftovers.Clean(P); }
+            else
+            {
+                P(t.StopWU ? "Чищу файлы обновлений…" : $"Чищу: {StepName(t)}…");
+                CleanFiles(t, catalog.SelectMany(c => c.Paths).ToArray());
+            }
         }
         finally
         {
@@ -361,8 +388,13 @@ public static class Cleaner
             }
         }
         long freed = Math.Max(0, FreeSpace() - before);
+        if (err != null)
+        {
+            Log.Warn($"{t.Name}: {err}");
+            return new CleanOutcome(freed, false, true, err);
+        }
         Log.Ok($"{t.Name}: освобождено {Sh.Size(freed)}");
-        return freed;
+        return new CleanOutcome(freed, false, false, null);
     }
 }
 
@@ -747,8 +779,17 @@ public static class Startup
         object? tasksObj = null;
         try
         {
-            tasksObj = folder.GetTasks(0); // 0 = без скрытых
+            tasksObj = folder.GetTasks(1); // 1 = TASK_ENUM_HIDDEN (включая скрытые задачи)
             dynamic tasks = tasksObj;
+            string currentSid = "";
+            string currentUser = "";
+            try
+            {
+                using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                currentSid = id.User?.Value ?? "";
+                currentUser = id.Name ?? "";
+            }
+            catch { }
             int count = (int)tasks.Count;
             for (int i = 1; i <= count; i++)
             {
@@ -758,6 +799,7 @@ public static class Startup
                     taskObj = tasks[i];
                     dynamic task = taskObj;
                     bool isBootOrLogon = false;
+                    bool hasEnabledTrigger = false;
                     string cmd = "";
                     object? defObj = task.Definition;
                     if (defObj != null)
@@ -777,8 +819,20 @@ public static class Startup
                                         object? trObj = triggers[ti];
                                         try
                                         {
-                                            int tType = (int)((dynamic)trObj).Type;
-                                            if (tType == 8 || tType == 9) { isBootOrLogon = true; break; } // BOOT=8, LOGON=9
+                                            dynamic tr = trObj;
+                                            int tType = (int)tr.Type;
+                                            if (tType != 8 && tType != 9) continue; // BOOT=8, LOGON=9
+                                            if (tType == 9)
+                                            {
+                                                string trUser = "";
+                                                try { trUser = ((string?)tr.UserId ?? "").Trim(); } catch { }
+                                                if (trUser.Length > 0 && !TriggerMatchesCurrentUser(trUser, currentSid, currentUser, Environment.UserName))
+                                                    continue;
+                                            }
+                                            isBootOrLogon = true;
+                                            bool trEnabled = true;
+                                            try { trEnabled = (bool)tr.Enabled; } catch { }
+                                            if (trEnabled) hasEnabledTrigger = true;
                                         }
                                         finally { if (trObj != null) Marshal.ReleaseComObject(trObj); }
                                     }
@@ -820,6 +874,8 @@ public static class Startup
                     string name = (string?)task.Name ?? "";
                     string path = (string?)task.Path ?? "";
                     int state = (int)task.State; // 1 = Disabled
+                    bool taskEnabled = state != 1;
+                    try { taskEnabled = taskEnabled && (bool)task.Enabled; } catch { }
                     res.Add(new StartupItem
                     {
                         Name = name,
@@ -828,7 +884,7 @@ public static class Startup
                         Scope = "задача планировщика",
                         Kind = StartKind.Task,
                         TaskPath = path,
-                        Enabled = state != 1,
+                        Enabled = taskEnabled && hasEnabledTrigger,
                         Protected = IsProtected(name + " " + cmd)
                     });
                 }
@@ -1082,6 +1138,32 @@ public static class Startup
             {
                 if (enable) Backup.AddTaskOff(taskPath); else Backup.AddTask(taskPath);
             }
+            if (enable)
+            {
+                // Ensure at least one boot/logon trigger is enabled when re-enabling a task.
+                try
+                {
+                    dynamic def = task.Definition;
+                    dynamic triggers = def.Triggers;
+                    bool touched = false;
+                    int tCount = (int)triggers.Count;
+                    for (int ti = 1; ti <= tCount; ti++)
+                    {
+                        dynamic tr = triggers[ti];
+                        int tType = (int)tr.Type;
+                        if ((tType == 8 || tType == 9) && !(bool)tr.Enabled)
+                        {
+                            tr.Enabled = true;
+                            touched = true;
+                        }
+                    }
+                    if (touched)
+                    {
+                        ((dynamic)folderObj).RegisterTaskDefinition(taskName, def, 4 /* TASK_UPDATE */, null, null, 3 /* TASK_LOGON_INTERACTIVE_TOKEN */, null);
+                    }
+                }
+                catch { }
+            }
             task.Enabled = enable;
             return (true, (bool)task.Enabled == enable);
         }
@@ -1095,6 +1177,20 @@ public static class Startup
             if (folderObj != null) try { Marshal.ReleaseComObject(folderObj); } catch { }
             if (svcObj != null) try { Marshal.ReleaseComObject(svcObj); } catch { }
         }
+    }
+
+    internal static bool TriggerMatchesCurrentUser(string triggerUserId, string currentSid, string currentFullUser, string currentShortUser)
+    {
+        if (string.IsNullOrWhiteSpace(triggerUserId)) return true;
+        string u = triggerUserId.Trim();
+        if (!string.IsNullOrEmpty(currentSid) && u.Equals(currentSid, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.IsNullOrEmpty(currentFullUser) && u.Equals(currentFullUser, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!string.IsNullOrEmpty(currentShortUser) && u.Equals(currentShortUser, StringComparison.OrdinalIgnoreCase)) return true;
+        int slash = u.LastIndexOf('\\');
+        if (slash >= 0 && !string.IsNullOrEmpty(currentShortUser) &&
+            u[(slash + 1)..].Equals(currentShortUser, StringComparison.OrdinalIgnoreCase))
+            return true;
+        return false;
     }
 
     /// <summary>Включение/отключение как в Диспетчере задач — полностью обратимо.
@@ -1155,21 +1251,43 @@ public static class Startup
         return true;
     }
 
-    /// <summary>Добавить программу в автозагрузку текущего пользователя.</summary>
+    /// <summary>Добавить программу в автозагрузку текущего пользователя. Не перезаписывает чужую запись молча: при совпадении имени подбирает уникальное имя и записывает откат.</summary>
     public static string? Add(string path, string? args = null)
     {
-        var name = Path.GetFileNameWithoutExtension(path);
+        var baseName = Path.GetFileNameWithoutExtension(path);
+        if (string.IsNullOrWhiteSpace(baseName)) baseName = "Program";
         if (path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
         {   // ярлык — копируем в папку автозагрузки, так сохраняются его параметры
-            File.Copy(path, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), Path.GetFileName(path)), true);
+            string startupDir = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+            string fileName = Path.GetFileName(path);
+            string dest = Path.Combine(startupDir, fileName);
+            string finalName = baseName;
+            int n = 2;
+            while (File.Exists(dest))
+            {
+                finalName = $"{baseName} ({n++})";
+                dest = Path.Combine(startupDir, finalName + ".lnk");
+            }
+            File.Copy(path, dest, overwrite: false);
+            Log.Ok($"Добавлено в автозагрузку: {finalName}");
+            return finalName;
         }
         else
         {
             using var k = Registry.CurrentUser.CreateSubKey(RunCU, true);
-            k.SetValue(name, $"\"{path}\"" + (string.IsNullOrWhiteSpace(args) ? "" : " " + args.Trim()), RegistryValueKind.String);
+            string finalName = baseName;
+            int n = 2;
+            while (k.GetValue(finalName) != null)
+            {
+                finalName = $"{baseName} ({n++})";
+            }
+            using var session = Backup.Session();
+            Backup.Record("HKCU", RunCU, finalName, k);
+            k.SetValue(finalName, $"\"{path}\"" + (string.IsNullOrWhiteSpace(args) ? "" : " " + args.Trim()), RegistryValueKind.String);
+            Backup.Save();
+            Log.Ok($"Добавлено в автозагрузку: {finalName}");
+            return finalName;
         }
-        Log.Ok($"Добавлено в автозагрузку: {name}");
-        return name;
     }
 
     /// <summary>Убрать запись из автозагрузки совсем (кроме защищённых и приложений Store).
@@ -1246,7 +1364,7 @@ public static class Tools
         Log.Ok(on ? "Windows один раз запустится в безопасном режиме, затем вернётся к обычному запуску" : "Обычный запуск Windows возвращён");
     }
 
-    public static void Repair()
+    public static (bool Ok, string Message) Repair()
     {
         Log.Head("Проверяю и чиню Windows (от 10 до 30 минут)");
         var (c1, _) = Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /RestoreHealth", 3_600_000);
@@ -1255,9 +1373,15 @@ public static class Tools
         var (c2, _) = Sh.Run(Sh.Sys32("sfc.exe"), "/scannow", 3_600_000);
         Log.Write(c2 == 0 ? "Готово. Windows в порядке" : "Исправить всё не получилось. Перезагрузите компьютер и запустите проверку ещё раз",
                   c2 == 0 ? LogLevel.Ok : LogLevel.Warn);
+        if (c1 == 0 && c2 == 0)
+            return (true, "Готово. Windows проверена и в порядке.");
+        var parts = new List<string>();
+        if (c1 != 0) parts.Add($"DISM вернул код {c1}");
+        if (c2 != 0) parts.Add($"SFC вернул код {c2}");
+        return (false, "Проверка Windows завершилась с ошибками (" + string.Join(", ", parts) + "). Перезагрузите компьютер и повторите проверку.");
     }
 
-    public static void OptimizeDisks()
+    public static (bool Ok, string Message) OptimizeDisks()
     {
         Log.Head("Ускоряю диски");
         var (code, o) = Sh.PS(@"
@@ -1267,14 +1391,29 @@ Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -and $_.FileSystem 
   try { Optimize-Volume -DriveLetter $dl -ErrorAction Stop; ""Диск ${dl}: готово"" }
   catch { ""Диск ${dl}: не удалось оптимизировать"" }
 }", 7_200_000);
-        var lines = o.Split('\n').Where(x => x.Trim().Length > 0).ToList();
+        var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
         if (code != 0 && lines.Count == 0)
         {
-            Log.Warn("Не удалось оптимизировать диски: " + (string.IsNullOrWhiteSpace(o) ? $"код {code}" : o));
-            return;
+            string err = "Не удалось оптимизировать диски: " + (string.IsNullOrWhiteSpace(o) ? $"код {code}" : o.Trim());
+            Log.Warn(err);
+            return (false, err);
         }
+        var failed = new List<string>();
         foreach (var l in lines)
-        { if (l.Contains("не удалось")) Log.Warn(l.Trim()); else Log.Ok(l.Trim()); }
+        {
+            if (l.Contains("не удалось", StringComparison.OrdinalIgnoreCase))
+            {
+                Log.Warn(l);
+                failed.Add(l);
+            }
+            else Log.Ok(l);
+        }
+        if (code != 0 || failed.Count > 0)
+        {
+            string msg = failed.Count > 0 ? string.Join("; ", failed) : $"Оптимизация дисков завершилась с кодом {code}";
+            return (false, msg);
+        }
+        return (true, lines.Count > 0 ? string.Join("; ", lines) : "Готово. Диски оптимизированы.");
     }
 
     public static void NetReset()

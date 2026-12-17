@@ -729,11 +729,16 @@ public static class Uninstall
         // для пакета, который правда лежит в профиле, и только в области пользователя — иначе так удалили бы чужую программу
         if (perUser && !Directory.Exists(pkg))
             return (false, $"Не удалось удалить {name}: странная запись в списке программ. Удалите её через «Параметры» → «Приложения».");
-        try { if (Apps.WingetAvailable()) Sh.Run(Apps.Exe, $"uninstall --product-code {productCode}{(perUser ? " --scope user" : "")} --silent --accept-source-agreements --disable-interactivity", 600_000); }
+        int wingetCode = -1;
+        try
+        {
+            if (Apps.WingetAvailable())
+                (wingetCode, _) = Sh.Run(Apps.Exe, $"uninstall --product-code {productCode}{(perUser ? " --scope user" : "")} --silent --accept-source-agreements --disable-interactivity", 600_000);
+        }
         catch (Exception ex) { Log.Skip($"{name}: ошибка winget ({ex.Message})"); }
         try
         {
-            if (Directory.Exists(pkg))
+            if (perUser && Directory.Exists(pkg))
             {
                 // запущенные из этой папки программы закрываем — иначе файлы не удалить
                 foreach (var pr in Process.GetProcesses())
@@ -750,11 +755,33 @@ public static class Uninstall
                 string? pkgRoot = SafeFs.RootFinal(packages);
                 if (pkgRoot != null) SafeFs.DeleteTree(pkg, pkgRoot, true);
             }
-            using (var k = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", true))
+            if (perUser)
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", true);
                 k?.DeleteSubKeyTree(productCode, false);
+            }
         }
         catch (Exception ex) { Log.Warn($"{name}: {ex.Message}"); }
-        if (Directory.Exists(pkg)) return (false, $"Не удалось удалить {name}: файлы заняты. Закройте программу и повторите.");
+
+        if (perUser)
+        {
+            if (Directory.Exists(pkg)) return (false, $"Не удалось удалить {name}: файлы заняты. Закройте программу и повторите.");
+            using var checkCu = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + productCode);
+            if (checkCu != null) return (false, $"Не удалось удалить {name}: запись программы осталась в реестре.");
+        }
+        else
+        {
+            // Machine-scope portable package: verify HKLM uninstall entry is actually gone (and winget succeeded).
+            bool stillInHklm = false;
+            foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+            {
+                using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view);
+                using var checkLm = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + productCode);
+                if (checkLm != null) { stillInHklm = true; break; }
+            }
+            if (stillInHklm || wingetCode != 0)
+                return (false, $"Не удалось удалить {name}: программа осталась в системе. Попробуйте удалить через «Параметры» → «Приложения».");
+        }
         NotifyMutated();
         Log.Ok($"Удалено: {name}");
         return (true, null);

@@ -337,13 +337,15 @@ public partial class MainWindow
             };
             GoDone.Visibility = Visibility.Collapsed;
             GoProgress.Visibility = Visibility.Visible;
-            var r = await RunElevatedJobAsync(job, "Оптимизирую с правами администратора…");
+            var r = await RunElevatedJobAsync(job, "Оптимизирую с правами администратора…", returnOnPartialFailure: true);
             GoProgress.Visibility = Visibility.Collapsed;
             if (r == null) return;
             _lastReport = r.Report;
             GoDone.Visibility = Visibility.Visible; BuildHomeRecent();
-            GoDoneTitle.Text = r.Applied > 0 || r.Freed > 0 ? "Готово" : "Всё уже было настроено";
+            bool hasErr = !r.Ok || !string.IsNullOrWhiteSpace(r.Message);
+            GoDoneTitle.Text = hasErr ? "Выполнено с ошибками" : (r.Applied > 0 || r.Freed > 0 ? "Готово" : "Всё уже было настроено");
             GoDoneText.Text = $"Применено настроек: {r.Applied}." + (doClean ? $" Освобождено места: {Sh.Size(r.Freed)}." : "") +
+                              (hasErr && !string.IsNullOrWhiteSpace(r.Message) ? $"\nЗамечания: {r.Message}" : "") +
                               (r.Report != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось.") +
                               " Перезагрузите компьютер, чтобы всё заработало.";
             SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
