@@ -203,16 +203,8 @@ public partial class MainWindow : Window
         if (!App.IsAdmin)
         {
             AdminBanner.Visibility = Visibility.Visible;
-            AdminBannerText.Text = "Merno работает без прав администратора: просмотр и настройки интерфейса доступны сразу, изменения Windows запрашивают права.";
-            AdminLogin.Click += (_, _) =>
-            {
-                if (HasActiveTasks)
-                {
-                    Info("Сначала дождитесь завершения текущих задач, а затем перезапустите Merno от администратора.");
-                    return;
-                }
-                Elevation.RestartAsAdmin();
-            };
+            AdminBannerText.Text = "Merno работает в обычном режиме: просмотр и настройки интерфейса доступны сразу, изменения Windows запрашивают права только на время задачи.";
+            AdminLogin.Visibility = Visibility.Collapsed;
         }
         BuildLook();   // «Внешний вид» — после загрузки настроек, чтобы отметить выбранную тему
         SetSide(true, false);   // при каждом запуске меню развёрнуто; свернуть можно стрелкой на время работы
@@ -316,6 +308,7 @@ public partial class MainWindow : Window
         UnFilter.TextChanged += (_, _) => ApplyFilter(UnFilter, UnFilterHint, UnList);
         BtnStartAdd.Click += (_, _) =>
         {
+            if (BlockIfForeignProfile("Добавление в автозагрузку")) return;
             var dlg = new Microsoft.Win32.OpenFileDialog { Title = "Какую программу запускать вместе с Windows?", Filter = "Программы и ярлыки (*.exe;*.lnk)|*.exe;*.lnk",
                                                            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) };
             if (dlg.ShowDialog(this) != true) return;
@@ -778,6 +771,22 @@ public partial class MainWindow : Window
         UpdatePlan();
     }
 
+    private Task<SysInfo>? _sysTask;
+
+    private Task<SysInfo> GetOrStartSysInfoTask()
+    {
+        if (_sysTask == null || _sysTask.IsFaulted || _sysTask.IsCanceled)
+            _sysTask = Task.Run(SysInfo.Collect);
+        return _sysTask;
+    }
+
+    private void ApplySysInfo(SysInfo s)
+    {
+        _ctx.S = s;
+        HomeSys.Text = s.OneLine() + "  •  " + System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim();
+        if (s.IsVM) Log.Warn("Обнаружена виртуальная машина. Часть настроек недоступна");
+    }
+
     private async Task InitAsync()
     {
         SetBusy(true, "Смотрю, что у вас за компьютер…");
@@ -790,7 +799,7 @@ public partial class MainWindow : Window
             SetMark(1, 1); SetMark(2, 0); SetMark(3, 0);
 
             // Параллельный сбор независимых данных: железо/реестр, список Appx и проверка «Осталось доделать»
-            var sysTask = Task.Run(SysInfo.Collect);
+            var sysTask = GetOrStartSysInfoTask();
             _appxInitTask = Task.Run(() =>
             {
                 try { _ctx.RefreshAppx(); }
@@ -801,21 +810,20 @@ public partial class MainWindow : Window
             try
             {
                 var completed = await Task.WhenAny(sysTask, Task.Delay(TimeSpan.FromSeconds(12)));
-                if (completed == sysTask) _ctx.S = await sysTask;
+                if (completed == sysTask) ApplySysInfo(await sysTask);
                 else
                 {
-                    _ = sysTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                    _ = sysTask.ContinueWith(t =>
+                    {
+                        if (t.IsFaulted) { _ = t.Exception; return; }
+                        if (t.IsCompletedSuccessfully)
+                            Dispatcher.BeginInvoke(() => { if (_ctx.S == null) ApplySysInfo(t.Result); });
+                    });
                     Log.Warn("Сведения о компьютере собираются слишком долго; продолжаю запуск.");
-                    done = "Часть сведений о компьютере не успела загрузиться. Нажмите «Проверить».";
+                    done = "Сведения о компьютере ещё загружаются…";
                 }
             }
             catch (Exception ex) { Log.Warn("Сведения о компьютере: " + ex.Message); Log.Skip(ex.ToString()); done = "Не получилось узнать сведения о компьютере. Нажмите «Проверить»."; }
-
-            if (_ctx.S != null)
-            {
-                HomeSys.Text = _ctx.S.OneLine() + "  •  " + System.Text.RegularExpressions.Regex.Replace(_ctx.S.OS ?? "", @"\s*\(сборка.*\)", "").Trim();
-                if (_ctx.S.IsVM) Log.Warn("Обнаружена виртуальная машина. Часть настроек недоступна");
-            }
 
             UpdateSplashStatus("Готовлю главную страницу…");
             BuildHwTags();
@@ -1540,7 +1548,14 @@ public partial class MainWindow : Window
             ToolList.Children.Add(tile);
         }
         Tool("", "Проверить и починить Windows", "Помогает при ошибках и вылетах Windows. Займёт от 10 до 30 минут.", "Запустить",
-             () => RunToolAsync("repair", "Чиню Windows… обычно от 10 до 30 минут", () => Busy("Чиню Windows… обычно от 10 до 30 минут", Tools.Repair)),
+             () => RunToolAsync("repair", "Чиню Windows… обычно от 10 до 30 минут", async () =>
+             {
+                 (bool Ok, string Message) res = (false, "");
+                 bool ran = await Busy("Чиню Windows… обычно от 10 до 30 минут", () => res = Tools.Repair());
+                 if (!ran) return;
+                 if (!res.Ok) { Warn(res.Message); SetStatus(res.Message); }
+                 else SetStatus(res.Message);
+             }),
              "Что сделает Merno:\n" +
              "1. Проверит образ Windows и скачает с серверов Microsoft исправные копии повреждённых файлов. Нужен интернет.\n" +
              "2. Проверит системные файлы и заменит испорченные.\n\n" +

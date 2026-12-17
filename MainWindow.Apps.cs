@@ -788,27 +788,58 @@ public partial class MainWindow
         AppUpdList.Children.Insert(0, _updProgBar);
         _updRunning = true;
         bool ran = false;
-        // полоска внизу — как у всех массовых действий
-        QueueStart("Обновление", list.Select(u => u.Name));
-        try
+        if (!App.IsAdmin)
         {
-            ran = await Busy(list.Count == 1 ? $"Обновляю {list[0].Name}…" : $"Обновляю программы ({list.Count})…", () =>
+            try
             {
-                for (int i = 0; i < list.Count; i++)
+                var job = new ElevatedJob
                 {
-                    if (_qStop) break;
-                    var u = list[i];
-                    QueueSet(i, QState.Now);
-                    Dispatcher.Invoke(() => { _updStep = list.Count > 1 ? $"{i + 1} из {list.Count}" : ""; _updProgBar.Value = i; _updProgText.Text = (_updStep.Length > 0 ? _updStep + " · " : "") + u.Name + ": начинаю"; });
-                    bool ok = Apps.Upgrade(u);
-                    if (!ok) failed.Add(u.Name);
-                    QueueSet(i, ok ? QState.Done : QState.Fail);
+                    UpgradeApps = list.Select(u => new WingetUpgradeCommand { Id = u.Id, Name = u.Name }).ToList()
+                };
+                string label = list.Count == 1 ? $"Обновляю {list[0].Name}…" : $"Обновляю программы ({list.Count})…";
+                var jr = await RunElevatedJobAsync(job, label, returnOnPartialFailure: true);
+                ran = jr != null;
+                if (jr != null)
+                {
+                    foreach (var u in list)
+                    {
+                        var item = jr.Items.LastOrDefault(x => string.Equals(x.Id, u.Name, StringComparison.OrdinalIgnoreCase) || string.Equals(x.Id, u.Id, StringComparison.OrdinalIgnoreCase));
+                        if (item != null && !string.Equals(item.Status, "Done", StringComparison.OrdinalIgnoreCase))
+                            failed.Add(u.Name);
+                    }
+                    if (!jr.Ok && failed.Count == 0 && jr.Upgraded < list.Count)
+                        failed.AddRange(list.Select(u => u.Name));
+                    _updProgBar.Value = list.Count;
+                    _updProgText.Text = "Проверяю, что обновилось…";
+                    _updLast = await Task.Run(() => Apps.Updates());
                 }
-                Dispatcher.Invoke(() => { _updProgBar.Value = list.Count; _updProgText.Text = "Проверяю, что обновилось…"; });
-                _updLast = Apps.Updates();
-            });
+            }
+            finally { _updRunning = false; _updStep = ""; }
         }
-        finally { _updRunning = false; _updStep = ""; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
+        else
+        {
+            // полоска внизу — как у всех массовых действий
+            QueueStart("Обновление", list.Select(u => u.Name));
+            try
+            {
+                ran = await Busy(list.Count == 1 ? $"Обновляю {list[0].Name}…" : $"Обновляю программы ({list.Count})…", () =>
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (_qStop) break;
+                        var u = list[i];
+                        QueueSet(i, QState.Now);
+                        Dispatcher.Invoke(() => { _updStep = list.Count > 1 ? $"{i + 1} из {list.Count}" : ""; _updProgBar.Value = i; _updProgText.Text = (_updStep.Length > 0 ? _updStep + " · " : "") + u.Name + ": начинаю"; });
+                        bool ok = Apps.Upgrade(u);
+                        if (!ok) failed.Add(u.Name);
+                        QueueSet(i, ok ? QState.Done : QState.Fail);
+                    }
+                    Dispatcher.Invoke(() => { _updProgBar.Value = list.Count; _updProgText.Text = "Проверяю, что обновилось…"; });
+                    _updLast = Apps.Updates();
+                }, adminRequired: false);
+            }
+            finally { _updRunning = false; _updStep = ""; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
+        }
 
         if (!ran)
         {

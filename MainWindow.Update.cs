@@ -12,24 +12,39 @@ public partial class MainWindow
     private UpdateInfo? _update;
     private bool _updChecking, _updInstalling;
 
+    /// <summary>True when running elevated under a different Windows account than the interactive shell owner.</summary>
+    private bool _foreignAdminProfile;
+
+    /// <summary>Returns true if current process is running under a different user's profile and warns the user.</summary>
+    private bool BlockIfForeignProfile(string action)
+    {
+        if (!_foreignAdminProfile) return false;
+        Warn($"Действие «{action}» недоступно: Merno запущен под другой учётной записью администратора, поэтому оно затронуло бы чужой профиль.\n\n" +
+             "Закройте Merno и запустите его от своей обычной учётной записи (повышение прав запросится автоматически только для системных действий).");
+        return true;
+    }
+
     /// <summary>
     /// Человек вошёл в Windows под обычной учётной записью, а Merno запустил с паролем другого администратора:
-    /// тогда настройки «для пользователя» (тема, Проводник, мышь) попадут не к нему. Предупреждаем один раз за запуск.
+    /// тогда пользовательские операции (очистка профиля, автозагрузка, HKCU, Appx, настройки вида) попадут не к нему.
     /// </summary>
     private async Task CheckOtherUserAsync()
     {
         try
         {
-            string owner = await Task.Run(() =>
+            string currentSid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? "";
+            string ownerSid = await Task.Run(() =>
             {
-                var (_, o) = Sh.PS("$p = Get-CimInstance Win32_Process -Filter \"Name='explorer.exe'\" | Select-Object -First 1; if ($p) { (Invoke-CimMethod -InputObject $p -MethodName GetOwner).User }", 30_000);
+                var (_, o) = Sh.PS("$p = Get-CimInstance Win32_Process -Filter \"Name='explorer.exe'\" | Select-Object -First 1; if ($p) { (Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid }", 30_000);
                 return o.Trim();
             });
-            if (owner.Length == 0 || owner.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase)) return;
+            if (ownerSid.Length == 0 || currentSid.Length == 0 || ownerSid.Equals(currentSid, StringComparison.OrdinalIgnoreCase)) return;
+            _foreignAdminProfile = true;
             // без имён учётных записей: это окно и журнал попадают на скриншоты
-            Log.Warn("Merno запущен от имени другой учётной записи, чем та, под которой вошли в Windows. Настройки вида Windows, Проводника и мыши применятся к ней.");
-            Warn("Merno запущен от имени другой учётной записи. Настройки Проводника, темы и мыши применятся к ней, а не к вашей. " +
-                 "Чтобы всё применилось к вам, войдите в Windows под учётной записью администратора.");
+            Log.Warn("Merno запущен от имени другой учётной записи (SID не совпадает с владельцем оболочки). Пользовательские операции заблокированы.");
+            Warn("Merno запущен от имени другой учётной записи администратора. Чтобы не повредить чужой профиль, " +
+                 "очистка профиля, удаление пользовательских приложений, автозагрузка и персональные настройки заблокированы.\n\n" +
+                 "Запустите Merno от своей обычной учётной записи — права администратора запросятся только для системных действий.");
         }
         catch (Exception ex) { Log.Skip("Проверка учётной записи: " + ex.Message); }
     }
