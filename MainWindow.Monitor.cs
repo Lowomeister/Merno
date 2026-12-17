@@ -123,13 +123,29 @@ public partial class MainWindow
         int old = m.Now;
         string dev = m.Device ?? "";
         string? err = null;
-        await Task.Run(() => err = Display.SetRate(dev, hz));
+        await Task.Run(() => err = Display.SetRate(dev, hz, persist: false));
         if (err != null) { Warn(err); BuildMonitors(); return; }
-        if (ConfirmKeep(hz, old)) SetStatus($"Монитор работает на {hz}\u00A0Гц");
+        if (ConfirmKeep(hz, old))
+        {
+            string? persistErr = null;
+            await Task.Run(() => persistErr = Display.SetRate(dev, hz, persist: true));
+            if (persistErr != null)
+            {
+                Warn($"Частота {hz}\u00A0Гц включена, но не удалось сохранить её в реестре: {persistErr}");
+                SetStatus($"Монитор на {hz}\u00A0Гц (не сохранено)");
+            }
+            else SetStatus($"Монитор работает на {hz}\u00A0Гц");
+        }
         else
         {
-            await Task.Run(() => Display.SetRate(dev, old));
-            SetStatus($"Вернул {old}\u00A0Гц");
+            string? revertErr = null;
+            await Task.Run(() => revertErr = Display.SetRate(dev, old, persist: false));
+            if (revertErr != null)
+            {
+                Warn($"Не удалось автоматически вернуть {old}\u00A0Гц: {revertErr}\n\nОткройте «Параметры экрана» Windows, чтобы восстановить частоту вручную.");
+                SetStatus($"Не удалось вернуть {old}\u00A0Гц");
+            }
+            else SetStatus($"Вернул {old}\u00A0Гц");
         }
         BuildMonitors();
     }

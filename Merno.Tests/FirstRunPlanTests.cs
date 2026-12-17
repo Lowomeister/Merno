@@ -132,7 +132,7 @@ public class FirstRunPlanTests
     }
 
     [Fact]
-    public void Build_Step0SkippedWithDriversAndRestorePoint_DoesNotCreateRestorePoint()
+    public void Build_Step0SkippedWithDriversAndRestorePoint_StillCreatesRestorePoint()
     {
         var plan = FirstRunPlan.Build(
             modeTweaks: new[] { MakeTweak("risky_mode", risk: 1, canRevert: true) },
@@ -147,10 +147,10 @@ public class FirstRunPlanTests
             skippedSteps: new HashSet<int> { 0 });
 
         Assert.Empty(plan.ModeTweaks);
-        Assert.False(plan.WillCreateRestorePoint);
+        Assert.True(plan.WillCreateRestorePoint);
         Assert.False(plan.StepHasSelection(0));
         Assert.True(plan.StepHasSelection(3));
-        Assert.Equal(1, plan.StageCount); // drivers only
+        Assert.Equal(2, plan.StageCount); // restore point + drivers
     }
 
     [Fact]

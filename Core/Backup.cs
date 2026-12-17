@@ -444,6 +444,18 @@ public static class Backup
     /// <summary>Выключить настройку без копии «как было»: значения Windows по умолчанию (Catalog.DefaultsPlan).</summary>
     private static (bool Ok, string Message) RevertToDefaults(Tweak t, Ctx c)
     {
+        if (t.Id == "usb_pcie_power")
+        {
+            const string usbSub = "2a737441-1930-4402-8d77-b2bebba308a3", usbSet = "48e6b7a6-50f5-4782-a5d4-53bb8f07e226";
+            const string pcieSub = "501a4d13-42af-4429-9fd1-a8218c268e20", pcieSet = "ee12f906-d277-404b-b6da-e5fa1a576df5";
+            var (c1, _) = Sh.Run(Sh.Sys32("powercfg.exe"), $"/setacvalueindex SCHEME_CURRENT {usbSub} {usbSet} 1");
+            var (c2, _) = Sh.Run(Sh.Sys32("powercfg.exe"), $"/setacvalueindex SCHEME_CURRENT {pcieSub} {pcieSet} 1");
+            var (c3, _) = Sh.Run(Sh.Sys32("powercfg.exe"), "/setactive SCHEME_CURRENT");
+            if (c1 != 0 || c2 != 0 || c3 != 0 || t.IsApplied(c))
+                return (false, "Не получилось вернуть энергосбережение USB/PCI Express по умолчанию.");
+            Log.Ok($"Откат: настройка «{t.Name}» возвращена к значению Windows по умолчанию");
+            return (true, "Энергосбережение USB и PCI Express возвращено к значению по умолчанию.");
+        }
         var plan = Catalog.DefaultsPlan(t, c?.S);
         if (plan == null)
             return (false, "Её включили до Merno, и Merno не знает, какой она была. Верните её в параметрах Windows или через точку восстановления.");

@@ -69,6 +69,37 @@ public sealed class ElevatedJob
     public bool InstallWinget { get; set; }
     /// <summary>Apply or clear Windows Delivery Optimization / winget download speed limit.</summary>
     public NetLimitCommand? NetLimit { get; set; }
+    /// <summary>SID of the interactive user who initiated this elevated job (used to guard per-user operations).</summary>
+    public string? InitiatorSid { get; set; }
+    /// <summary>Profile directory path of the initiating user.</summary>
+    public string? InitiatorProfile { get; set; }
+    /// <summary>Winget packages to upgrade in elevated mode.</summary>
+    public List<WingetUpgradeCommand> UpgradeApps { get; set; } = new();
+}
+
+public sealed class WingetUpgradeCommand
+{
+    public string? Id { get; set; }
+    public string? Name { get; set; }
+    public string? Source { get; set; }
+}
+
+public sealed class ElevatedItemResult
+{
+    public string Id { get; set; } = "";
+    /// <summary>Done, Failed, or Skipped.</summary>
+    public string Status { get; set; } = "Done";
+    public string? Message { get; set; }
+}
+
+public sealed class ElevatedStageEvent
+{
+    public string StageId { get; set; } = "";
+    /// <summary>Wait, Now, Done, or Fail.</summary>
+    public string State { get; set; } = "Now";
+    public int Current { get; set; }
+    public int Total { get; set; }
+    public string? Detail { get; set; }
 }
 
 public sealed class NetLimitCommand
@@ -122,6 +153,7 @@ public sealed class ElevatedResult
     public int Installed { get; set; }
     public int AppsInstalled { get; set; }
     public int DriversInstalled { get; set; }
+    public int Upgraded { get; set; }
     public int Removed { get; set; }
     public int StartupRemoved { get; set; }
     public int StartupChanged { get; set; }
@@ -131,6 +163,9 @@ public sealed class ElevatedResult
     public string? Report { get; set; }
     public bool? NetLimitWingetByMerno { get; set; }
     public bool? NetLimitDoByMerno { get; set; }
+    public bool WindowsUpdatesOk { get; set; }
+    public int WindowsUpdatesInstalled { get; set; }
+    public List<ElevatedItemResult> Items { get; set; } = new();
 }
 
 internal sealed class ElevatedPipeMessage
@@ -139,9 +174,11 @@ internal sealed class ElevatedPipeMessage
     public string? Message { get; set; }
     public int Level { get; set; }
     public ElevatedResult? Result { get; set; }
+    public ElevatedStageEvent? Stage { get; set; }
 
     public static ElevatedPipeMessage Status(string message) => new() { Kind = "status", Message = message };
     public static ElevatedPipeMessage LogLine(string line, LogLevel level) => new() { Kind = "log", Message = line, Level = (int)level };
+    public static ElevatedPipeMessage StageEvent(ElevatedStageEvent stage) => new() { Kind = "stage", Stage = stage };
     public static ElevatedPipeMessage Done(ElevatedResult result) => new() { Kind = "result", Result = result };
 }
 
@@ -211,7 +248,7 @@ internal static class ElevatedJobRunner
     internal static ElevatedJob DeserializeJob(string json)
     {
         var job = JsonSerializer.Deserialize<ElevatedJob>(json) ?? throw new InvalidDataException("Пустое задание.");
-        job.Apply ??= new(); job.Revert ??= new(); job.Clean ??= new(); job.InstallApps ??= new(); job.InstallWingetIds ??= new(); job.UninstallApps ??= new(); job.UninstallAppxPackages ??= new(); job.InstallDrivers ??= new(); job.RemoveDrivers ??= new(); job.HideMenu ??= new(); job.SoundDevices ??= new(); job.SoundParts ??= new(); job.HideMenuItems ??= new(); job.ShowMenuItems ??= new(); job.RemoveStartup ??= new(); job.ToggleStartup ??= new();
+        job.Apply ??= new(); job.Revert ??= new(); job.Clean ??= new(); job.InstallApps ??= new(); job.InstallWingetIds ??= new(); job.UpgradeApps ??= new(); job.UninstallApps ??= new(); job.UninstallAppxPackages ??= new(); job.InstallDrivers ??= new(); job.RemoveDrivers ??= new(); job.HideMenu ??= new(); job.SoundDevices ??= new(); job.SoundParts ??= new(); job.HideMenuItems ??= new(); job.ShowMenuItems ??= new(); job.RemoveStartup ??= new(); job.ToggleStartup ??= new();
         // Keep job.WindowsUpdateIds as null when omitted (null = all pending updates; empty/invalid list = error).
         return job;
     }
@@ -221,14 +258,20 @@ internal static class ElevatedJobRunner
         if (!IsValidPipeName(pipeName)) return;
         try
         {
-            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.None);
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
             client.Connect(15_000);
-            RunPipeSession(client, Environment.IsPrivilegedProcess, Execute);
+            RunPipeSession(client, Environment.IsPrivilegedProcess, (j, onProg, onStage, ct) => Execute(j, onProg, onStage, ct));
         }
         catch { /* UI закроет канал и покажет ошибку */ }
     }
 
-    internal static void RunPipeSession(Stream stream, bool isPrivileged, Func<ElevatedJob, Action<string>?, ElevatedResult> executor)
+    internal static void RunPipeSession(Stream stream, bool isPrivileged, Func<ElevatedJob, Action<string>?, ElevatedResult> executor) =>
+        RunPipeSession(stream, isPrivileged, (j, onProg, _, _) => executor(j, onProg));
+
+    internal static void RunPipeSession(
+        Stream stream,
+        bool isPrivileged,
+        Func<ElevatedJob, Action<string>?, Action<ElevatedStageEvent>?, CancellationToken, ElevatedResult> executor)
     {
         var utf8 = new UTF8Encoding(false);
         using var reader = new StreamReader(stream, utf8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
@@ -253,6 +296,25 @@ internal static class ElevatedJobRunner
             return;
         }
 
+        using var jobCts = new CancellationTokenSource();
+        var cancelReaderTask = Task.Run(async () =>
+        {
+            try
+            {
+                while (!jobCts.IsCancellationRequested)
+                {
+                    string? ctrl = await reader.ReadLineAsync(jobCts.Token).ConfigureAwait(false);
+                    if (ctrl == null) break;
+                    if (ctrl.Contains("\"cancel\"", StringComparison.OrdinalIgnoreCase))
+                    {
+                        jobCts.Cancel();
+                        break;
+                    }
+                }
+            }
+            catch { }
+        });
+
         Action<string, LogLevel> logHandler = (logLine, level) => Send(ElevatedPipeMessage.LogLine(logLine, level));
         Log.Written += logHandler;
         try
@@ -264,12 +326,21 @@ internal static class ElevatedJobRunner
             else
             {
                 var job = DeserializeJob(line);
-                result = executor(job, status => { if (!string.IsNullOrWhiteSpace(status)) Send(ElevatedPipeMessage.Status(status)); });
+                result = executor(
+                    job,
+                    status => { if (!string.IsNullOrWhiteSpace(status)) Send(ElevatedPipeMessage.Status(status)); },
+                    stage => { if (stage != null) Send(ElevatedPipeMessage.StageEvent(stage)); },
+                    jobCts.Token);
             }
         }
         catch (Exception ex) { result = new() { Ok = false, Message = ex.Message }; }
-        finally { Log.Written -= logHandler; }
+        finally
+        {
+            Log.Written -= logHandler;
+            try { jobCts.Cancel(); } catch { }
+        }
         Send(ElevatedPipeMessage.Done(result));
+        try { cancelReaderTask.Wait(200); } catch { }
     }
 
     /// <summary>Rejects any reparse point (junction or symlink) on any existing component of path.</summary>
@@ -337,6 +408,7 @@ internal static class ElevatedJobRunner
 
     internal static string DescribeJobTitle(ElevatedJob job)
     {
+        if (job.UpgradeApps.Count > 0) return "Обновление программ";
         if (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0) return "Установка программ";
         if (job.UninstallApps.Count > 0 || job.UninstallAppxPackages.Count > 0) return "Удаление программ";
         if (job.Clean.Count > 0) return "Очистка диска";
@@ -355,7 +427,7 @@ internal static class ElevatedJobRunner
     {
         int total = (job.RestorePoint && !job.SkipRestorePoint ? 1 : 0)
             + job.Apply.Count + job.Revert.Count + job.Clean.Count
-            + job.InstallApps.Count + job.InstallWingetIds.Count
+            + job.InstallApps.Count + job.InstallWingetIds.Count + job.UpgradeApps.Count
             + job.UninstallApps.Count + job.UninstallAppxPackages.Count
             + job.InstallDrivers.Count + job.RemoveDrivers.Count
             + job.RemoveStartup.Count + job.ToggleStartup.Count
@@ -369,11 +441,27 @@ internal static class ElevatedJobRunner
         return Math.Max(1, total);
     }
 
-    internal static ElevatedResult Execute(ElevatedJob? job, Action<string>? onProgress = null)
+    internal static bool IsForeignInitiatorSid(string? initiatorSid, string? currentSid) =>
+        !string.IsNullOrWhiteSpace(initiatorSid) &&
+        !string.IsNullOrWhiteSpace(currentSid) &&
+        !string.Equals(initiatorSid.Trim(), currentSid.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    internal static ElevatedResult Execute(
+        ElevatedJob? job,
+        Action<string>? onProgress = null,
+        Action<ElevatedStageEvent>? onStage = null,
+        CancellationToken ct = default)
     {
         if (job == null) return new() { Ok = false, Message = "Пустое задание." };
         var result = new ElevatedResult { Ok = true };
         var errors = new List<string>();
+        string? currentSid = null;
+        try { currentSid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value; } catch { }
+        bool foreignSid = IsForeignInitiatorSid(job.InitiatorSid, currentSid);
+        void RecordItem(string id, string status, string? message = null) =>
+            result.Items.Add(new ElevatedItemResult { Id = id, Status = status, Message = message });
+        void ReportStage(string stageId, string state, int current = 0, int total = 0, string? detail = null) =>
+            onStage?.Invoke(new ElevatedStageEvent { StageId = stageId, State = state, Current = current, Total = total, Detail = detail });
         string jobId = Guid.NewGuid().ToString("N");
         var jobState = new ActiveJobInfo
         {
@@ -417,16 +505,22 @@ internal static class ElevatedJobRunner
             }
             if (job.RestorePoint && !job.SkipRestorePoint)
             {
+                ReportStage("rp", "Now", 0, 1, RestorePointPolicy.ProgressStepText);
                 ReportProgress(RestorePointPolicy.ProgressStepText);
                 if (!Backup.CreateRestorePoint())
+                {
+                    ReportStage("rp", "Fail", 1, 1, "Точка восстановления не создана");
                     return new() { Ok = false, RestorePointFailed = true, Message = "Точка восстановления не создана. Изменения не применены." };
+                }
+                RecordItem("Точка восстановления", "Done");
+                ReportStage("rp", "Done", 1, 1, "Создана");
             }
 
             if (job.AutostartOn is bool on)
             {
                 try
                 {
-                    if (!(on ? Autostart.Enable() : Autostart.Disable()))
+                    if (!(on ? Autostart.Enable(job.InitiatorSid) : Autostart.Disable()))
                     {
                         result.Ok = false;
                         errors.Add("Автозапуск: Windows не подтвердила изменение");
@@ -454,6 +548,14 @@ internal static class ElevatedJobRunner
                             string.Equals(x.RunKey ?? "", cmd.RunKey ?? "", StringComparison.OrdinalIgnoreCase) &&
                             string.Equals(x.TaskPath ?? "", cmd.TaskPath ?? "", StringComparison.OrdinalIgnoreCase) &&
                             string.Equals(x.Command ?? "", cmd.Command ?? "", StringComparison.Ordinal));
+                        if (foreignSid && (string.Equals(cmd.Hive, "HKCU", StringComparison.OrdinalIgnoreCase) ||
+                                           string.Equals(cmd.Kind, "Folder", StringComparison.OrdinalIgnoreCase) ||
+                                           string.Equals(cmd.Kind, "Store", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            errors.Add($"Автозагрузка: «{cmd.Name}» пропущена (UAC под другой учётной записью)");
+                            RecordItem(cmd.Name ?? "Автозагрузка", "Skipped", "Другая учётная запись администратора");
+                            continue;
+                        }
                         if (it == null) { errors.Add($"Автозагрузка: «{cmd.Name}» не найдена"); continue; }
                         if (Startup.SetEnabled(it, cmd.Enabled)) result.StartupChanged++;
                         else errors.Add($"Автозагрузка: «{it.Title ?? it.Name}» — Windows не подтвердила изменение");
@@ -478,6 +580,14 @@ internal static class ElevatedJobRunner
                             string.Equals(x.RunKey ?? "", cmd.RunKey ?? "", StringComparison.OrdinalIgnoreCase) &&
                             string.Equals(x.TaskPath ?? "", cmd.TaskPath ?? "", StringComparison.OrdinalIgnoreCase) &&
                             string.Equals(x.Command ?? "", cmd.Command ?? "", StringComparison.Ordinal));
+                        if (foreignSid && (string.Equals(cmd.Hive, "HKCU", StringComparison.OrdinalIgnoreCase) ||
+                                           string.Equals(cmd.Kind, "Folder", StringComparison.OrdinalIgnoreCase) ||
+                                           string.Equals(cmd.Kind, "Store", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            errors.Add($"Автозагрузка: «{cmd.Name}» пропущена (UAC под другой учётной записью)");
+                            RecordItem(cmd.Name ?? "Автозагрузка", "Skipped", "Другая учётная запись администратора");
+                            continue;
+                        }
                         if (it == null) { errors.Add($"Автозагрузка: «{cmd.Name}» не найдена"); continue; }
                         if (!it.Removable) { errors.Add($"Автозагрузка: «{it.Title ?? it.Name}» защищена"); continue; }
                         if (Startup.Remove(it)) result.StartupRemoved++;
@@ -494,8 +604,14 @@ internal static class ElevatedJobRunner
                 {
                     switch (job.Tool.ToLowerInvariant())
                     {
-                        case "repair": Tools.Repair(); break;
-                        case "disks": Tools.OptimizeDisks(); break;
+                        case "repair":
+                            var (repOk, repMsg) = Tools.Repair();
+                            if (!repOk) errors.Add(repMsg);
+                            break;
+                        case "disks":
+                            var (diskOk, diskMsg) = Tools.OptimizeDisks();
+                            if (!diskOk) errors.Add(diskMsg);
+                            break;
                         case "winsxs": Cleaner.CleanWinSxS(ReportProgress); break;
                         case "netreset": Tools.NetReset(); break;
                         case "safemode_on": Tools.SafeMode(true); result.Reboot = true; break;
@@ -618,8 +734,47 @@ internal static class ElevatedJobRunner
                 catch (Exception ex) { return new() { Ok = false, Message = "Откат не завершён: " + ex.Message }; }
             }
 
+            if (job.UpgradeApps.Count > 0)
+            {
+                if (!Apps.WingetAvailable())
+                {
+                    ReportProgress("Настраиваю установщик программ…");
+                    var (wOk, wErr) = WingetSetup.Install(ReportProgress);
+                    if (wOk) Apps.ResetWinget();
+                    else errors.Add("Установщик программ: " + wErr);
+                }
+                for (int ui = 0; ui < job.UpgradeApps.Count; ui++)
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        RecordItem(job.UpgradeApps[ui].Name ?? job.UpgradeApps[ui].Id ?? "", "Skipped", "Остановлено пользователем");
+                        continue;
+                    }
+                    var u = job.UpgradeApps[ui];
+                    var id = (u.Id ?? "").Trim();
+                    var name = string.IsNullOrWhiteSpace(u.Name) ? id : u.Name.Trim();
+                    if (string.IsNullOrEmpty(id) || Apps.IsYandex(id) || Apps.IsYandex(name))
+                    {
+                        errors.Add(name + ": недопустимый пакет winget");
+                        RecordItem(name, "Failed", "Недопустимый пакет winget");
+                        continue;
+                    }
+                    ReportProgress($"Обновляю {name}…");
+                    try
+                    {
+                        bool ok = Apps.Upgrade(new Apps.WingetUpdate(name, id, "", ""));
+                        if (ok) { result.Upgraded++; RecordItem(name, "Done"); }
+                        else { errors.Add(name + ": не удалось обновить"); RecordItem(name, "Failed", "Не удалось обновить"); }
+                    }
+                    catch (Exception ex) { errors.Add(name + ": " + ex.Message); RecordItem(name, "Failed", ex.Message); }
+                }
+            }
+
             if (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0)
             {
+                int totalInst = job.InstallApps.Distinct(StringComparer.OrdinalIgnoreCase).Count() + job.InstallWingetIds.Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                int doneInst = 0, failedInst = 0;
+                ReportStage("apps", "Now", 0, totalInst, "Подготовка…");
                 if (!Apps.WingetAvailable())
                 {
                     ReportProgress("Настраиваю установщик программ…");
@@ -630,35 +785,46 @@ internal static class ElevatedJobRunner
                 var catalog = Apps.Load();
                 foreach (var name in job.InstallApps.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
+                    if (ct.IsCancellationRequested) { RecordItem(name, "Skipped", "Остановлено пользователем"); continue; }
                     var app = catalog.FirstOrDefault(a => string.Equals(a.name, name, StringComparison.OrdinalIgnoreCase) ||
                                                           string.Equals(a.winget, name, StringComparison.OrdinalIgnoreCase));
-                    if (app == null) { errors.Add(name + ": нет в каталоге"); continue; }
+                    if (app == null) { failedInst++; errors.Add(name + ": нет в каталоге"); RecordItem(name, "Failed", "Нет в каталоге"); continue; }
+                    ReportStage("apps", "Now", doneInst, totalInst, app.name);
                     ReportProgress("Устанавливаю " + app.name + "…");
                     try
                     {
                         var (ok, message) = Apps.Install(app);
-                        if (ok) { result.Installed++; result.AppsInstalled++; } else errors.Add(app.name + ": " + message);
+                        if (ok) { result.Installed++; result.AppsInstalled++; RecordItem(app.name, "Done"); }
+                        else { failedInst++; errors.Add(app.name + ": " + message); RecordItem(app.name, "Failed", message); }
                     }
-                    catch (Exception ex) { errors.Add(app.name + ": " + ex.Message); }
+                    catch (Exception ex) { failedInst++; errors.Add(app.name + ": " + ex.Message); RecordItem(app.name, "Failed", ex.Message); }
+                    doneInst++;
                 }
                 foreach (var rawId in job.InstallWingetIds.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     var id = (rawId ?? "").Trim();
+                    if (ct.IsCancellationRequested) { RecordItem(id, "Skipped", "Остановлено пользователем"); continue; }
                     if (!id.Contains('.') || !Regex.IsMatch(id, @"^[A-Za-z0-9][A-Za-z0-9._-]{1,120}\z") || Apps.IsYandex(id))
                     {
+                        failedInst++;
                         errors.Add(id + ": недопустимый пакет winget");
+                        RecordItem(id, "Failed", "Недопустимый пакет winget");
                         continue;
                     }
                     var app = catalog.FirstOrDefault(a => string.Equals(a.winget, id, StringComparison.OrdinalIgnoreCase))
                               ?? new AppItem { name = id, winget = id };
+                    ReportStage("apps", "Now", doneInst, totalInst, app.name);
                     ReportProgress("Устанавливаю " + app.name + "…");
                     try
                     {
                         var (ok, message) = Apps.Install(app);
-                        if (ok) { result.Installed++; result.AppsInstalled++; } else errors.Add(app.name + ": " + message);
+                        if (ok) { result.Installed++; result.AppsInstalled++; RecordItem(id, "Done"); }
+                        else { failedInst++; errors.Add(app.name + ": " + message); RecordItem(id, "Failed", message); }
                     }
-                    catch (Exception ex) { errors.Add(app.name + ": " + ex.Message); }
+                    catch (Exception ex) { failedInst++; errors.Add(app.name + ": " + ex.Message); RecordItem(id, "Failed", ex.Message); }
+                    doneInst++;
                 }
+                ReportStage("apps", failedInst > 0 ? "Fail" : "Done", doneInst, totalInst, $"{result.AppsInstalled} из {totalInst}");
             }
             if (job.InstallStore)
             {
@@ -681,14 +847,27 @@ internal static class ElevatedJobRunner
                             continue;
                         }
                         var item = installed.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
-                        if (item == null) { errors.Add(name + ": не найдена среди установленных"); continue; }
+                        if (item == null) { errors.Add(name + ": не найдена среди установленных"); RecordItem(name, "Failed", "Не найдена"); continue; }
+                        if (foreignSid && item.PerUser)
+                        {
+                            errors.Add(item.Name + ": пропущено (UAC под другой учётной записью)");
+                            RecordItem(item.Name, "Skipped", "Другая учётная запись администратора");
+                            continue;
+                        }
                         var (rok, rmessage) = Uninstall.Remove(item);
-                        if (rok) result.Removed++; else errors.Add(item.Name + ": " + rmessage);
+                        if (rok) { result.Removed++; RecordItem(item.Name, "Done"); }
+                        else { errors.Add(item.Name + ": " + rmessage); RecordItem(item.Name, "Failed", rmessage); }
                     }
-                    catch (Exception ex) { errors.Add(name + ": " + ex.Message); }
+                    catch (Exception ex) { errors.Add(name + ": " + ex.Message); RecordItem(name, "Failed", ex.Message); }
                 }
                 foreach (var pkg in job.UninstallAppxPackages.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase))
                 {
+                    if (foreignSid)
+                    {
+                        errors.Add(pkg + ": удаление приложений Store пропущено (UAC под другой учётной записью)");
+                        RecordItem(pkg, "Skipped", "Другая учётная запись администратора");
+                        continue;
+                    }
                     try
                     {
                         var matches = installed.Where(a => a.AppxName != null && string.Equals(a.Pkg, pkg, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -722,14 +901,17 @@ internal static class ElevatedJobRunner
                 }
                 catch (Exception ex) { errors.Add("Драйверы: " + ex.Message); }
             }
-            if (job.WindowsUpdates)
+            if (job.WindowsUpdates && !ct.IsCancellationRequested)
             {
+                ReportStage("wu", "Now", 0, 1, "Ищу обновления Windows…");
                 try
                 {
                     var (validIds, ids, idError) = ResolveWindowsUpdateIds(job.WindowsUpdateIds);
                     if (!validIds)
                     {
                         errors.Add(idError!);
+                        RecordItem("Обновления Windows", "Failed", idError);
+                        ReportStage("wu", "Fail", 1, 1, idError);
                     }
                     else
                     {
@@ -743,34 +925,59 @@ internal static class ElevatedJobRunner
                                 WinStage.Installing => p.Total > 0 ? $"Устанавливаю обновление {p.Index}/{p.Total}…" : "Устанавливаю обновления Windows…",
                                 _ => "Обновления Windows завершены"
                             };
-                            ReportProgress(string.IsNullOrWhiteSpace(p.Title) ? stage : $"{stage} {p.Title}");
+                            string detail = string.IsNullOrWhiteSpace(p.Title) ? stage : $"{stage} {p.Title}";
+                            ReportStage("wu", "Now", p.Index, p.Total, detail);
+                            ReportProgress(detail);
                         }, ids);
                         result.Installed += count;
+                        result.WindowsUpdatesInstalled = count;
                         result.Reboot |= reboot;
-                        if (error != null) errors.Add("Обновления Windows: " + error);
+                        if (error != null)
+                        {
+                            errors.Add("Обновления Windows: " + error);
+                            RecordItem("Обновления Windows", "Failed", error);
+                            ReportStage("wu", "Fail", 1, 1, error);
+                        }
+                        else
+                        {
+                            result.WindowsUpdatesOk = true;
+                            RecordItem("Обновления Windows", "Done");
+                            ReportStage("wu", "Done", 1, 1, count > 0 ? $"Установлено: {count}" : "Новых нет");
+                        }
                     }
                 }
-                catch (Exception ex) { errors.Add("Обновления Windows: " + ex.Message); }
+                catch (Exception ex)
+                {
+                    errors.Add("Обновления Windows: " + ex.Message);
+                    RecordItem("Обновления Windows", "Failed", ex.Message);
+                    ReportStage("wu", "Fail", 1, 1, ex.Message);
+                }
             }
-            if (job.InstallDriverUpdates)
+            if (job.InstallDriverUpdates && !ct.IsCancellationRequested)
             {
+                ReportStage("drv", "Now", 0, 1, "Ищу драйверы…");
                 try
                 {
                     var (ups, err) = Drivers.FindUpdates();
-                    if (err != null) errors.Add("Драйверы из «Обновлений Windows»: " + err);
+                    if (err != null) { errors.Add("Драйверы из «Обновлений Windows»: " + err); ReportStage("drv", "Fail", 1, 1, err); }
                     else if (ups.Count > 0)
                     {
+                        ReportStage("drv", "Now", 0, ups.Count, $"Устанавливаю драйверы ({ups.Count})…");
                         var (count, reboot, error) = Drivers.Install(ups.Select(u => u.Id));
                         result.Installed += count;
                         result.DriversInstalled += count;
                         result.Reboot |= reboot;
-                        if (error != null) errors.Add("Драйверы из «Обновлений Windows»: " + error);
+                        if (error != null) { errors.Add("Драйверы из «Обновлений Windows»: " + error); ReportStage("drv", "Fail", count, ups.Count, error); }
+                        else ReportStage("drv", "Done", count, ups.Count, $"Установлено: {count}");
                     }
+                    else ReportStage("drv", "Done", 1, 1, "Новых нет");
                 }
-                catch (Exception ex) { errors.Add("Драйверы из «Обновлений Windows»: " + ex.Message); }
+                catch (Exception ex) { errors.Add("Драйверы из «Обновлений Windows»: " + ex.Message); ReportStage("drv", "Fail", 1, 1, ex.Message); }
             }
-            if (job.MuteGpuSound)
+            if (job.MuteGpuSound && !ct.IsCancellationRequested)
             {
+                ReportStage("snd", "Now", 0, 1, "Отключаю звук видеокарты…");
+                int sndErrBefore = errors.Count;
                 try
                 {
                     var sounds = Sound.List();
@@ -786,6 +993,7 @@ internal static class ElevatedJobRunner
                     else errors.Add("Звук видеокарты не выключен: другого звука в компьютере нет");
                 }
                 catch (Exception ex) { errors.Add("Звук видеокарты: " + ex.Message); }
+                ReportStage("snd", errors.Count > sndErrBefore ? "Fail" : "Done", 1, 1);
             }
             if (job.SoundDevices.Count > 0 || job.SoundParts.Count > 0)
             {
@@ -851,38 +1059,86 @@ internal static class ElevatedJobRunner
             var applied = new List<Tweak>();
             if (job.Apply.Count + job.Revert.Count > 0)
             {
+                int totalTweaks = job.Apply.Distinct().Count() + job.Revert.Distinct().Count();
+                int doneTweaks = 0, failedTweaks = 0;
+                ReportStage("opt", "Now", 0, totalTweaks, "Применяю настройки…");
                 using var session = Backup.Session();
                 foreach (var id in job.Apply.Distinct())
                 {
+                    if (ct.IsCancellationRequested) { RecordItem(id, "Skipped", "Остановлено пользователем"); continue; }
                     var t = all.FirstOrDefault(x => x.Id == id);
-                    if (t == null) { errors.Add(id + ": неизвестная настройка"); continue; }
+                    if (t == null) { failedTweaks++; errors.Add(id + ": неизвестная настройка"); RecordItem(id, "Failed", "Неизвестная настройка"); continue; }
+                    ReportStage("opt", "Now", doneTweaks, totalTweaks, t.Name);
                     ReportProgress("Применяю: " + t.Name + "…");
-                    try { if (!t.IsApplied(c)) { t.Apply(c!); applied.Add(t); } }
-                    catch (Exception ex) { errors.Add(t.Name + ": " + ex.Message); }
+                    try
+                    {
+                        if (!t.IsApplied(c)) { t.Apply(c!); applied.Add(t); }
+                        RecordItem(id, "Done");
+                    }
+                    catch (Exception ex) { failedTweaks++; errors.Add(t.Name + ": " + ex.Message); RecordItem(id, "Failed", ex.Message); }
+                    doneTweaks++;
                 }
                 foreach (var id in job.Revert.Distinct())
                 {
+                    if (ct.IsCancellationRequested) { RecordItem(id, "Skipped", "Остановлено пользователем"); continue; }
                     var t = all.FirstOrDefault(x => x.Id == id);
-                    if (t == null) { errors.Add(id + ": неизвестная настройка"); continue; }
+                    if (t == null) { failedTweaks++; errors.Add(id + ": неизвестная настройка"); RecordItem(id, "Failed", "Неизвестная настройка"); continue; }
                     ReportProgress("Отменяю: " + t.Name + "…");
                     var (ok, message) = Backup.RevertTweak(t, c!);
-                    if (!ok) errors.Add(t.Name + ": " + message);
+                    if (ok) RecordItem(id, "Done");
+                    else { failedTweaks++; errors.Add(t.Name + ": " + message); RecordItem(id, "Failed", message); }
+                    doneTweaks++;
                 }
                 Backup.Save();
+                ReportStage("opt", failedTweaks > 0 ? "Fail" : "Done", doneTweaks, totalTweaks);
+                ReportStage("look", failedTweaks > 0 ? "Fail" : "Done", doneTweaks, totalTweaks);
             }
 
             foreach (var id in job.Clean.Distinct())
             {
+                if (ct.IsCancellationRequested) { RecordItem(id, "Skipped", "Остановлено пользователем"); continue; }
                 var target = Cleaner.Targets().FirstOrDefault(x => x.Id == id);
-                if (target == null) { errors.Add(id + ": неизвестный пункт очистки"); continue; }
+                if (target == null) { errors.Add(id + ": неизвестный пункт очистки"); RecordItem(id, "Failed", "Неизвестный пункт очистки"); continue; }
+                if (foreignSid && !target.NeedsAdmin)
+                {
+                    const string msg = "Пропущено: UAC запущен под другой учётной записью администратора";
+                    errors.Add($"{target.Name}: {msg}");
+                    RecordItem(target.Name, "Skipped", msg);
+                    continue;
+                }
                 ReportProgress("Очищаю: " + target.Name + "…");
-                try { result.Freed += Cleaner.Clean(target); }
-                catch (Exception ex) { errors.Add(target.Name + ": " + ex.Message); }
+                try
+                {
+                    var outcome = Cleaner.CleanDetailed(target, ReportProgress);
+                    result.Freed += outcome.Freed;
+                    if (outcome.Failed)
+                    {
+                        errors.Add(target.Name + ": " + (outcome.Message ?? "ошибка очистки"));
+                        RecordItem(target.Name, "Failed", outcome.Message);
+                    }
+                    else if (outcome.Skipped)
+                    {
+                        RecordItem(target.Name, "Skipped", outcome.Message);
+                    }
+                    else
+                    {
+                        RecordItem(target.Name, "Done", Sh.Size(outcome.Freed));
+                    }
+                }
+                catch (Exception ex) { errors.Add(target.Name + ": " + ex.Message); RecordItem(target.Name, "Failed", ex.Message); }
             }
 
             result.Applied = applied.Count;
             if (job.Report && c != null) result.Report = Report.Write(c.S!, applied, result.Freed);
-            if (errors.Count > 0) result.Message = string.Join("; ", errors.Take(6));
+            if (ct.IsCancellationRequested)
+            {
+                errors.Add("Выполнение остановлено пользователем");
+            }
+            if (errors.Count > 0)
+            {
+                result.Ok = false;
+                result.Message = string.Join("; ", errors.Take(6));
+            }
             return result;
         }
         catch (Exception ex) { return new() { Ok = false, Message = ex.Message }; }

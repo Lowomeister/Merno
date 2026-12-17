@@ -163,11 +163,13 @@ public static class Autostart
 
     public static bool IsEnabled() => TaskCommand() != null;
 
-    public static bool Enable()
+    public static bool Enable(string? targetUserSid = null)
     {
         string? exe = EnsureInstalledCopy();
         if (string.IsNullOrEmpty(exe)) return false;   // причину EnsureInstalledCopy уже записал в журнал
-        string user = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
+        string user = !string.IsNullOrWhiteSpace(targetUserSid) && targetUserSid.StartsWith("S-1-", StringComparison.OrdinalIgnoreCase)
+            ? targetUserSid.Trim()
+            : System.Security.Principal.WindowsIdentity.GetCurrent().Name;
         string X(string s) => SecurityElement.Escape(s);
         string xml = $@"<?xml version=""1.0"" encoding=""UTF-16""?>
 <Task version=""1.2"" xmlns=""http://schemas.microsoft.com/windows/2004/02/mit/task"">

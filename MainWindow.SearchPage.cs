@@ -465,6 +465,7 @@ public partial class MainWindow
     private bool IsAppInstalledForSearch(AppItem app)
     {
         if (_appsInstalled.Contains(app.name)) return true;
+        if (Apps.Installed(new[] { app }).Contains(app.name)) return true;
         if (_searchInstalled != null)
             return _searchInstalled.Any(x => !string.IsNullOrWhiteSpace(x.Name) && string.Equals(x.Name, app.name, StringComparison.CurrentCultureIgnoreCase));
         return _unLoaded && _unApps.Any(x => !string.IsNullOrWhiteSpace(x.Name) && string.Equals(x.Name, app.name, StringComparison.CurrentCultureIgnoreCase));

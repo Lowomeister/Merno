@@ -294,13 +294,22 @@ public partial class MainWindow
     private void TrayRecycle()
     {
         if (_busy) { Balloon("Merno занят. Подождите немного.", "Корзина"); return; }
+        bool confirmed = IsVisible
+            ? Ask("Удалённое из корзины не вернуть. Очистить?", "Корзина", MessageBoxImage.Warning, "Очистить")
+            : MessageBox.Show("Удалённое из корзины не вернуть. Очистить корзину на всех дисках?", "Корзина — Merno",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+        if (!confirmed) return;
+
         TrayRun("Корзина", "Очищаю корзину…", () =>
         {
             var t = Cleaner.Targets().First(x => x.Recycle);
-            long size = Cleaner.Measure(t);
-            Cleaner.Clean(t);
-            Log.Ok("Корзина очищена" + (size > 0 ? $": {Sh.Size(size)}" : ""));
-            return size > 0 ? $"Готово. Освобождено {Sh.Size(size)}." : "Корзина уже пустая.";
+            long beforeSize = Cleaner.Measure(t);
+            var outcome = Cleaner.CleanDetailed(t);
+            if (outcome.Failed)
+                return outcome.Message ?? "Не удалось очистить корзину.";
+            long reported = outcome.Freed > 0 ? outcome.Freed : beforeSize;
+            Log.Ok("Корзина очищена" + (reported > 0 ? $": {Sh.Size(reported)}" : ""));
+            return reported > 0 ? $"Готово. Освобождено {Sh.Size(reported)}." : "Корзина уже пустая.";
         }, adminRequired: false);
     }
 

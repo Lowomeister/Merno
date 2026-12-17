@@ -220,15 +220,21 @@ public static class WinUpdate
     }
 
     /// <summary>Parses streaming PowerShell output from Windows Update installation.</summary>
-    internal static (int Installed, bool Reboot, string? Error) ParseInstallOutput(string? output, bool hasSelection)
+    internal static (int Installed, bool Reboot, string? Error) ParseInstallOutput(string? output, bool hasSelection, int requestedCount = 0)
     {
         var lines = (output ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
         int? parsedTotal = null;
         var notes = new List<string>();
+        var skippedIds = new List<string>();
         foreach (var l in lines)
         {
             if (l.StartsWith("TOTAL:") && int.TryParse(l[6..], out var t)) parsedTotal = t;
             else if (l.StartsWith("NOTE:")) notes.Add(l[5..]);
+            else if (l.StartsWith("SKIPPED:"))
+            {
+                string sid = l[8..].Trim();
+                if (sid.Length > 0) skippedIds.Add(sid);
+            }
         }
 
         var line = lines.LastOrDefault(l => l.StartsWith("RES:") || l.StartsWith("ERR:")) ?? "";
@@ -255,15 +261,20 @@ public static class WinUpdate
             return (0, false, "Выбранные обновления не найдены среди ожидающих");
         }
 
-        bool hasPartialOrFailure = notes.Count > 0 || (parsedTotal is int tot && tot > 0 && n < tot) || n == 0;
+        int expected = parsedTotal is int tot && tot > 0 ? tot : n + notes.Count;
+        if (hasSelection && requestedCount > expected) expected = requestedCount;
+
+        bool hasPartialOrFailure = notes.Count > 0 || skippedIds.Count > 0 || (expected > 0 && n < expected) || n == 0;
         if (hasPartialOrFailure)
         {
-            Log.Warn($"Обновления Windows: установлено {n} из {parsedTotal?.ToString() ?? "?"}, замечаний: {notes.Count}" +
+            string skipSummary = skippedIds.Count > 0 ? $", не найдены среди ожидающих: {skippedIds.Count}" : "";
+            Log.Warn($"Обновления Windows: установлено {n} из {expected}, замечаний: {notes.Count}{skipSummary}" +
                      (notes.Count > 0 ? " (" + string.Join("; ", notes.Take(5)) + ")" : ""));
             if (n == 0)
                 return (0, reboot, "Не удалось установить обновления Windows. Попробуйте позже");
-            int expected = parsedTotal is int t && t > 0 ? t : n + notes.Count;
-            return (n, reboot, $"Установлено обновлений: {n} из {expected}, остальные не установились");
+            return (n, reboot, skippedIds.Count > 0
+                ? $"Установлено обновлений: {n} из {expected} (не найдены среди ожидающих: {skippedIds.Count})"
+                : $"Установлено обновлений: {n} из {expected}, остальные не установились");
         }
 
         Log.Ok($"Установлено обновлений Windows: {n}" + (reboot ? ", нужна перезагрузка" : ""));
@@ -295,6 +306,12 @@ public static class WinUpdate
   'STAGE:search'
   $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and Type='Software' and IsHidden=0"")
   $list = @($r.Updates | Where-Object { $only.Count -eq 0 -or $only -contains [string]$_.Identity.UpdateID })
+  if ($only.Count -gt 0) {
+    $foundIds = @($list | ForEach-Object { [string]$_.Identity.UpdateID })
+    foreach ($req in $only) {
+      if ($foundIds -notcontains $req) { 'SKIPPED:' + $req }
+    }
+  }
   $total = $list.Count
   'TOTAL:' + $total
   if ($total -eq 0) { 'RES:0:0'; return }
@@ -352,7 +369,7 @@ public static class WinUpdate
                 report?.Invoke(new WinProgress(WinStage.Done, idx, all, null));
             }
         }, 7_200_000);
-        return ParseInstallOutput(o, hasSelection);
+        return ParseInstallOutput(o, hasSelection, ids.Count);
     }
 
     private static readonly Regex KbExtractRegex = new(@"\bKB\s*(\d{5,9})\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);

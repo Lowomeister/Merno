@@ -1117,8 +1117,9 @@ public static class Apps
             if (removed > 0 && !Installed(new[] { a }, onDisk: false, forceAppxRefresh: true).Contains(a.name)) { Log.Ok($"Удалено: {a.name}."); return (true, null); }
             if (removed > 0) Log.Skip($"{a.name}: winget сообщил об удалении, но программа осталась на компьютере. Удаляю по записи в «Программах»");
         }
-        // без winget или winget его не знает — ищем запись в «Программах и компонентах»
+        // без winget или winget его не знает — собираем ВСЕ совпадения в «Программах и компонентах» (например, VC++ x64+x86, JDK+JRE)
         if (string.IsNullOrEmpty(a.match) || a.match.Contains(':')) return (false, "Удалите это в «Параметры» → «Приложения».");
+        var matches = new List<InstalledApp>();
         foreach (var hive in new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser })
         foreach (var view in new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 })
         {
@@ -1135,8 +1136,7 @@ public static class Apps
                     var cmd = (k.GetValue("QuietUninstallString") as string) ?? (k.GetValue("UninstallString") as string);
                     if (string.IsNullOrWhiteSpace(cmd)) continue;
                     // System = false: компонент удаляется осознанно, после предупреждения
-                    // путь к записи нужен, чтобы после удаления проверить, что её больше нет (Uninstall.StillInstalled)
-                    return Merno.Core.Uninstall.Remove(new InstalledApp
+                    matches.Add(new InstalledApp
                     {
                         Name = dn, UninstallCmd = cmd, PerUser = hive == Microsoft.Win32.RegistryHive.CurrentUser,
                         RegistryPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + sub, RegistryHive = hive, RegistryView = view
@@ -1145,7 +1145,17 @@ public static class Apps
             }
             catch { }
         }
-        return (false, "Удалите это в «Параметры» → «Приложения».");
+        if (matches.Count == 0) return (false, "Удалите это в «Параметры» → «Приложения».");
+        var removeErrors = new List<string>();
+        foreach (var item in matches)
+        {
+            var (rok, rmsg) = Merno.Core.Uninstall.Remove(item);
+            if (!rok) removeErrors.Add(rmsg ?? $"Не удалось удалить {item.Name}");
+        }
+        if (removeErrors.Count > 0) return (false, string.Join("; ", removeErrors.Take(3)));
+        if (Installed(new[] { a }).Contains(a.name))
+            return (false, $"Не удалось полностью удалить {a.name}: программа всё ещё обнаруживается в системе.");
+        return (true, $"Удалено: {a.name}");
     }
 
     // ---------- поиск по каталогу winget ----------
@@ -1255,14 +1265,42 @@ public static class Apps
         return new HashSet<string>(cached, StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>Replaces search/topic stub items with canonical catalog entries by winget ID so loader/source/match/detectVersion are preserved.</summary>
+    internal static List<AppItem> CanonicalizeWithCatalog(IEnumerable<AppItem> items, IEnumerable<AppItem>? catalog = null)
+    {
+        var catList = catalog ?? Load();
+        var byWinget = new Dictionary<string, AppItem>(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in catList)
+        {
+            if (!string.IsNullOrWhiteSpace(c.winget) && !byWinget.ContainsKey(c.winget))
+                byWinget[c.winget] = c;
+        }
+        var result = new List<AppItem>();
+        foreach (var item in items)
+        {
+            if (!string.IsNullOrWhiteSpace(item.winget) && byWinget.TryGetValue(item.winget, out var canonical))
+            {
+                result.Add(canonical);
+            }
+            else
+            {
+                result.Add(item);
+            }
+        }
+        return result;
+    }
+
     /// <summary>Если запрос — тип программы («браузер»), вернуть подборку Merno.</summary>
     public static (string? Title, List<AppItem>? Apps) Topic(string? q)
     {
         var low = (q ?? "").Trim().ToLowerInvariant();
         foreach (var t in Topics)
             if (t.Words.Any(w => low.Contains(w)))
-                return (t.Title, t.Apps.Select(p => new AppItem { name = p.Name, winget = p.Id, desc = p.Desc, trusted = true, match = p.Name.Length >= 4 ? p.Name : null,
-                                                                   url = $"https://winstall.app/apps/{p.Id}" }).ToList());
+            {
+                var raw = t.Apps.Select(p => new AppItem { name = p.Name, winget = p.Id, desc = p.Desc, trusted = true, match = p.Name.Length >= 4 ? p.Name : null,
+                                                             url = $"https://winstall.app/apps/{p.Id}" });
+                return (t.Title, CanonicalizeWithCatalog(raw));
+            }
         return (null, null);
     }
 
@@ -1291,7 +1329,7 @@ public static class Apps
             if (id.Length < 3 || id.Contains('…') || !id.Contains('.') || Banned(id) || Banned(name)) continue;
             res.Add(new AppItem { name = name.TrimEnd('…'), winget = id, version = ver, url = $"https://winstall.app/apps/{id}" });
         }
-        return Rank(res, q);
+        return CanonicalizeWithCatalog(Rank(res, q));
     }
 
     /// <summary>Отсекает «хлам», найденный только по тегу, и ставит точные совпадения выше.</summary>
