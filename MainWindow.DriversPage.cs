@@ -834,13 +834,14 @@ public partial class MainWindow
             {
                 if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
                 if (BlockedByWinInstall("Удалите драйвер")) return;
+                bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverRemove);
                 if (!MernoDialog($"Удалить драйвер «{drv.Device}» ({drv.Provider} {drv.Version})?\n\n" +
-                                 "Устройство вернётся к драйверу Windows и может работать хуже, пока вы не поставите драйвер производителя заново.\n\n" +
-                                 "Merno сначала создаст точку восстановления.",
+                                 "Устройство вернётся к драйверу Windows и может работать хуже, пока вы не поставите драйвер производителя заново." +
+                                 (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
                                  "Удалить драйвер?", "Удалить", "Отмена", true, B("Bad"))) return;
                 if (!App.IsAdmin)
                 {
-                    var jr = await RunElevatedJobAsync(new ElevatedJob { RemoveDrivers = new() { drv.Inf }, RestorePoint = true }, "Удаляю драйвер…");
+                    var jr = await RunElevatedJobAsync(new ElevatedJob { RemoveDrivers = new() { drv.Inf }, RestorePoint = needsRp }, "Удаляю драйвер…");
                     if (jr == null) return;
                     if (jr.Removed > 0)
                     {
@@ -851,10 +852,14 @@ public partial class MainWindow
                     else Warn(string.IsNullOrEmpty(jr.Message) ? "Не удалось удалить драйвер." : jr.Message);
                     return;
                 }
+                if (needsRp)
+                {
+                    var (proceed, _) = await EnsureRestorePointAdminAsync();
+                    if (!proceed) return;
+                }
                 string? error = null;
                 bool started = await Busy("Удаляю драйвер…", () =>
                 {
-                    if (!Backup.CreateRestorePoint()) { error = "Точка восстановления не создана. Удаление драйвера остановлено; проверьте защиту системы."; return; }
                     error = Drivers.Remove(drv);
                 });
                 if (!started) return;

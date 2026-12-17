@@ -19,26 +19,19 @@ public partial class MainWindow
     /// <summary>Подписи в интерфейсе: короткое имя, метка и пояснение (показывается в ToolTip). Имя из Core остаётся для журнала.</summary>
     private static readonly Dictionary<string, (string Name, string? Chip, string? ChipBrush, string? Hint)> CleanUi = new()
     {
-        ["tmp_user"] = ("Временные файлы программ", null, null, "Мусор, который программы забыли за собой убрать."),
-        ["tmp_win"] = ("Временные файлы Windows", null, null, "Windows создаёт их на время и забывает удалить."),
-        ["wu"] = ("Скачанные обновления Windows", null, null, "Установочные пакеты обновлений Windows из SoftwareDistribution."),
-        ["do"] = ("Запасные файлы обновлений", null, null, "Копии обновлений для других компьютеров в сети."),
-        ["dumps"] = ("Отчёты о сбоях программ", null, null, "Только старше 7 дней. Могут понадобиться для поиска причин сбоев."),
-        ["thumbs"] = ("Миниатюры картинок", null, null, "Создадутся заново сами."),
-        ["leftovers"] = ("Остатки удалённых программ", null, null, "Могут содержать настройки и сохранения. Удалённые папки нельзя вернуть через откат."),
-        ["logs"] = ("Старые журналы Windows", null, null, "Только старше 7 дней. Могут понадобиться для диагностики Windows."),
-        ["shader"] = ("Временные файлы видеокарты", null, null, "Кэш шейдеров DirectX и видеодрайвера — пересоберётся автоматически."),
+        ["tmp"] = ("Временные файлы", null, null, "Временные файлы программ и Windows. Свежие и занятые файлы не трогаются."),
+        ["wu_cache"] = ("Кэш обновлений Windows", null, null, "Скачанные пакеты обновлений и кэш Оптимизации доставки."),
+        ["recycle"] = ("Корзина", "Навсегда", "Warn", "Файлы, которые вы уже удалили. Восстановить после очистки нельзя."),
         ["browser_cache"] = ("Кэш браузеров", null, null, "Только кэш Chrome, Edge, Brave и Opera. Пароли, вкладки и входы не трогаются."),
         ["app_cache"] = ("Кэш Discord и Steam", null, null, "Кэш картинок и страниц. Вход в аккаунты, игры и настройки сохраняются."),
-        ["recycle"] = ("Корзина", "Навсегда", "Warn", "Файлы, которые вы уже удалили."),
-        ["winsxs"] = ("Остатки старых обновлений Windows", "До получаса", "Sub", "Очистка устаревших компонентов WinSxS средствами Windows (DISM)."),
+        ["leftovers"] = ("Остатки удалённых программ", "Осторожно", "Warn", "Могут содержать настройки и сохранения. Удалённые папки нельзя вернуть через откат."),
+        ["dumps_logs"] = ("Дампы сбоев и старые логи", ">7 дней", "Sub", "Отчёты о сбоях и старые журналы Windows старше 7 дней."),
     };
 
     private static readonly HashSet<string> CachePresetExtraIds = new(StringComparer.OrdinalIgnoreCase)
     {
         "browser_cache",
         "app_cache",
-        "shader",
     };
 
     private static readonly FontFamily MonoFont = new("Consolas, Segoe UI");
@@ -103,6 +96,27 @@ public partial class MainWindow
         BtnPresetSafe.Click += (_, _) => ApplyCleanPreset(c => c.Default);
         BtnPresetCaches.Click += (_, _) => ApplyCleanPreset(c => c.Default || CachePresetExtraIds.Contains(c.Id));
         BtnPresetNone.Click += (_, _) => ApplyCleanPreset(_ => false);
+        BtnDiskOptimize.Click += (_, _) =>
+        {
+            if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+            if (!MernoDialog(
+                "Windows выберет подходящий способ для каждого встроенного диска: на SSD выполнит TRIM, на HDD упорядочит файлы.\n\n" +
+                "Флешки и внешние диски не трогаются. Файлы не удаляются.\nЗаймёт от пары минут (SSD) до часа (большой HDD).",
+                "Оптимизировать диски", "Запустить", "Отмена", safe: false)) return;
+            Fire(() => RunToolAsync("disks", "Оптимизирую диски…", () => Busy("Оптимизирую диски…", Tools.OptimizeDisks)), "Оптимизация дисков");
+        };
+        BtnDiskWinSxS.Click += (_, _) =>
+        {
+            if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+            if (BlockedByWinInstall("Очистите WinSxS")) return;
+            if (!MernoDialog(
+                "Глубокая очистка хранилища компонентов Windows (DISM /StartComponentCleanup) удалит старые копии файлов после обновлений Windows.\n\n" +
+                "Операция обычно занимает от 5 до 30 минут. Компьютером можно пользоваться, но не выключайте его до завершения.",
+                "Глубокая очистка WinSxS (DISM)", "Очистить WinSxS", "Отмена", safe: true)) return;
+            Fire(() => RunToolAsync("winsxs", "Глубокая очистка WinSxS (DISM)… 5–30 минут", () => Busy("Глубокая очистка WinSxS (DISM)…", () => Cleaner.CleanWinSxS())), "Очистка WinSxS");
+        };
+        _actionButtons.Add(BtnDiskOptimize);
+        _actionButtons.Add(BtnDiskWinSxS);
 
         BuildDiskAnalyzeHeader();
 

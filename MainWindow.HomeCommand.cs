@@ -771,33 +771,21 @@ public partial class MainWindow
             box.MouseLeftButtonUp += (_, _) => { ShowPage(PageClean); Fire(() => AnalyzeDiskAsync(driveRoot), "Анализ диска"); };
             HomeDisksList.Children.Add(box);
         }
+
+        if (temps?.NeedsAdmin == true)
+        {
+            HomeDisksList.Children.Add(new TextBlock
+            {
+                Text = "Температура и износ дисков доступны при запуске от администратора",
+                FontSize = 11.5,
+                Foreground = B("Sub"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+        }
     }
 
-    private static Dictionary<string, string> QueryDriveDiskModels()
-    {
-        var diskNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        Wmi.TryQuery("SELECT DeviceId, FriendlyName FROM MSFT_PhysicalDisk", row =>
-        {
-            string id = Wmi.Str(row, "DeviceId");
-            string name = Wmi.Str(row, "FriendlyName");
-            if (id.Length > 0 && name.Length > 0) diskNames[id] = name;
-        }, @"root\Microsoft\Windows\Storage");
-
-        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (diskNames.Count == 0) return map;
-
-        Wmi.TryQuery("SELECT DiskNumber, DriveLetter FROM MSFT_Partition", row =>
-        {
-            string diskNum = Wmi.Str(row, "DiskNumber");
-            string letterRaw = Wmi.Str(row, "DriveLetter");
-            if (string.IsNullOrEmpty(diskNum) || string.IsNullOrEmpty(letterRaw)) return;
-            char ch = letterRaw[0];
-            if (!char.IsLetter(ch)) return;
-            if (diskNames.TryGetValue(diskNum, out string? model))
-                map[$"{char.ToUpperInvariant(ch)}:\\"] = model;
-        }, @"root\Microsoft\Windows\Storage");
-        return map;
-    }
+    private static Dictionary<string, string> QueryDriveDiskModels() => SysInfo.QueryDriveDiskModels();
 
     internal static TempReading? MatchDiskReading(string driveRoot, IReadOnlyDictionary<string, string>? driveModels, IReadOnlyList<TempReading> diskReadings)
     {

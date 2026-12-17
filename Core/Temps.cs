@@ -23,6 +23,7 @@ public class TempReading
 public class TempsResult
 {
     public List<TempReading> Items { get; set; } = new();
+    public bool NeedsAdmin { get; set; }
     public bool Any => Items.Any(i => i.C.HasValue);
 }
 
@@ -86,42 +87,119 @@ public static class Temps
 
     static void Disks(TempsResult r)
     {
-        var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        bool diskOk = Wmi.TryQuery("SELECT DeviceId, FriendlyName FROM MSFT_PhysicalDisk", row =>
+        if (!Environment.IsPrivilegedProcess)
         {
-            string id = Wmi.Str(row, "DeviceId");
-            string name = Wmi.Str(row, "FriendlyName");
-            if (id.Length > 0 && name.Length > 0) names[id] = name;
-        }, @"root\Microsoft\Windows\Storage");
-        if (!diskOk) return;
+            r.NeedsAdmin = true;
+            return;
+        }
 
-        bool cntOk = Wmi.TryQuery(
-            "SELECT DeviceId, Temperature, Wear, ReadErrorsTotal, WriteErrorsTotal, PowerOnHours FROM MSFT_StorageReliabilityCounter",
-            row =>
+        // 1. Enumerate physical drives via Win32_DiskDrive (Index + Model) and read WinAPI SMART directly.
+        var winApiHandled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var driveNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var cimSearcher = new ManagementObjectSearcher(@"root\cimv2", "SELECT Index, Model FROM Win32_DiskDrive");
+            using var cimResults = cimSearcher.Get();
+            foreach (ManagementBaseObject row in cimResults)
             {
-                string id = Wmi.Str(row, "DeviceId");
-                string name = names.TryGetValue(id, out var n) ? n : "Диск";
-                long? rawT = TryUInt(row, "Temperature");
-                int? t = rawT is > 0 and < 100 ? (int)rawT.Value : null;
-                long? rawWear = TryUInt(row, "Wear");
-                int? wear = rawWear is >= 0 and <= 100 ? (int)rawWear.Value : null;
-                long? re = TryUInt(row, "ReadErrorsTotal");
-                long? we = TryUInt(row, "WriteErrorsTotal");
-                long? rawPoh = TryUInt(row, "PowerOnHours");
-                int? poh = rawPoh is > 0 and <= int.MaxValue ? (int)rawPoh.Value : null;
-                bool hasErr = (re is > 0) || (we is > 0);
-                if (t == null && wear == null && !hasErr) return;
-
-                string health = FormatDiskHealth(wear, re, we, poh);
-                r.Items.Add(new TempReading
+                using (row)
                 {
-                    Name = name,
-                    C = t,
-                    Extra = string.IsNullOrEmpty(health) ? null : health,
-                    Why = t == null ? "накопитель не отдаёт температуру" : null
-                });
-            }, @"root\Microsoft\Windows\Storage");
-        if (!cntOk) Log.Skip("Счётчики надёжности дисков (Storage WMI) недоступны.");
+                    long? idx = TryUInt(row, "Index");
+                    string model = Wmi.Str(row, "Model").Trim();
+                    if (idx is not (>= 0 and <= 64)) continue;
+                    string id = idx.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if (model.Length > 0) driveNames[id] = model;
+
+                    var smart = SmartReader.TryReadPhysicalDrive((int)idx.Value);
+                    if (smart == null || !smart.HasAny) continue;
+
+                    winApiHandled.Add(id);
+                    string health = FormatDiskHealth(smart.Wear, smart.Errors, null, smart.PowerOnHours);
+                    r.Items.Add(new TempReading
+                    {
+                        Name = model.Length > 0 ? model : $"Диск {id}",
+                        C = smart.Temperature,
+                        Extra = string.IsNullOrEmpty(health) ? null : health,
+                        Why = smart.Temperature == null ? "накопитель не отдаёт температуру" : null
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Skip($"WinAPI SMART (Win32_DiskDrive): {ex.Message}");
+        }
+
+        // 2. Fallback to Storage WMI for any drives not handled by WinAPI (e.g. RAID/USB bridges).
+        var names = new Dictionary<string, string>(driveNames, StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var diskSearcher = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage", "SELECT DeviceId, FriendlyName FROM MSFT_PhysicalDisk");
+            using var diskResults = diskSearcher.Get();
+            foreach (ManagementBaseObject row in diskResults)
+            {
+                using (row)
+                {
+                    string id = Wmi.Str(row, "DeviceId");
+                    string name = Wmi.Str(row, "FriendlyName");
+                    if (id.Length > 0 && name.Length > 0) names[id] = name;
+                }
+            }
+        }
+        catch (ManagementException ex)
+        {
+            Log.Skip($"Storage WMI (MSFT_PhysicalDisk): {ex.ErrorCode} ({ex.Message})");
+            return;
+        }
+        catch (Exception ex)
+        {
+            Log.Skip($"Storage WMI (MSFT_PhysicalDisk): {ex.Message}");
+            return;
+        }
+
+        try
+        {
+            using var cntSearcher = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage",
+                "SELECT DeviceId, Temperature, Wear, ReadErrorsTotal, WriteErrorsTotal, PowerOnHours FROM MSFT_StorageReliabilityCounter");
+            using var cntResults = cntSearcher.Get();
+            foreach (ManagementBaseObject row in cntResults)
+            {
+                using (row)
+                {
+                    string id = Wmi.Str(row, "DeviceId");
+                    if (winApiHandled.Contains(id)) continue;
+
+                    string name = names.TryGetValue(id, out var n) ? n : "Диск";
+                    long? rawT = TryUInt(row, "Temperature");
+                    int? t = rawT is > 0 and < 100 ? (int)rawT.Value : null;
+                    long? rawWear = TryUInt(row, "Wear");
+                    int? wear = rawWear is >= 0 and <= 100 ? (int)rawWear.Value : null;
+                    long? re = TryUInt(row, "ReadErrorsTotal");
+                    long? we = TryUInt(row, "WriteErrorsTotal");
+                    long? rawPoh = TryUInt(row, "PowerOnHours");
+                    int? poh = rawPoh is > 0 and <= int.MaxValue ? (int)rawPoh.Value : null;
+                    bool hasErr = (re is > 0) || (we is > 0);
+                    if (t == null && wear == null && !hasErr && poh == null) continue;
+
+                    string health = FormatDiskHealth(wear, re, we, poh);
+                    r.Items.Add(new TempReading
+                    {
+                        Name = name,
+                        C = t,
+                        Extra = string.IsNullOrEmpty(health) ? null : health,
+                        Why = t == null ? "накопитель не отдаёт температуру" : null
+                    });
+                }
+            }
+        }
+        catch (ManagementException ex)
+        {
+            Log.Skip($"Storage WMI (MSFT_StorageReliabilityCounter): {ex.ErrorCode} ({ex.Message})");
+        }
+        catch (Exception ex)
+        {
+            Log.Skip($"Storage WMI (MSFT_StorageReliabilityCounter): {ex.Message}");
+        }
     }
 
     static long? TryUInt(ManagementBaseObject row, string prop)

@@ -301,7 +301,7 @@ public partial class MainWindow
     private async Task OptimizeAsync()
     {
         if (_busy || _ctx.S == null) return;
-        string profile = ProfGame.IsChecked == true ? "gaming" : ProfMin.IsChecked == true ? "minimal" : "recommended";
+        string profile = ProfGame.IsChecked == true ? "gaming" : "recommended";
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         // необратимое (удаление приложений: debloat, widgets…) — только вручную, как в мастере первого запуска
         List<Tweak> list;
@@ -316,12 +316,13 @@ public partial class MainWindow
         }
         // точка восстановления — только если будут включены настройки «Осторожно»: обычные Merno откатывает сам
         bool doClean = HomeClean.IsChecked == true,
-             doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && list.Any(t => t.Risk >= 1);
+             doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, list);
         var cleanList = doClean ? _clean.Where(c => c.Default).ToList() : new();
         var preview = ChangePreview.Build(list, cleanList, _ctx.S, doRp);
         if (preview.Count == 0) { SetStatus("Всё уже настроено"); return; }
 
         if (!Ask($"Перед применением проверьте, что изменится:\n\n{PreviewText(preview)}\n\n" +
+                 (doRp ? RestorePointPolicy.ConfirmNotice + "\n\n" : "") +
                  "Сохранённые настройки можно вернуть в «Откате изменений». Очистку файлов и удаление приложений отменить нельзя.\nСохраните документы и закройте игры.\n\nОптимизировать?",
                  "Что изменится", MessageBoxImage.Question, "Оптимизировать")) return;
 
@@ -354,17 +355,25 @@ public partial class MainWindow
             return;
         }
 
+        bool rpOk = true; string rpLine = "";
+        if (doRp)
+        {
+            var (proceed, created) = await EnsureRestorePointAdminAsync();
+            if (!proceed) return;
+            rpOk = created;
+            if (rpOk) rpLine = RpLine();
+        }
+
         GoDone.Visibility = Visibility.Collapsed;
         GoProgress.Visibility = Visibility.Visible;
         GoBar.Value = 0;
-        int total = list.Count + cleanList.Count + (doRp ? 1 : 0) + 1, step = 0;
+        int total = list.Count + cleanList.Count + 1, step = 0;
         void Step(string text) => Dispatcher.Invoke(() => { GoStep.Text = text; GoBar.Value = 100.0 * step / total; GoPercent.Text = $"{(int)GoBar.Value}%"; });
 
-        var applied = new List<Tweak>(); long freed = 0; bool rpOk = true; string rpLine = "";
+        var applied = new List<Tweak>(); long freed = 0;
         if (!await Busy("Оптимизирую…", () =>
         {
             Log.Head($"Оптимизация: профиль «{profile}»");
-            if (doRp) { Step("Создаю точку восстановления…"); rpOk = Backup.CreateRestorePoint(); if (!rpOk) throw new IOException("Точка восстановления не создана. Оптимизация остановлена; проверьте защиту системы или снимите эту галочку."); rpLine = RpLine(); step++; }
             using var backupSession = Backup.Session();
             foreach (var t in list)
             {
@@ -535,7 +544,7 @@ public partial class MainWindow
     private void UpdatePlan()
     {
         if (_ctx.S == null || PlanList == null || Wizard.Visibility != Visibility.Visible) return;
-        string profile = ProfGame.IsChecked == true ? "gaming" : ProfMin.IsChecked == true ? "minimal" : "recommended";
+        string profile = ProfGame.IsChecked == true ? "gaming" : "recommended";
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         var list = _tweaks.Where(t => ids.Contains(t.Id) && t.Risk < 2 && t.CanRevert && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied).ToList();
         bool doClean = HomeClean.IsChecked == true;

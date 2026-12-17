@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System.Windows;
 using Merno.Core;
 
 namespace Merno;
@@ -68,6 +69,15 @@ public partial class MainWindow
         }
 
         if (!ran) return null;
+        if (result != null && result.RestorePointFailed && !job.SkipRestorePoint)
+        {
+            if (Ask(RestorePointPolicy.FailedAskText, "Точка восстановления", MessageBoxImage.Warning, "Продолжить", "Отмена"))
+            {
+                job.SkipRestorePoint = true;
+                return await RunElevatedJobAsync(job, status);
+            }
+            return null;
+        }
         if (result == null || !result.Ok)
         {
             Warn(result?.Message ?? "Повышенный процесс не вернул результат.");
@@ -77,7 +87,26 @@ public partial class MainWindow
         return result;
     }
 
+    /// <summary>Creates a restore point in admin mode with explicit progress and unified failure prompt.</summary>
+    private async Task<(bool Proceed, bool Created)> EnsureRestorePointAdminAsync()
+    {
+        bool created = false;
+        if (!await Busy(RestorePointPolicy.ProgressStepText, () => created = Backup.CreateRestorePoint()))
+            return (false, false);
+        if (created) return (true, true);
+        bool proceed = Ask(RestorePointPolicy.FailedAskText, "Точка восстановления", MessageBoxImage.Warning, "Продолжить", "Отмена");
+        return (proceed, false);
+    }
+
     private static (string Title, List<string> Items) DescribeElevatedJob(ElevatedJob job, string status)
+    {
+        var (title, items) = DescribeElevatedJobCore(job, status);
+        if (job.RestorePoint && !job.SkipRestorePoint && items.Count > 0)
+            items.Insert(0, "Точка восстановления");
+        return (title, items);
+    }
+
+    private static (string Title, List<string> Items) DescribeElevatedJobCore(ElevatedJob job, string status)
     {
         if (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0)
             return ("Установка", job.InstallApps.Concat(job.InstallWingetIds).ToList());

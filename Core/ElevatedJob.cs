@@ -18,6 +18,7 @@ public sealed class ElevatedJob
     public List<string> Revert { get; set; } = new();
     public List<string> Clean { get; set; } = new();
     public bool RestorePoint { get; set; }
+    public bool SkipRestorePoint { get; set; }
     public bool Report { get; set; }
     /// <summary>true/false — включить/выключить автозапуск Merno.</summary>
     public bool? AutostartOn { get; set; }
@@ -115,6 +116,7 @@ public sealed class StartupToggleCommand
 public sealed class ElevatedResult
 {
     public bool Ok { get; set; }
+    public bool RestorePointFailed { get; set; }
     public string? Message { get; set; }
     public int Applied { get; set; }
     public int Installed { get; set; }
@@ -333,12 +335,67 @@ internal static class ElevatedJobRunner
         return (true, valid, null);
     }
 
+    internal static string DescribeJobTitle(ElevatedJob job)
+    {
+        if (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0) return "Установка программ";
+        if (job.UninstallApps.Count > 0 || job.UninstallAppxPackages.Count > 0) return "Удаление программ";
+        if (job.Clean.Count > 0) return "Очистка диска";
+        if (job.Apply.Count > 0 || job.Revert.Count > 0) return "Настройки Windows";
+        if (job.InstallDrivers.Count > 0 || job.RemoveDrivers.Count > 0 || job.InstallDriverUpdates) return "Драйверы";
+        if (job.WindowsUpdates) return "Обновления Windows";
+        if (job.InstallWinget) return "Установка winget";
+        if (job.InstallStore) return "Установка Microsoft Store";
+        if (!string.IsNullOrWhiteSpace(job.RollbackFile)) return "Откат изменений";
+        if (job.CleanMemoryMask.HasValue) return "Очистка ОЗУ";
+        if (!string.IsNullOrWhiteSpace(job.Tool)) return "Обслуживание системы";
+        return "Выполнение задачи";
+    }
+
+    private static int EstimateTotalSteps(ElevatedJob job)
+    {
+        int total = (job.RestorePoint && !job.SkipRestorePoint ? 1 : 0)
+            + job.Apply.Count + job.Revert.Count + job.Clean.Count
+            + job.InstallApps.Count + job.InstallWingetIds.Count
+            + job.UninstallApps.Count + job.UninstallAppxPackages.Count
+            + job.InstallDrivers.Count + job.RemoveDrivers.Count
+            + job.RemoveStartup.Count + job.ToggleStartup.Count
+            + (job.WindowsUpdates ? 1 : 0)
+            + (job.InstallDriverUpdates ? 1 : 0)
+            + (job.InstallWinget ? 1 : 0)
+            + (job.InstallStore ? 1 : 0)
+            + (!string.IsNullOrWhiteSpace(job.Tool) ? 1 : 0)
+            + (!string.IsNullOrWhiteSpace(job.RollbackFile) ? 1 : 0)
+            + (job.CleanMemoryMask.HasValue ? 1 : 0);
+        return Math.Max(1, total);
+    }
+
     internal static ElevatedResult Execute(ElevatedJob? job, Action<string>? onProgress = null)
     {
         if (job == null) return new() { Ok = false, Message = "Пустое задание." };
         var result = new ElevatedResult { Ok = true };
         var errors = new List<string>();
-        void ReportProgress(string message) { if (!string.IsNullOrWhiteSpace(message)) onProgress?.Invoke(message); }
+        string jobId = Guid.NewGuid().ToString("N");
+        var jobState = new ActiveJobInfo
+        {
+            JobId = jobId,
+            HelperPid = Environment.ProcessId,
+            Title = DescribeJobTitle(job),
+            CurrentStep = "Запуск…",
+            Done = 0,
+            Total = EstimateTotalSteps(job),
+            StartedUtc = DateTime.UtcNow,
+            UpdatedUtc = DateTime.UtcNow
+        };
+        ActiveJobState.Write(jobState);
+        void ReportProgress(string message)
+        {
+            if (string.IsNullOrWhiteSpace(message)) return;
+            jobState.CurrentStep = message;
+            if (jobState.Done < jobState.Total) jobState.Done++;
+            jobState.UpdatedUtc = DateTime.UtcNow;
+            ActiveJobState.Write(jobState);
+            onProgress?.Invoke(message);
+        }
         Action<string> appProgress = ReportProgress;
         Apps.Progress += appProgress;
         try
@@ -358,11 +415,11 @@ internal static class ElevatedJobRunner
                     c.DefenderDisabled = def.Ok && !def.RealTimeEnabled && !def.TamperProtected;
                 }
             }
-            if (job.RestorePoint)
+            if (job.RestorePoint && !job.SkipRestorePoint)
             {
-                ReportProgress("Создаю точку восстановления…");
+                ReportProgress(RestorePointPolicy.ProgressStepText);
                 if (!Backup.CreateRestorePoint())
-                    return new() { Ok = false, Message = "Точка восстановления не создана. Изменения не применены." };
+                    return new() { Ok = false, RestorePointFailed = true, Message = "Точка восстановления не создана. Изменения не применены." };
             }
 
             if (job.AutostartOn is bool on)
@@ -439,6 +496,7 @@ internal static class ElevatedJobRunner
                     {
                         case "repair": Tools.Repair(); break;
                         case "disks": Tools.OptimizeDisks(); break;
+                        case "winsxs": Cleaner.CleanWinSxS(ReportProgress); break;
                         case "netreset": Tools.NetReset(); break;
                         case "safemode_on": Tools.SafeMode(true); result.Reboot = true; break;
                         case "safemode_off": Tools.SafeMode(false); result.Reboot = true; break;
@@ -828,6 +886,10 @@ internal static class ElevatedJobRunner
             return result;
         }
         catch (Exception ex) { return new() { Ok = false, Message = ex.Message }; }
-        finally { Apps.Progress -= appProgress; }
+        finally
+        {
+            Apps.Progress -= appProgress;
+            ActiveJobState.Clear(jobId);
+        }
     }
 }

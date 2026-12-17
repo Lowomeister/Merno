@@ -323,7 +323,7 @@
                         </Border>
                         <Border x:Name="Wizard" Visibility="Collapsed">
                             <StackPanel>
-                                <RadioButton x:Name="ProfRec" IsChecked="True"/><RadioButton x:Name="ProfGame"/><RadioButton x:Name="ProfMin"/>
+                                <RadioButton x:Name="ProfRec" IsChecked="True"/><RadioButton x:Name="ProfGame"/><RadioButton x:Name="ProfMin" Visibility="Collapsed"/>
                                 <CheckBox x:Name="HomeClean" IsChecked="True"/><CheckBox x:Name="HomeRP" IsChecked="True"/>
                                 <Expander x:Name="PlanExpander"><Expander.Header><TextBlock x:Name="PlanHeader"/></Expander.Header><StackPanel x:Name="PlanList"/></Expander>
                                 <Button x:Name="BtnGo"/><Button x:Name="BtnPreview"/><TextBlock x:Name="HomeEstimate"/>
@@ -370,15 +370,18 @@
             <!-- ВСЕ НАСТРОЙКИ -->
             <local:PageShell x:Name="PageTweaks" Visibility="Collapsed" SideHidden="True">
                 <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,10" Height="38">
-                    <Button x:Name="TweakMore" DockPanel.Dock="Right" Content="&#xE712;" FontFamily="{StaticResource Icons}" Style="{StaticResource Ghost}"
-                            Padding="10,7" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Сохранить или открыть набор настроек">
-                        <Button.ContextMenu>
-                            <ContextMenu>
-                                <MenuItem x:Name="PSave" Header="Сохранить набор в файл" ToolTip="Чтобы применить те же настройки на другом компьютере."/>
-                                <MenuItem x:Name="PLoad" Header="Открыть набор из файла"/>
-                            </ContextMenu>
-                        </Button.ContextMenu>
-                    </Button>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <Button x:Name="BtnTweakPresetRec" Content="Обычный" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" Margin="0,0,6,0" ToolTip="Выбрать набор «Обычный» (16 безопасных настроек)"/>
+                        <Button x:Name="BtnTweakPresetGame" Content="Игровой" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" Margin="0,0,6,0" ToolTip="Выбрать набор «Игровой» (24 настройки)"/>
+                        <Button x:Name="TweakMore" Content="Сохранить / Загрузить ▾" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" VerticalAlignment="Center" ToolTip="Сохранить или открыть набор настроек">
+                            <Button.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem x:Name="PSave" Header="Сохранить набор в файл" ToolTip="Чтобы применить те же настройки на другом компьютере."/>
+                                    <MenuItem x:Name="PLoad" Header="Открыть набор из файла"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                        </Button>
+                    </StackPanel>
                     <Border x:Name="TweakFilter" DockPanel.Dock="Right" Style="{StaticResource SegBox}" Margin="10,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="TweakFilterAll" Style="{StaticResource Seg}" GroupName="tweakFilter" Content="Все" IsChecked="True"/>
@@ -532,26 +535,51 @@
                                         </Grid.ColumnDefinitions>
 
                                         <TextBlock x:Name="CleanPaneTitle" Grid.Row="0" Grid.Column="0"
-                                                   Text="ОЧИСТКА · 13 КАТЕГОРИЙ" FontSize="11" FontWeight="SemiBold"
+                                                   Text="ОЧИСТКА · 7 КАТЕГОРИЙ" FontSize="11" FontWeight="SemiBold"
                                                    Foreground="{StaticResource Sub}" VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis"/>
 
                                         <StackPanel x:Name="CleanPanePresets" Grid.Row="0" Grid.Column="1"
                                                     Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="10,0,0,0">
                                             <Button x:Name="BtnPresetSafe" Content="Безопасные" Style="{StaticResource Outline}" FontSize="12" Padding="9,4" Margin="0,0,4,0"
-                                                    ToolTip="Отметить только безопасные пункты по умолчанию"/>
+                                                    ToolTip="Отметить только быстрые безопасные пункты по умолчанию"/>
                                             <Button x:Name="BtnPresetCaches" Content="Всё + кэши" Style="{StaticResource Ghost}" FontSize="12" Padding="9,4" Margin="0,0,4,0"
-                                                    ToolTip="Отметить безопасные пункты, кэш браузеров, Discord, Steam и видеокарты"/>
+                                                    ToolTip="Отметить безопасные пункты, кэш браузеров, Discord и Steam"/>
                                             <Button x:Name="BtnPresetNone" Content="Сбросить" Style="{StaticResource Ghost}" FontSize="12" Padding="8,4"
                                                     ToolTip="Снять все галочки"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
 
-                                <!-- Прокручиваемая одноколоночная таблица категорий -->
+                                <!-- Прокручиваемая одноколоночная таблица категорий + Обслуживание диска -->
                                 <ScrollViewer x:Name="CleanListScroll" Grid.Row="1"
                                               VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                                    <StackPanel x:Name="CleanList"/>
+                                    <StackPanel>
+                                        <StackPanel x:Name="CleanList"/>
+                                        <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="16,14,16,16">
+                                            <StackPanel>
+                                                <TextBlock Text="ОБСЛУЖИВАНИЕ ДИСКА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
+                                                <UniformGrid Columns="2" Margin="0,0,-8,0">
+                                                    <Button x:Name="BtnDiskOptimize" Style="{StaticResource Outline}" Padding="12,10" Margin="0,0,8,0"
+                                                            HorizontalContentAlignment="Left"
+                                                            ToolTip="TRIM на SSD и дефрагментация на HDD средствами Windows">
+                                                        <StackPanel>
+                                                            <TextBlock Text="Оптимизировать диски" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
+                                                            <TextBlock Text="TRIM / дефрагментация" FontSize="11.5" Foreground="{StaticResource Sub}" Margin="0,2,0,0"/>
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <Button x:Name="BtnDiskWinSxS" Style="{StaticResource Outline}" Padding="12,10" Margin="0,0,8,0"
+                                                            HorizontalContentAlignment="Left"
+                                                            ToolTip="Удаление старых копий системных компонентов Windows (5–30 минут)">
+                                                        <StackPanel>
+                                                            <TextBlock Text="Глубокая очистка WinSxS" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
+                                                            <TextBlock Text="DISM · 5–30 минут" FontSize="11.5" Foreground="{StaticResource Sub}" Margin="0,2,0,0"/>
+                                                        </StackPanel>
+                                                    </Button>
+                                                </UniformGrid>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
                                 </ScrollViewer>
 
                                 <!-- Закреплённый футер левой панели -->
@@ -575,7 +603,7 @@
                                             </Grid.ColumnDefinitions>
 
                                             <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                <TextBlock x:Name="CleanCount" Text="ВЫБРАНО 0 ИЗ 13" FontSize="11" FontWeight="SemiBold"
+                                                <TextBlock x:Name="CleanCount" Text="ВЫБРАНО 0 ИЗ 7" FontSize="11" FontWeight="SemiBold"
                                                            Foreground="{StaticResource Sub}" TextTrimming="CharacterEllipsis"/>
                                                 <TextBlock x:Name="CleanTotal" Text="Считаю…" FontFamily="{StaticResource MonoFont}" FontSize="18" FontWeight="SemiBold"
                                                            Foreground="{StaticResource Text}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
@@ -810,142 +838,34 @@
             </ScrollViewer>
 
             <!-- ИНСТРУМЕНТЫ -->
-            <local:PageShell x:Name="PageTools" Visibility="Collapsed">
+            <local:PageShell x:Name="PageTools" Visibility="Collapsed" SideHidden="True">
                 <TextBlock local:PageShell.Part="Header" Margin="2,0,0,10" FontSize="13" Foreground="{StaticResource Sub}"
                            TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
-                           Text="Восстановление Windows, диагностика и быстрые системные утилиты."/>
+                           Text="Обслуживание Windows, диагностика, память и быстрые системные утилиты."/>
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
                     <StackPanel Margin="0,0,0,24">
-                        <TextBlock Text="ВОССТАНОВЛЕНИЕ И ДИАГНОСТИКА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
-                        <!-- плитки: 2 или 3 колонки (6 плиток всегда ложатся ровной сеткой 2×3 или 3×2); вся карточка — кнопка -->
+                        <TextBlock Text="РЕМОНТ И ДИАГНОСТИКА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
                         <UniformGrid x:Name="ToolList" Columns="3" Margin="0,0,-10,0" VerticalAlignment="Top"/>
 
-                        <!-- 2-колоночная панель утилит: таймер выключения + быстрые системные действия -->
-                        <Grid x:Name="ToolsWorkbench" Margin="0,24,0,0">
+                        <TextBlock Text="ПАМЯТЬ И ПИТАНИЕ" Style="{StaticResource RailSecTitle}" Margin="0,24,0,10"/>
+                        <!-- 2-колоночная пара равной компактной высоты с GridSplitter, стек в 1 колонку при < 700 px -->
+                        <Grid x:Name="ToolsWorkbench">
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition x:Name="ToolsWorkbenchGap" Width="16"/>
-                                <ColumnDefinition x:Name="ToolsWorkbenchCol2" Width="*"/>
+                                <ColumnDefinition x:Name="ToolsWorkbenchCol1" Width="*" MinWidth="260"/>
+                                <ColumnDefinition x:Name="ToolsWorkbenchGap" Width="12"/>
+                                <ColumnDefinition x:Name="ToolsWorkbenchCol2" Width="*" MinWidth="260"/>
                             </Grid.ColumnDefinitions>
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
-                            <!-- Левая панель: Таймер выключения ПК -->
-                            <Grid x:Name="ToolsShutdownPanel" Grid.Row="0" Grid.Column="0">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Text="ТАЙМЕР ВЫКЛЮЧЕНИЯ ПК" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
-                                <Border Grid.Row="1" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16">
-                                    <DockPanel LastChildFill="True">
-                                        <StackPanel DockPanel.Dock="Top">
-                                            <DockPanel VerticalAlignment="Center">
-                                                <TextBlock DockPanel.Dock="Left" Text="&#xE916;" FontFamily="{StaticResource Icons}" FontSize="18"
-                                                           Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                                <Ellipse x:Name="ToolsShutdownDot" DockPanel.Dock="Right" Width="8" Height="8"
-                                                         Fill="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                                                <TextBlock x:Name="ToolsShutdownStatus" Text="Таймер не запущен" FontSize="14" FontWeight="SemiBold"
-                                                           Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                            </DockPanel>
-                                            <TextBlock x:Name="ToolsShutdownHint" Style="{StaticResource SubText}" FontSize="12" Margin="0,6,0,0"
-                                                       Text="Выключит компьютер автоматически без запроса прав администратора. Можно отменить в любой момент."/>
-                                            <Border Style="{StaticResource Divider}" Margin="0,14,0,14"/>
-                                            <WrapPanel Margin="0,0,-8,-8">
-                                                <Button x:Name="BtnToolsShutdown15" Content="15 мин" Padding="12,7" Margin="0,0,8,8"/>
-                                                <Button x:Name="BtnToolsShutdown30" Content="30 мин" Padding="12,7" Margin="0,0,8,8"/>
-                                                <Button x:Name="BtnToolsShutdown60" Content="1 час" Padding="12,7" Margin="0,0,8,8"/>
-                                                <Button x:Name="BtnToolsShutdown120" Content="2 часа" Padding="12,7" Margin="0,0,8,8"/>
-                                                <Button x:Name="BtnToolsShutdownCancel" Content="Отменить" Style="{StaticResource Ghost}"
-                                                        Foreground="{StaticResource Warn}" Padding="10,7" Margin="0,0,8,8" Visibility="Collapsed"/>
-                                            </WrapPanel>
-                                            <StackPanel Margin="0,12,0,0">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBox x:Name="ToolsShutdownCustomBox" Grid.Column="0" Height="34" Padding="10,6"
-                                                             VerticalContentAlignment="Center" FontSize="13"
-                                                             ToolTip="Например: 45, 1:30 или 2 ч (от 1 мин до 24 ч)"/>
-                                                    <Button x:Name="BtnToolsShutdownCustom" Grid.Column="1" Content="Задать"
-                                                            Style="{StaticResource Outline}" Padding="14,6" Height="34" Margin="8,0,0,0"/>
-                                                </Grid>
-                                                <TextBlock x:Name="ToolsShutdownCustomHint" Margin="0,6,0,0" FontSize="11.5"
-                                                           Foreground="{StaticResource Sub}" TextWrapping="Wrap"
-                                                           Text="Своё время: например 45 (мин), 1:30 или 2 ч (до 24 ч)"/>
-                                            </StackPanel>
-                                        </StackPanel>
-                                        <TextBlock VerticalAlignment="Bottom" Margin="0,16,0,0" FontSize="12" Foreground="{StaticResource Sub}" TextWrapping="Wrap"
-                                                   Text="Таймер общий с «Главной». Выключает компьютер штатной командой Windows."/>
-                                    </DockPanel>
-                                </Border>
-                            </Grid>
-
-                            <!-- Правая панель: Быстрые системные действия (4 строки в один клик без UAC) -->
-                            <Grid x:Name="ToolsQuickPanel" Grid.Row="0" Grid.Column="2">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0" Text="БЫСТРЫЕ СИСТЕМНЫЕ ДЕЙСТВИЯ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
-                                <Border Grid.Row="1" Style="{StaticResource GroupedSurface}">
-                                <StackPanel>
-                                    <Button x:Name="BtnToolsExplorer" Style="{StaticResource RowButton}" ToolTip="Перезапустить панель задач и Проводник без перезагрузки ПК">
-                                        <DockPanel>
-                                            <TextBlock DockPanel.Dock="Left" Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="14" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Width="26"/>
-                                            <TextBlock DockPanel.Dock="Right" Text="→" FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                                            <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="Перезапустить Проводник" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="Обновит панель задач и открытые папки" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                                            </StackPanel>
-                                        </DockPanel>
-                                    </Button>
-                                    <Button x:Name="BtnToolsDns" Style="{StaticResource RowButton}" ToolTip="Выполнить ipconfig /flushdns без прав администратора">
-                                        <DockPanel>
-                                            <TextBlock DockPanel.Dock="Left" Text="&#xE774;" FontFamily="{StaticResource Icons}" FontSize="14" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Width="26"/>
-                                            <TextBlock DockPanel.Dock="Right" Text="→" FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                                            <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="Сбросить кэш DNS" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="Очистит адреса сайтов без перезагрузки" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                                            </StackPanel>
-                                        </DockPanel>
-                                    </Button>
-                                    <Button x:Name="BtnToolsTaskMgr" Style="{StaticResource RowButton}" ToolTip="Открыть Диспетчер задач Windows (taskmgr.exe)">
-                                        <DockPanel>
-                                            <TextBlock DockPanel.Dock="Left" Text="&#xE9D9;" FontFamily="{StaticResource Icons}" FontSize="14" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Width="26"/>
-                                            <TextBlock DockPanel.Dock="Right" Text="→" FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                                            <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="Диспетчер задач" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="Процессы, нагрузка на ЦП, память и диск" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                                            </StackPanel>
-                                        </DockPanel>
-                                    </Button>
-                                    <Button x:Name="BtnToolsResMon" Style="{StaticResource RowButton}" BorderThickness="0" ToolTip="Открыть Монитор ресурсов Windows (resmon.exe)">
-                                        <DockPanel>
-                                            <TextBlock DockPanel.Dock="Left" Text="&#xE950;" FontFamily="{StaticResource Icons}" FontSize="14" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Width="26"/>
-                                            <TextBlock DockPanel.Dock="Right" Text="→" FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
-                                            <StackPanel VerticalAlignment="Center">
-                                                <TextBlock Text="Монитор ресурсов" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="Подробная активность дисков, памяти и сети" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
-                                            </StackPanel>
-                                        </DockPanel>
-                                    </Button>
-                                </StackPanel>
-                                </Border>
-                            </Grid>
-                        </Grid>
-
-                        <!-- Очистка оперативной памяти (аналог Mem Reduct) -->
-                        <StackPanel x:Name="ToolsRamPanel" Margin="0,24,0,0">
-                            <TextBlock Text="ОЧИСТКА ОПЕРАТИВНОЙ ПАМЯТИ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
-                            <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16">
+                            <!-- Левая карточка: Очистка ОЗУ (6 областей под раскрываемым блоком) -->
+                            <Border x:Name="ToolsRamPanel" Grid.Row="0" Grid.Column="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16">
                                 <StackPanel>
                                     <DockPanel VerticalAlignment="Center">
                                         <Button x:Name="BtnToolsCleanRam" DockPanel.Dock="Right" Content="Очистить ОЗУ"
-                                                Style="{StaticResource Primary}" Padding="16,8" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                                                Style="{StaticResource Primary}" Padding="14,7" Margin="12,0,0,0" VerticalAlignment="Center"/>
                                         <TextBlock DockPanel.Dock="Left" Text="&#xE964;" FontFamily="{StaticResource Icons}" FontSize="18"
                                                    Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                         <StackPanel VerticalAlignment="Center">
@@ -964,42 +884,109 @@
 
                                     <TextBlock x:Name="ToolsRamResult" Style="{StaticResource SubText}" FontSize="12" Margin="0,10,0,0"
                                                TextWrapping="Wrap"
-                                               Text="Сбрасывает неиспользуемые рабочие наборы процессов и системный кэш Windows. Требует права администратора."/>
+                                               Text="Сбрасывает неиспользуемые рабочие наборы процессов и системный кэш Windows."/>
 
-                                    <Border Style="{StaticResource Divider}" Margin="0,14,0,12"/>
+                                    <Button x:Name="BtnToolsRamAreasToggle" Content="Настроить области ▾" Style="{StaticResource Ghost}"
+                                            HorizontalAlignment="Left" Padding="4,4" Margin="-4,10,0,0" FontSize="12" Foreground="{StaticResource Accent}"/>
 
-                                    <UniformGrid x:Name="ToolsRamAreasGrid" Columns="2" Margin="0,0,-12,-6">
-                                        <CheckBox x:Name="ChkRamWorkingSets" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
-                                                  Content="Рабочие наборы процессов"
-                                                  ToolTip="Выгружает неиспользуемую память запущенных программ (Working Set)"/>
-                                        <CheckBox x:Name="ChkRamSystemCache" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
-                                                  Content="Системный файловый кэш"
-                                                  ToolTip="Очищает кэш файловой системы Windows (System File Cache)"/>
-                                        <CheckBox x:Name="ChkRamStandby" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
-                                                  Content="Резервный список (Standby)"
-                                                  ToolTip="Очищает кэшированные страницы памяти всех приоритетов. Повторный запуск программ может быть чуть медленнее, пока кэш не наберётся снова."/>
-                                        <CheckBox x:Name="ChkRamStandbyLow" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
-                                                  Content="Резервный список низкого приоритета"
-                                                  ToolTip="Очищает кэшированные страницы с нулевым приоритетом (Priority-0 Standby)"/>
-                                        <CheckBox x:Name="ChkRamCombine" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
-                                                  Content="Объединение страниц памяти"
-                                                  ToolTip="Объединяет одинаковые страницы физической памяти (Windows 10/11)"/>
-                                        <CheckBox x:Name="ChkRamModified" Style="{StaticResource Check}" FontSize="13" Margin="0,0,12,6"
-                                                  Content="Список изменённых страниц"
-                                                  ToolTip="Сбрасывает изменённые страницы на диск (Modified Page List). Выключено по умолчанию — может вызвать краткое подвисание на 1–2 секунды."/>
-                                    </UniformGrid>
+                                    <Border x:Name="ToolsRamAreasWrap" Visibility="Collapsed" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,10,0,0">
+                                        <UniformGrid x:Name="ToolsRamAreasGrid" Columns="2" Margin="0,0,-12,-6">
+                                            <CheckBox x:Name="ChkRamWorkingSets" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
+                                                      Content="Рабочие наборы процессов"
+                                                      ToolTip="Выгружает неиспользуемую память запущенных программ (Working Set)"/>
+                                            <CheckBox x:Name="ChkRamSystemCache" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
+                                                      Content="Системный файловый кэш"
+                                                      ToolTip="Очищает кэш файловой системы Windows (System File Cache)"/>
+                                            <CheckBox x:Name="ChkRamStandby" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
+                                                      Content="Резервный список (Standby)"
+                                                      ToolTip="Очищает кэшированные страницы памяти всех приоритетов."/>
+                                            <CheckBox x:Name="ChkRamStandbyLow" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
+                                                      Content="Standby низкого приоритета"
+                                                      ToolTip="Очищает кэшированные страницы с нулевым приоритетом (Priority-0 Standby)"/>
+                                            <CheckBox x:Name="ChkRamCombine" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
+                                                      Content="Объединение страниц"
+                                                      ToolTip="Объединяет одинаковые страницы физической памяти (Windows 10/11)"/>
+                                            <CheckBox x:Name="ChkRamModified" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
+                                                      Content="Изменённые страницы"
+                                                      ToolTip="Сбрасывает изменённые страницы на диск (Modified Page List)."/>
+                                        </UniformGrid>
+                                    </Border>
                                 </StackPanel>
                             </Border>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-                <ScrollViewer local:PageShell.Part="Side" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <TextBlock Text="ОБРАТНАЯ СВЯЗЬ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,8"/>
-                        <TextBlock Text="Нашли ошибку в Merno?" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource Text}" Margin="0,0,0,6" TextWrapping="Wrap"/>
-                        <TextBlock Style="{StaticResource SubText}" Margin="0,0,0,12" TextWrapping="Wrap" Text="Напишите, что пошло не так. Это поможет нам подготовить исправление."/>
-                        <Button x:Name="BtnToolsContact" Content="Сообщить об ошибке" HorizontalAlignment="Stretch" Padding="14,8"/>
+
+                            <GridSplitter x:Name="ToolsWorkbenchSplitter" Grid.Row="0" Grid.Column="1" Width="12" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                          Background="Transparent" ShowsPreview="False" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"/>
+
+                            <!-- Правая карточка: Таймер выключения ПК -->
+                            <Border x:Name="ToolsShutdownPanel" Grid.Row="0" Grid.Column="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16">
+                                <StackPanel>
+                                    <DockPanel VerticalAlignment="Center">
+                                        <TextBlock DockPanel.Dock="Left" Text="&#xE916;" FontFamily="{StaticResource Icons}" FontSize="18"
+                                                   Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <Ellipse x:Name="ToolsShutdownDot" DockPanel.Dock="Right" Width="8" Height="8"
+                                                 Fill="{StaticResource Sub}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                        <TextBlock x:Name="ToolsShutdownStatus" Text="Таймер не запущен" FontSize="14" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </DockPanel>
+                                    <TextBlock x:Name="ToolsShutdownHint" Style="{StaticResource SubText}" FontSize="12" Margin="0,6,0,0"
+                                               Text="Выключит компьютер автоматически без запроса прав администратора."/>
+                                    <WrapPanel Margin="0,12,-8,-8">
+                                        <Button x:Name="BtnToolsShutdown15" Content="15 мин" Padding="11,6" Margin="0,0,8,8"/>
+                                        <Button x:Name="BtnToolsShutdown30" Content="30 мин" Padding="11,6" Margin="0,0,8,8"/>
+                                        <Button x:Name="BtnToolsShutdown60" Content="1 час" Padding="11,6" Margin="0,0,8,8"/>
+                                        <Button x:Name="BtnToolsShutdown120" Content="2 часа" Padding="11,6" Margin="0,0,8,8"/>
+                                        <Button x:Name="BtnToolsShutdownCancel" Content="Отменить" Style="{StaticResource Ghost}"
+                                                Foreground="{StaticResource Warn}" Padding="10,6" Margin="0,0,8,8" Visibility="Collapsed"/>
+                                    </WrapPanel>
+                                    <Grid Margin="0,12,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox x:Name="ToolsShutdownCustomBox" Grid.Column="0" Height="32" Padding="10,5"
+                                                 VerticalContentAlignment="Center" FontSize="13"
+                                                 ToolTip="Например: 45, 1:30 или 2 ч (от 1 мин до 24 ч)"/>
+                                        <Button x:Name="BtnToolsShutdownCustom" Grid.Column="1" Content="Задать"
+                                                Style="{StaticResource Outline}" Padding="12,5" Height="32" Margin="8,0,0,0"/>
+                                    </Grid>
+                                    <TextBlock x:Name="ToolsShutdownCustomHint" Margin="0,6,0,0" FontSize="11.5"
+                                               Foreground="{StaticResource Sub}" TextWrapping="Wrap"
+                                               Text="Своё время: 45 (мин), 1:30 или 2 ч (до 24 ч)"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Быстрые действия (1 клик): единая компактная горизонтальная полоса из 4 одинаковых кнопок -->
+                        <TextBlock Text="БЫСТРЫЕ ДЕЙСТВИЯ (1 КЛИК)" Style="{StaticResource RailSecTitle}" Margin="0,24,0,10"/>
+                        <UniformGrid x:Name="ToolsQuickPanel" Columns="4" Margin="0,0,-10,0">
+                            <Button x:Name="BtnToolsExplorer" Style="{StaticResource QuickTile}" Padding="14,12" Margin="0,0,10,10" ToolTip="Перезапустить панель задач и Проводник без перезагрузки ПК">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBlock Text="Перезапустить Проводник" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnToolsDns" Style="{StaticResource QuickTile}" Padding="14,12" Margin="0,0,10,10" ToolTip="Выполнить ipconfig /flushdns без прав администратора">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE774;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBlock Text="Сбросить кэш DNS" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnToolsTaskMgr" Style="{StaticResource QuickTile}" Padding="14,12" Margin="0,0,10,10" ToolTip="Открыть Диспетчер задач Windows (taskmgr.exe)">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE9D9;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBlock Text="Диспетчер задач" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="BtnToolsResMon" Style="{StaticResource QuickTile}" Padding="14,12" Margin="0,0,10,10" ToolTip="Открыть Монитор ресурсов Windows (resmon.exe)">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE950;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBlock Text="Монитор ресурсов" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Button>
+                        </UniformGrid>
+
                         <StackPanel Visibility="Collapsed">
+                            <Button x:Name="BtnToolsContact"/>
                             <Button x:Name="BtnToolsRollback"/>
                             <Button x:Name="BtnToolsLog"/>
                         </StackPanel>
@@ -1415,8 +1402,8 @@
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
                         <Border x:Name="UnViewBar" Style="{StaticResource SegBox}">
                             <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="UnViewAll" Style="{StaticResource Seg}" GroupName="unView" Content="Все" IsChecked="True"/>
-                                <RadioButton x:Name="UnViewBuiltin" Style="{StaticResource Seg}" GroupName="unView" Content="Встроенные" ToolTip="Cortana, Xbox, Новости, Погода и другие предустановленные приложения"/>
+                                <RadioButton x:Name="UnViewAll" Style="{StaticResource Seg}" GroupName="unView" Content="Программы" IsChecked="True"/>
+                                <RadioButton x:Name="UnViewBuiltin" Style="{StaticResource Seg}" GroupName="unView" Content="Приложения Windows" ToolTip="Системные, предустановленные приложения Windows, Microsoft Store и кодеки"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource SegBox}" Margin="6,0,0,0">

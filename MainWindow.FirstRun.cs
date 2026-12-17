@@ -159,6 +159,7 @@ public partial class MainWindow
 
     // Поиск на Шаге 3
     private string _frSearchQuery = "";
+    private CancellationTokenSource? _frWingetDebounceCts;
     private bool _frWingetSearching;
     private string? _frWingetSearchNote;
     private List<AppItem> _frWingetResults = new();
@@ -801,11 +802,13 @@ public partial class MainWindow
         var rightBtns = new StackPanel { Orientation = Orientation.Horizontal };
         DockPanel.SetDock(rightBtns, Dock.Right);
 
+        bool isLast = _frStep == FrStepMeta.Length - 1;
         var skipBtn = new Button
         {
             Content = isSkipped ? "Вернуть шаг" : "Пропустить шаг",
             Style = (Style)FindResource("Ghost"),
-            Margin = new Thickness(0, 0, 8, 0)
+            Margin = new Thickness(0, 0, 8, 0),
+            Visibility = isLast ? Visibility.Collapsed : Visibility.Visible
         };
         skipBtn.Click += (_, _) =>
         {
@@ -826,16 +829,6 @@ public partial class MainWindow
             }
         };
 
-        bool isLast = _frStep == FrStepMeta.Length - 1;
-        _frNextBtn = new Button
-        {
-            Content = "Дальше →",
-            Style = (Style)FindResource("Outline"),
-            Margin = new Thickness(0, 0, 8, 0),
-            Visibility = isLast ? Visibility.Collapsed : Visibility.Visible
-        };
-        _frNextBtn.Click += (_, _) => FrGoStep(_frStep + 1);
-
         var savePresetBtn = new Button
         {
             Content = "Сохранить конфиг",
@@ -845,19 +838,33 @@ public partial class MainWindow
         };
         savePresetBtn.Click += (_, _) => ExportFirstRunPresetDialog();
 
-        _frStartWizardBtn = new Button
+        if (!isLast)
         {
-            Content = "Начать настройку",
-            Style = (Style)FindResource("Primary"),
-            Padding = new Thickness(18, 8, 18, 8),
-            IsEnabled = FrPlannedStageCount() > 0
-        };
-        _frStartWizardBtn.Click += (_, _) => Fire(FirstRunGoAsync, "Мастер настройки");
+            _frNextBtn = new Button
+            {
+                Content = "Дальше →",
+                Style = (Style)FindResource("Primary"),
+                Padding = new Thickness(18, 8, 18, 8)
+            };
+            _frNextBtn.Click += (_, _) => FrGoStep(_frStep + 1);
+            _frStartWizardBtn = null;
+        }
+        else
+        {
+            _frNextBtn = null;
+            _frStartWizardBtn = new Button
+            {
+                Content = "Начать настройку",
+                Style = (Style)FindResource("Primary"),
+                Padding = new Thickness(18, 8, 18, 8),
+                IsEnabled = FrPlannedStageCount() > 0
+            };
+            _frStartWizardBtn.Click += (_, _) => Fire(FirstRunGoAsync, "Мастер настройки");
+        }
 
         rightBtns.Children.Add(skipBtn);
-        rightBtns.Children.Add(_frNextBtn);
         rightBtns.Children.Add(savePresetBtn);
-        rightBtns.Children.Add(_frStartWizardBtn);
+        rightBtns.Children.Add(isLast ? _frStartWizardBtn! : _frNextBtn!);
         nav.Children.Add(rightBtns);
 
         if (_frStep > 0)
@@ -1408,20 +1415,35 @@ public partial class MainWindow
                     appsBody.Children.Add(g);
                 }
 
-                // Результаты winget
+                // Результаты из winget (дедупликация по winget Id с локальными совпадениями)
+                var localWingetIds = new HashSet<string>(
+                    localMatches.Where(a => !string.IsNullOrWhiteSpace(a.winget)).Select(a => a.winget!),
+                    StringComparer.OrdinalIgnoreCase);
+                var dedupWinget = _frWingetResults
+                    .Where(a => !Apps.IsYandex(a.name ?? "") && !Apps.IsYandex(a.winget ?? "")
+                                && (string.IsNullOrWhiteSpace(a.winget) || !localWingetIds.Contains(a.winget!)))
+                    .GroupBy(a => a.winget ?? a.name, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
+                    .ToList();
+
                 if (_frWingetSearching)
                 {
-                    appsBody.Children.Add(new TextBlock { Text = $"Ищу «{q}» в каталоге winget…", Style = (Style)FindResource("SubText"), Margin = new Thickness(2, 4, 0, 8) });
+                    appsBody.Children.Add(FrGroupHeader("Результаты из winget", null, topMargin: 2));
+                    var spinRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 2, 0, 8) };
+                    spinRow.Children.Add(new ProgressBar { IsIndeterminate = true, Width = 54, Height = 4, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
+                    spinRow.Children.Add(new TextBlock { Text = $"Ищу «{q}» в winget…", Style = (Style)FindResource("SubText"), VerticalAlignment = VerticalAlignment.Center });
+                    appsBody.Children.Add(spinRow);
                 }
                 else if (!string.IsNullOrEmpty(_frWingetSearchNote))
                 {
-                    appsBody.Children.Add(new TextBlock { Text = _frWingetSearchNote, Style = (Style)FindResource("SubText"), Margin = new Thickness(2, 4, 0, 8) });
+                    appsBody.Children.Add(FrGroupHeader("Результаты из winget", null, topMargin: 2));
+                    appsBody.Children.Add(new TextBlock { Text = _frWingetSearchNote, Style = (Style)FindResource("SubText"), Margin = new Thickness(2, 2, 0, 8) });
                 }
-                else if (_frWingetResults.Count > 0)
+                else if (dedupWinget.Count > 0)
                 {
-                    appsBody.Children.Add(FrGroupHeader($"Найдено в winget · {_frWingetResults.Count}", null, topMargin: 2));
+                    appsBody.Children.Add(FrGroupHeader($"Результаты из winget · {dedupWinget.Count}", null, topMargin: 2));
                     var wgGrid = new UniformGrid { Columns = _frCompactApps ? 1 : 2, Margin = new Thickness(0, 0, 0, 8) };
-                    foreach (var a in _frWingetResults.Take(10))
+                    foreach (var a in dedupWinget.Take(10))
                     {
                         var app = a;
                         var key = app.winget ?? app.name;
@@ -1435,11 +1457,11 @@ public partial class MainWindow
                     }
                     appsBody.Children.Add(wgGrid);
                 }
-                else if (localMatches.Count == 0)
+                else if (localMatches.Count == 0 && q.Length < 2)
                 {
                     appsBody.Children.Add(new TextBlock
                     {
-                        Text = $"В каталоге Merno по запросу «{q}» ничего нет. Нажмите «Найти в winget» или Enter.",
+                        Text = "Введите минимум 2 символа для поиска в winget.",
                         Style = (Style)FindResource("SubText"),
                         Margin = new Thickness(2, 4, 0, 8)
                     });
@@ -1508,10 +1530,10 @@ public partial class MainWindow
             appsBody.Children.Add(moreLine);
         }
 
-        async Task RunWingetSearchAsync()
+        async Task RunWingetSearchAsync(CancellationToken ct = default)
         {
             string q = _frSearchQuery.Trim();
-            if (q.Length < 2) return;
+            if (q.Length < 2 || ct.IsCancellationRequested) return;
             if (Apps.IsYandex(q))
             {
                 _frWingetResults.Clear();
@@ -1534,11 +1556,16 @@ public partial class MainWindow
             RefreshAppsArea();
             try
             {
-                var found = await Task.Run(() => Apps.Search(q) ?? new List<AppItem>());
-                if (sgen != _frWingetSearchGen) return;
-                _frWingetResults = found;
-                if (found.Count == 0) _frWingetSearchNote = $"В winget по запросу «{q}» ничего не нашлось.";
+                var found = await Task.Run(() => Apps.Search(q) ?? new List<AppItem>(), ct);
+                if (ct.IsCancellationRequested || sgen != _frWingetSearchGen) return;
+                _frWingetResults = found
+                    .Where(a => !Apps.IsYandex(a.name ?? "") && !Apps.IsYandex(a.winget ?? ""))
+                    .GroupBy(a => a.winget ?? a.name, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => g.First())
+                    .ToList();
+                if (_frWingetResults.Count == 0) _frWingetSearchNote = $"В winget по запросу «{q}» ничего не нашлось.";
             }
+            catch (OperationCanceledException) { return; }
             catch (Exception ex)
             {
                 if (sgen != _frWingetSearchGen) return;
@@ -1557,6 +1584,24 @@ public partial class MainWindow
             }
         }
 
+        async void ScheduleWingetDebounce()
+        {
+            _frWingetDebounceCts?.Cancel();
+            _frWingetDebounceCts?.Dispose();
+            _frWingetDebounceCts = null;
+            string q = _frSearchQuery.Trim();
+            if (q.Length < 2) return;
+            var cts = new CancellationTokenSource();
+            _frWingetDebounceCts = cts;
+            try
+            {
+                await Task.Delay(450, cts.Token);
+                if (!cts.Token.IsCancellationRequested)
+                    await RunWingetSearchAsync(cts.Token);
+            }
+            catch (OperationCanceledException) { }
+        }
+
         searchBox.TextChanged += (_, _) =>
         {
             _frSearchQuery = searchBox.Text;
@@ -1566,14 +1611,20 @@ public partial class MainWindow
             _frWingetResults.Clear();
             _frWingetSearchNote = null;
             RefreshAppsArea();
+            ScheduleWingetDebounce();
         };
         searchBox.KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Enter && _frSearchQuery.Trim().Length >= 2) { e.Handled = true; _ = RunWingetSearchAsync(); }
+            if (e.Key == Key.Enter && _frSearchQuery.Trim().Length >= 2)
+            {
+                e.Handled = true;
+                _frWingetDebounceCts?.Cancel();
+                _ = RunWingetSearchAsync();
+            }
             else if (e.Key == Key.Escape && !string.IsNullOrEmpty(_frSearchQuery)) { searchBox.Text = ""; e.Handled = true; }
         };
-        clearBtn.Click += (_, _) => { searchBox.Text = ""; searchBox.Focus(); };
-        wgBtn.Click += (_, _) => { _ = RunWingetSearchAsync(); };
+        clearBtn.Click += (_, _) => { _frWingetDebounceCts?.Cancel(); searchBox.Text = ""; searchBox.Focus(); };
+        wgBtn.Click += (_, _) => { _frWingetDebounceCts?.Cancel(); _ = RunWingetSearchAsync(); };
 
         RefreshAppsArea();
     }
@@ -1581,8 +1632,10 @@ public partial class MainWindow
     private static string ShortAppCat(string? cat) => cat switch
     {
         "Браузеры и общение" => "Интернет",
-        "Игры и лаунчеры" => "Игры",
+        "Игры и медиа" or "Игры и лаунчеры" => "Игры",
         "Полезные утилиты" => "Утилиты",
+        "Железо и диагностика" => "Железо",
+        "Сеть и приватность" => "Сеть",
         "Для разработчиков" => "Разработка",
         _ => cat ?? ""
     };
@@ -2062,17 +2115,24 @@ public partial class MainWindow
             }
         }
 
-        sp.Children.Add(new Border { Style = (Style)FindResource("RailDivider"), Margin = new Thickness(0, 12, 0, 14) });
-        _frStartSideBtn = new Button
+        if (_frStep == FrStepMeta.Length - 1)
         {
-            Content = "Начать настройку",
-            Style = (Style)FindResource("Primary"),
-            Padding = new Thickness(16, 10, 16, 10),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            IsEnabled = stages > 0
-        };
-        _frStartSideBtn.Click += (_, _) => Fire(FirstRunGoAsync, "Мастер настройки");
-        sp.Children.Add(_frStartSideBtn);
+            sp.Children.Add(new Border { Style = (Style)FindResource("RailDivider"), Margin = new Thickness(0, 12, 0, 14) });
+            _frStartSideBtn = new Button
+            {
+                Content = "Начать настройку",
+                Style = (Style)FindResource("Primary"),
+                Padding = new Thickness(16, 10, 16, 10),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                IsEnabled = stages > 0
+            };
+            _frStartSideBtn.Click += (_, _) => Fire(FirstRunGoAsync, "Мастер настройки");
+            sp.Children.Add(_frStartSideBtn);
+        }
+        else
+        {
+            _frStartSideBtn = null;
+        }
 
         sp.Children.Add(new TextBlock
         {
@@ -2573,7 +2633,7 @@ public partial class MainWindow
         if (rp) _frRunStages.Add(new FrRunStage { Id = "rp", Title = "Точка восстановления" });
         if (modeTweaks.Count > 0)
         {
-            string mName = _frMode switch { "gaming" => "Игровой", "minimal" => "Бережный", _ => "Обычный" };
+            string mName = _frMode switch { "gaming" => "Игровой", "custom" => "Кастомный", _ => "Обычный" };
             _frRunStages.Add(new FrRunStage { Id = "opt", Title = $"Оптимизация ({mName})" });
         }
         if (lookTweaks.Count + debTweaks.Count > 0) _frRunStages.Add(new FrRunStage { Id = "look", Title = "Внешний вид и лишние приложения" });

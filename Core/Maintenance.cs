@@ -23,8 +23,8 @@ public class CleanTarget
     public int MinAgeHours;
     /// <summary>Сколько найдено штук (для остатков программ: записи + папки). Нужен, когда места они почти не занимают.</summary>
     public int Count;
-    /// <summary>Требуются ли права администратора (корзина, %TEMP%, миниатюры, кэш видеокарты, браузеров и приложений принадлежат текущему пользователю).</summary>
-    public bool NeedsAdmin => Id is not ("recycle" or "tmp_user" or "thumbs" or "shader" or "browser_cache" or "app_cache");
+    /// <summary>Требуются ли права администратора (корзина, кэш браузеров и приложений принадлежат текущему пользователю).</summary>
+    public bool NeedsAdmin => Id is not ("recycle" or "browser_cache" or "app_cache");
 }
 
 public static class Cleaner
@@ -38,26 +38,18 @@ public static class Cleaner
         string E(string template) => CleanupPaths.Expand(template, profile, windows, programData);
         return new()
         {
-            new() { Id="tmp_user", Name="Временные файлы программ", Default=true, SkipBusy=true, Paths=new[]{ E(@"%TEMP%") },
-                    Hint="Мусор, который программы забыли за собой убрать. Открытые программы закрывать не нужно." },
-            new() { Id="tmp_win", Name="Временные файлы Windows", Default=true, SkipBusy=true, Paths=new[]{ E(@"%SystemRoot%\Temp") },
-                    Hint="Открытые программы закрывать не нужно." },
-            new() { Id="wu", Name="Скачанные обновления Windows", Default=true, StopWU=true, Paths=new[]{ E(@"%SystemRoot%\SoftwareDistribution\Download") },
-                    Hint="Файлы обновлений, которые Windows уже скачала. Если понадобятся, она скачает их снова." },
-            new() { Id="do", Name="Запасные файлы обновлений", Default=true,
-                    Hint="Копии обновлений, которыми Windows делится с другими компьютерами. Удалять их безопасно.",
-                    Paths=new[]{ E(@"%SystemRoot%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache"), E(@"%SystemRoot%\SoftwareDistribution\DeliveryOptimization") } },
-            new() { Id="dumps", Name="Отчёты о сбоях программ", Default=false, MinAgeHours=168,
-                    Hint="Только старше 7 дней. Могут понадобиться для поиска причин сбоев.",
-                    Paths=new[]{ E(@"%LOCALAPPDATA%\CrashDumps"), E(@"%ProgramData%\Microsoft\Windows\WER\ReportArchive"), E(@"%ProgramData%\Microsoft\Windows\WER\ReportQueue"), E(@"%SystemRoot%\Minidump"), E(@"%SystemRoot%\LiveKernelReports") } },
-            new() { Id="thumbs", Name="Миниатюры картинок (создадутся заново)", Default=true, Paths=new[]{ E(@"%LOCALAPPDATA%\Microsoft\Windows\Explorer") }, Filter="thumbcache_*.db" },
-            new() { Id="leftovers", Name="Остатки удалённых программ", Default=false, Leftovers=true,
-                    Hint="Могут содержать настройки и сохранения. Удалённые папки нельзя вернуть через откат." },
-            new() { Id="logs", Name="Старые журналы Windows", Default=false, MinAgeHours=168,
-                    Hint="Только старше 7 дней. Могут понадобиться для диагностики Windows.", Paths=new[]{ E(@"%SystemRoot%\Logs\CBS"), E(@"%SystemRoot%\Panther") }, Filter="*.log" },
-            new() { Id="shader", Name="Временные файлы видеокарты", Default=false,
-                    Paths=new[]{ E(@"%LOCALAPPDATA%\D3DSCache"), E(@"%LOCALAPPDATA%\NVIDIA\DXCache"), E(@"%LOCALAPPDATA%\NVIDIA\GLCache"), E(@"%LOCALAPPDATA%\AMD\DxCache"), E(@"%LOCALAPPDATA%\AMD\DxcCache"), E(@"%LOCALAPPDATA%\AMD\VkCache") },
-                    Hint="Помогает, если игры начали дёргаться после обновления драйвера. Первые минуты игры могут идти рывками." },
+            new() { Id="tmp", Name="Временные файлы", Default=true, SkipBusy=true,
+                    Paths=new[]{ E(@"%TEMP%"), E(@"%SystemRoot%\Temp") },
+                    Hint="Временные файлы программ и Windows. Занятые и свежие файлы не трогаются." },
+            new() { Id="wu_cache", Name="Кэш обновлений Windows", Default=true, StopWU=true,
+                    Paths=new[]{
+                        E(@"%SystemRoot%\SoftwareDistribution\Download"),
+                        E(@"%SystemRoot%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache"),
+                        E(@"%SystemRoot%\SoftwareDistribution\DeliveryOptimization")
+                    },
+                    Hint="Скачанные пакеты обновлений и кэш Оптимизации доставки. При активной установке обновлений пропускается." },
+            new() { Id="recycle", Name="Корзина (удаляется навсегда)", Default=false, Recycle=true,
+                    Hint="Файлы, которые вы уже удалили. Восстановить после очистки нельзя." },
             new() { Id="browser_cache", Name="Кэш браузеров", Default=false, SkipBusy=true,
                     Paths=new[]{
                         E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\Cache\Cache_Data"),
@@ -84,10 +76,42 @@ public static class Cleaner
                         E(@"%LOCALAPPDATA%\Steam\htmlcache\GPUCache")
                     },
                     Hint="Кэш картинок и страниц внутри Discord и Steam. Вход в аккаунты, игры и настройки сохраняются." },
-            new() { Id="recycle", Name="Корзина (удаляется навсегда)", Default=false, Recycle=true },
-            new() { Id="winsxs", Name="Остатки старых обновлений Windows", Default=true, Dism=true,
-                    Hint="Windows хранит старые копии своих файлов после обновлений. Их можно убрать." },
+            new() { Id="leftovers", Name="Остатки удалённых программ", Default=false, Leftovers=true,
+                    Hint="Могут содержать настройки и сохранения. Удалённые папки нельзя вернуть через откат." },
+            new() { Id="dumps_logs", Name="Дампы сбоев и старые логи (>7 дней)", Default=false, MinAgeHours=168,
+                    Paths=new[]{
+                        E(@"%LOCALAPPDATA%\CrashDumps"),
+                        E(@"%ProgramData%\Microsoft\Windows\WER\ReportArchive"),
+                        E(@"%ProgramData%\Microsoft\Windows\WER\ReportQueue"),
+                        E(@"%SystemRoot%\Minidump"),
+                        E(@"%SystemRoot%\LiveKernelReports"),
+                        E(@"%SystemRoot%\Logs\CBS"),
+                        E(@"%SystemRoot%\Panther")
+                    },
+                    Hint="Отчёты о сбоях и системные журналы старше 7 дней. Могут понадобиться для диагностики." },
         };
+    }
+
+    /// <summary>Standalone DISM WinSxS component cleanup (invoked intentionally from Disk Maintenance, not checkboxes).</summary>
+    public static void CleanWinSxS(Action<string>? onProgress = null)
+    {
+        using var operation = SystemOperation.TryEnter();
+        if (operation == null)
+        {
+            Log.Skip("Очистка WinSxS: пропущено — сейчас идёт установка обновлений или драйверов.");
+            return;
+        }
+        var why = WuBusyReason();
+        if (why != null)
+        {
+            Log.Skip($"Очистка WinSxS: пропущено — {why}.");
+            return;
+        }
+        onProgress?.Invoke("Глубокая очистка WinSxS (DISM)… это может занять 5–30 минут");
+        Log.Head("Глубокая очистка WinSxS (DISM)");
+        var (code, _) = Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup /Quiet", 1_800_000);
+        if (code == 0) Log.Ok("Глубокая очистка WinSxS (DISM) завершена.");
+        else Log.Warn($"DISM /StartComponentCleanup завершился с кодом {code}.");
     }
 
     [StructLayout(LayoutKind.Sequential)]

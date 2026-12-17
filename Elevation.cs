@@ -21,10 +21,20 @@ namespace Merno;
 /// </summary>
 internal static class Elevation
 {
+    /// <summary>Optional callback returning true when the main window has active background/elevated tasks.</summary>
+    public static Func<bool>? IsBusyCheck { get; set; }
+
     /// <summary>true — можно выполнять в текущем процессе; false — пользователь отказался/нужен перезапуск.</summary>
     public static bool Ensure(string what)
     {
         if (App.IsAdmin) return true;
+        if (IsBusyCheck?.Invoke() == true)
+        {
+            MessageBox.Show(
+                "Сначала дождитесь завершения текущих задач, а затем повторите действие.",
+                "Merno", MessageBoxButton.OK, MessageBoxImage.Information);
+            return false;
+        }
         var answer = MessageBox.Show(
             $"Для действия «{what}» нужны права администратора. Перезапустить Merno от администратора?",
             "Merno", MessageBoxButton.YesNo, MessageBoxImage.Question);
@@ -34,6 +44,13 @@ internal static class Elevation
 
     public static void RestartAsAdmin()
     {
+        if (IsBusyCheck?.Invoke() == true)
+        {
+            MessageBox.Show(
+                "Сначала дождитесь завершения текущих задач, а затем перезапустите Merno от администратора.",
+                "Merno", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
         try
         {
             var psi = new ProcessStartInfo(Launcher)

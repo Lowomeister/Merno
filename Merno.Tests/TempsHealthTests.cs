@@ -54,4 +54,50 @@ public class TempsHealthTests
     [InlineData(101, 0L, 0L, 0)]
     public void EmptyNullOrInvalidInputsReturnEmptyString(int? wear, long? readErr, long? writeErr, int? hours) =>
         Assert.Equal(string.Empty, Temps.FormatDiskHealth(wear, readErr, writeErr, hours));
+
+    [Fact]
+    public void ParseNvmeHealthLogReadsTemperatureWearHoursAndErrors()
+    {
+        var buf = new byte[512];
+        // Composite temperature = 315 K (42 C) at offset 1..2
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(1, 2), 315);
+        // PercentageUsed = 7% at offset 5
+        buf[5] = 7;
+        // PowerOnHours = 1520 at offset 128
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(buf.AsSpan(128, 8), 1520);
+        // MediaErrors = 2 at offset 160
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(buf.AsSpan(160, 8), 2);
+
+        var data = SmartReader.ParseNvmeHealthLog(buf);
+        Assert.NotNull(data);
+        Assert.Equal(42, data!.Temperature);
+        Assert.Equal(7, data.Wear);
+        Assert.Equal(1520, data.PowerOnHours);
+        Assert.Equal(2L, data.Errors);
+    }
+
+    [Fact]
+    public void ParseAtaSmartAttributesReadsTempWearHoursAndErrors()
+    {
+        var buf = new byte[512];
+        // Entry 0 (offset 2): ID 0xC2 (Temperature) = 38 C
+        buf[2] = 0xC2;
+        buf[2 + 5] = 38;
+        // Entry 1 (offset 14): ID 0xE7 (SSD Life Left), Current = 92 -> Wear = 8%
+        buf[14] = 0xE7;
+        buf[14 + 3] = 92;
+        // Entry 2 (offset 26): ID 0x09 (Power-On Hours) = 4200
+        buf[26] = 0x09;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(26 + 5, 4), 4200);
+        // Entry 3 (offset 38): ID 0x05 (Reallocated Sectors) = 3
+        buf[38] = 0x05;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(38 + 5, 2), 3);
+
+        var data = SmartReader.ParseAtaSmartAttributes(buf);
+        Assert.NotNull(data);
+        Assert.Equal(38, data!.Temperature);
+        Assert.Equal(8, data.Wear);
+        Assert.Equal(4200, data.PowerOnHours);
+        Assert.Equal(3L, data.Errors);
+    }
 }

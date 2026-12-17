@@ -770,6 +770,7 @@ public partial class MainWindow
         }
 
         _winInstalling = true; Cleaner.UpdatesInstalling = true;
+        UpdateAdminLoginEnabled();
         btn.IsEnabled = false;
         UpdateDrvSel();
         _winBuilt = false;
@@ -780,7 +781,6 @@ public partial class MainWindow
 
         _ = Task.Run(() =>
         {
-            try { Backup.CreateRestorePoint(); } catch (Exception ex) { Log.Skip("Точка восстановления: " + ex.Message); }
             var result = WinUpdate.InstallAll(p => Dispatcher.BeginInvoke(new Action(() => ShowWinProgress(p))), only);
             Dispatcher.BeginInvoke(new Action(async () => await FinishWinInstallAsync(result, count)));
         });
@@ -830,6 +830,7 @@ public partial class MainWindow
     private async Task FinishWinInstallAsync((int Installed, bool Reboot, string? Error) r, int count)
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
+        UpdateAdminLoginEnabled();
         UpdateDrvSel();
         string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не удалось установить обновления Windows. Попробуйте позже." : null);
         QueueSingleDone(_qWinGen, err == null, err);
@@ -863,13 +864,15 @@ public partial class MainWindow
         if (_updInstalling) { SetStatus("Подождите: Merno обновляется и скоро перезапустится"); return; }
         ids = (ids ?? new()).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
         if (ids.Count == 0) { SetStatus("Не отмечено ни одного драйвера"); return; }
+        bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverUpdate);
         if (!Ask($"Установить драйверы ({ids.Count})?\n\nЭкран может мигнуть, а интернет может ненадолго пропасть. " +
-                 "Остальными разделами Merno можно пользоваться.",
+                 "Остальными разделами Merno можно пользоваться." +
+                 (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
                  "Обновления драйверов", MessageBoxImage.Question, "Установить")) return;
 
         if (!App.IsAdmin)
         {
-            var jr = await RunElevatedJobAsync(new ElevatedJob { InstallDrivers = ids, RestorePoint = true }, "Устанавливаю драйверы с правами администратора…");
+            var jr = await RunElevatedJobAsync(new ElevatedJob { InstallDrivers = ids, RestorePoint = needsRp }, "Устанавливаю драйверы с правами администратора…");
             if (jr == null) return;
             if (!jr.Ok || !string.IsNullOrEmpty(jr.Message))
             {
@@ -886,7 +889,14 @@ public partial class MainWindow
             return;
         }
 
+        if (needsRp)
+        {
+            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            if (!proceed) return;
+        }
+
         _winInstalling = true; Cleaner.UpdatesInstalling = true;
+        UpdateAdminLoginEnabled();
         UpdateDrvSel();
         _winBuilt = false;
         NoteWin($"Устанавливаю драйверы ({ids.Count})…");
@@ -895,7 +905,6 @@ public partial class MainWindow
 
         _ = Task.Run(() =>
         {
-            try { Backup.CreateRestorePoint(); } catch (Exception ex) { Log.Skip("Точка восстановления: " + ex.Message); }
             var result = Drivers.Install(ids);
             Dispatcher.BeginInvoke(new Action(async () => await FinishDriverInstallAsync(result, ids.Count)));
         });
@@ -904,6 +913,7 @@ public partial class MainWindow
     private async Task FinishDriverInstallAsync((int Installed, bool Reboot, string? Error) r, int count)
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
+        UpdateAdminLoginEnabled();
         string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не получилось установить драйверы. Проверьте интернет и попробуйте позже." : null);
         QueueSingleDone(_qDrvGen, err == null, err);
         UpdateDrvSel();

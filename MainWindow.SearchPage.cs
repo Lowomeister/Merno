@@ -229,7 +229,7 @@ public partial class MainWindow
         Sec("Температура", "Мой компьютер → температура процессора и видеокарты", "температура нагрев перегрев градусы", "Pc", "SysTemps", glyph: "\uE9CA");
         Sec("Каталог", "Программы → установить программы", "программы каталог установить скачать обновить браузер", "PageApps", "AppsList", glyph: "\uE71D");
         Sec("Обновления", "Программы → доступные обновления установленных программ", "обновления программ winget обновить все", "PageAppUpdates", glyph: "\uE895");
-        Sec("Microsoft Store", "Программы → встроенные приложения Microsoft", "приложения windows store магазин uwp встроенные", "PageStore", glyph: "\uE719");
+        Sec("Приложения Windows", "Программы → Установленные → Приложения Windows (встроенные и Microsoft Store)", "приложения windows store магазин uwp встроенные кодеки", "PageStore", glyph: "\uE719");
         Sec("Установленные", "Программы → удаление программ и приложений Windows", "удалить программы деинсталляция uninstall edge onedrive", "PageUninstall", glyph: "\uE74D");
         Sec("Компоненты и DLL", "Программы → Visual C++, DirectX и .NET для игр", "компоненты visual c++ directx net java physx библиотеки игры не запускается msvcp140 vcruntime140 d3dx9 dll", "PageRuntime", glyph: "\uE950");
         Sec("Драйверы", "Система → видеокарта, звук, плата и другие устройства", "драйвер nvidia amd intel видеокарта звук мышь клавиатура", "PageDrivers", glyph: "\uE964");

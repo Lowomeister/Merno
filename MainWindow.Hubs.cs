@@ -175,16 +175,15 @@ public partial class MainWindow
 
         if (isApps)
         {
-            AddSubNavItem("Каталог", p => p == PageApps, page, () => ShowPage(PageApps));
+            AddSubNavItem("Установить", p => p == PageApps, page, () => ShowPage(PageApps));
             AddSubNavItem(
                 "Обновления",
                 p => pageAppUpdates != null && p == pageAppUpdates,
                 page,
                 () => ShowPage(FindName("PageAppUpdates") as FrameworkElement ?? PageApps),
                 withUpdatesBadge: true);
-            AddSubNavItem("Компоненты и DLL", p => p == PageRuntime, page, () => ShowPage(PageRuntime));
             AddSubNavItem("Установленные", p => p == PageUninstall, page, () => ShowPage(PageUninstall));
-            AddSubNavItem("Microsoft Store", p => p == PageStore, page, () => ShowPage(PageStore));
+            AddSubNavItem("Компоненты и DLL", p => p == PageRuntime, page, () => ShowPage(PageRuntime));
         }
         else if (isSystem)
         {
@@ -208,7 +207,7 @@ public partial class MainWindow
         }
         else if (isTools)
         {
-            AddSubNavItem("Восстановление", p => p == PageTools, page, () => ShowPage(PageTools));
+            AddSubNavItem("Обслуживание", p => p == PageTools, page, () => ShowPage(PageTools));
             AddSubNavItem("Быстрый доступ", p => p == PageQuick, page, () => ShowPage(PageQuick));
             AddSubNavItem("Откат изменений", p => p == PageRollback, page, () => ShowPage(PageRollback));
             AddSubNavItem("Журнал", p => p == PageLog, page, () => ShowPage(PageLog));

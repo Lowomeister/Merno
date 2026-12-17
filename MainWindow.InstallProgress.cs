@@ -24,11 +24,15 @@ public partial class MainWindow
     private string _qDetail = "";
     private Func<List<string>, Task>? _qRetry;
     private int _qGen;
+    private bool _externalJobActive;
+    private ActiveJobInfo? _externalJob;
+    private System.Windows.Threading.DispatcherTimer? _externalJobTimer;
 
     private void InitInstallProgress()
     {
         if (_qWired) return;
         _qWired = true;
+        Loaded += (_, _) => CheckExternalJob();
         // вернулись в «Программы» — карточку перерисовываем один раз; список внизу там не нужен
         PageApps.IsVisibleChanged += (_, _) =>
         {
@@ -61,6 +65,7 @@ public partial class MainWindow
         _qTitle = title; _qRunning = true; _qStop = false; _qDetail = ""; _qRetry = retry; _qCard = card; _qGen++;
         _queueOperation.Value = _qGen;
         if (!card) { InstCard.Visibility = Visibility.Collapsed; _instNowText = null; }
+        UpdateAdminLoginEnabled();
         RenderInstAll();
     }
 
@@ -134,6 +139,7 @@ public partial class MainWindow
         if (_queueOperation.Value is int generation && generation != _qGen) return;
         if (_q == null) return;
         _qRunning = false; _qDetail = "";
+        UpdateAdminLoginEnabled();
         foreach (var it in _q.Where(x => x.State == QState.Now)) it.State = QState.Wait;   // остановили посреди — не «сейчас»
         RenderInstAll();
         // строка внизу гаснет сама через 10 секунд, если ничего нового не началось; карточка остаётся до «Скрыть»
@@ -168,8 +174,85 @@ public partial class MainWindow
     }
 
     // ---------- Б: строка внизу ----------
+    private void CheckExternalJob()
+    {
+        var info = ActiveJobState.TryReadAlive();
+        if (info != null && info.HelperPid != Environment.ProcessId)
+        {
+            bool wasActive = _externalJobActive;
+            _externalJobActive = true;
+            _externalJob = info;
+            if (!wasActive)
+            {
+                foreach (var b in _actionButtons) b.IsEnabled = false;
+                UpdateAdminLoginEnabled();
+            }
+            RenderExternalJobBar(info);
+            if (_externalJobTimer == null)
+            {
+                _externalJobTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+                _externalJobTimer.Tick += (_, _) => CheckExternalJob();
+            }
+            if (!_externalJobTimer.IsEnabled) _externalJobTimer.Start();
+            return;
+        }
+
+        if (_externalJobActive)
+        {
+            _externalJobActive = false;
+            _externalJob = null;
+            _externalJobTimer?.Stop();
+            foreach (var b in _actionButtons) b.IsEnabled = !_busy && (!_own.TryGetValue(b, out var own) || own);
+            UpdateAdminLoginEnabled();
+            if (_q == null || _q.Count == 0) InstBar.Visibility = Visibility.Collapsed;
+            SetStatus("Фоновая задача завершена");
+            RefreshActivePageAfterExternalJob();
+        }
+    }
+
+    private void RenderExternalJobBar(ActiveJobInfo info)
+    {
+        if (_qRunning) return;
+        InstBar.Visibility = Visibility.Visible;
+        InstToggle.Visibility = Visibility.Collapsed;
+        string step = string.IsNullOrWhiteSpace(info.CurrentStep) ? info.Title : info.CurrentStep;
+        string label = string.IsNullOrWhiteSpace(info.Title) ? step : $"{info.Title}: {step}";
+        if (label.Length > 72) label = label[..69] + "…";
+        InstCount.Text = $"Выполняется в фоне: {label}";
+        InstSeg.Children.Clear();
+        int total = Math.Max(1, info.Total);
+        int done = Math.Clamp(info.Done, 0, total);
+        int segments = Math.Min(total, 12);
+        int filled = (int)Math.Round(done * (double)segments / total);
+        double w = Math.Clamp(120.0 / segments - 3, 6, 20);
+        for (int i = 0; i < segments; i++)
+        {
+            InstSeg.Children.Add(new Border
+            {
+                Width = w,
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Margin = new Thickness(0, 0, 3, 0),
+                Background = i < filled ? B("Ok") : (i == filled ? B("Accent") : B("Line"))
+            });
+        }
+        SetStatus($"Выполняется в фоне: {step}", detectError: false);
+    }
+
+    private void RefreshActivePageAfterExternalJob()
+    {
+        if (_busy) return;
+        if (PageApps.IsVisible) { _appsBuilt = false; Fire(BuildAppsAsync, "Программы"); }
+        else if (PageUninstall.IsVisible) Fire(BuildUninstallAsync, "Установленные");
+        else if (PageClean.IsVisible) { _cleanBuilt = false; EnsureCleanBuilt(); }
+        else if (PageTweaks.IsVisible) Fire(BuildTweaksAsync, "Настройки Windows");
+        else if (PageDrivers.IsVisible) Fire(BuildDriversAsync, "Драйверы");
+        else Fire(CheckAsync, "Проверка");
+    }
+
     private void RenderInstBar(bool segments)
     {
+        if (_externalJobActive && _externalJob != null && !_qRunning) { RenderExternalJobBar(_externalJob); return; }
         if (_q == null || _q.Count == 0) { InstBar.Visibility = Visibility.Collapsed; return; }
         InstBar.Visibility = Visibility.Visible;
         int n = _q.Count, done = _q.Count(x => x.State == QState.Done), idx = _q.FindIndex(x => x.State == QState.Now);
