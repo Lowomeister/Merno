@@ -24,10 +24,24 @@ internal static class Elevation
     /// <summary>Optional callback returning true when the main window has active background/elevated tasks.</summary>
     public static Func<bool>? IsBusyCheck { get; set; }
 
+    /// <summary>Returns the trusted root native Merno.exe launcher, or null if not running from a trusted installation.</summary>
+    internal static string? TryGetTrustedLauncher() =>
+        TryGetTrustedLauncher(Autostart.InstalledExe, ProtectedCode.IsTrustedInstalledFile);
+
+    internal static string? TryGetTrustedLauncher(string installedExe, Func<string?, bool> isTrusted) =>
+        !string.IsNullOrEmpty(installedExe) && isTrusted(installedExe) ? installedExe : null;
+
     /// <summary>true — можно выполнять в текущем процессе; false — пользователь отказался/нужен перезапуск.</summary>
     public static bool Ensure(string what)
     {
         if (App.IsAdmin) return true;
+        if (TryGetTrustedLauncher() == null)
+        {
+            MessageBox.Show(
+                $"Для действия «{what}» нужны права администратора. Повышение прав доступно только для установленной версии Merno.",
+                "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
         if (IsBusyCheck?.Invoke() == true)
         {
             MessageBox.Show(
@@ -44,6 +58,14 @@ internal static class Elevation
 
     public static void RestartAsAdmin()
     {
+        string? launcher = TryGetTrustedLauncher();
+        if (launcher == null)
+        {
+            MessageBox.Show(
+                "Перезапуск с правами администратора доступен только для установленной версии Merno.",
+                "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
         if (IsBusyCheck?.Invoke() == true)
         {
             MessageBox.Show(
@@ -53,7 +75,7 @@ internal static class Elevation
         }
         try
         {
-            var psi = new ProcessStartInfo(Launcher)
+            var psi = new ProcessStartInfo(launcher)
             {
                 UseShellExecute = true,
                 Verb = "runas",
@@ -70,11 +92,6 @@ internal static class Elevation
         }
     }
 
-    /// <summary>Повышенный запуск — текущего запущенного Merno.exe (или установленного, если путь недоступен).</summary>
-    static string Launcher => !string.IsNullOrEmpty(Environment.ProcessPath) && File.Exists(Environment.ProcessPath)
-        ? Environment.ProcessPath
-        : Autostart.InstalledExe;
-
     internal static PipeSecurity CreatePipeSecurity()
     {
         var security = new PipeSecurity();
@@ -86,7 +103,17 @@ internal static class Elevation
         return security;
     }
 
-    internal static ElevatedResult RunPipeServerExchange(Stream stream, ElevatedJob job, Action<string>? onStatus, Action<string, LogLevel>? onLog, CancellationToken ct)
+    internal static ElevatedResult RunPipeServerExchange(Stream stream, ElevatedJob job, Action<string>? onStatus, Action<string, LogLevel>? onLog, CancellationToken ct) =>
+        RunPipeServerExchange(stream, job, onStatus, onLog, onStage: null, idleTimeout: Timeout.InfiniteTimeSpan, ct: ct);
+
+    internal static ElevatedResult RunPipeServerExchange(
+        Stream stream,
+        ElevatedJob job,
+        Action<string>? onStatus,
+        Action<string, LogLevel>? onLog,
+        Action<ElevatedStageEvent>? onStage,
+        TimeSpan idleTimeout,
+        CancellationToken ct)
     {
         var utf8 = new UTF8Encoding(false);
         using var writer = new StreamWriter(stream, utf8, leaveOpen: true) { AutoFlush = true };
@@ -94,10 +121,39 @@ internal static class Elevation
 
         writer.WriteLine(JsonSerializer.Serialize(job));
 
-        ElevatedResult? finalResult = null;
-        while (!ct.IsCancellationRequested)
+        // Cooperative cancellation: send a cancel control message so helper finishes the active installer/DISM and stops before the next item.
+        using var cancelReg = ct.Register(() =>
         {
-            string? line = reader.ReadLineAsync(ct).AsTask().GetAwaiter().GetResult();
+            try { writer.WriteLine("{\"Kind\":\"cancel\"}"); } catch { }
+        });
+
+        ElevatedResult? finalResult = null;
+        while (true)
+        {
+            string? line;
+            if (idleTimeout != Timeout.InfiniteTimeSpan && idleTimeout > TimeSpan.Zero)
+            {
+                using var idleCts = new CancellationTokenSource(idleTimeout);
+                try
+                {
+                    line = reader.ReadLineAsync(idleCts.Token).AsTask().GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException) when (idleCts.IsCancellationRequested)
+                {
+                    return new() { Ok = false, Message = "Helper перестал отвечать (нет активности более 30 минут)." };
+                }
+            }
+            else
+            {
+                try
+                {
+                    line = reader.ReadLineAsync(ct).AsTask().GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    return finalResult ?? new() { Ok = false, Message = "Операция отменена." };
+                }
+            }
             if (line == null) break;
             if (string.IsNullOrWhiteSpace(line)) continue;
             try
@@ -116,6 +172,9 @@ internal static class Elevation
                             onLog?.Invoke(msg.Message, level);
                         }
                         break;
+                    case "stage":
+                        if (msg.Stage != null) onStage?.Invoke(msg.Stage);
+                        break;
                     case "result":
                         finalResult = msg.Result;
                         return finalResult ?? new() { Ok = false, Message = "Пустой результат helper." };
@@ -127,9 +186,27 @@ internal static class Elevation
     }
 
     /// <summary>Выполнить job: в административном процессе сразу, в обычном — через UAC и именованный канал helper-процесса.</summary>
-    public static ElevatedResult Run(ElevatedJob job, Action<string>? onStatus = null, Action<string, LogLevel>? onLog = null)
+    public static ElevatedResult Run(
+        ElevatedJob job,
+        Action<string>? onStatus = null,
+        Action<string, LogLevel>? onLog = null,
+        Action<ElevatedStageEvent>? onStage = null,
+        CancellationToken cancel = default)
     {
-        if (App.IsAdmin) return ElevatedJobRunner.Execute(job, onStatus);
+        try
+        {
+            if (string.IsNullOrWhiteSpace(job.InitiatorSid))
+                job.InitiatorSid = WindowsIdentity.GetCurrent().User?.Value;
+            if (string.IsNullOrWhiteSpace(job.InitiatorProfile))
+                job.InitiatorProfile = CleanupPaths.Profile;
+        }
+        catch { }
+
+        if (App.IsAdmin) return ElevatedJobRunner.Execute(job, onStatus, onStage, cancel);
+        string? launcher = TryGetTrustedLauncher();
+        if (launcher == null)
+            return new() { Ok = false, Message = "Повышение прав доступно только для установленной версии Merno." };
+
         string pipeName = ElevatedJobRunner.NewPipeName();
         try
         {
@@ -143,7 +220,7 @@ internal static class Elevation
                 65536,
                 CreatePipeSecurity());
 
-            var psi = new ProcessStartInfo(Launcher)
+            var psi = new ProcessStartInfo(launcher)
             {
                 UseShellExecute = true,
                 Verb = "runas",
@@ -162,17 +239,8 @@ internal static class Elevation
                 connectTask.GetAwaiter().GetResult();
             }
 
-            using var runCts = new CancellationTokenSource(TimeSpan.FromMinutes(30));
-            ElevatedResult result;
-            try
-            {
-                result = RunPipeServerExchange(server, job, onStatus, onLog, runCts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                try { process.Kill(true); } catch { }
-                return new() { Ok = false, Message = "Операция не завершилась за 30 минут." };
-            }
+            // Idle timeout (30 min without any status/log/stage activity) instead of killing long-running installers/DISM.
+            var result = RunPipeServerExchange(server, job, onStatus, onLog, onStage, TimeSpan.FromMinutes(30), cancel);
 
             try { process.WaitForExit(10_000); } catch { }
             return result;

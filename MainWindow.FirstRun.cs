@@ -291,18 +291,20 @@ public partial class MainWindow
             FirstRunStepper.Children.Clear();
             FirstRunPanel.Children.Add(new TextBlock { Text = "Готовлю шаги…", Foreground = B("Sub") });
 
-            var waited = System.Diagnostics.Stopwatch.StartNew();
-            while (_ctx.S == null)
+            if (_ctx.S == null)
             {
-                if (waited.Elapsed > TimeSpan.FromSeconds(60)) throw new TimeoutException("Сведения о компьютере не собраны за 60 секунд");
-                await Task.Delay(300);
+                var sysTask = GetOrStartSysInfoTask();
+                var done = await Task.WhenAny(sysTask, Task.Delay(TimeSpan.FromSeconds(60)));
+                if (done != sysTask) throw new TimeoutException("Сведения о компьютере не собраны за 60 секунд");
+                ApplySysInfo(await sysTask);
             }
 
-            var lookTweaks = FilterFirstRunLookTweaks(_tweaks, _ctx.S);
-            var debloat = _tweaks.Where(t => t.Cat == "Приложения" && t.Applicable(_ctx.S)).ToList();
+            var sys = _ctx.S!;
+            var lookTweaks = FilterFirstRunLookTweaks(_tweaks, sys);
+            var debloat = _tweaks.Where(t => t.Cat == "Приложения" && t.Applicable(sys)).ToList();
             var allLoaded = Apps.Load();
-            var mainApps = allLoaded.Where(a => a.tab == null && !a.tuning && Apps.Fits(a, _ctx.S) && !string.IsNullOrEmpty(a.winget) && !Apps.IsYandex(a.name) && !Apps.IsYandex(a.winget)).ToList();
-            var runtimeApps = allLoaded.Where(a => a.tab == "runtime" && Apps.Fits(a, _ctx.S)).ToList();
+            var mainApps = allLoaded.Where(a => a.tab == null && !a.tuning && Apps.Fits(a, sys) && !string.IsNullOrEmpty(a.winget) && !Apps.IsYandex(a.name) && !Apps.IsYandex(a.winget)).ToList();
+            var runtimeApps = allLoaded.Where(a => a.tab == "runtime" && Apps.Fits(a, sys)).ToList();
             var baseRuntimes = FrBaseRuntimeNames
                 .Select(n => runtimeApps.FirstOrDefault(a => string.Equals(a.name, n, StringComparison.OrdinalIgnoreCase)))
                 .Where(a => a != null)
@@ -2675,7 +2677,26 @@ public partial class MainWindow
                 WindowsUpdates = winUpdates,
                 RestorePoint = rp
             };
-            var jr = await RunElevatedJobAsync(job, "Настраиваю компьютер с правами администратора…");
+            using var frCancelCts = new CancellationTokenSource();
+            var jr = await RunElevatedJobAsync(
+                job,
+                "Настраиваю компьютер с правами администратора…",
+                onStage: ev =>
+                {
+                    var st = ev.State switch
+                    {
+                        "Now" => FrStageState.Now,
+                        "Done" => FrStageState.Done,
+                        "Fail" => FrStageState.Fail,
+                        _ => FrStageState.Wait
+                    };
+                    string? detail = ev.Detail;
+                    if (ev.Total > 0 && ev.Current > 0 && !string.IsNullOrWhiteSpace(detail))
+                        detail = $"{ev.Current} из {ev.Total} · {detail}";
+                    FrSetStage(ev.StageId, st, detail ?? "");
+                },
+                cancel: frCancelCts.Token,
+                returnOnPartialFailure: true);
             if (jr == null)
             {
                 _frView = FrView.Wizard;
@@ -2711,9 +2732,12 @@ public partial class MainWindow
                 if (gpuOk) _frDoneLines.Add("Звук видеокарты отключён");
                 if (extraErr != null) _frDoneErrors.Add(extraErr);
             }
-            if (winUpdates) _frDoneLines.Add("Обновления Windows проверены и установлены");
+            if (winUpdates && jr.WindowsUpdatesOk)
+                _frDoneLines.Add(jr.WindowsUpdatesInstalled > 0
+                    ? $"Установлено обновлений Windows: {jr.WindowsUpdatesInstalled}"
+                    : "Новых обновлений Windows нет");
             if (!string.IsNullOrEmpty(jr.Message)) _frDoneErrors.Add(jr.Message);
-            _frDoneNeedsReboot = jr.Reboot || jr.Applied > 0 || winUpdates;
+            _frDoneNeedsReboot = jr.Reboot || jr.Applied > 0 || (winUpdates && jr.WindowsUpdatesInstalled > 0);
 
             await FinishFirstRunAsync();
             return;

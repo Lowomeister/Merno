@@ -91,8 +91,8 @@ public static class Display
         return res.OrderByDescending(m => m.Primary).ToList();
     }
 
-    /// <summary>Ставит частоту. Сначала спрашивает Windows, примет ли она такой режим. null — успех, иначе текст ошибки.</summary>
-    public static string? SetRate(string device, int hz)
+    /// <summary>Ставит частоту. По умолчанию временно (flags=0); persist=true записывает в реестр (CDS_UPDATEREGISTRY). null — успех, иначе текст ошибки.</summary>
+    public static string? SetRate(string device, int hz, bool persist = false)
     {
         try
         {
@@ -102,9 +102,10 @@ public static class Display
             dm.dmFields = DM_DISPLAYFREQUENCY;
             int test = ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero, CDS_TEST, IntPtr.Zero);
             if (test != DISP_CHANGE_SUCCESSFUL) return "Windows не может включить эту частоту на этом мониторе.";
-            int r = ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY, IntPtr.Zero);
+            int flags = persist ? CDS_UPDATEREGISTRY : 0;
+            int r = ChangeDisplaySettingsEx(device, ref dm, IntPtr.Zero, flags, IntPtr.Zero);
             if (r != DISP_CHANGE_SUCCESSFUL) { Log.Warn($"Частота монитора {device}: Windows вернула код {r}"); return "Не удалось сменить частоту."; }
-            Log.Ok($"Частота монитора {device}: {hz} Гц");
+            Log.Ok($"Частота монитора {device}: {hz} Гц" + (persist ? " (сохранено)" : " (проверка)"));
             return null;
         }
         catch (Exception ex) { Log.Warn("Частота монитора: " + ex.Message); return "Не удалось сменить частоту."; }

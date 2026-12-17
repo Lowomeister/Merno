@@ -24,6 +24,7 @@ public sealed class FirstRunPlan
     public int StageCount { get; }
     public bool NeedsReboot { get; }
     public bool HasIrreversibleChanges { get; }
+    private readonly bool _step0Skipped;
 
     private FirstRunPlan(
         IReadOnlyList<Tweak> modeTweaks,
@@ -38,7 +39,8 @@ public sealed class FirstRunPlan
         bool willCreateRestorePoint,
         int stageCount,
         bool needsReboot,
-        bool hasIrreversibleChanges)
+        bool hasIrreversibleChanges,
+        bool step0Skipped)
     {
         ModeTweaks = modeTweaks;
         LookTweaks = lookTweaks;
@@ -53,6 +55,7 @@ public sealed class FirstRunPlan
         StageCount = stageCount;
         NeedsReboot = needsReboot;
         HasIrreversibleChanges = hasIrreversibleChanges;
+        _step0Skipped = step0Skipped;
     }
 
     public static FirstRunPlan Build(
@@ -88,8 +91,7 @@ public sealed class FirstRunPlan
         bool activeMuteGpu = !skip3 && muteGpuSound;
         bool activeWinUpdates = !skip3 && installWindowsUpdates;
 
-        bool willCreateRestorePoint = !skip0
-            && restorePointRequested
+        bool willCreateRestorePoint = restorePointRequested
             && (RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, allTweaks)
                 || (activeDrivers && RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverUpdate)));
 
@@ -122,12 +124,13 @@ public sealed class FirstRunPlan
             willCreateRestorePoint,
             stages,
             needsReboot,
-            hasIrreversibleChanges);
+            hasIrreversibleChanges,
+            skip0);
     }
 
     public bool StepHasSelection(int step) => step switch
     {
-        0 => ModeTweaks.Count > 0 || WillCreateRestorePoint,
+        0 => !_step0Skipped && (ModeTweaks.Count > 0 || WillCreateRestorePoint),
         1 => LookTweaks.Count > 0 || DebloatTweaks.Count > 0,
         2 => Runtimes.Count > 0 || Apps.Count > 0,
         3 => InstallWindowsUpdates || InstallDrivers || MuteGpuSound,

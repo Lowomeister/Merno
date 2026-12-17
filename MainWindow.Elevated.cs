@@ -12,7 +12,12 @@ namespace Merno;
 // Перезапуск с UAC остаётся только для самообновления Merno.
 public partial class MainWindow
 {
-    private async Task<ElevatedResult?> RunElevatedJobAsync(ElevatedJob job, string status)
+    private async Task<ElevatedResult?> RunElevatedJobAsync(
+        ElevatedJob job,
+        string status,
+        Action<ElevatedStageEvent>? onStage = null,
+        CancellationToken cancel = default,
+        bool returnOnPartialFailure = false)
     {
         var (qTitle, qItems) = DescribeElevatedJob(job, status);
         int activeIdx = 0;
@@ -45,7 +50,9 @@ public partial class MainWindow
                     detail = detail[(qItems[activeIdx].Length + 1)..].Trim();
                 QueueDetail(detail);
             }),
-            onLog: (line, level) => Dispatcher.BeginInvoke(() => OnLog(line, level))),
+            onLog: (line, level) => Dispatcher.BeginInvoke(() => OnLog(line, level)),
+            onStage: onStage == null ? null : ev => Dispatcher.BeginInvoke(() => onStage(ev)),
+            cancel: cancel),
             adminRequired: false);
 
         if (qItems.Count > 0)
@@ -54,7 +61,38 @@ public partial class MainWindow
             if (jobOk && qTitle == "Установка" && qItems.Count == 1 && result!.Installed == 0 && (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0))
                 jobOk = false;
 
-            if (jobOk)
+            if (ran && result != null && result.Items.Count > 0)
+            {
+                // Apply per-item results reported by helper instead of painting the whole queue green.
+                var byId = result.Items
+                    .GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < qItems.Count; i++)
+                {
+                    if (byId.TryGetValue(qItems[i], out var itemRes))
+                    {
+                        var st = itemRes.Status switch
+                        {
+                            "Failed" => QState.Fail,
+                            "Skipped" => QState.Fail,
+                            _ => QState.Done
+                        };
+                        string? note = itemRes.Status == "Skipped"
+                            ? (string.IsNullOrWhiteSpace(itemRes.Message) ? "Пропущено" : itemRes.Message)
+                            : itemRes.Message;
+                        QueueSet(i, st, note);
+                    }
+                    else if (i < activeIdx)
+                    {
+                        QueueSet(i, QState.Done);
+                    }
+                    else
+                    {
+                        QueueSet(i, jobOk ? QState.Done : QState.Fail, jobOk ? null : result.Message);
+                    }
+                }
+            }
+            else if (jobOk)
             {
                 for (int i = activeIdx; i < qItems.Count; i++)
                     QueueSet(i, QState.Done);
@@ -74,14 +112,24 @@ public partial class MainWindow
             if (Ask(RestorePointPolicy.FailedAskText, "Точка восстановления", MessageBoxImage.Warning, "Продолжить", "Отмена"))
             {
                 job.SkipRestorePoint = true;
-                return await RunElevatedJobAsync(job, status);
+                return await RunElevatedJobAsync(job, status, onStage, cancel, returnOnPartialFailure);
             }
             return null;
         }
-        if (result == null || !result.Ok)
+        if (result == null)
         {
-            Warn(result?.Message ?? "Повышенный процесс не вернул результат.");
+            Warn("Повышенный процесс не вернул результат.");
             return null;
+        }
+        if (!result.Ok)
+        {
+            if (!returnOnPartialFailure)
+            {
+                Warn(result.Message ?? "Повышенный процесс завершился с ошибкой.");
+                return null;
+            }
+            if (!string.IsNullOrWhiteSpace(result.Message)) Log.Warn("Повышенный процесс: " + result.Message);
+            return result;
         }
         if (!string.IsNullOrWhiteSpace(result.Message)) Log.Warn("Повышенный процесс: " + result.Message);
         return result;
@@ -108,6 +156,8 @@ public partial class MainWindow
 
     private static (string Title, List<string> Items) DescribeElevatedJobCore(ElevatedJob job, string status)
     {
+        if (job.UpgradeApps.Count > 0)
+            return ("Обновление", job.UpgradeApps.Select(u => string.IsNullOrWhiteSpace(u.Name) ? (u.Id ?? "") : u.Name!).ToList());
         if (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0)
             return ("Установка", job.InstallApps.Concat(job.InstallWingetIds).ToList());
         if (job.UninstallApps.Count > 0 || job.UninstallAppxPackages.Count > 0)

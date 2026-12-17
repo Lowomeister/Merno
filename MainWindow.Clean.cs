@@ -103,7 +103,14 @@ public partial class MainWindow
                 "Windows выберет подходящий способ для каждого встроенного диска: на SSD выполнит TRIM, на HDD упорядочит файлы.\n\n" +
                 "Флешки и внешние диски не трогаются. Файлы не удаляются.\nЗаймёт от пары минут (SSD) до часа (большой HDD).",
                 "Оптимизировать диски", "Запустить", "Отмена", safe: false)) return;
-            Fire(() => RunToolAsync("disks", "Оптимизирую диски…", () => Busy("Оптимизирую диски…", Tools.OptimizeDisks)), "Оптимизация дисков");
+            Fire(() => RunToolAsync("disks", "Оптимизирую диски…", async () =>
+            {
+                (bool Ok, string Message) res = (false, "");
+                bool ran = await Busy("Оптимизирую диски…", () => res = Tools.OptimizeDisks());
+                if (!ran) return;
+                if (!res.Ok) { Warn(res.Message); SetStatus(res.Message); }
+                else SetStatus(res.Message);
+            }), "Оптимизация дисков");
         };
         BtnDiskWinSxS.Click += (_, _) =>
         {
@@ -2167,24 +2174,55 @@ public partial class MainWindow
         if (sel.Any(c => c.Recycle) && !Ask("Удалённое из корзины не вернуть. Очистить?", "Корзина", MessageBoxImage.Warning, "Очистить")) return;
         if (sel.Any(c => c.Leftovers) && !Ask("Папки остатков могут содержать настройки и сохранения, в том числе от переносных программ. Удалённые папки нельзя вернуть через откат. Продолжить?",
             "Остатки программ", MessageBoxImage.Warning, "Удалить остатки")) return;
+        if (App.IsAdmin && sel.Any(c => !c.NeedsAdmin) && BlockIfForeignProfile("Очистка профиля")) return;
         bool needsAdmin = sel.Any(c => c.NeedsAdmin);
         if (!App.IsAdmin && needsAdmin)
         {
-            var r = await RunElevatedJobAsync(new ElevatedJob { Clean = sel.Select(c => c.Id).ToList() }, "Чищу с правами администратора…");
-            if (r == null) return;
-            string? warning = !r.Ok || !string.IsNullOrEmpty(r.Message)
-                ? (string.IsNullOrEmpty(r.Message) ? "Не все пункты удалось очистить." : r.Message)
-                : null;
+            var userTargets = sel.Where(c => !c.NeedsAdmin).ToList();
+            var adminTargets = sel.Where(c => c.NeedsAdmin).ToList();
+            long userFreed = 0;
+            var userErrors = new List<string>();
+            if (userTargets.Count > 0)
+            {
+                await Busy("Чищу файлы профиля…", () =>
+                {
+                    foreach (var uc in userTargets)
+                    {
+                        try
+                        {
+                            var outcome = Cleaner.CleanDetailed(uc);
+                            userFreed += outcome.Freed;
+                            if (outcome.Failed) userErrors.Add($"{uc.Name}: {outcome.Message ?? "ошибка очистки"}");
+                        }
+                        catch (Exception ex) { userErrors.Add($"{uc.Name}: {ex.Message}"); }
+                    }
+                }, adminRequired: false);
+            }
+            var r = await RunElevatedJobAsync(
+                new ElevatedJob { Clean = adminTargets.Select(c => c.Id).ToList() },
+                "Чищу системные файлы с правами администратора…",
+                returnOnPartialFailure: true);
+            if (r == null)
+            {
+                if (userTargets.Count > 0) await FinishCleanAsync(userTargets, userFreed, rebuildList: true, $"Очистка профиля завершена. Освобождено: {Sh.Size(userFreed)}");
+                return;
+            }
+            long totalFreed = userFreed + r.Freed;
+            var allWarnings = new List<string>(userErrors);
+            if (!r.Ok || !string.IsNullOrEmpty(r.Message))
+                allWarnings.Add(string.IsNullOrEmpty(r.Message) ? "Не все системные пункты удалось очистить." : r.Message);
+            string? warning = allWarnings.Count > 0 ? string.Join("; ", allWarnings.Take(6)) : null;
             string elevatedStatus = warning == null
-                ? $"Очистка завершена. Освобождено: {Sh.Size(r.Freed)}"
-                : $"Очистка завершена с ошибками. Освобождено: {Sh.Size(r.Freed)}";
-            await FinishCleanAsync(sel, r.Freed, rebuildList: true, elevatedStatus, warning);
+                ? $"Очистка завершена. Освобождено: {Sh.Size(totalFreed)}"
+                : $"Очистка завершена с ошибками. Освобождено: {Sh.Size(totalFreed)}";
+            await FinishCleanAsync(sel, totalFreed, rebuildList: true, elevatedStatus, warning);
             return;
         }
         _cleanMeasureGen++; _cleanMeasuring = false;
         try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
         foreach (var c in _clean) if (c.Size == -2) SetCleanSize(c);
         long freed = 0;
+        int failedCount = 0, skippedCount = 0;
         var summary = new List<(string Name, long Freed)>();
         _cleaning = true;
         UpdateCleanSummary();
@@ -2205,11 +2243,30 @@ public partial class MainWindow
                     string step = $" ({i + 1} из {sel.Count})";
                     void Progress(string msg) => Dispatcher.BeginInvoke(() => SetStatus(msg.EndsWith("…") ? msg[..^1] + step + "…" : msg + step));
                     Progress(c.Recycle ? "Чищу корзину…" : c.Dism ? "Чищу старые файлы Windows (до 10 минут)…" : "Чищу: " + c.Name + "…");
-                    long f = 0;
-                    try { f = Cleaner.Clean(c, Progress); } catch (Exception ex) { Log.Warn($"{c.Name}: {ex.Message}"); }
-                    freed += f; summary.Add((c.Name, f));
-                    QueueSet(i, QState.Done, Sh.Size(f));
-                    long ff = f;
+                    Cleaner.CleanOutcome outcome;
+                    try { outcome = Cleaner.CleanDetailed(c, Progress); }
+                    catch (Exception ex)
+                    {
+                        Log.Warn($"{c.Name}: {ex.Message}");
+                        outcome = new Cleaner.CleanOutcome(0, false, true, ex.Message);
+                    }
+                    freed += outcome.Freed;
+                    summary.Add((c.Name, outcome.Freed));
+                    if (outcome.Failed)
+                    {
+                        failedCount++;
+                        QueueSet(i, QState.Fail, outcome.Message ?? "Ошибка очистки");
+                    }
+                    else if (outcome.Skipped)
+                    {
+                        skippedCount++;
+                        QueueSet(i, QState.Fail, outcome.Message ?? "Пропущено");
+                    }
+                    else
+                    {
+                        QueueSet(i, QState.Done, Sh.Size(outcome.Freed));
+                    }
+                    long ff = outcome.Freed;
                     Dispatcher.BeginInvoke(() => CleanRowDone(c, ff));
                 }
                 Log.Head($"Всего освобождено: {Sh.Size(freed)}");
@@ -2219,7 +2276,10 @@ public partial class MainWindow
         finally { _cleaning = false; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
         if (!started) { foreach (var c in _clean) SetCleanSize(c); HighlightBiggestClean(); UpdateCleanSummary(); return; }
         var top = summary.Where(x => x.Freed > 0).OrderByDescending(x => x.Freed).Select(x => $"{x.Name}: {Sh.Size(x.Freed)}").ToList();
-        string status = top.Count == 0 ? $"Готово. Освобождено {Sh.Size(freed)}." : $"Готово. Освобождено {Sh.Size(freed)}: " + string.Join("; ", top);
+        string prefix = failedCount > 0
+            ? $"Очистка завершена с ошибками ({failedCount})."
+            : skippedCount > 0 ? $"Очистка завершена (пропущено: {skippedCount})." : "Готово.";
+        string status = top.Count == 0 ? $"{prefix} Освобождено {Sh.Size(freed)}." : $"{prefix} Освобождено {Sh.Size(freed)}: " + string.Join("; ", top);
         await FinishCleanAsync(sel, freed, rebuildList: false, status);
     }
 
