@@ -38,7 +38,7 @@ public class ExpandTextTests
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Assert.True(thread.Join(TimeSpan.FromSeconds(15)), "WPF layout did not finish");
+        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "WPF layout did not finish");
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }

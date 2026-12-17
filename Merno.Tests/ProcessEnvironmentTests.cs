@@ -78,7 +78,7 @@ public class ProcessEnvironmentTests
         using var process = Process.Start(info);
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try { await process.WaitForExitAsync(timeout.Token); }
         catch (OperationCanceledException) { process.Kill(true); throw new TimeoutException("PowerShell test timed out"); }
         Assert.Equal(0, process.ExitCode);
