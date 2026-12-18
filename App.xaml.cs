@@ -11,7 +11,7 @@ namespace Merno;
 
 public partial class App : Application
 {
-    public const string Version = "2.1.2";
+    public const string Version = "2.1.3";
     /// <summary>Запущена ли Merno с правами администратора. UI может работать и без них (только чтение).</summary>
     public static bool IsAdmin;
     /// <summary>Запуск с --tray (автозапуск): окно не показываем, только значок в трее.</summary>
