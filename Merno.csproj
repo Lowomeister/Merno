@@ -12,7 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <Version>2.1.1</Version>
-    <!-- версия без «+хеш коммита»: SignPath сверяет ProductVersion с номером выпуска -->
+    <!-- версия без «+хеш коммита» в ProductVersion -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Merno</Product>
     <Description>Оптимизатор Windows 10/11</Description>
