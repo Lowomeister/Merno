@@ -371,9 +371,7 @@
             <local:PageShell x:Name="PageTweaks" Visibility="Collapsed" SideHidden="True">
                 <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,10" Height="38">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                        <Button x:Name="BtnTweakPresetRec" Content="Обычный" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" Margin="0,0,6,0" ToolTip="Выбрать набор «Обычный» (16 безопасных настроек)"/>
-                        <Button x:Name="BtnTweakPresetGame" Content="Игровой" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" Margin="0,0,6,0" ToolTip="Выбрать набор «Игровой» (24 настройки)"/>
-                        <Button x:Name="TweakMore" Content="Сохранить / Загрузить ▾" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" VerticalAlignment="Center" ToolTip="Сохранить или открыть набор настроек">
+                        <Button x:Name="TweakMore" Content="Сохранить / Загрузить ▾" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" VerticalAlignment="Center" ToolTip="Сохранить или открыть конфиг Merno (.json)">
                             <Button.ContextMenu>
                                 <ContextMenu>
                                     <MenuItem x:Name="PSave" Header="Сохранить набор в файл" ToolTip="Чтобы применить те же настройки на другом компьютере."/>
@@ -688,10 +686,24 @@
             <local:PageShell x:Name="PageStartup" Visibility="Collapsed" SideHidden="True">
                 <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,10" Height="38">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                        <Button x:Name="StartSort" Style="{StaticResource Ghost}" FontSize="12" Padding="9,6" VerticalAlignment="Center" Margin="0,0,4,0"/>
                         <Button x:Name="BtnStartRefresh" Content="&#xE72C;" FontFamily="{StaticResource Icons}" Style="{StaticResource Ghost}" FontSize="13" Padding="9,7" VerticalAlignment="Center" Margin="0,0,6,0" ToolTip="Обновить список автозагрузки"/>
                         <Button x:Name="BtnStartAdd" Content="+ Добавить" Style="{StaticResource Outline}" FontSize="12" Padding="11,6" VerticalAlignment="Center" ToolTip="Добавить программу в автозагрузку"/>
                     </StackPanel>
+                    <Border DockPanel.Dock="Right" Style="{StaticResource SegBox}" Margin="8,0,0,0" VerticalAlignment="Stretch">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton Style="{StaticResource Seg}" GroupName="startView" Content="&#xE8FD;" FontFamily="{StaticResource Icons}" Tag="1" ToolTip="Список (1 колонка)" IsChecked="True" Checked="OnFlowViewChanged"/>
+                            <RadioButton Style="{StaticResource Seg}" GroupName="startView" Content="&#xE80A;" FontFamily="{StaticResource Icons}" Tag="2" ToolTip="Таблица (2 колонки)" Checked="OnFlowViewChanged"/>
+                            <RadioButton Style="{StaticResource Seg}" GroupName="startView" Content="&#xE809;" FontFamily="{StaticResource Icons}" Tag="3" ToolTip="Плитки (3 колонки)" Checked="OnFlowViewChanged"/>
+                        </StackPanel>
+                    </Border>
+                    <Border DockPanel.Dock="Right" Style="{StaticResource SegBox}" Margin="8,0,0,0" VerticalAlignment="Stretch" ToolTip="Сортировка автозагрузки">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="StartSortCat" Style="{StaticResource Seg}" GroupName="startSort" Content="Категории" Tag="0" IsChecked="True" Checked="OnCatalogSortChanged"/>
+                            <RadioButton x:Name="StartSortAz" Style="{StaticResource Seg}" GroupName="startSort" Content="А–Я" Tag="1" Checked="OnCatalogSortChanged"/>
+                            <RadioButton x:Name="StartSortZa" Style="{StaticResource Seg}" GroupName="startSort" Content="Я–А" Tag="2" Checked="OnCatalogSortChanged"/>
+                            <RadioButton x:Name="StartSortStatus" Style="{StaticResource Seg}" GroupName="startSort" Content="Статус" Tag="3" ToolTip="Сначала включённые" Checked="OnCatalogSortChanged"/>
+                        </StackPanel>
+                    </Border>
                     <Border x:Name="StartFilter" DockPanel.Dock="Right" Style="{StaticResource SegBox}" Margin="10,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="StartFilterAll" Style="{StaticResource Seg}" GroupName="startFilter" Content="Все" IsChecked="True"/>
@@ -1993,13 +2005,23 @@
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
-                                <Border Style="{StaticResource RowStatic}" BorderThickness="0">
+                                <Border Style="{StaticResource RowStatic}">
                                     <DockPanel>
                                         <CheckBox x:Name="SetAutoUpdate" DockPanel.Dock="Right" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="16,0,0,0"/>
                                         <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE895;"/></Border>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Style="{StaticResource RowTitle}" Text="Проверять обновления Merno сам"/>
                                             <TextBlock Style="{StaticResource RowSub}" Text="Скажет, когда выйдет новая версия. Без вашего согласия ничего не ставится."/>
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                                <Border Style="{StaticResource RowStatic}" BorderThickness="0">
+                                    <DockPanel>
+                                        <Button x:Name="BtnSettingsAdminToggle" DockPanel.Dock="Right" Content="Войти в режим админа" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
+                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE83D;"/></Border>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource RowTitle}" Text="Режим администратора"/>
+                                            <TextBlock x:Name="SetAdminSub" Style="{StaticResource RowSub}" Text="Merno работает в обычном режиме."/>
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>

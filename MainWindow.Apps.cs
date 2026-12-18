@@ -24,6 +24,7 @@ public partial class MainWindow
     private int _runtimeViewColumns = 1;
     private int _storeViewColumns = 1;
     private int _unViewColumns = 1;
+    private int _startViewColumns = 1;
 
     private Border MakeGroupedFlowSurface(out StackPanel stack, int forcedCols)
     {
@@ -41,8 +42,8 @@ public partial class MainWindow
     private static int CalcShowcaseColumns(int mode, double width) => mode switch
     {
         1 => 1,
-        2 => width >= 560 || width <= 0 ? 2 : 1,
-        _ => width >= 740 || width <= 0 ? 3 : width >= 500 ? 2 : 1
+        2 => width >= 620 || width <= 0 ? 2 : 1,
+        _ => width >= 960 || width <= 0 ? 3 : width >= 620 ? 2 : 1
     };
 
     private void OnFlowViewChanged(object sender, RoutedEventArgs e)
@@ -66,6 +67,7 @@ public partial class MainWindow
             case "runtimeView": _runtimeViewColumns = cols; target = RuntimeList; break;
             case "storeView": _storeViewColumns = cols; target = StoreList; break;
             case "unLayoutView": _unViewColumns = cols; target = UnList; break;
+            case "startView": _startViewColumns = cols; target = StartList; break;
         }
         if (target == null) return;
         target.ForcedColumns = cols;
@@ -94,6 +96,12 @@ public partial class MainWindow
                 if (_storeSortMode == mode) return;
                 _storeSortMode = mode;
                 if (_storeBuilt) RenderStoreList();
+                break;
+            case "startSort":
+                if (_settings.SortStartup == mode) return;
+                _settings.SortStartup = mode;
+                _settings.Save();
+                if (_startupLoaded) RenderStartup();
                 break;
         }
     }
@@ -799,6 +807,18 @@ public partial class MainWindow
                 string label = list.Count == 1 ? $"Обновляю {list[0].Name}…" : $"Обновляю программы ({list.Count})…";
                 var jr = await RunElevatedJobAsync(job, label, returnOnPartialFailure: true);
                 ran = jr != null;
+                if (jr != null && !jr.Ok && jr.Upgraded == 0 && !string.IsNullOrWhiteSpace(jr.Message) &&
+                    (jr.Message.Contains("Повышение прав", StringComparison.OrdinalIgnoreCase) ||
+                     jr.Message.Contains("прав администратора", StringComparison.OrdinalIgnoreCase) ||
+                     jr.Message.Contains("Helper", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (Ask($"Не удалось обновить программы без прав администратора:\n{jr.Message}\n\nПерезапустить Merno в режиме администратора?",
+                            "Обновление программ", MessageBoxImage.Question, "Войти в режим админа", "Отмена"))
+                    {
+                        Elevation.RestartAsAdmin();
+                        return;
+                    }
+                }
                 if (jr != null)
                 {
                     foreach (var u in list)

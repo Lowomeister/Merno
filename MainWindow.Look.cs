@@ -414,6 +414,28 @@ public partial class MainWindow
 
         int frame = 0;
         double baseLeft = Left;
+        var prevRootTransform = rootGrid.RenderTransform;
+        var shakeTx = new TranslateTransform(0, 0);
+        if (prevRootTransform == null || prevRootTransform == Transform.Identity)
+        {
+            rootGrid.RenderTransform = shakeTx;
+        }
+        else
+        {
+            var group = new TransformGroup();
+            group.Children.Add(prevRootTransform);
+            group.Children.Add(shakeTx);
+            rootGrid.RenderTransform = group;
+        }
+
+        void SetShake(double dx, double dy)
+        {
+            shakeTx.X = dx;
+            shakeTx.Y = dy;
+            if (WindowState == WindowState.Normal)
+                Left = baseLeft + dx * 0.6;
+        }
+
         var timer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
         {
             Interval = TimeSpan.FromMilliseconds(68)
@@ -424,15 +446,22 @@ public partial class MainWindow
             if (frame < frameCount)
             {
                 img.Source = new CroppedBitmap(sheet, new Int32Rect(frame * frameSize, 0, frameSize, frameSize));
-                // Лёгкая встряска окна при попадании снежка в экран
-                if (frame == 18) Left = baseLeft - 9;
-                else if (frame == 19) Left = baseLeft + 9;
-                else if (frame == 20) Left = baseLeft - 5;
-                else if (frame == 21) Left = baseLeft;
+                // Заметная затухающая встряска экрана при попадании снежка (работает и в развёрнутом окне)
+                switch (frame)
+                {
+                    case 18: SetShake(-14, 7); break;
+                    case 19: SetShake(14, -7); break;
+                    case 20: SetShake(-10, -5); break;
+                    case 21: SetShake(10, 5); break;
+                    case 22: SetShake(-5, 2); break;
+                    case 23: SetShake(0, 0); break;
+                }
                 return;
             }
 
             timer.Stop();
+            SetShake(0, 0);
+            rootGrid.RenderTransform = prevRootTransform;
             App.ForceExit = true;
             Application.Current.Shutdown();
         };

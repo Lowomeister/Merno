@@ -125,7 +125,17 @@ public partial class MainWindow
         {
             if (!returnOnPartialFailure)
             {
-                Warn(result.Message ?? "Повышенный процесс завершился с ошибкой.");
+                if (!App.IsAdmin && result.Message != null &&
+                    result.Message.Contains("Повышение прав", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (Ask($"{result.Message}\n\nПерезапустить Merno в режиме администратора?",
+                            "Режим администратора", MessageBoxImage.Question, "Войти в режим админа", "Отмена"))
+                        Elevation.RestartAsAdmin();
+                }
+                else
+                {
+                    Warn(result.Message ?? "Повышенный процесс завершился с ошибкой.");
+                }
                 return null;
             }
             if (!string.IsNullOrWhiteSpace(result.Message)) Log.Warn("Повышенный процесс: " + result.Message);

@@ -31,14 +31,27 @@ internal static class Elevation
     internal static string? TryGetTrustedLauncher(string installedExe, Func<string?, bool> isTrusted) =>
         !string.IsNullOrEmpty(installedExe) && isTrusted(installedExe) ? installedExe : null;
 
+    /// <summary>Returns trusted installed launcher if available, otherwise current executable for explicit interactive restart.</summary>
+    internal static string? TryGetRestartTarget()
+    {
+        string? trusted = TryGetTrustedLauncher();
+        if (trusted != null) return trusted;
+        string? self = Environment.ProcessPath;
+        if (!string.IsNullOrWhiteSpace(self) &&
+            self.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(self))
+            return self;
+        return null;
+    }
+
     /// <summary>true — можно выполнять в текущем процессе; false — пользователь отказался/нужен перезапуск.</summary>
     public static bool Ensure(string what)
     {
         if (App.IsAdmin) return true;
-        if (TryGetTrustedLauncher() == null)
+        if (TryGetRestartTarget() == null)
         {
             MessageBox.Show(
-                $"Для действия «{what}» нужны права администратора. Повышение прав доступно только для установленной версии Merno.",
+                $"Для действия «{what}» нужны права администратора. Не удалось найти исполняемый файл Merno.",
                 "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
@@ -58,11 +71,11 @@ internal static class Elevation
 
     public static void RestartAsAdmin()
     {
-        string? launcher = TryGetTrustedLauncher();
+        string? launcher = TryGetRestartTarget();
         if (launcher == null)
         {
             MessageBox.Show(
-                "Перезапуск с правами администратора доступен только для установленной версии Merno.",
+                "Не удалось определить исполняемый файл Merno для перезапуска с правами администратора.",
                 "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -90,6 +103,36 @@ internal static class Elevation
             MessageBox.Show("Запуск с правами администратора отменён или не удался.\n\n" + ex.Message,
                 "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    public static void RestartAsUser()
+    {
+        if (!App.IsAdmin) return;
+        string? launcher = TryGetRestartTarget();
+        if (launcher == null)
+        {
+            MessageBox.Show(
+                "Не удалось определить исполняемый файл Merno для перезапуска в обычном режиме.",
+                "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+        if (IsBusyCheck?.Invoke() == true)
+        {
+            MessageBox.Show(
+                "Сначала дождитесь завершения текущих задач, а затем выйдите из режима администратора.",
+                "Merno", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (Unelevated.RunAndWait(launcher, $"--updated {Environment.ProcessId}", 0, out int err))
+        {
+            App.ForceExit = true;
+            Application.Current?.Shutdown();
+            return;
+        }
+        string reason = err == Unelevated.ErrorElevationRequired
+            ? "UAC отключён в Windows — Проводник уже работает с правами администратора, поэтому запустить обычный процесс нельзя."
+            : $"Не удалось запустить Merno в обычном режиме (код {err}).";
+        MessageBox.Show(reason, "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     internal static PipeSecurity CreatePipeSecurity()

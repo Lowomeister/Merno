@@ -13,12 +13,15 @@ namespace Merno;
 public partial class MainWindow
 {
     private static readonly string[] UnSortOpts = { "по имени", "по размеру", "по дате установки" };
-    private static readonly string[] StartSortOpts = { "по имени", "сначала включённые", "сначала выключенные" };
 
     private void InitSorting()
     {
         InitSort(UnSort, UnSortOpts, () => _settings.SortUninstall, i => _settings.SortUninstall = i, RenderUninstall);
-        InitSort(StartSort, StartSortOpts, () => _settings.SortStartup, i => _settings.SortStartup = i, RenderStartup);
+        int startSort = Math.Clamp(_settings.SortStartup, 0, 3);
+        StartSortCat.IsChecked = startSort == 0;
+        StartSortAz.IsChecked = startSort == 1;
+        StartSortZa.IsChecked = startSort == 2;
+        StartSortStatus.IsChecked = startSort == 3;
         int unSort = Math.Clamp(_settings.SortUninstall, 0, 2);
         UnSortName.IsChecked = unSort == 0;
         UnSortSize.IsChecked = unSort == 1;

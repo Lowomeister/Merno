@@ -52,10 +52,8 @@ public partial class MainWindow
         PRec.Click += (_, _) => SetPreset(Catalog.Preset("recommended", _tweaks));
         PGame.Click += (_, _) => SetPreset(Catalog.Preset("gaming", _tweaks));
         PMin.Click += (_, _) => SetPreset(Catalog.Preset("recommended", _tweaks));
-        BtnTweakPresetRec.Click += (_, _) => SetPreset(Catalog.Preset("recommended", _tweaks));
-        BtnTweakPresetGame.Click += (_, _) => SetPreset(Catalog.Preset("gaming", _tweaks));
-        PSave.Click += (_, _) => SavePreset();
-        PLoad.Click += (_, _) => LoadPreset();
+        PSave.Click += (_, _) => ExportFirstRunPresetDialog();
+        PLoad.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: false), "Загрузка конфига");
         TweakMore.Click += (_, _) =>
         {
             var cm = TweakMore.ContextMenu;
@@ -437,7 +435,7 @@ public partial class MainWindow
             IsChecked = keep ? !applied : applied,
             ToolTip = applied && !t.CanRevert ? "Уже сделано. Отменить кнопкой нельзя" : null
         };
-        void Changed() { if (cb.IsChecked != applied) _tweakSel.Add(t.Id); else _tweakSel.Remove(t.Id); UpdateCount(); }
+        void Changed() { if (cb.IsChecked != applied) _tweakSel.Add(t.Id); else _tweakSel.Remove(t.Id); SyncTweakToFirstRun(t.Id, cb.IsChecked == true); UpdateCount(); }
         cb.Checked += (_, _) => Changed();
         cb.Unchecked += (_, _) => Changed();
 

@@ -200,12 +200,10 @@ public partial class MainWindow : Window
         AboutText.Text = $"Merno {App.Version}";
         Elevation.IsBusyCheck = () => HasActiveTasks;
         System.Windows.Controls.ToolTipService.SetShowOnDisabled(AdminLogin, true);
-        if (!App.IsAdmin)
-        {
-            AdminBanner.Visibility = Visibility.Visible;
-            AdminBannerText.Text = "Merno работает в обычном режиме: просмотр и настройки интерфейса доступны сразу, изменения Windows запрашивают права только на время задачи.";
-            AdminLogin.Visibility = Visibility.Collapsed;
-        }
+        System.Windows.Controls.ToolTipService.SetShowOnDisabled(BtnSettingsAdminToggle, true);
+        AdminLogin.Click += (_, _) => ToggleAdminMode();
+        BtnSettingsAdminToggle.Click += (_, _) => ToggleAdminMode();
+        SyncAdminModeUi();
         BuildLook();   // «Внешний вид» — после загрузки настроек, чтобы отметить выбранную тему
         SetSide(true, false);   // при каждом запуске меню развёрнуто; свернуть можно стрелкой на время работы
         InitUiScale(); Loaded += (_, _) => ApplyUiScale(resize: false);
@@ -577,11 +575,21 @@ public partial class MainWindow : Window
         _logStale = false;
     }
 
+    internal static string FormatLogUiLine(string line, DateTime time)
+    {
+        string body = line.Length > 600 ? line[..600] + " …" : line;
+        if (body.StartsWith("[+] ", StringComparison.Ordinal)) body = "+ " + body[4..];
+        else if (body.StartsWith("[!] ", StringComparison.Ordinal)) body = "! " + body[4..];
+        else if (body.StartsWith("[-] ", StringComparison.Ordinal)) body = "- " + body[4..];
+        else if (body.StartsWith("    ", StringComparison.Ordinal)) body = "  " + body[4..];
+        return $"{time:HH:mm:ss} {body}";
+    }
+
     private void OnLog(string line, LogLevel level)
     {
         // в окне — только последние LogKeep строк, каждая не длиннее 600 знаков; полный журнал — в файле.
         // Огромный текст в TextBox валил Merno при открытии «Журнала» («Не удаётся создать страницу для защиты стека»).
-        string shown = $"[{DateTime.Now:HH:mm:ss}] " + (line.Length > 600 ? line[..600] + " …" : line);
+        string shown = FormatLogUiLine(line, DateTime.Now);
         lock (_logLines)
         {
             _logLines.Enqueue(shown);
@@ -608,11 +616,59 @@ public partial class MainWindow : Window
 
     private bool HasActiveTasks => _busy || _qRunning || _winInstalling || _externalJobActive;
 
+    private void SyncAdminModeUi()
+    {
+        AdminBanner.Visibility = Visibility.Visible;
+        AdminLogin.Visibility = Visibility.Visible;
+        if (App.IsAdmin)
+        {
+            AdminBannerText.Text = "Merno работает от имени администратора. Выйти в обычный режим можно в «Настройках» или по кнопке справа.";
+            AdminLogin.Content = "Выйти из режима админа";
+            BtnSettingsAdminToggle.Content = "Выйти из режима админа";
+            SetAdminSub.Text = "Merno сейчас запущен с правами администратора. Вы можете вернуться в обычный режим.";
+        }
+        else
+        {
+            AdminBannerText.Text = "Merno работает в обычном режиме. Включить режим администратора можно в «Настройках» или по кнопке справа.";
+            AdminLogin.Content = "Войти в режим админа";
+            BtnSettingsAdminToggle.Content = "Войти в режим админа";
+            SetAdminSub.Text = "Merno сейчас работает в обычном режиме. Права администратора можно включить здесь или в нижней панели.";
+        }
+        UpdateAdminLoginEnabled();
+    }
+
+    private void ToggleAdminMode()
+    {
+        if (HasActiveTasks)
+        {
+            SetStatus("Сначала дождитесь завершения текущих задач");
+            return;
+        }
+        if (App.IsAdmin)
+        {
+            if (Ask("Перезапустить Merno в обычном режиме (без прав администратора)?",
+                    "Режим администратора", MessageBoxImage.Question, "Выйти из режима админа", "Отмена"))
+                Elevation.RestartAsUser();
+        }
+        else
+        {
+            if (Ask("Перезапустить Merno с правами администратора?",
+                    "Режим администратора", MessageBoxImage.Question, "Войти в режим админа", "Отмена"))
+                Elevation.RestartAsAdmin();
+        }
+    }
+
     private void UpdateAdminLoginEnabled()
     {
         bool blocked = HasActiveTasks;
+        string? tip = blocked ? "Сначала дождитесь завершения текущих задач" : null;
         AdminLogin.IsEnabled = !blocked;
-        AdminLogin.ToolTip = blocked ? "Сначала дождитесь завершения текущих задач" : null;
+        AdminLogin.ToolTip = tip;
+        if (BtnSettingsAdminToggle != null)
+        {
+            BtnSettingsAdminToggle.IsEnabled = !blocked;
+            BtnSettingsAdminToggle.ToolTip = tip;
+        }
     }
 
     private void SetBusy(bool busy, string? status = null)
@@ -1173,9 +1229,18 @@ public partial class MainWindow : Window
 
 
 
-    private static bool IsInside(DependencyObject el, DependencyObject parent)
+    private static bool IsInside(DependencyObject? el, DependencyObject parent)
     {
-        while (el != null) { if (el == parent) return true; el = VisualTreeHelper.GetParent(el); }
+        while (el != null)
+        {
+            if (el == parent) return true;
+            if (el is Visual || el is System.Windows.Media.Media3D.Visual3D)
+                el = VisualTreeHelper.GetParent(el);
+            else if (el is FrameworkContentElement fce)
+                el = fce.Parent ?? LogicalTreeHelper.GetParent(el);
+            else
+                el = LogicalTreeHelper.GetParent(el);
+        }
         return false;
     }
 

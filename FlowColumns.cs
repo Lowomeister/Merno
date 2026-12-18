@@ -106,8 +106,8 @@ public class FlowColumns : StackPanel
         return _forcedColumns switch
         {
             1 => 1,
-            2 => width < 520 ? 1 : 2,
-            3 => width < 500 ? 1 : width < 740 ? 2 : 3,
+            2 => width < 600 ? 1 : 2,
+            3 => width < 580 ? 1 : width < 920 ? 2 : 3,
             _ => Math.Max(1, Math.Min(2, (int)((width + Gap) / (MinColumnWidth + Gap))))
         };
     }
