@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 #nullable enable
@@ -31,7 +31,7 @@ public partial class MainWindow : Window
     private bool _busy, _ready;
     private System.Windows.Threading.DispatcherTimer? _cleanTotalTimer;
     private readonly List<Button> _actionButtons = new();
-    private Storyboard? _spin;
+    private Storyboard? _spin, _pulse;
     private AppSettings _settings = new();
     private bool _appsBuilt;
     private bool _tweaksBuilt, _cleanBuilt, _systemBuilt, _startupBuilt;
@@ -51,7 +51,7 @@ public partial class MainWindow : Window
         ("Диск и очистка", "Очистка временных файлов, кэша браузеров и системного мусора, а также анализ самых тяжёлых папок на диске."),
         ("Драйверы и система", "Автозагрузка, драйверы видеокарты и устройств, обновления Windows. Расширенный режим в «Настройках» открывает тонкие твики, контекстное меню и пакеты oem.inf."),
         ("Быстрый поиск", "Не помните, где что лежит? Нажмите сюда или Ctrl+K (Ctrl+F), чтобы найти нужный раздел, настройку, программу или окно Windows."),
-        ("Строка внизу", "Что Merno делает сейчас. Во время установки, очистки или обновления появляется полоска с делениями; нажмите на неё, чтобы увидеть список."),
+        ("Строка внизу", "Что Merno делает сейчас. Во время работы внизу видно, сколько уже сделано и сколько примерно осталось; нажмите на полоску, чтобы открыть список."),
         ("Справка и настройки", "В «Справке» собраны частые вопросы и обзор разделов. Рядом в «Настройках» — тема, расширенный режим, повтор обучения и вкладка «Связаться с нами» (Telegram и GitHub)."),
         ("Откат изменений", "Настройки, записи автозагрузки из реестра и лимит скорости можно вернуть как было. Очистку файлов и удалённые приложения вернуть нельзя."),
     };
@@ -691,20 +691,35 @@ public partial class MainWindow : Window
                 Storyboard.SetTargetProperty(a, new PropertyPath("RenderTransform.Angle"));
                 _spin.Children.Add(a);
             }
+            _pulse ??= new Storyboard { RepeatBehavior = RepeatBehavior.Forever };
+            if (_pulse.Children.Count == 0)
+            {
+                var growX = new DoubleAnimation(0.78, 1.24, TimeSpan.FromSeconds(1.45));
+                var growY = new DoubleAnimation(0.78, 1.24, TimeSpan.FromSeconds(1.45));
+                var fade = new DoubleAnimation(0.65, 0, TimeSpan.FromSeconds(1.45));
+                Storyboard.SetTarget(growX, BusyHalo); Storyboard.SetTargetProperty(growX, new PropertyPath("RenderTransform.ScaleX"));
+                Storyboard.SetTarget(growY, BusyHalo); Storyboard.SetTargetProperty(growY, new PropertyPath("RenderTransform.ScaleY"));
+                Storyboard.SetTarget(fade, BusyHalo); Storyboard.SetTargetProperty(fade, new PropertyPath("Opacity"));
+                _pulse.Children.Add(growX); _pulse.Children.Add(growY); _pulse.Children.Add(fade);
+            }
             _spin.Begin();
+            _pulse.Begin();
             SetStatus(status ?? "Работаю…", detectError: false);
+            OnBusyStarted(status ?? "Работаю…");
         }
         else
         {
             _spin?.Stop();
+            _pulse?.Stop();
+            OnBusyEnded();
             SetStatus(status ?? "Готово");
         }
         Cursor = busy ? System.Windows.Input.Cursors.AppStarting : null;
     }
 
     // ---------- строка состояния внизу ----------
-    // В покое — только кружок: зелёный — всё хорошо, жёлтый — есть советы, красный — проблема или ошибка.
-    // Если что-то не так, рядом с кружком написано что. Пока Merno работает — пишет, что делает;
+    // В покое — кружок и короткое состояние: зелёный — всё хорошо, жёлтый — есть советы, красный — проблема или ошибка.
+    // Пока Merno работает — пишет, что делает, а справа показывает ход и ETA;
     // после действия итог висит 10 секунд и исчезает. Ошибка висит, пока не начнётся следующее действие или по ней не нажмут.
     private const int StatusHoldSec = 10;
     private System.Windows.Threading.DispatcherTimer? _statusTimer;
@@ -755,12 +770,12 @@ public partial class MainWindow : Window
     private void ShowIdle()
     {
         _statusTimer?.Stop();
-        if (_busy) return;
+        if (HasActiveTasks) return;
         StatusDot.Visibility = Visibility.Visible;
         if (_error != null) { StatusDot.Fill = B("Bad"); Status.Text = _error; Status.Foreground = B("Bad"); Status.ToolTip = "Нажмите, чтобы скрыть"; return; }
         var w = WorstHealth();
         StatusDot.Fill = HealthBrush();
-        Status.Text = w.Sev > 0 ? w.Text : "";
+        Status.Text = w.Sev > 0 ? w.Text : "Готово к работе";
         Status.Foreground = w.Sev >= 2 ? B("Bad") : w.Sev == 1 ? B("Warn") : B("Sub");
         Status.ToolTip = w.Sev > 0 ? "Подробнее на «Главной»" : null;
     }
@@ -768,7 +783,7 @@ public partial class MainWindow : Window
     /// <summary>Нажатие на строку состояния: ошибку — скрыть, проблему — показать на «Главной».</summary>
     private void OnStatusClick()
     {
-        if (_busy) return;
+        if (HasActiveTasks) return;
         if (_error != null) { _error = null; ShowIdle(); return; }
         if (WorstHealth().Sev > 0) ShowPageByName("PageHome");
     }

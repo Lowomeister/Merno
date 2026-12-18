@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 #nullable enable
@@ -11,7 +11,7 @@ namespace Merno.Core;
 
 public class InstalledApp
 {
-    public string Name = "", Publisher = "", Version = "", Size = "", UninstallCmd = "", Source = "";
+    public string Name = "", Publisher = "", Version = "", Size = "", UninstallCmd = "", QuietUninstallCmd = "", Source = "";
     /// <summary>Полное имя пакета для приложений Windows; null — обычная программа.</summary>
     public string? AppxName;
     public string? RegistryPath;
@@ -38,6 +38,12 @@ public class BuiltinApp
     public string Name = "", Desc = "";
     /// <summary>Удаляется готовой настройкой из Tweaks.cs (Edge, OneDrive) — только в расширенном режиме.</summary>
     public string? TweakId;
+    /// <summary>Id пакета winget, которым приложение можно вернуть после удаления. null — вернуть можно только вручную.</summary>
+    public string? RestoreWingetId;
+    /// <summary>Id товара Microsoft Store для значка, когда пакет не установлен и локального логотипа нет.</summary>
+    public string? IconStoreId;
+    /// <summary>Сайт для запасного значка, если приложения нет в Microsoft Store (например, Edge).</summary>
+    public string? IconUrl;
     /// <summary>Сильное предупреждение (красным) перед удалением.</summary>
     public string? Danger;
 }
@@ -63,6 +69,18 @@ public static class Uninstall
         "NVIDIA Graphics Driver", "NVIDIA PhysX", "Realtek", "Intel(R) Chipset", "AMD Chipset", "AMD Software"
     };
     static bool IsKeptDesktop(string s) => KeepDesktop.Any(k => s.Contains(k, StringComparison.OrdinalIgnoreCase));
+
+    // Служебные пакеты Windows, которые не входят в Builtin и не показываются в каталоге Store,
+    // но и удалять их обычному человеку нельзя: языковой пакет, компоненты ввода, среды WinAppRuntime,
+    // зависимости Xbox/Store-игр и служебные расширения. Раньше они попадали в общий список «Удалить».
+    static readonly string[] KeepAppx =
+    {
+        "Microsoft.LanguageExperiencePack", "Microsoft.Ink.Handwriting", "Microsoft.ApplicationCompatibilityEnhancements",
+        "MicrosoftWindows.CrossDevice", "Microsoft.WinAppRuntime", "MicrosoftCorporationII.WinAppRuntime",
+        "Microsoft.WidgetsPlatformRuntime", "Microsoft.XboxIdentityProvider", "Microsoft.Xbox.TCUI",
+        "Microsoft.AVCEncoderVideoExtension", "Microsoft.HEVCVideoExtension"
+    };
+    internal static bool IsProtectedAppx(string s) => IsKept(s) || KeepAppx.Any(k => s.StartsWith(k, StringComparison.OrdinalIgnoreCase));
 
     public static string Size(long b) => b <= 0 ? "" : b >= 1L << 30 ? $"{b / (double)(1L << 30):0.#} ГБ" : $"{Math.Max(1, b >> 20)} МБ";
 
@@ -401,7 +419,8 @@ public static class Uninstall
                     {
                         RegistryPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + sub, RegistryHive = hive, RegistryView = view,
                         Name = name.Trim(), Publisher = (k.GetValue("Publisher") as string ?? "").Trim(), Version = k.GetValue("DisplayVersion") as string ?? "",
-                        UninstallCmd = cmd, Bytes = bytes, Size = Size(bytes), Source = "Программа", InstallDate = date,
+                        UninstallCmd = cmd, QuietUninstallCmd = (k.GetValue("QuietUninstallString") as string) ?? "",
+                        Bytes = bytes, Size = Size(bytes), Source = "Программа", InstallDate = date,
                         Icon = ResolveProgramIcon(rawIcon, cmd, dir, name.Trim()),
                         System = name.StartsWith("Merno", StringComparison.OrdinalIgnoreCase) || IsKept(name) || IsKeptDesktop(name),
                         PerUser = hive == RegistryHive.CurrentUser,
@@ -449,7 +468,7 @@ public static class Uninstall
                     var icon = FileIcons.AppxLogo(dir, g("Sq")) ?? FileIcons.AppxLogo(dir, g("Logo"));
                     if (icon == null && !string.IsNullOrEmpty(pfn) && !string.IsNullOrEmpty(appId))
                         icon = $"shell:AppsFolder\\{pfn}!{appId}";
-                    res.Add(new InstalledApp { Name = nice, Publisher = cn, Version = "", AppxName = g("PackageFullName"), Pkg = n, Source = "Приложение Windows", System = IsKept(n),
+                    res.Add(new InstalledApp { Name = nice, Publisher = cn, Version = "", AppxName = g("PackageFullName"), Pkg = n, Source = "Приложение Windows", System = IsProtectedAppx(n),
                                               Icon = icon });
                 }
             }
@@ -468,27 +487,27 @@ public static class Uninstall
     // Магазин, App Installer, Калькулятор, Фотографии, Терминал, Блокнот, Ножницы, Параметры, Безопасность и фреймворки сюда не входят никогда.
     public static readonly BuiltinApp[] Builtin =
     {
-        new() { Pkgs = new[] { "Microsoft.549981C3F5F10" }, Name = "Cortana", Desc = "Старый голосовой помощник. В России почти не работает." },
+        new() { Pkgs = new[] { "Microsoft.549981C3F5F10" }, IconStoreId = "9NFFX4SZZ23L", Name = "Cortana", Desc = "Старый голосовой помощник. В России почти не работает." },
         new() { Pkgs = new[] { "Microsoft.Copilot", "Microsoft.Windows.Ai.Copilot.Provider" }, Name = "Copilot", Desc = "Чат-помощник с ИИ от Microsoft." },
         new() { Pkgs = new[] { "Microsoft.GamingApp", "Microsoft.XboxApp" }, Name = "Xbox", Desc = "Без него не запустятся игры из Game Pass." },
         new() { Pkgs = new[] { "Microsoft.XboxGamingOverlay", "Microsoft.XboxGameOverlay" }, Name = "Xbox Game Bar", Desc = "Панель по Win+G: запись экрана и счётчик кадров." },
-        new() { Pkgs = new[] { "Microsoft.XboxSpeechToTextOverlay" }, Name = "Xbox: голос в текст", Desc = "Субтитры голосового чата в играх Xbox." },
+        new() { Pkgs = new[] { "Microsoft.XboxSpeechToTextOverlay" }, IconStoreId = "9MV0B5HZVK9Z", Name = "Xbox: голос в текст", Desc = "Субтитры голосового чата в играх Xbox." },
         new() { Pkgs = new[] { "Microsoft.BingNews" }, Name = "Новости", Desc = "Лента новостей Microsoft Start." },
         new() { Pkgs = new[] { "Microsoft.BingWeather" }, Name = "Погода", Desc = "Прогноз погоды от MSN." },
-        new() { Pkgs = new[] { "Microsoft.BingSearch" }, Name = "Поиск Bing", Desc = "Поиск Bing в меню «Пуск» и на панели задач." },
-        new() { Pkgs = new[] { "Microsoft.Getstarted" }, Name = "Советы", Desc = "Подсказки «Начало работы» с Windows." },
+        new() { Pkgs = new[] { "Microsoft.BingSearch" }, IconUrl = "https://www.bing.com", Name = "Поиск Bing", Desc = "Поиск Bing в меню «Пуск» и на панели задач." },
+        new() { Pkgs = new[] { "Microsoft.Getstarted" }, IconStoreId = "9WZDNCRDTBJJ", Name = "Советы", Desc = "Подсказки «Начало работы» с Windows." },
         new() { Pkgs = new[] { "Microsoft.WindowsFeedbackHub" }, Name = "Центр отзывов", Desc = "Отправка отзывов и ошибок в Microsoft." },
-        new() { Pkgs = new[] { "Microsoft.MixedReality.Portal" }, Name = "Портал смешанной реальности", Desc = "Нужен только для очков виртуальной реальности." },
-        new() { Pkgs = new[] { "Microsoft.People" }, Name = "Люди", Desc = "Старая адресная книга Windows." },
+        new() { Pkgs = new[] { "Microsoft.MixedReality.Portal" }, IconStoreId = "9NG1H8B3ZC7M", Name = "Портал смешанной реальности", Desc = "Нужен только для очков виртуальной реальности." },
+        new() { Pkgs = new[] { "Microsoft.People" }, IconStoreId = "9NBLGGH10PG8", Name = "Люди", Desc = "Старая адресная книга Windows." },
         new() { Pkgs = new[] { "Microsoft.WindowsMaps" }, Name = "Карты", Desc = "Карты Microsoft (Bing)." },
         new() { Pkgs = new[] { "Microsoft.MicrosoftSolitaireCollection" }, Name = "Пасьянсы", Desc = "Солитер, Паук и другие пасьянсы с рекламой." },
         new() { Pkgs = new[] { "Clipchamp.Clipchamp" }, Name = "Clipchamp", Desc = "Онлайн-видеоредактор Microsoft." },
-        new() { Pkgs = new[] { "microsoft.windowscommunicationsapps" }, Name = "Почта и Календарь", Desc = "Старые приложения «Почта» и «Календарь»." },
-        new() { Pkgs = new[] { "Microsoft.SkypeApp" }, Name = "Skype", Desc = "Мессенджер Skype (Microsoft его закрыла)." },
+        new() { Pkgs = new[] { "microsoft.windowscommunicationsapps" }, IconStoreId = "9WZDNCRFHVQM", Name = "Почта и Календарь", Desc = "Старые приложения «Почта» и «Календарь»." },
+        new() { Pkgs = new[] { "Microsoft.SkypeApp" }, IconStoreId = "9WZDNCRFJ364", Name = "Skype", Desc = "Мессенджер Skype (Microsoft его закрыла)." },
         new() { Pkgs = new[] { "Microsoft.YourPhone" }, Name = "Связь с телефоном", Desc = "Уведомления и звонки с телефона на компьютере." },
-        new() { Pkgs = new[] { "Microsoft.Microsoft3DViewer" }, Name = "Средство 3D-просмотра", Desc = "Просмотр 3D-моделей." },
-        new() { Pkgs = new[] { "Microsoft.MSPaint" }, Name = "Paint 3D", Desc = "Редактор 3D-рисунков. Обычный Paint остаётся." },
-        new() { Pkgs = new[] { "Microsoft.Office.OneNote" }, Name = "OneNote для Windows 10", Desc = "Старая версия заметок OneNote." },
+        new() { Pkgs = new[] { "Microsoft.Microsoft3DViewer" }, IconStoreId = "9NBLGGH42THS", Name = "Средство 3D-просмотра", Desc = "Просмотр 3D-моделей." },
+        new() { Pkgs = new[] { "Microsoft.MSPaint" }, IconStoreId = "9NBLGGH5FV99", Name = "Paint 3D", Desc = "Редактор 3D-рисунков. Обычный Paint остаётся." },
+        new() { Pkgs = new[] { "Microsoft.Office.OneNote" }, IconStoreId = "9WZDNCRFHVJL", Name = "OneNote для Windows 10", Desc = "Старая версия заметок OneNote." },
         new() { Pkgs = new[] { "MicrosoftTeams", "MSTeams" }, Name = "Teams", Desc = "Чат и звонки Microsoft Teams." },
         new() { Pkgs = new[] { "Microsoft.OutlookForWindows" }, Name = "Outlook (новый)", Desc = "Почта Microsoft. Если пользуетесь почтой в браузере или другой программе, это приложение не нужно." },
         new() { Pkgs = new[] { "Microsoft.Todos" }, Name = "Microsoft To Do", Desc = "Списки дел Microsoft." },
@@ -497,18 +516,18 @@ public static class Uninstall
         new() { Pkgs = new[] { "Microsoft.WindowsSoundRecorder" }, Name = "Звукозапись", Desc = "Запись звука с микрофона." },
         new() { Pkgs = new[] { "MicrosoftCorporationII.QuickAssist" }, Name = "Быстрая помощь", Desc = "Удалённая помощь через интернет. Ею часто пользуются мошенники." },
         new() { Pkgs = new[] { "Microsoft.GetHelp" }, Name = "Техническая поддержка", Desc = "Чат поддержки Microsoft." },
-        new() { Pkgs = new[] { "MicrosoftCorporationII.MicrosoftFamily" }, Name = "Семья Microsoft", Desc = "Родительский контроль через учётную запись Microsoft." },
-        new() { Pkgs = new[] { "Microsoft.Windows.DevHome" }, Name = "Dev Home", Desc = "Панель для программистов." },
+        new() { Pkgs = new[] { "MicrosoftCorporationII.MicrosoftFamily" }, IconStoreId = "9PDJDJS743XF", Name = "Семья Microsoft", Desc = "Родительский контроль через учётную запись Microsoft." },
+        new() { Pkgs = new[] { "Microsoft.Windows.DevHome" }, IconStoreId = "9NZCC27PR6N6", Name = "Dev Home", Desc = "Панель для программистов." },
         new() { Pkgs = new[] { "Microsoft.MicrosoftJournal" }, Name = "Журнал Microsoft", Desc = "Рукописные заметки для пера." },
-        new() { Pkgs = new[] { "Microsoft.BingFinance", "Microsoft.BingSports" }, Name = "Финансы и Спорт", Desc = "Старые приложения MSN." },
-        new() { Pkgs = new[] { "Microsoft.Wallet" }, Name = "Кошелёк Microsoft", Desc = "Платежи Microsoft. В России не работает." },
+        new() { Pkgs = new[] { "Microsoft.BingFinance", "Microsoft.BingSports" }, IconStoreId = "9WZDNCRFHV4V", Name = "Финансы и Спорт", Desc = "Старые приложения MSN." },
+        new() { Pkgs = new[] { "Microsoft.Wallet" }, IconStoreId = "9NBLGGGZLM1P", Name = "Кошелёк Microsoft", Desc = "Платежи Microsoft. В России не работает." },
         new() { Pkgs = new[] { "Microsoft.ZuneMusic" }, Name = "Groove / Медиаплеер", Desc = "Музыкальный плеер Microsoft. Видео и музыку можно открывать другим плеером." },
         new() { Pkgs = new[] { "Microsoft.ZuneVideo" }, Name = "Кино и ТВ", Desc = "Старый видеоплеер Microsoft." },
         new() { Pkgs = new[] { "Microsoft.MicrosoftOfficeHub" }, Name = "Microsoft 365 (Office)", Desc = "Реклама подписки Office. Сам Office останется." },
         new() { Pkgs = new[] { "Microsoft.PowerAutomateDesktop" }, Name = "Power Automate", Desc = "Автоматизация для опытных. Обычно не нужна." },
-        new() { TweakId = "edge_remove", Name = "Microsoft Edge", Desc = "Браузер Microsoft. Пароли и закладки заранее перенесите в новый браузер.",
+        new() { TweakId = "edge_remove", RestoreWingetId = "Microsoft.Edge", IconUrl = "https://www.microsoft.com/edge", Name = "Microsoft Edge", Desc = "Браузер Microsoft. Пароли и закладки заранее перенесите в новый браузер.",
                 Danger = "Могут перестать работать виджеты, новый Outlook и Teams. Сначала поставьте другой браузер. Вернуть Edge можно с сайта microsoft.com/edge." },
-        new() { TweakId = "onedrive", Name = "OneDrive", Desc = "Облачное хранилище Microsoft.",
+        new() { TweakId = "onedrive", RestoreWingetId = "Microsoft.OneDrive", IconStoreId = "9WZDNCRFJ1P3", Name = "OneDrive", Desc = "Облачное хранилище Microsoft.",
                 Danger = "Файлы, которые лежат только в облаке, станут недоступны с этого компьютера. Сначала скачайте нужные." },
     };
 
@@ -526,6 +545,68 @@ public static class Uninstall
     public static List<InstalledApp> PackagesOf(BuiltinApp b, IEnumerable<InstalledApp> installed) =>
         installed.Where(a => a.AppxName != null && a.Pkg != null && !a.System && !IsKept(a.Pkg)
                              && b.Pkgs.Any(p => a.Pkg.Equals(p, StringComparison.OrdinalIgnoreCase))).ToList();
+
+    /// <summary>Короткие имена Appx-пакетов из match каталога: «appx:Microsoft.WindowsNotepad|…» → имена без префикса.</summary>
+    internal static string[] AppxNamesFromMatch(string? match)
+    {
+        if (string.IsNullOrWhiteSpace(match)) return Array.Empty<string>();
+        var value = match.Trim();
+        if (!value.StartsWith("appx:", StringComparison.OrdinalIgnoreCase)) return Array.Empty<string>();
+        return value[5..].Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    /// <summary>Совпадает ли запись Appx с коротким именем пакета. PackageFullName = Name_Version_Architecture__PublisherId.</summary>
+    internal static bool AppxPackageMatches(string packageName, string? pkg, string? packageFullName)
+    {
+        if (string.IsNullOrWhiteSpace(packageName)) return false;
+        var name = packageName.Trim();
+        if (!string.IsNullOrWhiteSpace(pkg) && pkg.Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.IsNullOrWhiteSpace(packageFullName)) return false;
+        return packageFullName.Equals(name, StringComparison.OrdinalIgnoreCase)
+               || packageFullName.StartsWith(name + "_", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Установлено ли приложение из каталога Store. match хранит имена с префиксом appx:,
+    /// а список пакетов — без него, поэтому сравниваем короткие имена, а не строки целиком.
+    /// knownNames — полный список Get-AppxPackage (включая защищённые и неудаляемые пакеты);
+    /// removable — запасной список Uninstall.List, если полный получить не удалось.</summary>
+    internal static bool StoreAppInstalled(AppItem? a, IEnumerable<InstalledApp> removable, IEnumerable<string>? knownNames = null)
+    {
+        if (a == null) return false;
+        if (!string.IsNullOrWhiteSpace(a.match))
+        {
+            var names = AppxNamesFromMatch(a.match);
+            if (names.Length > 0)
+            {
+                if (knownNames != null)
+                {
+                    var known = knownNames as HashSet<string>;
+                    if (known == null || !known.Comparer.Equals(StringComparer.OrdinalIgnoreCase))
+                        known = new HashSet<string>(knownNames, StringComparer.OrdinalIgnoreCase);
+                    return names.Any(known.Contains);
+                }
+                return removable.Any(u => u.AppxName != null && names.Any(n => AppxPackageMatches(n, u.Pkg, u.AppxName)));
+            }
+            return removable.Any(u => u.AppxName != null &&
+                ((u.Pkg ?? "").Contains(a.match, StringComparison.OrdinalIgnoreCase) ||
+                 (u.AppxName ?? "").Contains(a.match, StringComparison.OrdinalIgnoreCase)));
+        }
+        return removable.Any(u => string.Equals(u.Name, a.name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Установлено ли встроенное приложение. Если известен полный список пакетов, он точнее отфильтрованного
+    /// списка удаляемых приложений: иначе установленное, но защищённое приложение выглядело бы удалённым.</summary>
+    internal static bool BuiltinInstalled(BuiltinApp b, IEnumerable<InstalledApp> removable, IEnumerable<string>? knownNames = null)
+    {
+        if (knownNames != null)
+        {
+            var known = knownNames as HashSet<string>;
+            if (known == null || !known.Comparer.Equals(StringComparer.OrdinalIgnoreCase))
+                known = new HashSet<string>(knownNames, StringComparer.OrdinalIgnoreCase);
+            return b.Pkgs.Any(known.Contains);
+        }
+        return PackagesOf(b, removable).Count > 0;
+    }
 
     /// <summary>Builds a non-admin elevation job for removing builtin Windows apps (tweaks and all Appx package names).</summary>
     internal static ElevatedJob BuildRemoveBuiltinJob(IEnumerable<BuiltinApp>? items, Func<string, bool>? needsRestorePoint = null)
@@ -546,7 +627,7 @@ public static class Uninstall
 
     /// <summary>Удаляет встроенное приложение для текущего пользователя (все его пакеты).</summary>
     public static (bool Ok, string? Error) RemoveBuiltin(BuiltinApp b, IEnumerable<InstalledApp> installed) =>
-        RemoveBuiltinPackages(PackagesOf(b, installed), Remove);
+        RemoveBuiltinPackages(PackagesOf(b, installed), a => Remove(a));
 
     /// <summary>Removes each resolved builtin package and invalidates the Appx cache when at least one succeeds.</summary>
     internal static (bool Ok, string? Error) RemoveBuiltinPackages(
@@ -568,8 +649,10 @@ public static class Uninstall
         return err == null ? (true, null) : (false, err);
     }
 
-    /// <summary>Запущенные процессы, которые мешают удалить программу. Пусто — программа не запущена.</summary>
-    public static List<Process> RunningFor(string name, string? id = null, string? match = null)
+    /// <summary>Запущенные процессы, которые мешают удалить программу. Пусто — программа не запущена.
+    /// dir — папка установленной программы: процесс из неё считается её процессом, даже если имя exe
+    /// не совпадает с названием (OBS → obs64, HWiNFO → HWiNFO64, CPU-Z → cpuz_x64 и т. п.).</summary>
+    public static List<Process> RunningFor(string name, string? id = null, string? match = null, string? dir = null)
     {
         var tokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Add(string s)
@@ -583,13 +666,24 @@ public static class Uninstall
                 Add(part.Contains('.') ? part[(part.LastIndexOf('.') + 1)..] : part);
         if (!string.IsNullOrEmpty(match) && !match.Contains(':'))
             foreach (var part in match.Split('|', StringSplitOptions.RemoveEmptyEntries)) Add(part);
-        if (tokens.Count == 0) return new();
 
         // у известных программ имя процесса не совпадает с названием
         var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var t in tokens)
             if (ProcessAliasesNorm.TryGetValue(t, out var alias))
                 foreach (var a in alias.Split('|', StringSplitOptions.RemoveEmptyEntries)) aliases.Add(Norm(a));
+
+        string? dirPrefix = null;
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            try
+            {
+                string full = Path.GetFullPath(dir.Trim().TrimEnd('\\', '/'));
+                if (full.Length > 3) dirPrefix = full.TrimEnd('\\') + "\\";
+            }
+            catch { }
+        }
+        if (tokens.Count == 0 && dirPrefix == null) return new();
 
         var res = new List<Process>();
         foreach (var p in Process.GetProcesses())
@@ -600,7 +694,7 @@ public static class Uninstall
                 if (p.Id == Environment.ProcessId) continue;
                 var n = Norm(p.ProcessName);
                 if (n.Length < 3) continue;
-                keep = aliases.Contains(n) || tokens.Any(t => n == t);
+                keep = aliases.Contains(n) || tokens.Any(t => n == t) || (dirPrefix != null && ProcessInsideDirectory(p, dirPrefix));
                 if (keep) res.Add(p);
             }
             catch { }
@@ -613,6 +707,17 @@ public static class Uninstall
         return res.OrderBy(p => { try { return p.ProcessName; } catch { return ""; } }, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
+    private static bool ProcessInsideDirectory(Process p, string dirPrefix)
+    {
+        try
+        {
+            string? exe = p.MainModule?.FileName;
+            if (string.IsNullOrWhiteSpace(exe) || !Path.IsPathFullyQualified(exe)) return false;
+            return Path.GetFullPath(exe).StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }   // чужой/повышенный процесс может не отдавать MainModule — не наше дело
+    }
+
     /// <summary>Закрывает процессы перед удалением. true — всё закрыто.</summary>
     public static bool CloseAll(IEnumerable<Process> processes)
     {
@@ -622,9 +727,10 @@ public static class Uninstall
             try
             {
                 if (p.HasExited) continue;
-                // Есть окно: просим закрыться и ждём. Не закрылась (например, спрашивает «Сохранить изменения?»):
-                // не убиваем, иначе пропадёт несохранённое; человек закроет сам.
-                if (p.CloseMainWindow()) { if (!p.WaitForExit(10_000)) ok = false; continue; }
+                // Есть окно: сначала просим закрыться по-хорошему. Не закрылась за 5 секунд
+                // (сворачивается в трей, ждёт подтверждения, зависла) — человек уже нажал «Закрыть и продолжить»,
+                // поэтому завершаем только сам процесс, без дочерних: иначе удаление снова упиралось бы в «не закрылась».
+                if (p.CloseMainWindow() && p.WaitForExit(5_000)) continue;
                 // Окна нет (программа в трее, например Everything): человек уже согласился «Закрыть и продолжить», завершаем.
                 // Только сам процесс, без дочерних: из программы в трее могут быть запущены игры и документы.
                 p.Kill();
@@ -686,11 +792,34 @@ public static class Uninstall
     static readonly Dictionary<string, string> ProcessAliasesNorm =
         ProcessAliases.ToDictionary(kv => Norm(kv.Key), kv => kv.Value, StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>Запущенные процессы программы из каталога Merno.</summary>
-    public static List<Process> RunningFor(AppItem? a) => a == null ? new() : RunningFor(a.name, a.winget, a.match);
+    /// <summary>Запущенные процессы программы из каталога Merno. Если список установленного уже есть в памяти,
+    /// дополнительно сверяем процессы с папками подходящих установленных записей (OBS → obs64.exe и т. п.).</summary>
+    public static List<Process> RunningFor(AppItem? a)
+    {
+        if (a == null) return new();
+        var list = RunningFor(a.name, a.winget, a.match);
+        try
+        {
+            var known = TryGetCachedList();
+            if (known != null)
+            {
+                foreach (var u in known.Where(u => u.AppxName == null && !string.IsNullOrWhiteSpace(u.Dir) &&
+                                                    Apps.UninstallRegistryMatches(a, u.Name, u.Version)))
+                {
+                    foreach (var p in RunningFor(a.name, a.winget, a.match, u.Dir))
+                    {
+                        if (list.Any(x => { try { return x.Id == p.Id; } catch { return false; } })) { p.Dispose(); continue; }
+                        list.Add(p);
+                    }
+                }
+            }
+        }
+        catch { }
+        return list.OrderBy(p => { try { return p.ProcessName; } catch { return ""; } }, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
 
     /// <summary>Запущенные процессы установленной программы.</summary>
-    public static List<Process> RunningFor(InstalledApp? a) => a == null ? new() : RunningFor(a.Name, a.Pkg, null);
+    public static List<Process> RunningFor(InstalledApp? a) => a == null ? new() : RunningFor(a.Name, a.Pkg, null, a.Dir);
 
     /// <summary>Идёт ли ещё программа удаления, запущенная после started: копии Inno (unins*), NSIS (Au_, Un_*), InstallShield (_iu14D2N).</summary>
     static bool UninstallerRunning(DateTime started)
@@ -700,15 +829,22 @@ public static class Uninstall
             try
             {
                 var n = pr.ProcessName;
-                bool like = n.StartsWith("unins", StringComparison.OrdinalIgnoreCase) || n.StartsWith("Au_", StringComparison.OrdinalIgnoreCase)
-                         || n.StartsWith("Un_", StringComparison.OrdinalIgnoreCase) || n.Equals("_iu14D2N", StringComparison.OrdinalIgnoreCase)
-                         || n.StartsWith("uninstall", StringComparison.OrdinalIgnoreCase);
-                if (like && pr.StartTime >= started.AddSeconds(-2)) return true;
+                if (LooksLikeUninstaller(n) && pr.StartTime >= started.AddSeconds(-2)) return true;
             }
             catch (Exception ex) { Log.Warn("Список приложений Windows: " + ex.Message); }
             finally { pr.Dispose(); }
         }
         return false;
+    }
+
+    /// <summary>Имя файла/процесса похоже на штатный удалятор (unins000, uninstall, Au_, Un_, _iu14D2N).</summary>
+    internal static bool LooksLikeUninstaller(string? nameOrProcess)
+    {
+        if (string.IsNullOrWhiteSpace(nameOrProcess)) return false;
+        var n = Path.GetFileNameWithoutExtension(nameOrProcess.Trim());
+        return n.StartsWith("unins", StringComparison.OrdinalIgnoreCase) || n.StartsWith("uninstall", StringComparison.OrdinalIgnoreCase)
+            || n.StartsWith("Au_", StringComparison.OrdinalIgnoreCase) || n.StartsWith("Un_", StringComparison.OrdinalIgnoreCase)
+            || n.Equals("_iu14D2N", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -807,6 +943,112 @@ public static class Uninstall
     internal static bool IsMsiExec(string cmd) => System.Text.RegularExpressions.Regex.IsMatch(cmd ?? "",
         @"^\s*(?:""[^""]*msiexec(?:\.exe)?""|msiexec(?:\.exe)?)\s", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+    internal enum UninstallerFamily { Unknown, Msi, InnoSetup, Nsis, Squirrel }
+
+    /// <summary>Семейство установщика по имени/метаданным файла. Нужно только для выбора тихих ключей.</summary>
+    internal static UninstallerFamily DetectUninstallerFamily(string exe, string args)
+    {
+        try
+        {
+            var name = Path.GetFileName(exe);
+            if (name.Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase) || name.Equals("msiexec", StringComparison.OrdinalIgnoreCase))
+                return UninstallerFamily.Msi;
+            if (name.Equals("Update.exe", StringComparison.OrdinalIgnoreCase) && (args ?? "").Contains("--uninstall", StringComparison.OrdinalIgnoreCase))
+                return UninstallerFamily.Squirrel;
+
+            var info = FileVersionInfo.GetVersionInfo(exe);
+            var identity = string.Join(" ", info.CompanyName, info.ProductName, info.FileDescription, info.OriginalFilename, info.InternalName);
+            if (identity.Contains("Inno Setup", StringComparison.OrdinalIgnoreCase) || identity.Contains("jrsoftware", StringComparison.OrdinalIgnoreCase))
+                return UninstallerFamily.InnoSetup;
+            var stem = Path.GetFileNameWithoutExtension(exe);
+            // Inno Setup кладёт рядом unins000.dat; его же сигнатура есть в самом файле.
+            // У NSIS в файле есть сигнатура Nullsoft/NSIS, а у самописного uninstall.exe (Spotify, StartAllBack)
+            // её нет: дописывать ему чужие ключи (/S) нельзя — раньше семейство угадывалось по одному имени «uninstall.exe».
+            if ((LooksLikeUninstaller(stem) && File.Exists(Path.ChangeExtension(exe, ".dat"))) ||
+                ContainsInstallerMarker(exe, "Inno Setup", "InnoSetup", "jrsoftware"))
+                return UninstallerFamily.InnoSetup;
+            if (identity.Contains("NSIS", StringComparison.OrdinalIgnoreCase) || identity.Contains("Nullsoft", StringComparison.OrdinalIgnoreCase) ||
+                ContainsInstallerMarker(exe, "Nullsoft", "NSIS"))
+                return UninstallerFamily.Nsis;
+            // Временные копии NSIS: Au_*.exe, Un_*.exe и _iu14D2N.tmp.
+            if (stem.StartsWith("Au_", StringComparison.OrdinalIgnoreCase) || stem.StartsWith("Un_", StringComparison.OrdinalIgnoreCase) ||
+                stem.Equals("_iu14D2N", StringComparison.OrdinalIgnoreCase))
+                return UninstallerFamily.Nsis;
+        }
+        catch { }
+        return UninstallerFamily.Unknown;
+    }
+
+    /// <summary>Ищет сигнатуру установщика в первых 8 МБ файла (ASCII и UTF-16). Нужно только для выбора ключей.</summary>
+    private static bool ContainsInstallerMarker(string exe, params string[] markers)
+    {
+        try
+        {
+            using var fs = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            int size = (int)Math.Min(fs.Length, 8L * 1024 * 1024);
+            if (size <= 0) return false;
+            var buf = new byte[size];
+            int read = 0;
+            while (read < size)
+            {
+                int n = fs.Read(buf, read, size - read);
+                if (n <= 0) break;
+                read += n;
+            }
+            string ascii = System.Text.Encoding.ASCII.GetString(buf, 0, read);
+            string wide = System.Text.Encoding.Unicode.GetString(buf, 0, read & ~1);
+            foreach (var m in markers)
+                if (ascii.Contains(m, StringComparison.OrdinalIgnoreCase) || wide.Contains(m, StringComparison.OrdinalIgnoreCase))
+                    return true;
+        }
+        catch { }
+        return false;
+    }
+
+    /// <summary>Дописывает тихие ключи для известного семейства. Уже заданные ключи не дублируются.</summary>
+    internal static string AddSilentArguments(UninstallerFamily family, string args)
+    {
+        args = (args ?? "").Trim();
+        string extra = "";
+        switch (family)
+        {
+            case UninstallerFamily.Msi:
+                if (!System.Text.RegularExpressions.Regex.IsMatch(args, @"(?:^|\s)/q(?:uiet|[nbfr])?(?=\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    extra += " /qn";
+                if (!System.Text.RegularExpressions.Regex.IsMatch(args, @"(?:^|\s)/norestart(?=\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    extra += " /norestart";
+                break;
+            case UninstallerFamily.InnoSetup:
+                // /SILENT у Inno всё ещё показывает окно хода установки; /VERYSILENT — полностью без окон.
+                args = System.Text.RegularExpressions.Regex.Replace(args,
+                    @"(?<!\S)/SILENT(?=\s|$)", "/VERYSILENT", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!System.Text.RegularExpressions.Regex.IsMatch(args, @"(?:^|\s)/VERYSILENT(?=\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    extra += " /VERYSILENT";
+                if (!System.Text.RegularExpressions.Regex.IsMatch(args, @"(?:^|\s)/SUPPRESSMSGBOXES(?=\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    extra += " /SUPPRESSMSGBOXES";
+                if (!System.Text.RegularExpressions.Regex.IsMatch(args, @"(?:^|\s)/NORESTART(?=\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    extra += " /NORESTART";
+                break;
+            case UninstallerFamily.Nsis:
+                if (!System.Text.RegularExpressions.Regex.IsMatch(args, @"(?:^|\s)/S(?=\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    extra = " /S";
+                break;
+            case UninstallerFamily.Squirrel:
+                if (!System.Text.RegularExpressions.Regex.IsMatch(args, @"(?:^|\s)(?:--silent|-s)(?=\s|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    extra = " --silent";
+                break;
+        }
+        return extra.Length == 0 ? args : args + extra;
+    }
+
+    /// <summary>Ключ для дедупликации одной и той же записи удаления из 32/64-битных представлений реестра.</summary>
+    internal static string UninstallEntryKey(InstalledApp a)
+    {
+        var command = (a.UninstallCmd ?? "").Trim();
+        if (command.Length == 0) command = (a.QuietUninstallCmd ?? "").Trim();
+        return System.Text.RegularExpressions.Regex.Replace(command, @"\s+", " ").ToLowerInvariant();
+    }
+
     /// <summary>Удалятор из защищённой папки (Program Files, Windows, ProgramData): только такой можно запускать
     /// от администратора. Файл из папки пользователя — через Unelevated, иначе запись HKLM дала бы произвольный exe
     /// права администратора.</summary>
@@ -827,6 +1069,17 @@ public static class Uninstall
     /// Успехом считается только «удалена».</summary>
     internal static (bool Ok, string? Error) ConfirmRemoval(bool? present) => present == false ? (true, null) :
         (false, present == true ? "Программа осталась установленной. Удаление отменено или не завершилось." : "Не удалось подтвердить удаление. Проверьте список приложений Windows.");
+
+    /// <summary>Повторять ли удаление с обычным окном: только если тихий вариант отличался от обычного
+    /// (QuietUninstallString или дописанные ключи) и программа после него осталась.</summary>
+    internal static bool ShouldRetryInteractive(bool quiet, bool invocationChanged, bool removed) =>
+        quiet && invocationChanged && !removed;
+
+    /// <summary>У игр Steam в «Программах и компонентах» вместо удалятора ссылка steam://uninstall/ID:
+    /// её обрабатывает уже запущенный клиент Steam, а не процесс steam.exe.</summary>
+    internal static bool IsSteamUninstallArgs(string? args) =>
+        System.Text.RegularExpressions.Regex.IsMatch((args ?? "").Trim(), @"^steam://uninstall/\d+$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
     /// <summary>Confirms Appx removal and invalidates the user Appx cache when removal succeeded.</summary>
     internal static (bool Ok, string? Error) ConfirmAppxRemoval(bool? present, Action? invalidateCache = null)
@@ -852,8 +1105,11 @@ public static class Uninstall
         catch { return null; }
     }
 
-    /// <summary>Запускает удаление. Для обычных программ откроется их собственная программа удаления.</summary>
-    public static (bool Ok, string? Error) Remove(InstalledApp a)
+    private readonly record struct Win32RemoveAttempt(bool Ok, string? Error, bool RetryInteractive);
+
+    /// <summary>Запускает удаление. При quiet сначала используется QuietUninstallString и тихие ключи известных установщиков;
+    /// если тихий способ неизвестен или не сработал (перед ним был другой вариант команды), открывается обычное окно удаления.</summary>
+    public static (bool Ok, string? Error) Remove(InstalledApp a, bool quiet = true)
     {
         if (a.System) return (false, "Эта программа нужна Windows, играм или Merno. Удалять её нельзя.");
         using var operation = SystemOperation.Enter();
@@ -877,73 +1133,17 @@ public static class Uninstall
                 }
                 return ConfirmAppxRemoval(StillInstalled(a));
             }
-            string rawCommand = (a.UninstallCmd ?? "").Trim();
-            var cmd = a.PerUser ? TrustedPaths.ExpandUserText(rawCommand) : SystemVariables.Expand(rawCommand);
-            if (string.IsNullOrEmpty(cmd)) return (false, "У программы нет команды удаления. Удалите её через «Параметры» → «Приложения».");
-            // «портативные» программы winget (например, OCCT): вместо программы удаления — команда winget
-            var pc = System.Text.RegularExpressions.Regex.Match(cmd, @"^winget(\.exe)?\s+uninstall\s+--product-code\s+""?([\w.\-]+)""?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (pc.Success) return RemovePortable(a.Name, pc.Groups[2].Value, a.PerUser);
-            // MSI: «/I{GUID}» в строке удаления означает «изменить» — меняем на удаление.
-            // MsiExec может быть и в кавычках: "C:\Windows\System32\msiexec.exe" /I{...}
-            if (IsMsiExec(cmd))
-                cmd = System.Text.RegularExpressions.Regex.Replace(cmd, @"/I(\{)", "/X$1", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            string? exe; string args;
-            if (cmd.StartsWith("\"")) { int e = cmd.IndexOf('"', 1); exe = cmd[1..e]; args = cmd[(e + 1)..].Trim(); }
-            else
+            var first = RemoveWin32(a, quiet);
+            if (first.Ok) return (true, null);
+            if (first.RetryInteractive)
             {
-                int i = cmd.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
-                if (i > 0) { exe = cmd[..(i + 4)]; args = cmd[(i + 4)..].Trim(); }
-                else { var sp = cmd.IndexOf(' '); exe = sp > 0 ? cmd[..sp] : cmd; args = sp > 0 ? cmd[(sp + 1)..] : ""; }
+                // Тихий ключ мог не подойти конкретному самописному установщику (или /SUPPRESSMSGBOXES
+                // молча нажал «Отмена»). Показываем обычное окно удаления — это последний шанс без ручного похода в Параметры.
+                Log.Write($"{a.Name}: тихое удаление не сработало — открываю обычное окно удаления…");
+                var second = RemoveWin32(a, false);
+                return (second.Ok, second.Error);
             }
-            // до File.Exists/запуска: полный путь из HKCU/HKLM не должен вести в сеть (иначе повышенный процесс идёт по SMB)
-            if (System.IO.Path.IsPathFullyQualified(exe) && !SafeFs.IsLocal(exe))
-            {
-                Log.Warn($"{a.Name}: файл удаления указан в сетевой папке ({CrashReport.Sanitize(exe, 200)})");
-                return (false, "Файл удаления программы находится в сетевой папке. Merno такие программы не запускает. Удалите программу через «Параметры» → «Приложения».");
-            }
-            exe = Sh.Resolve(exe);   // «MsiExec.exe» без пути → System32, а не файл с таким именем рядом с Merno
-            // файла удаления нет на месте (программу уже стёрли вручную) или путь относительный: Sh.Resolve даёт null
-            if (string.IsNullOrEmpty(exe))
-            {
-                Log.Warn($"{a.Name}: файл удаления не найден ({CrashReport.Sanitize(cmd, 200)})");
-                return (false, "Не найден файл удаления программы. Удалите её через «Параметры» → «Приложения».");
-            }
-            if (!SafeFs.IsLocal(exe))
-            {
-                Log.Warn($"{a.Name}: файл удаления не на локальном диске ({CrashReport.Sanitize(exe, 200)})");
-                return (false, "Файл удаления программы находится в сетевой папке. Merno такие программы не запускает.");
-            }
-            if (!SafeFs.IsLocalNoLinks(exe))
-            {
-                Log.Warn($"{a.Name}: файл удаления за символической ссылкой ({CrashReport.Sanitize(exe, 200)})");
-                return (false, "Файл удаления программы ведёт через символическую ссылку. Merno такие программы не запускает.");
-            }
-            var started = DateTime.Now;
-            // HKCU-удалятор — всегда без повышения. Для HKLM: файл из защищённой папки (Program Files, Windows,
-            // ProgramData) запускаем как раньше, а файл из папки пользователя — тоже без повышения: иначе запись из
-            // реестра могла бы запустить произвольный exe от администратора.
-            bool unelevated = a.PerUser || !TrustedUninstaller(exe);
-            if (unelevated)
-            {
-                if (!Unelevated.RunAndWait(exe, args, 30 * 60_000, out int err))
-                {
-                    Log.Warn($"{a.Name}: запуск без повышения не удался ({err}).");
-                    return (false, "Не удалось запустить удаление без прав администратора. Удалите программу через «Параметры» → «Приложения».");
-                }
-            }
-            else
-            {
-                using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true });
-                if (p == null || !p.WaitForExit(60 * 60_000)) return (false, "Окно удаления открыто уже больше часа. Закройте его и попробуйте ещё раз.");
-            }
-            // Программы удаления Inno Setup (unins000) и NSIS копируют себя во временную папку и сразу завершаются —
-            // ждём и эту копию, иначе при удалении нескольких программ окна открываются все разом (MSI — ошибка 1618)
-            var deadline = started.AddMinutes(30);
-            while (DateTime.Now < deadline && UninstallerRunning(started)) Thread.Sleep(1000);
-            Log.Write($"Окно удаления «{a.Name}» закрыто");
-            var confirmed = ConfirmRemoval(StillInstalled(a));
-            if (confirmed.Ok) NotifyMutated();
-            return confirmed;
+            return (false, first.Error);
         }
         catch (Exception ex)
         {
@@ -951,5 +1151,132 @@ public static class Uninstall
             Log.Warn($"{a.Name}: {ex.Message}");
             return (false, "Не удалось запустить удаление. Удалите программу через «Параметры» → «Приложения».");
         }
+    }
+
+    private static Win32RemoveAttempt RemoveWin32(InstalledApp a, bool quiet)
+    {
+        string originalCommand = (a.UninstallCmd ?? "").Trim();
+        string rawCommand = originalCommand;
+        bool invocationChanged = false;
+        if (quiet && !string.IsNullOrWhiteSpace(a.QuietUninstallCmd))
+        {
+            rawCommand = a.QuietUninstallCmd.Trim();
+            invocationChanged = !string.Equals(rawCommand, originalCommand, StringComparison.Ordinal);
+        }
+        var cmd = a.PerUser ? TrustedPaths.ExpandUserText(rawCommand) : SystemVariables.Expand(rawCommand);
+        if (string.IsNullOrEmpty(cmd)) return new(false, "У программы нет команды удаления. Удалите её через «Параметры» → «Приложения».", false);
+        // «портативные» программы winget (например, OCCT): вместо программы удаления — команда winget
+        var pc = System.Text.RegularExpressions.Regex.Match(cmd, @"^winget(\.exe)?\s+uninstall\s+--product-code\s+""?([\w.\-]+)""?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (pc.Success)
+        {
+            var portable = RemovePortable(a.Name, pc.Groups[2].Value, a.PerUser);
+            return new(portable.Ok, portable.Error, false);
+        }
+        // MSI: «/I{GUID}» в строке удаления означает «изменить» — меняем на удаление.
+        // MsiExec может быть и в кавычках: "C:\Windows\System32\msiexec.exe" /I{...}
+        if (IsMsiExec(cmd))
+            cmd = System.Text.RegularExpressions.Regex.Replace(cmd, @"/I(\{)", "/X$1", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        string? exe; string args;
+        if (cmd.StartsWith("\"")) { int e = cmd.IndexOf('"', 1); exe = cmd[1..e]; args = cmd[(e + 1)..].Trim(); }
+        else
+        {
+            int i = cmd.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+            if (i > 0) { exe = cmd[..(i + 4)]; args = cmd[(i + 4)..].Trim(); }
+            else { var sp = cmd.IndexOf(' '); exe = sp > 0 ? cmd[..sp] : cmd; args = sp > 0 ? cmd[(sp + 1)..] : ""; }
+        }
+        // до File.Exists/запуска: полный путь из HKCU/HKLM не должен вести в сеть (иначе повышенный процесс идёт по SMB)
+        if (System.IO.Path.IsPathFullyQualified(exe) && !SafeFs.IsLocal(exe))
+        {
+            Log.Warn($"{a.Name}: файл удаления указан в сетевой папке ({CrashReport.Sanitize(exe, 200)})");
+            return new(false, "Файл удаления программы находится в сетевой папке. Merno такие программы не запускает. Удалите программу через «Параметры» → «Приложения».", false);
+        }
+        exe = Sh.Resolve(exe);   // «MsiExec.exe» без пути → System32, а не файл с таким именем рядом с Merno
+        // файла удаления нет на месте (программу уже стёрли вручную) или путь относительный: Sh.Resolve даёт null
+        if (string.IsNullOrEmpty(exe))
+        {
+            Log.Warn($"{a.Name}: файл удаления не найден ({CrashReport.Sanitize(cmd, 200)})");
+            return new(false, "Не найден файл удаления программы. Удалите её через «Параметры» → «Приложения».", false);
+        }
+        if (!SafeFs.IsLocal(exe))
+        {
+            Log.Warn($"{a.Name}: файл удаления не на локальном диске ({CrashReport.Sanitize(exe, 200)})");
+            return new(false, "Файл удаления программы находится в сетевой папке. Merno такие программы не запускает.", false);
+        }
+        if (!SafeFs.IsLocalNoLinks(exe))
+        {
+            Log.Warn($"{a.Name}: файл удаления за символической ссылкой ({CrashReport.Sanitize(exe, 200)})");
+            return new(false, "Файл удаления программы ведёт через символическую ссылку. Merno такие программы не запускает.", false);
+        }
+        if (IsSteamUninstallArgs(args))
+        {
+            // Steam.exe с такой ссылкой лишь передаёт команду уже работающему клиенту и сразу выходит.
+            // Ждать его Exit и искать процессы uninstall-* бессмысленно: ждём, пока Steam уберёт запись игры.
+            Log.Write($"{a.Name}: передаю удаление в Steam…");
+            using (var starter = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true }))
+            {
+                if (starter == null) return new(false, "Не удалось передать удаление в Steam.", false);
+                starter.WaitForExit(5000);
+            }
+            var steamDeadline = DateTime.UtcNow.AddMinutes(3);
+            bool? present = null;
+            while (DateTime.UtcNow < steamDeadline)
+            {
+                Thread.Sleep(1000);
+                present = StillInstalled(a);
+                if (present == false) break;
+            }
+            if (present == false)
+            {
+                Log.Write($"Удаление «{a.Name}» завершено (Steam)");
+                NotifyMutated();
+                return new(true, null, false);
+            }
+            return new(false, "Merno передал удаление в Steam. Если окно Steam спросило подтверждение, подтвердите его, затем нажмите «Обновить».", false);
+        }
+        if (quiet)
+        {
+            string before = args;
+            args = AddSilentArguments(DetectUninstallerFamily(exe, args), args);
+            if (!string.Equals(before, args, StringComparison.Ordinal)) invocationChanged = true;
+        }
+        var started = DateTime.Now;
+        // HKCU-удалятор — всегда без повышения. Для HKLM: файл из защищённой папки (Program Files, Windows,
+        // ProgramData) запускаем как раньше, а файл из папки пользователя — тоже без повышения: иначе запись из
+        // реестра могла бы запустить произвольный exe от администратора.
+        bool unelevated = a.PerUser || !TrustedUninstaller(exe);
+        if (unelevated)
+        {
+            if (!Unelevated.RunAndWait(exe, args, 30 * 60_000, out int err))
+            {
+                Log.Warn($"{a.Name}: запуск без повышения не удался ({err}).");
+                if (err == Unelevated.ErrorElevationRequired)
+                    return new(false, "Установщик этой программы требует прав администратора, но находится в папке, где Merno не запускает его от имени администратора. Удалите программу через «Параметры» → «Приложения».", false);
+                return new(false, "Не удалось запустить удаление без прав администратора. Удалите программу через «Параметры» → «Приложения».", false);
+            }
+        }
+        else
+        {
+            using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true });
+            if (p == null || !p.WaitForExit(60 * 60_000)) return new(false, "Окно удаления открыто уже больше часа. Закройте его и попробуйте ещё раз.", false);
+        }
+        // Программы удаления Inno Setup (unins000) и NSIS копируют себя во временную папку и сразу завершаются —
+        // ждём и эту копию, иначе при удалении нескольких программ окна открываются все разом (MSI — ошибка 1618).
+        // Нельзя прекращать ожидание, как только исчезла запись реестра: установщик может удалять запись в начале,
+        // а файлы ещё дописывать в фоне — тогда следующий пункт очереди стартовал бы поверх него.
+        var deadline = started.AddMinutes(30);
+        while (DateTime.Now < deadline && UninstallerRunning(started)) Thread.Sleep(500);
+        if (DateTime.Now >= deadline && UninstallerRunning(started))
+            return new(false, $"Удаление «{a.Name}» идёт слишком долго. Закройте окно удаления и попробуйте ещё раз.", false);
+        // Некоторые установщики (Squirrel, самописные лаунчеры) выходят сразу, а удаляют ещё пару секунд
+        // в дочернем процессе с другим именем. Даём записи исчезнуть, прежде чем считать попытку неудачной.
+        for (int i = 0; i < 6 && StillInstalled(a) == true; i++) Thread.Sleep(500);
+        Log.Write($"Удаление «{a.Name}» завершено");
+        var confirmed = ConfirmRemoval(StillInstalled(a));
+        if (confirmed.Ok)
+        {
+            NotifyMutated();
+            return new(true, null, false);
+        }
+        return new(false, confirmed.Error, ShouldRetryInteractive(quiet, invocationChanged, confirmed.Ok));
     }
 }

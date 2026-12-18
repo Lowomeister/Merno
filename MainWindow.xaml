@@ -1,4 +1,4 @@
-﻿<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Copyright © 2026 Merno contributors -->
 <Window x:Class="Merno.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -2165,26 +2165,85 @@
                                TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
             </Border>
-            <Border x:Name="StatusBar" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="24,9,24,9">
-                <DockPanel>
-                    <!-- ход установки (вариант Б): деления по программе, «3 из 5», список по щелчку (кроме раздела «Программы») — MainWindow.InstallProgress.cs -->
-                    <StackPanel x:Name="InstBar" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="16,0,0,0" Cursor="Hand" Background="Transparent">
-                        <StackPanel x:Name="InstSeg" Orientation="Horizontal" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="InstCount" Foreground="{StaticResource Sub}" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="InstToggle" Foreground="{StaticResource Accent}" FontSize="13" Margin="10,0,0,0" VerticalAlignment="Center" Text="список"/>
-                    </StackPanel>
-                    <Popup x:Name="InstPop" PlacementTarget="{Binding ElementName=InstBar}" Placement="Top" StaysOpen="False" AllowsTransparency="True" VerticalOffset="-10">
-                        <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="16,12" Width="320">
-                            <StackPanel x:Name="InstPopList"/>
+            <Border x:Name="StatusBar" Height="50" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}"
+                    BorderThickness="0,1,0,0" SnapsToDevicePixels="True">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="3"/>
+                    </Grid.RowDefinitions>
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <!-- слева — что происходит -->
+                        <DockPanel Grid.Column="0" VerticalAlignment="Center" Margin="24,0,16,0" Background="Transparent">
+                            <Grid DockPanel.Dock="Left" Width="18" Height="18" Margin="0,0,9,0" VerticalAlignment="Center">
+                                <Ellipse x:Name="BusyHalo" Width="18" Height="18" Stroke="{StaticResource Accent}" StrokeThickness="1.4"
+                                         Opacity="0" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                                    <Ellipse.RenderTransform><ScaleTransform ScaleX="0.78" ScaleY="0.78"/></Ellipse.RenderTransform>
+                                </Ellipse>
+                                <TextBlock x:Name="BusyIcon" Text="&#xE895;" FontFamily="{StaticResource Icons}" FontSize="13"
+                                           Foreground="{StaticResource Accent}" Visibility="Collapsed" HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+                                    <TextBlock.RenderTransform><RotateTransform/></TextBlock.RenderTransform>
+                                </TextBlock>
+                                <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{StaticResource Ok}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                            <TextBlock x:Name="Status" Text="Готово к работе" Foreground="{StaticResource Sub}" FontSize="13"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <!-- Ход работы без отдельной карточки: заголовок, «3 из 5», ETA, процент и список.
+                             Клик открывает список (кроме раздела «Программы», где список уже в карточке). -->
+                        <StackPanel x:Name="InstBar" Grid.Column="1" Orientation="Horizontal" Visibility="Collapsed"
+                                    VerticalAlignment="Center" Margin="0,0,20,0" Background="Transparent" Cursor="Hand">
+                            <TextBlock x:Name="InstTitle" Foreground="{StaticResource Text}" FontWeight="SemiBold" FontSize="13"
+                                       MaxWidth="180" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="InstCount" Foreground="{StaticResource Sub}" FontSize="13"
+                                       Margin="10,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="InstEta" Foreground="{StaticResource Sub}" FontSize="12" MaxWidth="190"
+                                       TextTrimming="CharacterEllipsis" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="InstPercent" Foreground="{StaticResource Accent}" FontFamily="{StaticResource MonoFont}"
+                                       FontWeight="SemiBold" FontSize="13" Margin="12,0,0,0" VerticalAlignment="Center" Text="0&#x00A0;%"/>
+                            <StackPanel x:Name="InstToggle" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                                <TextBlock Text="Список" Foreground="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                                <TextBlock Text="&#xE76C;" FontFamily="{StaticResource Icons}" FontSize="9" Foreground="{StaticResource Sub}"
+                                           Margin="4,1,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                    <!-- Тонкая линия прогресса — часть самой нижней панели, без рамки и отдельного фона -->
+                    <local:StatusProgressBar x:Name="InstProgressBar" Grid.Row="1" Style="{StaticResource {x:Type ProgressBar}}"
+                                             Minimum="0" Maximum="100" Height="3" Visibility="Collapsed"/>
+                    <Popup x:Name="InstPop" PlacementTarget="{Binding ElementName=InstBar}" Placement="Top" StaysOpen="False"
+                           AllowsTransparency="True" PopupAnimation="Fade" VerticalOffset="-10">
+                        <Border x:Name="InstPopCard" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                CornerRadius="10" Padding="16,14" Width="380">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="22" ShadowDepth="5" Direction="270" Opacity="0.45" Color="#000000"/>
+                            </Border.Effect>
+                            <StackPanel>
+                                <Grid Margin="0,0,0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock x:Name="InstPopTitle" Foreground="{StaticResource Text}" FontWeight="SemiBold"
+                                               FontSize="14" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="InstPopMeta" Grid.Column="1" Foreground="{StaticResource Sub}" FontSize="12"
+                                               Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                </Grid>
+                                <local:StatusProgressBar x:Name="InstPopBar" Style="{StaticResource {x:Type ProgressBar}}"
+                                                         Minimum="0" Maximum="100" Height="5" Margin="0,8,0,8"/>
+                                <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel x:Name="InstPopList"/>
+                                </ScrollViewer>
+                            </StackPanel>
                         </Border>
                     </Popup>
-                    <TextBlock x:Name="BusyIcon" DockPanel.Dock="Left" Text="&#xE895;" FontFamily="{StaticResource Icons}" FontSize="13"
-                               Foreground="{StaticResource Accent}" Visibility="Collapsed" VerticalAlignment="Center" Margin="0,0,10,0" RenderTransformOrigin="0.5,0.5">
-                        <TextBlock.RenderTransform><RotateTransform/></TextBlock.RenderTransform>
-                    </TextBlock>
-                    <Ellipse x:Name="StatusDot" DockPanel.Dock="Left" Width="7" Height="7" Fill="{StaticResource Ok}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <TextBlock x:Name="Status" Text="Готово к работе" Foreground="{StaticResource Sub}" FontSize="13" TextTrimming="CharacterEllipsis"/>
-                </DockPanel>
+                </Grid>
             </Border>
             </StackPanel>
         </Grid>

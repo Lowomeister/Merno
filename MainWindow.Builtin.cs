@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -78,6 +78,7 @@ public partial class MainWindow
     private int _winAppsFilter; // 0 = Все, 1 = Установлены, 2 = Удалены
     private bool? _winStorePresent;
     private bool _winStoreChecking;
+    private HashSet<string>? _installedAppxNames;
 
     private sealed class WinAppEntry
     {
@@ -95,23 +96,14 @@ public partial class MainWindow
 
     private bool BuiltinInstalled(BuiltinApp b)
     {
-        if (b.TweakId == null) return Uninstall.PackagesOf(b, _unApps).Count > 0;
+        if (b.TweakId == null) return Uninstall.BuiltinInstalled(b, _unApps, _installedAppxNames);
         // Edge и OneDrive — только в расширенном режиме; «применено» значит «уже удалено»
         if (!_settings.Advanced) return false;
         var t = TweakById(b.TweakId);
         try { return t != null && !t.IsApplied(_ctx); } catch { return false; }
     }
 
-    private bool StoreAppInstalled(AppItem a)
-    {
-        if (!string.IsNullOrWhiteSpace(a.match))
-        {
-            return _unApps.Any(u => u.AppxName != null &&
-                ((u.Pkg ?? "").Contains(a.match, StringComparison.OrdinalIgnoreCase) ||
-                 u.AppxName.Contains(a.match, StringComparison.OrdinalIgnoreCase)));
-        }
-        return _unApps.Any(u => string.Equals(u.Name, a.name, StringComparison.OrdinalIgnoreCase));
-    }
+    private bool StoreAppInstalled(AppItem a) => Uninstall.StoreAppInstalled(a, _unApps, _installedAppxNames);
 
     private List<WinAppEntry> BuildUnifiedWindowsApps()
     {
@@ -222,7 +214,8 @@ public partial class MainWindow
         int instCnt = allEntries.Count(e => e.Installed);
         int remCnt = totalCnt - instCnt;
 
-        var topBar = new DockPanel { Margin = new Thickness(0, 2, 0, 12) };
+        // LastChildFill = false: иначе последняя кнопка растягивается на всю оставшуюся ширину строки.
+        var topBar = new DockPanel { Margin = new Thickness(0, 2, 0, 12), LastChildFill = false };
         var filterBox = new Border { Style = (Style)FindResource("SegBox"), VerticalAlignment = VerticalAlignment.Center };
         var filterPanel = new StackPanel { Orientation = Orientation.Horizontal };
         void AddFilter(string text, int mode)
@@ -287,21 +280,8 @@ public partial class MainWindow
                     var del = new Button { Content = "Удалить", Style = (Style)FindResource("ActionRemove"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
                     del.Click += (_, _) => Fire(async () =>
                     {
-                        if (item.Builtin != null)
-                        {
-                            await RemoveBuiltinAsync(new List<BuiltinApp> { item.Builtin });
-                        }
-                        else if (item.StoreApp != null)
-                        {
-                            var matched = _unApps.FirstOrDefault(u => u.AppxName != null && !string.IsNullOrWhiteSpace(item.StoreApp.match) &&
-                                ((u.Pkg ?? "").Contains(item.StoreApp.match, StringComparison.OrdinalIgnoreCase) || u.AppxName.Contains(item.StoreApp.match, StringComparison.OrdinalIgnoreCase)));
-                            if (matched != null)
-                            {
-                                var synthetic = new BuiltinApp { Name = item.Name, Desc = item.Desc, Pkgs = new[] { matched.Pkg ?? matched.AppxName! } };
-                                await RemoveBuiltinAsync(new List<BuiltinApp> { synthetic });
-                            }
-                            else SetStatus("Приложение не найдено среди установленных");
-                        }
+                        if (item.Builtin != null) await RemoveBuiltinAsync(new List<BuiltinApp> { item.Builtin });
+                        else if (item.StoreApp != null) await RemoveStoreAppAsync(item.StoreApp, item.Name);
                     }, "Приложения Windows");
                     DockPanel.SetDock(del, Dock.Right);
                     dp.Children.Add(del);
@@ -334,9 +314,16 @@ public partial class MainWindow
                         {
                             await Busy($"Возвращаю «{item.Name}»…", () => (ok, msg) = Apps.Install(item.StoreApp));
                         }
-                        if (ok) { Apps.InvalidateAppxCache(); await BuildUninstallAsync(force: true); SetStatus($"«{item.Name}» возвращено"); }
+                        if (ok) { InvalidateProgramCaches(); Apps.InvalidateAppxCache(); await BuildUninstallAsync(force: true); SetStatus($"«{item.Name}» возвращено"); }
                         else { ret.IsEnabled = true; ret.Content = "Вернуть"; if (!string.IsNullOrEmpty(msg)) Warn(msg); }
                     }, "Возврат приложения Windows");
+                    DockPanel.SetDock(ret, Dock.Right);
+                    dp.Children.Add(ret);
+                }
+                else if (item.Builtin is { RestoreWingetId: { } restoreId } && !string.IsNullOrWhiteSpace(restoreId))
+                {
+                    var ret = new Button { Content = "Вернуть", Style = (Style)FindResource("Outline"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+                    ret.Click += (_, _) => Fire(() => RestoreBuiltinAsync(item.Builtin, ret), "Возврат приложения Windows");
                     DockPanel.SetDock(ret, Dock.Right);
                     dp.Children.Add(ret);
                 }
@@ -348,24 +335,14 @@ public partial class MainWindow
                     dp.Children.Add(openBtn);
                 }
 
-                string? pkgIcon = null;
-                if (item.Builtin != null)
-                {
-                    pkgIcon = Uninstall.PackagesOf(item.Builtin, _unApps).Select(p => p.Icon).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s));
-                    if (string.IsNullOrWhiteSpace(pkgIcon))
-                    {
-                        if (item.Builtin.TweakId == "edge_remove" || item.Name.Contains("Edge", StringComparison.OrdinalIgnoreCase)) pkgIcon = "msedge.exe";
-                        else if (item.Builtin.TweakId == "onedrive" || item.Name.Contains("OneDrive", StringComparison.OrdinalIgnoreCase)) pkgIcon = "OneDrive.exe";
-                    }
-                }
-                var ico = CompactFileIcon(item.Name, pkgIcon ?? "");
+                var ico = WindowsAppIcon(item);
                 DockPanel.SetDock(ico, Dock.Left);
                 dp.Children.Add(ico);
 
                 var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 var nameTb = new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
                 if (item.Danger != null)
-                    sp.Children.Add(new TitleLine(nameTb, Chip("Для опытных", "Bad")));
+                    sp.Children.Add(new TitleLine(nameTb, Chip("Для опытных", "Bad"), !item.Installed ? Chip("Удалено", "Sub") : null));
                 else if (!item.Installed)
                     sp.Children.Add(new TitleLine(nameTb, Chip("Удалено", "Sub")));
                 else
@@ -391,6 +368,71 @@ public partial class MainWindow
             FilterUninstall();
     }
 
+    /// <summary>Значок строки «Приложений Windows»: у установленных берём логотип пакета (работает без сети),
+    /// у удалённых приложений каталога — картинку из Microsoft Store, у Edge/OneDrive — официальный значок.</summary>
+    private FrameworkElement WindowsAppIcon(WinAppEntry item)
+    {
+        string? localIcon = FindWindowsAppLocalIcon(item);
+        if (!string.IsNullOrWhiteSpace(localIcon)) return CompactFileIcon(item.Name, localIcon);
+        if (item.StoreApp != null) return AppIcon(item.StoreApp);
+        if (item.Builtin is { } builtin && (!string.IsNullOrWhiteSpace(builtin.IconStoreId) || !string.IsNullOrWhiteSpace(builtin.IconUrl)))
+        {
+            bool store = !string.IsNullOrWhiteSpace(builtin.IconStoreId);
+            return AppIcon(new AppItem
+            {
+                name = builtin.Name,
+                winget = store ? builtin.IconStoreId : null,
+                url = store ? "ms-windows-store://pdp/?ProductId=" + builtin.IconStoreId : builtin.IconUrl
+            });
+        }
+        return CompactFileIcon(item.Name, "");
+    }
+
+    /// <summary>Логотип уже установленного пакета (Appx) или exe Edge/OneDrive из общего списка установленных программ.</summary>
+    private string? FindWindowsAppLocalIcon(WinAppEntry item)
+    {
+        var packageNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (item.Builtin != null)
+            foreach (var pkg in item.Builtin.Pkgs) packageNames.Add(pkg);
+        if (item.StoreApp?.match != null)
+            foreach (var pkg in Uninstall.AppxNamesFromMatch(item.StoreApp.match)) packageNames.Add(pkg);
+        if (packageNames.Count > 0)
+        {
+            foreach (var app in _unApps)
+            {
+                if (app.AppxName == null || string.IsNullOrWhiteSpace(app.Icon)) continue;
+                if (packageNames.Any(pkg => Uninstall.AppxPackageMatches(pkg, app.Pkg, app.AppxName))) return app.Icon;
+            }
+        }
+        // Edge и OneDrive устанавливаются как обычные программы и в списке Appx их нет.
+        if (item.Builtin?.TweakId == "edge_remove")
+        {
+            var icon = _unApps.FirstOrDefault(a => a.AppxName == null &&
+                string.Equals((a.Name ?? "").Trim(), "Microsoft Edge", StringComparison.OrdinalIgnoreCase))?.Icon;
+            if (!string.IsNullOrWhiteSpace(icon)) return icon;
+            foreach (var folder in new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles })
+            {
+                var exe = Path.Combine(Environment.GetFolderPath(folder), @"Microsoft\Edge\Application\msedge.exe");
+                if (File.Exists(exe)) return exe;
+            }
+        }
+        if (item.Builtin?.TweakId == "onedrive")
+        {
+            var icon = _unApps.FirstOrDefault(a => a.AppxName == null &&
+                (a.Name ?? "").Trim().StartsWith("Microsoft OneDrive", StringComparison.OrdinalIgnoreCase))?.Icon;
+            if (!string.IsNullOrWhiteSpace(icon)) return icon;
+            foreach (var folder in new[] { Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+            {
+                var root = Environment.GetFolderPath(folder);
+                var exe = folder == Environment.SpecialFolder.LocalApplicationData
+                    ? Path.Combine(root, @"Microsoft\OneDrive\OneDrive.exe")
+                    : Path.Combine(root, @"Microsoft OneDrive\OneDrive.exe");
+                if (File.Exists(exe)) return exe;
+            }
+        }
+        return null;
+    }
+
     private async Task RemoveBuiltinAsync(List<BuiltinApp> items)
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
@@ -410,8 +452,9 @@ public partial class MainWindow
         {
             var job = Uninstall.BuildRemoveBuiltinJob(items, id => TweakById(id)?.CanRevert == false);
             job.RestorePoint = needsRp;
-            var jr = await RunElevatedJobAsync(job, "Удаляю приложения с правами администратора…");
+            var jr = await RunElevatedJobAsync(job, "Удаляю приложения с правами администратора…", returnOnPartialFailure: true);
             if (jr == null) return;
+            InvalidateProgramCaches();
             if (jr.Removed > 0 || jr.Applied > 0) Apps.InvalidateAppxCache();
             await BuildUninstallAsync();
             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
@@ -441,9 +484,75 @@ public partial class MainWindow
         }
         await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         QueueFinish();
+        InvalidateProgramCaches();
         await BuildUninstallAsync();
         if (failed.Count > 0) Warn("Не получилось удалить: " + string.Join(", ", failed) + ". Попробуйте после перезагрузки.");
         else SetStatus(items.Count == 1 ? $"«{items[0].Name}» удалено" : $"Удалено приложений: {items.Count}");
+    }
+
+    /// <summary>Удаляет приложение Windows из каталога Store, у которого нет своей записи в Builtin.
+    /// Штатный путь Apps.Uninstall умеет и обычные, и защищённые пакеты (например, Калькулятор), не подменяя их встроенными.</summary>
+    private async Task RemoveStoreAppAsync(AppItem app, string name)
+    {
+        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (BlockedByWinInstall("Удалите приложение")) return;
+        if (!Ask($"Удалить «{name}»?\n\nВернуть приложение можно в «Программы» → «Приложения Windows».", "Удаление приложения", MessageBoxImage.Warning, "Удалить")) return;
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { app.name } }, $"Удаляю «{name}» с правами администратора…", returnOnPartialFailure: true);
+            if (jr == null) return;
+            InvalidateProgramCaches();
+            if (jr.Removed > 0) Apps.InvalidateAppxCache();
+            await BuildUninstallAsync(force: true);
+            if (jr.Removed > 0 && !StoreAppInstalled(app)) SetStatus($"«{name}» удалено");
+            else if (jr.Removed > 0) Warn($"Windows сообщила об удалении, но «{name}» всё ещё установлено. Попробуйте удалить его в «Параметры» → «Приложения».");
+            else Warn(!string.IsNullOrEmpty(jr.Message) ? jr.Message : $"Не удалось удалить «{name}».");
+            return;
+        }
+        bool ok = false;
+        string? message = null;
+        await Busy($"Удаляю «{name}»…", () => (ok, message) = Apps.Uninstall(app));
+        InvalidateProgramCaches();
+        if (ok) Apps.InvalidateAppxCache();
+        await BuildUninstallAsync(force: true);
+        if (ok && !StoreAppInstalled(app)) SetStatus($"«{name}» удалено");
+        else if (ok) Warn($"Windows сообщила об удалении, но «{name}» всё ещё установлено. Попробуйте удалить его в «Параметры» → «Приложения».");
+        else Warn(!string.IsNullOrEmpty(message) ? message : $"Не удалось удалить «{name}».");
+    }
+
+    /// <summary>Возвращает Edge или OneDrive после удаления: ставит официальный пакет winget и проверяет,
+    /// что приложение действительно появилось. Раньше такие строки показывали «Удалено» без единой кнопки.</summary>
+    private async Task RestoreBuiltinAsync(BuiltinApp builtin, Button ret)
+    {
+        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        string? id = builtin.RestoreWingetId;
+        if (string.IsNullOrWhiteSpace(id)) return;
+        if (BlockedByWinInstall("Установите приложение")) return;
+        ret.IsEnabled = false; ret.Content = "Возвращаю…";
+        bool ok = false;
+        string? message = null;
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(new ElevatedJob { InstallWingetIds = new() { id } }, $"Возвращаю «{builtin.Name}»…");
+            ok = jr != null && jr.Installed > 0;
+            message = jr?.Message;
+        }
+        else
+        {
+            await Busy($"Возвращаю «{builtin.Name}»…", () => (ok, message) = Apps.Install(new AppItem { name = builtin.Name, winget = id }));
+        }
+        if (ok)
+        {
+            InvalidateProgramCaches();
+            Apps.InvalidateAppxCache();
+            await BuildUninstallAsync(force: true);
+            if (BuiltinInstalled(builtin)) { SetStatus($"«{builtin.Name}» возвращено"); return; }
+            ret.IsEnabled = true; ret.Content = "Вернуть";
+            Warn($"«{builtin.Name}» установлено, но Windows пока не видит его на компьютере. Перезагрузите компьютер и обновите список.");
+            return;
+        }
+        ret.IsEnabled = true; ret.Content = "Вернуть";
+        Warn(!string.IsNullOrEmpty(message) ? message : $"Не удалось вернуть «{builtin.Name}». Попробуйте ещё раз.");
     }
 
     /// <summary>Строка из «Удалить», которую надо удалять как встроенное приложение: Edge (свой удалятель Microsoft блокирует),

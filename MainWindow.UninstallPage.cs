@@ -30,6 +30,14 @@ public partial class MainWindow
 
     private Task BuildUninstallAsync() => BuildUninstallAsync(force: false);
 
+    /// <summary>После установки/удаления приложений другие вкладки «Программ» не должны показывать старый статус.</summary>
+    private void InvalidateProgramCaches()
+    {
+        _appsBuilt = false;
+        _runtimeBuilt = false;
+        _storeBuilt = false;
+    }
+
     private async Task BuildUninstallAsync(bool force)
     {
         EnsureUninstallNavHook();
@@ -50,10 +58,19 @@ public partial class MainWindow
             _unSourceGroups.Clear();
             UnList.Children.Add(new TextBlock { Text = "Собираю список установленного…", Foreground = B("Sub") });
             List<InstalledApp> apps = new();
+            HashSet<string>? appxNames = null;
             if (explicitRefresh) Uninstall.ClearSizeCache();   // кэш размеров на 10 минут сбрасываем только по «Обновить» / после удаления
-            await Task.Run(() => apps = Uninstall.List(force: explicitRefresh || _unSeenMutation != Uninstall.MutationVersion) ?? new());
+            await Task.Run(() =>
+            {
+                apps = Uninstall.List(force: explicitRefresh || _unSeenMutation != Uninstall.MutationVersion) ?? new();
+                // Полный список нужен для честного статуса приложений Windows: Uninstall.List отбрасывает
+                // неудаляемые и защищённые пакеты, а они всё равно установлены.
+                var names = Apps.GetUserAppxPackages(explicitRefresh, out bool appxOk);
+                if (appxOk) appxNames = names;
+            });
             if (gen != _genUn) return;
             _unApps = apps;
+            _installedAppxNames = appxNames;
             _unLoaded = true;
             _unSeenMutation = Uninstall.MutationVersion;
             _searchInstalled = apps; _searchIndex = null;   // «Поиск» видит свежий список (удалили — пропало и из поиска)
@@ -341,13 +358,14 @@ public partial class MainWindow
                         if (BlockedByWinInstall("Удалите программу")) return;
                         // Edge, OneDrive и приложения Windows — своим способом, с тем же предупреждением, что в «Приложениях Windows»
                         if (BuiltinFor(item) is BuiltinApp bi) { await RemoveBuiltinAsync(new List<BuiltinApp> { bi }); return; }
-                        if (!Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nСледуйте шагам в открывшемся окне удаления." : "\n\nВернуть его можно в «Программы» → «Приложения Windows»."),
+                        if (!Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nMerno попробует удалить программу без окон. Если она требует подтверждения, откроется её окно." : "\n\nВернуть его можно в «Программы» → «Приложения Windows»."),
                                  "Merno", MessageBoxImage.Warning, "Удалить")) return;
                         if (!await ConfirmCloseProcessesAsync(Uninstall.RunningFor(item), aName)) return;
                         if (!App.IsAdmin)
                         {
-                            var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { aName } }, $"Удаляю {aName} с правами администратора…");
+                            var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { aName } }, $"Удаляю {aName} с правами администратора…", returnOnPartialFailure: true);
                             if (jr == null) return;
+                            InvalidateProgramCaches();
                             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
                             else Apps.InvalidateAppxCache();
                             await BuildUninstallAsync(force: true);
@@ -355,7 +373,12 @@ public partial class MainWindow
                         }
                         (bool Ok, string? Error) r = (false, null);
                         if (!await Busy($"Удаляю {aName}…", () => r = Uninstall.Remove(item))) return;
-                        if (!r.Ok) { Log.Warn($"Удаление «{aName}»: {r.Error}"); Warn("Не получилось удалить программу. Попробуйте ещё раз."); }
+                        InvalidateProgramCaches();
+                        if (!r.Ok)
+                        {
+                            Log.Warn($"Удаление «{aName}»: {r.Error}");
+                            Warn(string.IsNullOrWhiteSpace(r.Error) ? "Не получилось удалить программу. Попробуйте ещё раз." : r.Error!);
+                        }
                         await BuildUninstallAsync(force: true);
                     }, "Удаление программы");
                     right.Children.Add(del);

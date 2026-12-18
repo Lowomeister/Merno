@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Diagnostics;
@@ -108,22 +108,24 @@ public partial class MainWindow
         }
         if (todo.Count == 0) { Info("Среди отмеченных нет программ, которые можно удалить."); return; }
         bool anyWin = todo.Any(a => a.AppxName != null), anyExe = todo.Any(a => a.AppxName == null);
-        string note = "\n\n" + (anyExe ? "У обычных программ по очереди откроются окна удаления. Следуйте их шагам." : "")
+        string note = "\n\n" + (anyExe ? "Merno попробует удалить обычные программы без окон. Если программа требует подтверждения, откроется её окно — по одному." : "")
                     + (anyExe && anyWin ? " " : "") + (anyWin ? "Приложения Windows можно вернуть из Microsoft Store." : "");
         if (!Ask($"Удалить {todo.Count} {Plural(todo.Count, "программу", "программы", "программ")}?" + note, "Merno", MessageBoxImage.Warning, "Удалить")) return;
         if (!await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
 
         if (!App.IsAdmin)
         {
-            var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = todo.Select(a => string.IsNullOrEmpty(a.Name) ? "" : a.Name).Where(n => n.Length > 0).ToList() }, "Удаляю отмеченные программы с правами администратора…");
+            var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = todo.Select(a => string.IsNullOrEmpty(a.Name) ? "" : a.Name).Where(n => n.Length > 0).ToList() }, "Удаляю отмеченные программы с правами администратора…", returnOnPartialFailure: true);
             if (jr == null) return;
             _unSel.Clear();
+            InvalidateProgramCaches();
             await BuildUninstallAsync();
             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
             else SetStatus($"Удалено программ: {jr.Removed}");
             return;
         }
         var failed = new List<string>();
+        var failReasons = new List<string>();
         var stopped = new List<string>();
         int i = 0;
         QueueStart("Удаление", todo.Select(a => string.IsNullOrEmpty(a.Name) ? "Без названия" : a.Name));
@@ -141,13 +143,20 @@ public partial class MainWindow
             QueueSet(i - 1, QState.Now);
             if (!await Busy($"Удаляю {n} ({i} из {todo.Count})…", () => r = Uninstall.Remove(a))) { QueueFinish(); return; }
             QueueSet(i - 1, r.Ok ? QState.Done : QState.Fail, r.Error);
-            if (!r.Ok) { failed.Add(n); Log.Warn($"Удаление «{n}»: {r.Error}"); }
+            if (!r.Ok)
+            {
+                failed.Add(n);
+                if (!string.IsNullOrWhiteSpace(r.Error)) failReasons.Add($"{n}: {r.Error}");
+                Log.Warn($"Удаление «{n}»: {r.Error}");
+            }
         }
         await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         QueueFinish();
         _unSel.Clear();
+        InvalidateProgramCaches();
         await BuildUninstallAsync();
-        if (failed.Count > 0) Warn("Не получилось удалить: " + string.Join(", ", failed) + ".");
+        if (failed.Count > 0)
+            Warn(failReasons.Count > 0 ? string.Join("\n", failReasons.Take(4)) : "Не получилось удалить: " + string.Join(", ", failed) + ".");
         SetStatus(FormatBatchStatus($"Удалено программ: {todo.Count}", todo.Count, failed, stopped));
     }
 
@@ -271,7 +280,7 @@ public partial class MainWindow
         string what = install ? $"Установить отмеченные программы ({todo.Count})?" : $"Удалить отмеченные программы ({todo.Count})?";
         string note = install
             ? "\n\nУстановка займёт несколько минут. Установятся только отмеченные программы."
-            : "\n\nУдаление нельзя отменить: программы придётся ставить заново.";
+            : "\n\nУдаление нельзя отменить: программы придётся ставить заново. Merno удалит их без окон, где это поддерживается; для остальных откроется окно программы удаления.";
         if (!Ask(what + note, "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Установить" : "Удалить")) return;
 
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
@@ -281,7 +290,7 @@ public partial class MainWindow
             var job = install
                 ? new ElevatedJob { InstallApps = todo.Select(a => a.name).ToList() }
                 : new ElevatedJob { UninstallApps = todo.Select(a => a.name).ToList() };
-            var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю отмеченные программы с правами администратора…" : "Удаляю отмеченные программы с правами администратора…");
+            var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю отмеченные программы с правами администратора…" : "Удаляю отмеченные программы с правами администратора…", returnOnPartialFailure: true);
             if (jr == null) return;
             _appSel.Clear();
             _appsBuilt = false;
@@ -356,7 +365,7 @@ public partial class MainWindow
             var job = install
                 ? new ElevatedJob { InstallApps = todo.Select(a => a.name).ToList() }
                 : new ElevatedJob { UninstallApps = todo.Select(a => a.name).ToList() };
-            var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю компоненты с правами администратора…" : "Удаляю компоненты с правами администратора…");
+            var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю компоненты с правами администратора…" : "Удаляю компоненты с правами администратора…", returnOnPartialFailure: true);
             if (jr == null) return;
             _runtimeSel.Clear();
             _runtimeBuilt = false;
@@ -469,7 +478,7 @@ public partial class MainWindow
             var job = install
                 ? new ElevatedJob { InstallApps = todo.Select(a => a.name).ToList() }
                 : new ElevatedJob { UninstallApps = todo.Select(a => a.name).ToList() };
-            var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю отмеченное с правами администратора…" : "Удаляю отмеченное с правами администратора…");
+            var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю отмеченное с правами администратора…" : "Удаляю отмеченное с правами администратора…", returnOnPartialFailure: true);
             if (jr == null) return;
             g.Sel.Clear();
             if (g.Rebuild != null) await g.Rebuild();
@@ -525,14 +534,14 @@ public partial class MainWindow
             if (list.Count == 0) return true;
             var names = string.Join(", ", list.Select(p => { try { return p.ProcessName; } catch { return "программа"; } })
                                               .Distinct(StringComparer.CurrentCultureIgnoreCase));
-            if (!MernoDialog($"Сейчас запущено: {names}.\n\nЕсли не закрыть, {what} могут не удалиться. Закрыть и продолжить?",
+            if (!MernoDialog($"Сейчас запущено: {names}.\n\nЕсли не закрыть, {what} могут не удалиться. Merno закроет их сам — несохранённые данные в них могут пропасть. Закрыть и продолжить?",
                     "Программа запущена", "Закрыть и продолжить", "Отмена", true, B("Warn"))) return false;
             // ожидание закрытия (до 10 с на программу) не на потоке окна, иначе Merno подвисает
             bool closed = false;
             if (!await Busy("Закрываю программы…", () => { closed = Uninstall.CloseAll(list); Thread.Sleep(700); }, adminRequired: false)) return false;
             if (!closed)
             {
-                Warn("Программа не закрылась. Если она спрашивает о сохранении, ответьте ей и повторите удаление.");
+                Warn($"Не получилось закрыть: {names}. Возможно, программа запущена с правами администратора — закройте её вручную и повторите удаление.");
                 return false;
             }
             return true;

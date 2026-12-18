@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 #nullable enable
@@ -839,24 +839,61 @@ internal static class ElevatedJobRunner
                 {
                     try
                     {
+                        // Сначала ищем именно установленную запись с таким DisplayName: пользователь мог нажать
+                        // «Удалить» в списке установленных. Путь через каталог (winget + match) мог выбрать не тот
+                        // вариант, а для каталога без match — вовсе отказаться удалять уже установленную программу.
+                        var item = installed.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
+                        if (item != null)
+                        {
+                            if (foreignSid && item.PerUser)
+                            {
+                                errors.Add(item.Name + ": пропущено (UAC под другой учётной записью)");
+                                RecordItem(item.Name, "Skipped", "Другая учётная запись администратора");
+                                continue;
+                            }
+                            ReportProgress("Удаляю " + item.Name + "…");
+                            var (rok, rmessage) = Uninstall.Remove(item);
+                            if (rok) { result.Removed++; RecordItem(item.Name, "Done"); }
+                            else { errors.Add(item.Name + ": " + rmessage); RecordItem(item.Name, "Failed", rmessage); }
+                            continue;
+                        }
                         var app = catalog.FirstOrDefault(a => string.Equals(a.name, name, StringComparison.OrdinalIgnoreCase));
                         if (app != null)
                         {
+                            ReportProgress("Удаляю " + app.name + "…");
                             var (ok, message) = Apps.Uninstall(app);
-                            if (ok) result.Removed++; else errors.Add(app.name + ": " + message);
+                            if (ok) { result.Removed++; RecordItem(app.name, "Done"); }
+                            else { errors.Add(app.name + ": " + message); RecordItem(app.name, "Failed", message); }
                             continue;
                         }
-                        var item = installed.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
-                        if (item == null) { errors.Add(name + ": не найдена среди установленных"); RecordItem(name, "Failed", "Не найдена"); continue; }
-                        if (foreignSid && item.PerUser)
+                        // Результат поиска winget не входит в каталог: его название — это шаблон match,
+                        // по которому экран «Установить» и определял, что программа уже стоит («Zoom» → «Zoom Workplace»).
+                        var byName = new AppItem { name = name, match = name };
+                        var fuzzy = installed.Where(a => a.AppxName == null && !a.System && Apps.UninstallRegistryMatches(byName, a.Name, a.Version)).ToList();
+                        if (fuzzy.Count == 0)
                         {
-                            errors.Add(item.Name + ": пропущено (UAC под другой учётной записью)");
-                            RecordItem(item.Name, "Skipped", "Другая учётная запись администратора");
+                            errors.Add(name + ": не найдена среди установленных");
+                            RecordItem(name, "Failed", "Не найдена");
                             continue;
                         }
-                        var (rok, rmessage) = Uninstall.Remove(item);
-                        if (rok) { result.Removed++; RecordItem(item.Name, "Done"); }
-                        else { errors.Add(item.Name + ": " + rmessage); RecordItem(item.Name, "Failed", rmessage); }
+                        bool anyFailed = false;
+                        string? lastError = null;
+                        foreach (var found in fuzzy)
+                        {
+                            if (foreignSid && found.PerUser)
+                            {
+                                errors.Add(found.Name + ": пропущено (UAC под другой учётной записью)");
+                                RecordItem(name, "Skipped", "Другая учётная запись администратора");
+                                anyFailed = true; lastError = "Другая учётная запись администратора";
+                                continue;
+                            }
+                            ReportProgress("Удаляю " + found.Name + "…");
+                            var (fok, fmessage) = Uninstall.Remove(found);
+                            if (fok) result.Removed++;
+                            else { errors.Add(found.Name + ": " + fmessage); anyFailed = true; lastError = fmessage; }
+                        }
+                        if (anyFailed) RecordItem(name, "Failed", lastError);
+                        else RecordItem(name, "Done");
                     }
                     catch (Exception ex) { errors.Add(name + ": " + ex.Message); RecordItem(name, "Failed", ex.Message); }
                 }
@@ -873,8 +910,10 @@ internal static class ElevatedJobRunner
                         var matches = installed.Where(a => a.AppxName != null && string.Equals(a.Pkg, pkg, StringComparison.OrdinalIgnoreCase)).ToList();
                         foreach (var item in matches)
                         {
+                            ReportProgress("Удаляю " + item.Name + "…");
                             var (rok, rmessage) = Uninstall.Remove(item);
-                            if (rok) result.Removed++; else errors.Add(item.Name + ": " + rmessage);
+                            if (rok) { result.Removed++; RecordItem(item.Name, "Done"); }
+                            else { errors.Add(item.Name + ": " + rmessage); RecordItem(item.Name, "Failed", rmessage); }
                         }
                     }
                     catch (Exception ex) { errors.Add(pkg + ": " + ex.Message); }
