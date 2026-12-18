@@ -171,7 +171,11 @@ public partial class MainWindow
         if (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0)
             return ("Установка", job.InstallApps.Concat(job.InstallWingetIds).ToList());
         if (job.UninstallApps.Count > 0 || job.UninstallAppxPackages.Count > 0)
-            return ("Удаление", job.UninstallApps.Concat(job.UninstallAppxPackages).ToList());
+            // Для Appx helper сообщает результат по человеческому имени пакета (Uninstall.NiceAppxName),
+            // а не по Microsoft.GamingApp: иначе в очереди были бы сырые ID и статусы не совпадали бы с пунктами.
+            return ("Удаление", job.UninstallApps
+                .Concat(job.UninstallAppxPackages.Where(p => !string.IsNullOrWhiteSpace(p)).Select(Uninstall.NiceAppxName))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList());
         if (job.Clean.Count > 0)
             return ("Очистка", job.Clean.Select(id => CleanUi.TryGetValue(id, out var ui) ? ui.Name : id).ToList());
         if (job.Apply.Count > 0 || job.Revert.Count > 0)

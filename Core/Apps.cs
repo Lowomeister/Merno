@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 #nullable enable
@@ -389,7 +389,9 @@ public static class Apps
                 {
                     var d = Environment.GetFolderPath(f);
                     if (Directory.Exists(d))
-                        found.AddRange(Directory.EnumerateFiles(d, "*.lnk", SearchOption.AllDirectories).Select(f => Path.GetFileNameWithoutExtension(f) ?? ""));
+                        found.AddRange(Directory.EnumerateFiles(d, "*.lnk", SearchOption.AllDirectories)
+                            .Where(ShortcutTargetExists)
+                            .Select(f => Path.GetFileNameWithoutExtension(f) ?? ""));
                 }
                 catch { }
             }
@@ -414,7 +416,7 @@ public static class Apps
                     {
                         string n = Path.GetFileName(dir);
                         if (!left.Any(a => DiskNameMatches(new[] { n }, a.match))) continue;   // .exe ищем только у подходящих папок
-                        try { if (Directory.EnumerateFiles(dir, "*.exe").Any()) found.Add(n); } catch { }
+                        if (HasApplicationExecutable(dir)) found.Add(n);
                     }
                 }
                 catch { }
@@ -423,6 +425,34 @@ public static class Apps
                 if (DiskNameMatches(found, a.match)) res.Add(a.name);
         }
         catch (Exception ex) { Log.Skip("Поиск программ на дисках: " + ex.Message); }
+    }
+
+    /// <summary>Ярлык считается признаком установленной программы, только если его цель ещё существует:
+    /// после удаления в «Пуске» и на рабочем столе часто остаются битые ярлыки.</summary>
+    internal static bool ShortcutTargetExists(string lnkPath)
+    {
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) return false;
+            dynamic shell = Activator.CreateInstance(shellType)!;
+            dynamic link = shell.CreateShortcut(lnkPath);
+            string target = (link.TargetPath as string) ?? "";
+            return target.Length > 0 && File.Exists(target);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>В папке есть исполняемый файл самой программы, а не только оставшийся unins000/uninstall.</summary>
+    internal static bool HasApplicationExecutable(string dir)
+    {
+        try
+        {
+            foreach (var exe in Directory.EnumerateFiles(dir, "*.exe"))
+                if (!Merno.Core.Uninstall.LooksLikeUninstaller(Path.GetFileNameWithoutExtension(exe))) return true;
+        }
+        catch { }
+        return false;
     }
 
     /// <summary>Совпадает ли запись «Программ и компонентов» с match из каталога.
@@ -855,6 +885,7 @@ public static class Apps
         table = true;
         int cId = cols[1], cVer = cols[2], cAv = cols[3], cSrc = cols.Count > 4 ? cols[4] : -1;
         string Col(string l, int from, int to) => l.Length <= from ? "" : l.Substring(from, Math.Min(l.Length, to < 0 ? l.Length : to) - from).Trim();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int i = d + 1; i < lines.Length; i++)
         {
             var l = lines[i];
@@ -862,6 +893,7 @@ public static class Apps
             if (l.Length < cAv || !char.IsWhiteSpace(l[cId - 1])) continue;   // строка-итог («6 upgrades available.»)
             string id = Col(l, cId, cVer);
             if (!Regex.IsMatch(id, @"^[\w.\-+]+$")) continue;
+            if (!seenIds.Add(id)) continue;   // одна и та же программа может встретиться дважды в таблице winget
             res.Add(new WingetUpdate(Col(l, 0, cId), id, Col(l, cVer, cAv), Col(l, cAv, cSrc)));
         }
         return res;
@@ -1079,6 +1111,44 @@ public static class Apps
     public static (bool Ok, string? Message) InstallOrUninstall(AppItem? a, bool install) =>
         install ? Install(a) : Uninstall(a);
 
+    /// <summary>Проверка результата удаления только по реестру/пакетам, без эвристики по оставшимся папкам и ярлыкам.</summary>
+    private static bool? CatalogPresent(AppItem a)
+    {
+        if (string.IsNullOrWhiteSpace(a.match) || a.match.StartsWith("appx:", StringComparison.OrdinalIgnoreCase)) return null;
+        try { return Installed(new[] { a }, onDisk: false, forceAppxRefresh: true).Contains(a.name); }
+        catch { return null; }
+    }
+
+    private static (bool Ok, string? Message) ConfirmCatalogRemoved(AppItem a)
+    {
+        InvalidateAppxCache();
+        Merno.Core.Uninstall.NotifyMutated();
+        Log.Ok($"Удалено: {a.name}.");
+        return (true, null);
+    }
+
+    /// <summary>Одна и та же запись из 32/64-битных представлений реестра не должна запускать удалятор дважды.</summary>
+    internal static List<InstalledApp> DeduplicateUninstallTargets(IEnumerable<InstalledApp> candidates)
+    {
+        var result = new List<InstalledApp>();
+        var index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in candidates)
+        {
+            string key = Merno.Core.Uninstall.UninstallEntryKey(candidate);
+            if (!index.TryGetValue(key, out int at))
+            {
+                index[key] = result.Count;
+                result.Add(candidate);
+            }
+            else if (string.IsNullOrWhiteSpace(result[at].QuietUninstallCmd) &&
+                     !string.IsNullOrWhiteSpace(candidate.QuietUninstallCmd))
+            {
+                result[at] = candidate;   // из двух одинаковых записей берём ту, где есть тихая команда
+            }
+        }
+        return result;
+    }
+
     /// <summary>Удаляет компонент: через winget по Id, иначе — командой удаления из реестра.</summary>
     public static (bool Ok, string? Message) Uninstall(AppItem? a)
     {
@@ -1095,7 +1165,12 @@ public static class Apps
             var list = string.Join(",", names.Select(n => "'" + n + "'"));
             var (code, o) = Sh.PS($"$ok=$true; foreach ($n in @({list})) {{ try {{ Get-AppxPackage -Name $n -ErrorAction Stop | ForEach-Object {{ Remove-AppxPackage -Package $_.PackageFullName -ErrorAction Stop }} }} catch {{ $ok=$false }} }}; if ($ok) {{ 'OK' }} else {{ 'ERR' }}", 300_000);
             InvalidateAppxCache();
-            if (code == 0 && o.Split('\n').Any(l => l.Trim() == "OK")) { Log.Ok($"Удалено: {a.name}."); return (true, null); }
+            if (code == 0 && o.Split('\n').Any(l => l.Trim() == "OK"))
+            {
+                Merno.Core.Uninstall.NotifyMutated();
+                Log.Ok($"Удалено: {a.name}.");
+                return (true, null);
+            }
             return (false, $"Не удалось удалить {a.name}. Удалите его в «Параметры» → «Приложения».");
         }
         if (!string.IsNullOrEmpty(a.winget) && WingetAvailable())
@@ -1113,12 +1188,19 @@ public static class Apps
                 break;
             }
             if (removed > 0) InvalidateAppxCache();
-            // winget мог ответить «готово», а программа осталась (портативные пакеты, запущенный процесс) — проверяем
-            if (removed > 0 && !Installed(new[] { a }, onDisk: false, forceAppxRefresh: true).Contains(a.name)) { Log.Ok($"Удалено: {a.name}."); return (true, null); }
+            // winget может вернуть ошибку уже после фактического удаления (а может ответить «готово», а программа остаться).
+            // Поэтому решаем по фактическому состоянию, а не только по коду возврата winget.
+            var presentAfterWinget = CatalogPresent(a);
+            if (presentAfterWinget == false || (presentAfterWinget == null && removed > 0))
+                return ConfirmCatalogRemoved(a);
             if (removed > 0) Log.Skip($"{a.name}: winget сообщил об удалении, но программа осталась на компьютере. Удаляю по записи в «Программах»");
         }
         // без winget или winget его не знает — собираем ВСЕ совпадения в «Программах и компонентах» (например, VC++ x64+x86, JDK+JRE)
-        if (string.IsNullOrEmpty(a.match) || a.match.Contains(':')) return (false, "Удалите это в «Параметры» → «Приложения».");
+        if (string.IsNullOrEmpty(a.match) || a.match.Contains(':'))
+        {
+            if (CatalogPresent(a) == false) return ConfirmCatalogRemoved(a);
+            return (false, "Удалите это в «Параметры» → «Приложения».");
+        }
         var matches = new List<InstalledApp>();
         foreach (var hive in new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser })
         foreach (var view in new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 })
@@ -1138,24 +1220,30 @@ public static class Apps
                     // System = false: компонент удаляется осознанно, после предупреждения
                     matches.Add(new InstalledApp
                     {
-                        Name = dn, UninstallCmd = cmd, PerUser = hive == Microsoft.Win32.RegistryHive.CurrentUser,
+                        Name = dn, UninstallCmd = (k.GetValue("UninstallString") as string) ?? cmd,
+                        QuietUninstallCmd = (k.GetValue("QuietUninstallString") as string) ?? "",
+                        PerUser = hive == Microsoft.Win32.RegistryHive.CurrentUser,
                         RegistryPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + sub, RegistryHive = hive, RegistryView = view
                     });
                 }
             }
             catch { }
         }
-        if (matches.Count == 0) return (false, "Удалите это в «Параметры» → «Приложения».");
+        matches = DeduplicateUninstallTargets(matches);
+        if (matches.Count == 0)
+        {
+            if (CatalogPresent(a) == false) return ConfirmCatalogRemoved(a);
+            return (false, $"Не удалось найти команду удаления для «{a.name}». Удалите программу через «Параметры» → «Приложения».");
+        }
         var removeErrors = new List<string>();
         foreach (var item in matches)
         {
             var (rok, rmsg) = Merno.Core.Uninstall.Remove(item);
             if (!rok) removeErrors.Add(rmsg ?? $"Не удалось удалить {item.Name}");
         }
-        if (removeErrors.Count > 0) return (false, string.Join("; ", removeErrors.Take(3)));
-        if (Installed(new[] { a }).Contains(a.name))
-            return (false, $"Не удалось полностью удалить {a.name}: программа всё ещё обнаруживается в системе.");
-        return (true, $"Удалено: {a.name}");
+        if (CatalogPresent(a) == false) return ConfirmCatalogRemoved(a);
+        if (removeErrors.Count > 0) return (false, removeErrors[0]);
+        return (false, $"Не удалось полностью удалить {a.name}: программа всё ещё обнаруживается в системе.");
     }
 
     // ---------- поиск по каталогу winget ----------
@@ -1779,18 +1867,30 @@ public static class Apps
             await WebIconGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                var (json, _) = await SafeGetStringWithUriAsync($"https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={a.winget}&market=US&languages=en-us").ConfigureAwait(false);
-                if (string.IsNullOrEmpty(json)) return null;
-                using var doc = JsonDocument.Parse(json);
-                if (!doc.RootElement.TryGetProperty("Products", out var prods) || prods.GetArrayLength() == 0) return null;
                 string? uri = null;
-                foreach (var img in prods[0].GetProperty("LocalizedProperties")[0].GetProperty("Images").EnumerateArray())
+                var (json, _) = await SafeGetStringWithUriAsync($"https://displaycatalog.mp.microsoft.com/v7.0/products?bigIds={a.winget}&market=US&languages=en-us").ConfigureAwait(false);
+                if (!string.IsNullOrEmpty(json))
                 {
-                    var purpose = img.GetProperty("ImagePurpose").GetString();
-                    if (purpose == "Logo" || (uri == null && purpose is "Tile" or "BoxArt" or "Icon" or "BrandedKeyArt")) uri = img.GetProperty("Uri").GetString();
-                    if (uri == null) uri = img.GetProperty("Uri").GetString();
-                    if (purpose == "Logo") break;
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(json);
+                        if (doc.RootElement.TryGetProperty("Products", out var prods) && prods.GetArrayLength() > 0)
+                        {
+                            foreach (var img in prods[0].GetProperty("LocalizedProperties")[0].GetProperty("Images").EnumerateArray())
+                            {
+                                var purpose = img.GetProperty("ImagePurpose").GetString();
+                                if (purpose == "Logo" || (uri == null && purpose is "Tile" or "BoxArt" or "Icon" or "BrandedKeyArt")) uri = img.GetProperty("Uri").GetString();
+                                if (uri == null) uri = img.GetProperty("Uri").GetString();
+                                if (purpose == "Logo") break;
+                            }
+                        }
+                    }
+                    catch (JsonException) { }
                 }
+                // Некоторые карточки (например, Microsoft Teams) уже недоступны в displaycatalog,
+                // но страница apps.microsoft.com ещё отдаёт официальный логотип в og:image.
+                if (string.IsNullOrEmpty(uri) && !string.IsNullOrWhiteSpace(a.winget))
+                    uri = await StorePageIconUriAsync(a.winget).ConfigureAwait(false);
                 if (string.IsNullOrEmpty(uri)) return null;
                 if (uri.StartsWith("//")) uri = "https:" + uri;
                 if (!Uri.TryCreate(uri, UriKind.Absolute, out var imageUri) || imageUri.Scheme != Uri.UriSchemeHttps ||
@@ -1805,6 +1905,25 @@ public static class Apps
         }
         catch { return null; }
     }
+
+    private static async Task<string?> StorePageIconUriAsync(string productId)
+    {
+        if (!Regex.IsMatch(productId, @"^[A-Za-z0-9]{10,16}$")) return null;
+        var (html, _) = await SafeGetStringWithUriAsync($"https://apps.microsoft.com/detail/{productId}?hl=en-us&gl=US").ConfigureAwait(false);
+        return StorePageIconUriFromHtml(html);
+    }
+
+    internal static string? StorePageIconUriFromHtml(string? html)
+    {
+        if (string.IsNullOrEmpty(html)) return null;
+        var tag = Regex.Match(html, @"<meta\b[^>]*\b(?:property|name)\s*=\s*[""']og:image[""'][^>]*>", RegexOptions.IgnoreCase);
+        if (!tag.Success) return null;
+        var content = Regex.Match(tag.Value, @"\bcontent\s*=\s*([""'])(.*?)\1", RegexOptions.IgnoreCase);
+        if (!content.Success) return null;
+        var uri = WebUtility.HtmlDecode(content.Groups[2].Value);
+        return Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.Scheme == Uri.UriSchemeHttps ? uri : null;
+    }
+
     internal static bool StoreImageHost(string host) => new[] { "microsoft.com", "s-microsoft.com", "microsoftstore.com", "xboxlive.com", "img-prod-cms-rt-microsoft-com.akamaized.net" }
         .Any(domain => string.Equals(host, domain, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + domain, StringComparison.OrdinalIgnoreCase));
 

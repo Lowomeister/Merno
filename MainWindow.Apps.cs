@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -1135,14 +1135,16 @@ public partial class MainWindow
             {
                 if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
                 if (BlockedByWinInstall("Удалите программу")) return;
-                if (!Ask($"Удалить «{a.name}» с компьютера?\n\nЕсли откроется окно удаления программы, следуйте его шагам.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
+                if (!Ask($"Удалить «{a.name}» с компьютера?\n\nMerno попробует сделать это без окон и подтверждений. Если программа требует подтверждения, откроется её окно.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
                 if (!await ConfirmCloseRunningAsync(a)) return;
                 if (!App.IsAdmin)
                 {
                     del.IsEnabled = false; del.Content = "Удаляю…";
-                    var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { a.name } }, $"Удаляю {a.name}…");
+                    var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { a.name } }, $"Удаляю {a.name}…", returnOnPartialFailure: true);
                     if (jr == null) { del.IsEnabled = true; del.Content = "Удалить"; return; }
-                    bool gone = jr.Removed > 0;
+                    // Для одного выбранного приложения частичный успех — это всё ещё неудача:
+                    // helper вернёт Ok=false, если хоть один совпавший пакет/запись удалить не получилось.
+                    bool gone = jr.Ok && jr.Removed > 0;
                     if (!gone) Warn(string.IsNullOrEmpty(jr.Message) ? $"Не получилось удалить {a.name}." : jr.Message);
                     else
                     {

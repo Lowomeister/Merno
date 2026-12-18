@@ -814,10 +814,10 @@
         "name":  "Microsoft Copilot",
         "tab":  "store",
         "category":  "Предустановленные приложения",
-        "winget":  "XP9CXNGPPJ97XX",
+        "winget":  "9NHT9RB2F4HD",
         "source":  "msstore",
         "match":  "appx:Microsoft.Copilot",
-        "url":  "ms-windows-store://pdp/?ProductId=XP9CXNGPPJ97XX",
+        "url":  "ms-windows-store://pdp/?ProductId=9NHT9RB2F4HD",
         "desc":  "ИИ-помощник Microsoft."
     },
     {

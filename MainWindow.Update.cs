@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -144,11 +144,14 @@ public partial class MainWindow
         try
         {
             var progress = new Progress<int>(p =>
-                SetStatus(p < 0 ? "Почти готово…" : $"Скачиваю обновление… {p} %"));
+            {
+                if (p < 0) { SetStatus("Почти готово…"); SetActivityPercent(99); }
+                else { SetStatus($"Скачиваю обновление… {p} %"); SetActivityPercent(p); }
+            });
             (file, error) = await Updater.DownloadAndVerifyAsync(info, progress);
             if (file != null)
             {
-                SetStatus("Обновляю Merno…");
+                StartActivityPhase("Обновляю Merno…");
                 error = await Task.Run(() => Updater.Apply(file, info));
                 if (error == null)
                 {

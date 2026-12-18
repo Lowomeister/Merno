@@ -195,6 +195,19 @@ public class WingetParseTests
             userAliasResolver: () => @"C:\Users\Test\AppData\Local\Microsoft\WindowsApps\winget.exe");
         Assert.Equal(@"C:\Users\Test\AppData\Local\Microsoft\WindowsApps\winget.exe", userResult);
     }
+
+    [Fact]
+    public void DuplicateRowsFromWingetUpgradeAreShownOnce()
+    {
+        string output = string.Join("\n", HeadEn, Sep,
+            Row("Firefox", "Mozilla.Firefox", "121.0", "122.0"),
+            Row("Firefox", "Mozilla.Firefox", "121.0", "122.0"));
+
+        var list = Apps.ParseUpgrades(output, out bool table);
+
+        Assert.True(table);
+        Assert.Single(list);
+    }
 }
 
 /// <summary>ID пакета из поиска не должен попадать в --id, если содержит что-то кроме имени пакета.</summary>
