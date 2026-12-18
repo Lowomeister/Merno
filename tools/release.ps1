@@ -6,14 +6,11 @@
 # Нужен gh (winget install GitHub.cli) с входом: gh auth login. Репозиторий должен быть открытым.
 # Метка выпуска ставится на проверенный локальный коммит; если он ещё не на GitHub, скрипт сам делает git push.
 # Описание на странице выпуска — раздел этой версии из CHANGELOG.md; -Notes — короткое описание для version.json.
-# Подписанный выпуск: положите файлы из артефакта Merno-signed в dist\ и запустите этот скрипт напрямую
-# с -RequireSigned (release.bat пересобирает dist\ и заменил бы подписанные файлы неподписанными).
-# Запуск: powershell -NoProfile -ExecutionPolicy Bypass -File tools\release.ps1 [-Notes "..."] [-RequireSigned] [-NoUpload]
+# Запуск: powershell -NoProfile -ExecutionPolicy Bypass -File tools\release.ps1 [-Notes "..."] [-NoUpload]
 param(
     [string]$Repo = 'Lowomeister/Merno',
     [string]$Notes = '',
     [string]$KeyFile = (Join-Path $env:USERPROFILE '.merno\update-private.xml'),
-    [switch]$RequireSigned,   # не выпускать без подписи Authenticode (комплект из GitHub Actions)
     [switch]$NoUpload
 )
 $ErrorActionPreference = 'Stop'
@@ -37,7 +34,7 @@ Write-Host "  Выпуск Merno $ver" -ForegroundColor Cyan
 $exe = Join-Path $root 'dist\Merno-Setup.zip'
 if (-not (Test-Path -LiteralPath $exe)) { Fail 'нет dist\Merno-Setup.zip: сначала запустите build.bat' }
 if (-not (Test-Path -LiteralPath $KeyFile)) { Fail "нет закрытого ключа $KeyFile. Сначала запустите tools\keygen.ps1" }
-# номер и подпись — по установщику внутри комплекта (так же работает с файлами, подписанными на GitHub)
+# номер — по установщику внутри комплекта
 $check = Join-Path $root 'obj\release-check'
 if (Test-Path -LiteralPath $check) { Remove-Item -LiteralPath $check -Recurse -Force }
 New-Item -ItemType Directory -Path $check | Out-Null
@@ -56,10 +53,6 @@ if ((Get-FileHash -LiteralPath $standalone -Algorithm SHA256).Hash -ne (Get-File
 # Inno Setup хранит строку версии в поле фиксированной длины и добивает её пробелами: без Trim() «1.0.0   » != «1.0.0»
 $fv = ([string](Get-Item -LiteralPath $setup).VersionInfo.ProductVersion).Trim()
 if ($fv -ne $ver) { Fail "версия комплекта ($fv) не совпадает с исходниками ($ver); пересоберите комплект" }
-$sig = Get-AuthenticodeSignature -LiteralPath $setup
-if ($sig.Status -eq 'Valid') { Write-Host "  Подпись установщика: $($sig.SignerCertificate.Subject)" -ForegroundColor Green }
-elseif ($RequireSigned) { Fail 'установщик не подписан (нужен комплект из GitHub Actions после SignPath)' }
-else { Write-Host '  Внимание: установщик не подписан. Windows 11 может его заблокировать.' -ForegroundColor Yellow }
 
 # 3. ключ и сверка с открытым ключом в программе
 $csp = New-Object System.Security.Cryptography.CspParameters 24
