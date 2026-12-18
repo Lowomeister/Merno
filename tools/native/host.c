@@ -47,15 +47,23 @@ static int trusted_sid(PSID sid) {
     if(installer) LocalFree(installer);
     return special||IsWellKnownSid(sid,WinBuiltinAdministratorsSid)||IsWellKnownSid(sid,WinLocalSystemSid);
 }
-static int trusted_acl(const WCHAR *path, int require_protected) {
+static int trusted_acl_reason(const WCHAR *path, int require_protected, const WCHAR **reason) {
     DWORD attributes=GetFileAttributesW(path);
-    if(attributes==INVALID_FILE_ATTRIBUTES || (attributes&FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
+    if(attributes==INVALID_FILE_ATTRIBUTES) { if(reason) *reason=L"путь не найден или недоступен"; return 0; }
+    if(attributes&FILE_ATTRIBUTE_REPARSE_POINT) { if(reason) *reason=L"обнаружена символьная ссылка (reparse point)"; return 0; }
     PSID owner=NULL; PACL acl=NULL; PSECURITY_DESCRIPTOR descriptor=NULL;
-    if(GetNamedSecurityInfoW((LPWSTR)path,SE_FILE_OBJECT,OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,&owner,NULL,&acl,NULL,&descriptor)!=ERROR_SUCCESS) return 0;
-    int ok=trusted_sid(owner) && acl!=NULL && acl->AceCount>0;
+    if(GetNamedSecurityInfoW((LPWSTR)path,SE_FILE_OBJECT,OWNER_SECURITY_INFORMATION|DACL_SECURITY_INFORMATION,&owner,NULL,&acl,NULL,&descriptor)!=ERROR_SUCCESS) {
+        if(reason) *reason=L"не удалось прочитать права доступа (ACL)"; return 0;
+    }
+    int ok=1;
+    const WCHAR *why=NULL;
+    if(!trusted_sid(owner)) { ok=0; why=L"недоверенный владелец (нужны Администраторы, SYSTEM или TrustedInstaller)"; }
+    else if(acl==NULL || acl->AceCount==0) { ok=0; why=L"пустой список прав доступа (DACL)"; }
     if(ok && require_protected) {
         SECURITY_DESCRIPTOR_CONTROL control=0; DWORD revision=0;
-        if(!GetSecurityDescriptorControl(descriptor,&control,&revision) || !(control&SE_DACL_PROTECTED)) ok=0;
+        if(!GetSecurityDescriptorControl(descriptor,&control,&revision) || !(control&SE_DACL_PROTECTED)) {
+            ok=0; why=L"не отключено наследование прав на папке установки";
+        }
     }
     for(DWORD i=0;ok && i<acl->AceCount;i++) {
         ACE_HEADER *header=NULL; GetAce(acl,i,(void**)&header);
@@ -63,11 +71,18 @@ static int trusted_acl(const WCHAR *path, int require_protected) {
         if(header->AceType==ACCESS_ALLOWED_ACE_TYPE) {
             ACCESS_ALLOWED_ACE *ace=(ACCESS_ALLOWED_ACE*)header;
             DWORD writes=FILE_WRITE_DATA|FILE_APPEND_DATA|FILE_WRITE_EA|FILE_WRITE_ATTRIBUTES|DELETE|FILE_DELETE_CHILD|WRITE_DAC|WRITE_OWNER|GENERIC_WRITE|GENERIC_ALL;
-            if((ace->Mask&writes) && !trusted_sid((PSID)&ace->SidStart)) ok=0;
-        } else if(header->AceType!=ACCESS_DENIED_ACE_TYPE) ok=0; // fail closed for unusual ACLs
+            if((ace->Mask&writes) && !trusted_sid((PSID)&ace->SidStart)) {
+                ok=0; why=L"у обычного пользователя есть права на запись или удаление";
+            }
+        } else if(header->AceType!=ACCESS_DENIED_ACE_TYPE) {
+            ok=0; why=L"неподдерживаемый тип записи в правах доступа (ACL)";
+        }
     }
-    LocalFree(descriptor); return ok;
+    LocalFree(descriptor);
+    if(!ok && reason) *reason=why;
+    return ok;
 }
+static int trusted_acl(const WCHAR *path, int require_protected) { return trusted_acl_reason(path, require_protected, NULL); }
 static int trusted(const WCHAR *path) { return trusted_acl(path, 0); }
 static int tree(const WCHAR *path) {
     if(!trusted(path)) return 0;
@@ -190,9 +205,45 @@ static int resolve_install_root(WCHAR *out, WCHAR *programFilesOut, int *underPf
     *underPf = (_wcsnicmp(out,programFilesOut,pfLen)==0 && out[pfLen]==L'\\') ? 1 : 0;
     return 1;
 }
-static int verify_install_root(const WCHAR *installRoot, const WCHAR *programFiles, int underPf) {
-    if(underPf) return trusted_acl(installRoot,1) || (trusted_acl(programFiles,1) && trusted(installRoot));
-    return trusted_acl(installRoot,1);
+static int verify_install_root(const WCHAR *installRoot, const WCHAR *programFiles, int underPf, const WCHAR **reason) {
+    if(underPf) {
+        if(trusted_acl_reason(installRoot,1,reason)) return 1;
+        if(trusted_acl(programFiles,1) && trusted_acl_reason(installRoot,0,reason)) return 1;
+        return 0;
+    }
+    return trusted_acl_reason(installRoot,1,reason);
+}
+static void ensure_install_location(const WCHAR *expected, const WCHAR *programFiles, int underPf) {
+    WCHAR msg[1024];
+    if(_wcsicmp(self,expected)) {
+        _snwprintf(msg,1024,
+            L"Запускайте установленный Merno.exe из защищённой папки установки.\n\n"
+            L"Причина: путь запуска не совпадает с зарегистрированной папкой.\n"
+            L"Запущено: %ls\nОжидалось: %ls\n\n"
+            L"Рекомендация: запускайте Merno из ярлыка или переустановите программу с помощью актуального установщика.",
+            self,expected);
+        fail(msg);
+    }
+    const WCHAR *reason=NULL;
+    if(!verify_install_root(root,programFiles,underPf,&reason)) {
+        _snwprintf(msg,1024,
+            L"Запускайте установленный Merno.exe из защищённой папки установки.\n\n"
+            L"Причина: папка установки не прошла проверку прав (%ls).\n"
+            L"Папка: %ls\n\n"
+            L"Рекомендация: переустановите Merno с помощью актуального установщика от имени администратора, чтобы восстановить защищённые права доступа.",
+            reason?reason:L"неизвестная ошибка ACL",root);
+        fail(msg);
+    }
+    reason=NULL;
+    if(!trusted_acl_reason(self,0,&reason)) {
+        _snwprintf(msg,1024,
+            L"Запускайте установленный Merno.exe из защищённой папки установки.\n\n"
+            L"Причина: файл Merno.exe не прошёл проверку прав (%ls).\n"
+            L"Файл: %ls\n\n"
+            L"Рекомендация: переустановите Merno с помощью актуального установщика от имени администратора.",
+            reason?reason:L"неизвестная ошибка ACL",self);
+        fail(msg);
+    }
 }
 #endif
 
@@ -227,11 +278,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE previous,LPWSTR unused,int show
     WCHAR programFiles[MAX_PATH]; int underPf=0;
     if(!resolve_install_root(root,programFiles,&underPf)) return 1;
     WCHAR expected[MAX_PATH];join(expected,root,L"Merno.exe");
-    if(_wcsicmp(self,expected)||!verify_install_root(root,programFiles,underPf)||!trusted(self)) fail(L"Запускайте установленный Merno.exe из защищённой папки установки.");
+    ensure_install_location(expected,programFiles,underPf);
     if(!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;GRGX;;;BU)(A;OICI;RC;;;OW)",SDDL_REVISION_1,&sd,NULL)) return 1;
     sa.nLength=sizeof sa;sa.lpSecurityDescriptor=sd;sa.bInheritHandle=FALSE;
     // после повышения прав — ещё раз: между проверкой и запуском файлы могли подменить
-    if(_wcsicmp(self,expected)||!verify_install_root(root,programFiles,underPf)||!trusted(self)) fail(L"Запускайте установленный Merno.exe из защищённой папки установки.");
+    ensure_install_location(expected,programFiles,underPf);
     WCHAR current[MAX_PATH];join(current,root,L"current.txt");if(!trusted(current)) fail(L"Номер версии не прошёл проверку.");
     HANDLE file=CreateFileW(current,GENERIC_READ,FILE_SHARE_READ,NULL,OPEN_EXISTING,0,NULL);char version[65]={0};DWORD count;
     if(file==INVALID_HANDLE_VALUE||!ReadFile(file,version,sizeof version-1,&count,NULL)||count==0) fail(L"Не найдена установленная версия.");CloseHandle(file);

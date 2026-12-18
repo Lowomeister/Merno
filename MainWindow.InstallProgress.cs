@@ -419,7 +419,7 @@ public partial class MainWindow
         if (!running)
         {
             bool fullSuccess = view.Failed == 0 && view.Waiting == 0 && view.Processed == n;
-            InstProgressBar.Foreground = view.Failed > 0 ? B("Bad") : fullSuccess ? B("Ok") : B("Warn");
+            InstProgressBar.Foreground = view.Failed > 0 ? B("Bad") : fullSuccess ? B("Accent") : B("Warn");
         }
 
         InstTitle.Text = _qTitle;
@@ -632,7 +632,7 @@ public partial class MainWindow
         if (!_qRunning)
         {
             bool fullSuccess = view.Failed == 0 && view.Waiting == 0 && view.Processed == _q.Count;
-            InstPopBar.Foreground = view.Failed > 0 ? B("Bad") : fullSuccess ? B("Ok") : B("Warn");
+            InstPopBar.Foreground = view.Failed > 0 ? B("Bad") : fullSuccess ? B("Accent") : B("Warn");
         }
         InstPopBar.GoTo(estimating ? 0 : view.Percent, animate: !estimating);
 
@@ -698,7 +698,7 @@ public partial class MainWindow
         InstCardBody.Children.Add(head);
 
         var bar = new ProgressBar { Minimum = 0, Maximum = 100, Value = _qRunning ? view.Percent : card.ProgressPercent, Height = 6, Margin = new Thickness(0, 10, 0, 0) };
-        if (!_qRunning) bar.Foreground = card.IsFullSuccess ? B("Ok") : B("Warn");
+        if (!_qRunning) bar.Foreground = card.IsFullSuccess ? B("Accent") : B("Warn");
         InstCardBody.Children.Add(bar);
 
         _instNowText = new TextBlock { Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 8, 0, 4), TextWrapping = TextWrapping.Wrap, Text = _qRunning ? QueueCardText(card.Summary) : card.Summary };
