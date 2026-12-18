@@ -62,17 +62,40 @@ public partial class MainWindow
         AtomicFile.Write(path, version);
     }
 
+    private string CurrentWhatsNewKey() =>
+        LoadWhatsNew().Any(v => string.Equals(v.Version, "next", StringComparison.OrdinalIgnoreCase))
+            ? "next:" + App.Version
+            : App.Version;
+
+    private static bool HasExactSeenMarker(string marker, params string[] files)
+    {
+        foreach (var file in files)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(file) && File.Exists(file) && File.ReadAllText(file).Trim() == marker)
+                    return true;
+            }
+            catch { }
+        }
+        return false;
+    }
+
     private void InitWhatsNew()
     {
         BtnWhatsNew.Click += (_, _) => ShowWhatsNew();
+        string currentKey = CurrentWhatsNewKey();
+        if (currentKey.StartsWith("next:", StringComparison.Ordinal) && HasExactSeenMarker(currentKey, WnUserSeenFile, WnCommonSeenFile))
+            return;
         string seen = ReadSeenWhatsNewVersion(WnUserSeenFile, WnCommonSeenFile);
-        if (seen == App.Version) return;
+        if (seen == currentKey) return;
         // доработка той же версии (1.0.0 → 1.0.0.2) — окно не открываем, если в ней нет пункта, помеченного "since" новее виденного
-        if (System.Version.TryParse(seen, out var sv) && System.Version.TryParse(App.Version, out var cv)
+        if (!currentKey.StartsWith("next:", StringComparison.Ordinal)
+            && System.Version.TryParse(seen, out var sv) && System.Version.TryParse(App.Version, out var cv)
             && sv.Major == cv.Major && sv.Minor == cv.Minor && sv.Build == cv.Build
             && !LoadWhatsNew().SelectMany(x => x.Items).Any(it => System.Version.TryParse(it.Since, out var iv) && iv > sv))
         {
-            try { WriteSeenWhatsNewVersion(WnSeenFile, App.Version); } catch { }
+            try { WriteSeenWhatsNewVersion(WnSeenFile, currentKey); } catch { }
             return;
         }
         _wnPending = true;
@@ -87,7 +110,7 @@ public partial class MainWindow
     {
         if (!_wnPending) return;
         _wnPending = false;
-        try { WriteSeenWhatsNewVersion(WnSeenFile, App.Version); } catch { }
+        try { WriteSeenWhatsNewVersion(WnSeenFile, CurrentWhatsNewKey()); } catch { }
         ShowWhatsNew();
     }
 
@@ -125,6 +148,16 @@ public partial class MainWindow
 
     private void ShowWhatsNew()
     {
+        if (_wnWindow != null)
+        {
+            try
+            {
+                if (_wnWindow.WindowState == WindowState.Minimized) _wnWindow.WindowState = WindowState.Normal;
+                _wnWindow.Activate();
+                return;
+            }
+            catch { _wnWindow = null; }
+        }
         var versions = LoadWhatsNew();
         var win = new Window
         {
@@ -178,15 +211,21 @@ public partial class MainWindow
             Content = root
         };
         _wnOpen = true;
-        try { win.ShowDialog(); }
-        catch (Exception ex) { Log.Warn("Что нового: " + ex.Message); }
-        finally { _wnOpen = false; }
-        // предложение отчёта о сбое ждало, пока окно закроют
-        if (_crashOfferDeferred) { _crashOfferDeferred = false; OfferCrashReport(); }
+        _wnWindow = win;
+        win.Closed += (_, _) =>
+        {
+            _wnOpen = false;
+            if (ReferenceEquals(_wnWindow, win)) _wnWindow = null;
+            // предложение отчёта о сбое ждало, пока окно закроют
+            if (_crashOfferDeferred) { _crashOfferDeferred = false; OfferCrashReport(); }
+        };
+        try { win.Show(); }
+        catch (Exception ex) { _wnOpen = false; _wnWindow = null; Log.Warn("Что нового: " + ex.Message); }
     }
 
-    /// <summary>Открыто окно «Что нового» (ShowDialog крутит свой цикл — поверх него другие окна не показываем).</summary>
+    /// <summary>Открыто окно «Что нового».</summary>
     private bool _wnOpen;
+    private Window? _wnWindow;
     /// <summary>«Что нового» откроется само после запуска, но ещё не открылось.</summary>
     private bool _wnPending;
     /// <summary>Предложение отчёта о сбое отложено до закрытия «Что нового».</summary>
@@ -230,9 +269,8 @@ public partial class MainWindow
 
     private void WnGo(Window win, WnItem it)
     {
-        win.Close();
         if (string.IsNullOrEmpty(it.Page)) return;
-        if (it.Page == "tour") { StartTour(); return; }   // «пройти обучение заново»
+        if (it.Page == "tour") { win.Close(); StartTour(); return; }   // «пройти обучение заново»
         try { ShowPageByName(it.Page); } catch (Exception ex) { Log.Warn("Что нового: " + ex.Message); return; }
         if (string.IsNullOrEmpty(it.Target)) return;
         string target = it.Target;

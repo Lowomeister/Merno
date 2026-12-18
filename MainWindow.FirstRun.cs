@@ -423,23 +423,128 @@ public partial class MainWindow
         _frSkipped.Clear();
     }
 
+    /// <summary>Синхронизирует переключение галочки в «Настройках Windows» с состоянием «Мастера настройки».</summary>
+    private void SyncTweakToFirstRun(string id, bool isChecked)
+    {
+        if (!_frBuilt || string.IsNullOrWhiteSpace(id)) return;
+        if (_frLookTweaks.Any(t => t.Id == id))
+        {
+            if (isChecked) _frSelectedLook.Add(id);
+            else _frSelectedLook.Remove(id);
+        }
+        if (_frDebloatTweaks.Any(t => t.Id == id))
+        {
+            if (isChecked) _frSelectedDebloat.Add(id);
+            else _frSelectedDebloat.Remove(id);
+        }
+        if (FrModeTweaks("custom").Any(t => t.Id == id))
+        {
+            if (isChecked) _frDisabledModeTweaks.Remove(id);
+            else _frDisabledModeTweaks.Add(id);
+        }
+    }
+
     private FirstRunPreset BuildCurrentFirstRunPreset()
     {
-        var plan = BuildFirstRunPlan();
+        var allSelectedTweaks = new HashSet<string>(StringComparer.Ordinal);
+        if (_tweakChecks.Count > 0)
+        {
+            foreach (var (id, cb) in _tweakChecks)
+                if (cb.IsChecked == true) allSelectedTweaks.Add(id);
+        }
+        else
+        {
+            foreach (var (id, st) in _state)
+                if (st.applied) allSelectedTweaks.Add(id);
+            foreach (var id in _tweakSel)
+                allSelectedTweaks.Add(id);
+        }
+
+        List<string> modeTweaks;
+        List<string> lookTweaks;
+        List<string> debloatTweaks;
+        var selectedRuntimes = new HashSet<string>(_runtimeSel, StringComparer.OrdinalIgnoreCase);
+        var selectedApps = new HashSet<string>(_appSel, StringComparer.OrdinalIgnoreCase);
+        bool installRuntimes = _frInstallRuntimes;
+        bool installWinUpdates = _frWinUpdates;
+        bool installDrivers = _frDriversWu;
+        bool muteGpuSound = _frMuteGpuSound;
+
+        if (_frBuilt)
+        {
+            var plan = BuildFirstRunPlan();
+            modeTweaks = plan.ModeTweaks.Select(t => t.Id).ToList();
+            lookTweaks = plan.LookTweaks.Select(t => t.Id).ToList();
+            debloatTweaks = plan.DebloatTweaks.Select(t => t.Id).ToList();
+            foreach (var id in modeTweaks.Concat(lookTweaks).Concat(debloatTweaks))
+                allSelectedTweaks.Add(id);
+            foreach (var r in plan.Runtimes) selectedRuntimes.Add(r.name);
+            foreach (var a in plan.Apps) selectedApps.Add(a.name);
+            installRuntimes = _frInstallRuntimes && selectedRuntimes.Count > 0;
+            installWinUpdates = plan.InstallWindowsUpdates;
+            installDrivers = plan.InstallDrivers;
+            muteGpuSound = plan.MuteGpuSound;
+        }
+        else
+        {
+            modeTweaks = allSelectedTweaks.ToList();
+            lookTweaks = new List<string>();
+            debloatTweaks = new List<string>();
+            installRuntimes = selectedRuntimes.Count > 0;
+        }
+
+        var startupDisabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_startChecks.Count > 0)
+        {
+            foreach (var (it, cb) in _startChecks)
+                if (cb.IsChecked != true && !string.IsNullOrWhiteSpace(it.Name))
+                    startupDisabled.Add(it.Name);
+        }
+        else
+        {
+            foreach (var it in _startup)
+                if (!it.Enabled && !string.IsNullOrWhiteSpace(it.Name))
+                    startupDisabled.Add(it.Name);
+        }
+
+        var hiddenMenu = _menuItems
+            .Where(m => m.Hidden)
+            .Select(Transfer.MenuKey)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
         return new FirstRunPreset
         {
+            Version = 2,
             Name = _frMode switch { "gaming" => "Игровой", "custom" => "Кастомный", _ => "Обычный" },
             Mode = _frMode,
-            SelectedModeTweaks = plan.ModeTweaks.Select(t => t.Id).ToList(),
+            SelectedModeTweaks = modeTweaks,
+            SelectedTweaks = allSelectedTweaks.OrderBy(x => x, StringComparer.Ordinal).ToList(),
             RestorePoint = _frRestorePoint,
-            SelectedLook = plan.LookTweaks.Select(t => t.Id).ToList(),
-            SelectedDebloat = plan.DebloatTweaks.Select(t => t.Id).ToList(),
-            InstallRuntimes = _frInstallRuntimes && plan.Runtimes.Count > 0,
-            SelectedRuntimes = plan.Runtimes.Select(r => r.name).ToList(),
-            SelectedApps = plan.Apps.Select(a => a.name).ToList(),
-            InstallWindowsUpdates = plan.InstallWindowsUpdates,
-            InstallDrivers = plan.InstallDrivers,
-            MuteGpuSound = plan.MuteGpuSound
+            SelectedLook = lookTweaks,
+            SelectedDebloat = debloatTweaks,
+            InstallRuntimes = installRuntimes,
+            SelectedRuntimes = selectedRuntimes.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(),
+            SelectedApps = selectedApps.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(),
+            StartupDisabled = startupDisabled.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(),
+            HiddenContextMenu = hiddenMenu,
+            InstallWindowsUpdates = installWinUpdates,
+            InstallDrivers = installDrivers,
+            MuteGpuSound = muteGpuSound,
+            AppSettings = new AppSettingsSnapshot
+            {
+                Theme = _settings.Theme,
+                Logo = _settings.Logo,
+                UiScale = _settings.UiScale,
+                DownloadLimitMbps = _settings.DownloadLimitMbps,
+                CloseAction = _settings.CloseAction,
+                AutoUpdateCheck = _settings.AutoUpdateCheck,
+                Advanced = _settings.Advanced,
+                RamCleanMask = _settings.RamCleanMask,
+                SortStartup = _settings.SortStartup,
+                SortUninstall = _settings.SortUninstall,
+                SortClean = _settings.SortClean
+            }
         };
     }
 
@@ -449,22 +554,30 @@ public partial class MainWindow
         _frSkipped.Clear();
         _frTweaksExpanded = true;
 
-        var selectedModeIds = (preset.SelectedModeTweaks ?? new List<string>()).ToHashSet(StringComparer.Ordinal);
+        var combinedTweaks = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in preset.SelectedTweaks ?? new List<string>()) combinedTweaks.Add(id);
+        foreach (var id in preset.SelectedModeTweaks ?? new List<string>()) combinedTweaks.Add(id);
+        foreach (var id in preset.SelectedLook ?? new List<string>()) combinedTweaks.Add(id);
+        foreach (var id in preset.SelectedDebloat ?? new List<string>()) combinedTweaks.Add(id);
+
+        var selectedModeIds = (preset.SelectedModeTweaks != null && preset.SelectedModeTweaks.Count > 0
+            ? preset.SelectedModeTweaks
+            : preset.SelectedTweaks ?? new List<string>()).ToHashSet(StringComparer.Ordinal);
         _frDisabledModeTweaks.Clear();
         foreach (var t in FrModeTweaks("custom"))
         {
-            if (!selectedModeIds.Contains(t.Id))
+            if (!selectedModeIds.Contains(t.Id) && !combinedTweaks.Contains(t.Id))
                 _frDisabledModeTweaks.Add(t.Id);
         }
 
         var lookIds = (preset.SelectedLook ?? new List<string>()).ToHashSet(StringComparer.Ordinal);
         _frSelectedLook.Clear();
-        foreach (var t in _frLookTweaks.Where(t => lookIds.Contains(t.Id)))
+        foreach (var t in _frLookTweaks.Where(t => lookIds.Contains(t.Id) || combinedTweaks.Contains(t.Id)))
             _frSelectedLook.Add(t.Id);
 
         var debIds = (preset.SelectedDebloat ?? new List<string>()).ToHashSet(StringComparer.Ordinal);
         _frSelectedDebloat.Clear();
-        foreach (var t in _frDebloatTweaks.Where(t => debIds.Contains(t.Id)))
+        foreach (var t in _frDebloatTweaks.Where(t => debIds.Contains(t.Id) || combinedTweaks.Contains(t.Id)))
             _frSelectedDebloat.Add(t.Id);
 
         var rtNames = (preset.SelectedRuntimes ?? new List<string>()).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -472,12 +585,63 @@ public partial class MainWindow
         foreach (var r in _frBaseRuntimes.Where(r => rtNames.Contains(r.name)))
             _frSelectedRuntimes.Add(r.name);
         _frInstallRuntimes = _frSelectedRuntimes.Count > 0 && preset.InstallRuntimes;
+        if (rtNames.Count > 0)
+        {
+            _runtimeSel.Clear();
+            foreach (var r in rtNames) _runtimeSel.Add(r);
+        }
 
         var appNames = (preset.SelectedApps ?? new List<string>()).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _frSelectedCatalogApps.Clear();
         _frSearchPickedApps.Clear();
         foreach (var a in _frAllMainApps.Where(a => appNames.Contains(a.name)))
             _frSelectedCatalogApps.Add(a.name);
+        if (appNames.Count > 0)
+        {
+            _appSel.Clear();
+            foreach (var a in appNames) _appSel.Add(a);
+        }
+
+        // Синхронизируем галочки в «Настройках Windows»
+        if (combinedTweaks.Count > 0)
+            SetPreset(combinedTweaks);
+
+        // Синхронизируем выключенные пункты автозагрузки (если список уже загружен)
+        if (preset.StartupDisabled != null && preset.StartupDisabled.Count > 0 && _startChecks.Count > 0)
+        {
+            var dis = preset.StartupDisabled.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var (it, cb) in _startChecks)
+                if (!string.IsNullOrWhiteSpace(it.Name) && dis.Contains(it.Name))
+                    cb.IsChecked = false;
+            UpdateStartSummary();
+        }
+
+        // Применяем настройки самого Merno (тема, значок, масштаб, опции)
+        if (preset.AppSettings is { } s)
+        {
+            if (!string.IsNullOrWhiteSpace(s.Theme) && Theme.All.Any(t => string.Equals(t.Id, s.Theme, StringComparison.OrdinalIgnoreCase)) && !string.Equals(_settings.Theme, s.Theme, StringComparison.OrdinalIgnoreCase))
+                ChooseTheme(s.Theme);
+            if (!string.IsNullOrWhiteSpace(s.Logo) && !string.Equals(_settings.Logo, s.Logo, StringComparison.OrdinalIgnoreCase))
+                ChooseIcon(s.Logo);
+            if (_settings.UiScale != s.UiScale)
+            {
+                _settings.UiScale = s.UiScale;
+                ApplyUiScale(resize: false);
+            }
+            _settings.CloseAction = s.CloseAction;
+            _settings.AutoUpdateCheck = s.AutoUpdateCheck;
+            SetAutoUpdate.IsChecked = s.AutoUpdateCheck;
+            if (_settings.Advanced != s.Advanced)
+            {
+                SetAdvancedMode(s.Advanced, save: false);
+                SetAdvanced.IsChecked = s.Advanced;
+            }
+            _settings.RamCleanMask = s.RamCleanMask;
+            _settings.SortStartup = Math.Clamp(s.SortStartup, 0, 3);
+            _settings.SortUninstall = Math.Clamp(s.SortUninstall, 0, 2);
+            _settings.SortClean = s.SortClean;
+            _settings.Save();
+        }
 
         _frRestorePoint = preset.RestorePoint;
         _frWinUpdates = preset.InstallWindowsUpdates;

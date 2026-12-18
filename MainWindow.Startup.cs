@@ -149,28 +149,55 @@ public partial class MainWindow
         if (_startup.Count == 0) { StartList.Children.Add(new TextBlock { Text = "В автозагрузке ничего нет.", Foreground = B("Sub") }); return; }
         string query = (StartSearch.Text ?? "").Trim();
         var byName = StringComparer.CurrentCultureIgnoreCase;
-        IEnumerable<StartupItem> Order(IEnumerable<StartupItem> src) => _settings.SortStartup switch
-        {
-            1 => src.OrderByDescending(x => x.Enabled).ThenBy(x => x.Title ?? x.Name, byName),
-            2 => src.OrderBy(x => x.Enabled).ThenBy(x => x.Title ?? x.Name, byName),
-            _ => src.OrderBy(x => x.Title ?? x.Name, byName)
-        };
-        bool first = true;
+        int sortMode = Math.Clamp(_settings.SortStartup, 0, 3);
         int shown = 0;
-        foreach (var (prot, title) in new[] { (false, "Программы"), (true, "Драйверы и защита") })
+        if (sortMode == 0)
         {
-            var items = Order(_startup.Where(x => x.Protected == prot && MatchesStartFilter(x, query))).ToList();
-            if (items.Count == 0) continue;
-            shown += items.Count;
-            var (head, cnt) = ListHeader(title, first); first = false;
-            int onCount = items.Count(x => x.Enabled);
-            cnt.Inlines.Add(new Run($"{onCount} ИЗ {items.Count}"));
-            if (prot) cnt.Inlines.Add(new Run("  ·  ЛУЧШЕ НЕ ВЫКЛЮЧАТЬ") { Foreground = B("Warn") });
-            StartList.Children.Add(head);
-            var surface = MakeGroupedSurface(out var stack);
-            foreach (var it in items) stack.Children.Add(StartRow(it));
-            UpdateGroupDividers(stack);
-            StartList.Children.Add(surface);
+            bool first = true;
+            foreach (var (prot, title) in new[] { (false, "Программы"), (true, "Драйверы и защита") })
+            {
+                var items = _startup.Where(x => x.Protected == prot && MatchesStartFilter(x, query))
+                    .OrderBy(x => x.Title ?? x.Name, byName).ToList();
+                if (items.Count == 0) continue;
+                shown += items.Count;
+                var (head, cnt) = ListHeader(title, first); first = false;
+                int onCount = items.Count(x => x.Enabled);
+                cnt.Inlines.Add(new Run($"{onCount} ИЗ {items.Count}"));
+                if (prot) cnt.Inlines.Add(new Run("  ·  ЛУЧШЕ НЕ ВЫКЛЮЧАТЬ") { Foreground = B("Warn") });
+                StartList.Children.Add(head);
+                var surface = MakeGroupedFlowSurface(out var stack, _startViewColumns);
+                foreach (var it in items) stack.Children.Add(StartRow(it));
+                UpdateGroupDividers(stack);
+                StartList.Children.Add(surface);
+            }
+        }
+        else
+        {
+            var filtered = _startup.Where(x => MatchesStartFilter(x, query));
+            var items = (sortMode switch
+            {
+                1 => filtered.OrderBy(x => x.Title ?? x.Name, byName),
+                2 => filtered.OrderByDescending(x => x.Title ?? x.Name, byName),
+                _ => filtered.OrderByDescending(x => x.Enabled).ThenBy(x => x.Title ?? x.Name, byName)
+            }).ToList();
+            if (items.Count > 0)
+            {
+                shown = items.Count;
+                string title = sortMode switch
+                {
+                    1 => "Автозагрузка (А–Я)",
+                    2 => "Автозагрузка (Я–А)",
+                    _ => "Автозагрузка (сначала включённые)"
+                };
+                var (head, cnt) = ListHeader(title, first: true);
+                int onCount = items.Count(x => x.Enabled);
+                cnt.Inlines.Add(new Run($"{onCount} ИЗ {items.Count}"));
+                StartList.Children.Add(head);
+                var surface = MakeGroupedFlowSurface(out var stack, _startViewColumns);
+                foreach (var it in items) stack.Children.Add(StartRow(it));
+                UpdateGroupDividers(stack);
+                StartList.Children.Add(surface);
+            }
         }
         if (shown == 0)
         {

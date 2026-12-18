@@ -26,6 +26,7 @@ public partial class MainWindow
     private Dictionary<string, string>? _homeDriveDiskModels;
     private (bool? Active, string Text) _homeActivation;
     private (bool Found, string Name, DateTime When) _homeRestorePoint;
+    private readonly HashSet<string> _homeUncheckedUpdates = new(StringComparer.OrdinalIgnoreCase);
 
     private void InitHomeCommand()
     {
@@ -338,15 +339,49 @@ public partial class MainWindow
 
         const int maxShown = 5;
         var visible = updatable.Take(maxShown).ToList();
+        List<InstalledApp>? installed = _unLoaded ? _unApps : Uninstall.TryGetCachedList();
+        var catalogById = Apps.Load()
+            .Where(a => !string.IsNullOrEmpty(a.winget))
+            .GroupBy(a => a.winget!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
         for (int i = 0; i < visible.Count; i++)
         {
             if (i > 0)
                 HomeUpdatesList.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 4, 0, 4) });
 
             var u = visible[i];
+            var updItem = u;
             var rowGrid = new Grid();
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var cb = new CheckBox
+            {
+                Style = (Style)FindResource("Check"),
+                IsChecked = !_homeUncheckedUpdates.Contains(u.Id),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0),
+                ToolTip = "Выбрать для пакетного обновления"
+            };
+            cb.Checked += (_, _) =>
+            {
+                _homeUncheckedUpdates.Remove(updItem.Id);
+                UpdateHomeUpdatesFooterButton(updatable, busyCheck);
+            };
+            cb.Unchecked += (_, _) =>
+            {
+                _homeUncheckedUpdates.Add(updItem.Id);
+                UpdateHomeUpdatesFooterButton(updatable, busyCheck);
+            };
+            Grid.SetColumn(cb, 0);
+            rowGrid.Children.Add(cb);
+
+            var ico = UpdateRowIcon(u, installed, catalogById);
+            Grid.SetColumn(ico, 1);
+            rowGrid.Children.Add(ico);
 
             var leftSp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             var nameTb = new TextBlock
@@ -369,7 +404,7 @@ public partial class MainWindow
                 Visibility = Visibility.Collapsed
             };
             leftSp.Children.Add(noteTb);
-            Grid.SetColumn(leftSp, 0);
+            Grid.SetColumn(leftSp, 2);
             rowGrid.Children.Add(leftSp);
             _ = LoadReleaseHighlightIntoAsync(u, noteTb);
 
@@ -391,15 +426,38 @@ public partial class MainWindow
             verTb.Inlines.Add(new Run(u.To) { Foreground = B("Accent"), FontWeight = FontWeights.SemiBold });
             right.Children.Add(verTb);
 
-            var updItem = u;
-            var hideBtn = new Button
+            var oneBtn = new Button
             {
-                Content = "Скрыть",
-                Style = (Style)FindResource("Ghost"),
+                Content = "Обновить",
+                Style = (Style)FindResource("Outline"),
                 FontSize = 12,
                 MinHeight = 24,
-                Padding = new Thickness(8, 2, 8, 2),
-                Margin = new Thickness(8, 0, 0, 0),
+                Padding = new Thickness(10, 2, 10, 2),
+                Margin = new Thickness(10, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                IsEnabled = !_updRunning && !busyCheck,
+                ToolTip = $"Обновить только {updItem.Name}"
+            };
+            oneBtn.Click += (_, e) =>
+            {
+                e.Handled = true;
+                Fire(async () =>
+                {
+                    await RunUpgradesAsync(new List<Apps.WingetUpdate> { updItem });
+                    RenderHomeUpdates();
+                }, "Обновление");
+            };
+            right.Children.Add(oneBtn);
+
+            var hideBtn = new Button
+            {
+                Content = "✕",
+                Style = (Style)FindResource("Ghost"),
+                FontSize = 11,
+                MinHeight = 24,
+                MinWidth = 24,
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(4, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = "Скрыть до следующей проверки"
             };
@@ -411,16 +469,7 @@ public partial class MainWindow
                 SetStatus($"«{updItem.Name}» скрыто до следующей проверки");
             };
             right.Children.Add(hideBtn);
-
-            right.Children.Add(new TextBlock
-            {
-                Text = "›",
-                FontSize = 14,
-                Foreground = B("Sub"),
-                Margin = new Thickness(6, -1, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            Grid.SetColumn(right, 1);
+            Grid.SetColumn(right, 3);
             rowGrid.Children.Add(right);
 
             var rowBorder = new Border
@@ -431,17 +480,21 @@ public partial class MainWindow
                 Padding = new Thickness(8, 6, 8, 6),
                 Margin = new Thickness(-8, 0, -8, 0),
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = $"{u.Name}: {u.From} → {u.To}\nНажмите, чтобы открыть обновления программ"
+                ToolTip = $"{u.Name}: {u.From} → {u.To}\nНажмите, чтобы выбрать или снять выбор"
             };
             rowBorder.MouseEnter += (_, _) => rowBorder.Background = B("CardHover");
             rowBorder.MouseLeave += (_, _) => rowBorder.Background = Brushes.Transparent;
-            rowBorder.MouseLeftButtonUp += (_, _) => ShowPageByName("PageAppUpdates");
+            rowBorder.MouseLeftButtonUp += (_, e) =>
+            {
+                if (e.OriginalSource is DependencyObject d && (IsInside(d, cb) || IsInside(d, oneBtn) || IsInside(d, hideBtn)))
+                    return;
+                cb.IsChecked = cb.IsChecked != true;
+            };
             HomeUpdatesList.Children.Add(rowBorder);
         }
 
         HomeUpdatesFooter.Visibility = Visibility.Visible;
-        BtnHomeUpdateAll.Content = updatable.Count == 1 ? "Обновить (1)" : $"Обновить все ({updatable.Count})";
-        SetOwn(BtnHomeUpdateAll, !_updRunning && !busyCheck);
+        UpdateHomeUpdatesFooterButton(updatable, busyCheck);
         if (updatable.Count > maxShown)
         {
             HomeUpdatesSummary.Text = $"Показаны первые {maxShown} из {updatable.Count}";
@@ -449,11 +502,23 @@ public partial class MainWindow
         }
     }
 
+    private void UpdateHomeUpdatesFooterButton(List<Apps.WingetUpdate> updatable, bool busyCheck)
+    {
+        int selectedCount = updatable.Count(u => !_homeUncheckedUpdates.Contains(u.Id));
+        BtnHomeUpdateAll.Content = selectedCount == 0
+            ? "Обновить выбранные (0)"
+            : selectedCount == updatable.Count
+                ? (selectedCount == 1 ? "Обновить (1)" : $"Обновить все ({selectedCount})")
+                : $"Обновить выбранные ({selectedCount})";
+        SetOwn(BtnHomeUpdateAll, !_updRunning && !busyCheck && selectedCount > 0);
+    }
+
     private async Task UpdateAllFromHomeAsync()
     {
         var (updatable, _) = GetHomeUpdatableApps();
-        if (updatable.Count == 0) return;
-        await RunUpgradesAsync(updatable);
+        var selected = updatable.Where(u => !_homeUncheckedUpdates.Contains(u.Id)).ToList();
+        if (selected.Count == 0) return;
+        await RunUpgradesAsync(selected);
         RenderHomeUpdates();
     }
 
