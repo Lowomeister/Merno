@@ -17,9 +17,9 @@ PAYLOAD = OUT / "payload"
 # ровно та версия, которую скачивает и проверяет get-zig.py
 ZIG = next((ROOT / "obj" / "native-tools").glob("zig-*-windows-0.15.2/zig.exe"), None)
 VERSION = re.search(r'const string Version = "([\d.]+)"', (ROOT / "App.xaml.cs").read_text(encoding="utf-8-sig")).group(1)
-# Этапы (для подписи SignPath между ними, см. .github/workflows/build.yml):
+# Этапы сборки:
 #   binaries  — программа (obj/installed-kit/payload) и запускатель (obj/installed-kit/Merno.exe)
-#   installer — установщик Inno и комплект обновления из уже (подписанных) файлов
+#   installer — установщик Inno и комплект обновления из собранных файлов
 #   без аргумента — оба подряд (локальная сборка)
 STAGE = sys.argv[1] if len(sys.argv) > 1 else "all"
 if STAGE not in ("all", "binaries", "installer"):
@@ -100,7 +100,7 @@ if STAGE in ("all", "binaries"):
         environment = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=str(ROOT / "obj" / "zig-cache"), ZIG_LOCAL_CACHE_DIR=str(ROOT / "obj" / "zig-local-cache"))
         subprocess.run([str(ZIG), "cc", "-target", "x86_64-windows-gnu", "-O2", "-municode", "-Wl,--subsystem,windows", "-static", str(SOURCE),
                         "-I", str(OUT), "-o", str(output), "-ladvapi32", "-lshell32", "-lole32", "-luser32", *extra], check=True, env=environment)
-    # значок и сведения о версии: без них Windows не покажет продукт и издателя, а SignPath сверяет название и версию
+    # значок и сведения о версии: без них Windows не покажет продукт и издателя
     parts = (VERSION.split(".") + ["0", "0", "0", "0"])[:4]
     (OUT / "launcher.rc").write_text("\n".join([
         "// Merno native launcher resources (UTF-8)",
