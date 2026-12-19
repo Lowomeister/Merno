@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 
 namespace Merno.Core;
 
-/// <summary>Memory areas that can be cleaned via Windows Native API (Mem Reduct style).</summary>
+/// <summary>Memory areas that can be cleaned via Windows Native API (clean-room implementation using NtSetSystemInformation).</summary>
 [Flags]
 public enum MemoryCleanAreas
 {
@@ -24,12 +24,17 @@ public enum MemoryCleanAreas
     ModifiedPageList = 1 << 4,
     /// <summary>Combine identical physical memory pages (Windows 10+).</summary>
     CombineMemoryLists = 1 << 5,
+    /// <summary>Flush registry cache (Windows 8.1+).</summary>
+    RegistryCache = 1 << 6,
 
-    /// <summary>Safe default mask matching Mem Reduct defaults (everything except ModifiedPageList).</summary>
-    Default = WorkingSets | SystemFileCache | StandbyList | StandbyListLowPriority | CombineMemoryLists,
+    /// <summary>Areas that may cause brief system freezes (excluded from defaults and background auto-clean).</summary>
+    FreezeProne = StandbyList | ModifiedPageList,
+
+    /// <summary>Safe default mask for smooth cleaning without brief system freezes (excludes StandbyList and ModifiedPageList).</summary>
+    Default = WorkingSets | SystemFileCache | StandbyListLowPriority | CombineMemoryLists | RegistryCache,
 
     /// <summary>All known memory clean areas.</summary>
-    All = WorkingSets | SystemFileCache | StandbyList | StandbyListLowPriority | ModifiedPageList | CombineMemoryLists
+    All = WorkingSets | SystemFileCache | StandbyList | StandbyListLowPriority | ModifiedPageList | CombineMemoryLists | RegistryCache
 }
 
 /// <summary>Point-in-time snapshot of Windows physical RAM, system cache, and commit charge.</summary>
@@ -56,15 +61,32 @@ public sealed record MemoryCleanResult(
     MemoryCleanAreas FailedAreas,
     string? Error);
 
+/// <summary>Reason why background automatic RAM cleaning was triggered.</summary>
+public enum RamAutoCleanTrigger
+{
+    None = 0,
+    Interval = 1,
+    Threshold = 2
+}
+
 /// <summary>
 /// Reads live RAM statistics and cleans Windows memory lists (Working Sets, System File Cache,
 /// Standby Lists, Modified Page List, Combine Memory Lists) using NtSetSystemInformation.
 /// </summary>
 public static class MemoryCleaner
 {
+    public static readonly int[] AutoCleanIntervalOptions = [0, 5, 15, 30, 60];
+    public static readonly int[] AutoCleanDevIntervalOptions = [0, 1, 5, 15, 30, 60];
+    public static readonly int[] AutoCleanThresholdOptions = [0, 70, 80, 90];
+    public const int AutoCleanDevIntervalMinutes = 1;
+    public const int DefaultAutoCleanIntervalMinutes = 30;
+    public const int DefaultAutoCleanThresholdPercent = 80;
+    public static readonly TimeSpan AutoCleanThresholdCooldown = TimeSpan.FromMinutes(2);
     private const int SystemFileCacheInformationClass = 21;
     private const int SystemMemoryListInformationClass = 80;
+    private const int SystemFileCacheInformationExClass = 81;
     private const int SystemCombinePhysicalMemoryInformationClass = 130;
+    private const int SystemRegistryReconciliationInformationClass = 155;
 
     private const int MemoryEmptyWorkingSets = 2;
     private const int MemoryFlushModifiedList = 3;
@@ -90,6 +112,58 @@ public static class MemoryCleaner
         if (masked == MemoryCleanAreas.None && fallbackToDefault)
             return MemoryCleanAreas.Default;
         return masked;
+    }
+
+    /// <summary>
+    /// Returns areas safe for unattended background auto-clean by stripping FreezeProne flags
+    /// (StandbyList and ModifiedPageList) to avoid brief system stalls.
+    /// </summary>
+    public static MemoryCleanAreas GetAutoCleanAreas(MemoryCleanAreas selected)
+    {
+        var masked = selected & MemoryCleanAreas.All;
+        if (masked == MemoryCleanAreas.None) return MemoryCleanAreas.None;
+        var smooth = masked & ~MemoryCleanAreas.FreezeProne;
+        return smooth != MemoryCleanAreas.None ? smooth : MemoryCleanAreas.Default;
+    }
+
+    /// <summary>Sanitizes auto-clean interval minutes to a supported option.</summary>
+    public static int SanitizeAutoCleanInterval(int minutes, bool allowDevInterval = false)
+    {
+        var allowed = allowDevInterval ? AutoCleanDevIntervalOptions : AutoCleanIntervalOptions;
+        return Array.IndexOf(allowed, minutes) >= 0 ? minutes : DefaultAutoCleanIntervalMinutes;
+    }
+
+    /// <summary>Sanitizes auto-clean load threshold percent to a supported option.</summary>
+    public static int SanitizeAutoCleanThreshold(int percent) =>
+        Array.IndexOf(AutoCleanThresholdOptions, percent) >= 0 ? percent : DefaultAutoCleanThresholdPercent;
+
+    /// <summary>Evaluates whether background auto-clean should fire now by threshold or interval.</summary>
+    public static RamAutoCleanTrigger EvaluateAutoCleanTrigger(
+        bool enabled,
+        int intervalMinutes,
+        int thresholdPercent,
+        MemorySnapshot snapshot,
+        DateTime nowUtc,
+        DateTime lastIntervalBaseUtc,
+        DateTime lastCleanUtc,
+        bool allowDevInterval = false)
+    {
+        if (!enabled) return RamAutoCleanTrigger.None;
+
+        int interval = SanitizeAutoCleanInterval(intervalMinutes, allowDevInterval);
+        int threshold = SanitizeAutoCleanThreshold(thresholdPercent);
+        if (interval <= 0 && threshold <= 0) return RamAutoCleanTrigger.None;
+
+        if (threshold > 0 && snapshot.IsValid && snapshot.LoadPercent >= threshold)
+        {
+            if (lastCleanUtc == DateTime.MinValue || (nowUtc - lastCleanUtc) >= AutoCleanThresholdCooldown)
+                return RamAutoCleanTrigger.Threshold;
+        }
+
+        if (interval > 0 && (nowUtc - lastIntervalBaseUtc) >= TimeSpan.FromMinutes(interval))
+            return RamAutoCleanTrigger.Interval;
+
+        return RamAutoCleanTrigger.None;
     }
 
     /// <summary>Reads current physical RAM, system cache, and commit statistics without requiring admin rights.</summary>
@@ -162,7 +236,7 @@ public static class MemoryCleaner
             }
         }
 
-        // Order matters (same sequence as Mem Reduct):
+        // Order matters for this clean-room Windows Native API pass:
         // 1. Trim working sets -> pages move to modified/standby lists
         RunListCommand(MemoryCleanAreas.WorkingSets, MemoryEmptyWorkingSets, "Рабочие наборы");
 
@@ -181,7 +255,10 @@ public static class MemoryCleaner
                     MinimumWorkingSet = unchecked((nuint)(-1L)),
                     MaximumWorkingSet = unchecked((nuint)(-1L))
                 };
-                int nt = NtSetSystemInformation(SystemFileCacheInformationClass, ref sfci, Marshal.SizeOf<SYSTEM_FILECACHE_INFORMATION>());
+                int sfciSize = Marshal.SizeOf<SYSTEM_FILECACHE_INFORMATION>();
+                int nt = NtSetSystemInformation(SystemFileCacheInformationExClass, ref sfci, sfciSize);
+                if (nt == StatusInvalidInfoClass || nt == StatusNotImplemented)
+                    nt = NtSetSystemInformation(SystemFileCacheInformationClass, ref sfci, sfciSize);
                 if (nt == StatusSuccess)
                     succeeded |= MemoryCleanAreas.SystemFileCache;
                 else
@@ -209,7 +286,20 @@ public static class MemoryCleaner
             RunListCommand(MemoryCleanAreas.StandbyListLowPriority, MemoryPurgeLowPriorityStandbyList, "Резервный список (приоритет 0)");
         }
 
-        // 5. Combine identical physical memory pages (Windows 10+)
+        // 5. Flush registry cache (Windows 8.1+, SystemRegistryReconciliationInformation)
+        if ((areas & MemoryCleanAreas.RegistryCache) != 0)
+        {
+            int nt = NtSetSystemInformation(SystemRegistryReconciliationInformationClass, IntPtr.Zero, 0);
+            if (nt == StatusSuccess)
+                succeeded |= MemoryCleanAreas.RegistryCache;
+            else if (nt != StatusNotImplemented && nt != StatusInvalidInfoClass)
+            {
+                failed |= MemoryCleanAreas.RegistryCache;
+                errors.Add($"Кэш реестра (0x{nt:X8})");
+            }
+        }
+
+        // 6. Combine identical physical memory pages (Windows 10+)
         if ((areas & MemoryCleanAreas.CombineMemoryLists) != 0)
         {
             if (!hasProfilePriv)
@@ -418,5 +508,11 @@ public static class MemoryCleaner
     private static extern int NtSetSystemInformation(
         int systemInformationClass,
         ref MEMORY_COMBINE_INFORMATION_EX systemInformation,
+        int systemInformationLength);
+
+    [DllImport("ntdll.dll")]
+    private static extern int NtSetSystemInformation(
+        int systemInformationClass,
+        IntPtr systemInformation,
         int systemInformationLength);
 }

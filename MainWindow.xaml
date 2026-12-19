@@ -872,8 +872,8 @@
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
-                            <!-- Левая карточка: Очистка ОЗУ (6 областей под раскрываемым блоком) -->
-                            <Border x:Name="ToolsRamPanel" Grid.Row="0" Grid.Column="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16">
+                            <!-- Левая карточка: Очистка ОЗУ (7 областей под раскрываемым блоком) -->
+                            <Border x:Name="ToolsRamPanel" Grid.Row="0" Grid.Column="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14">
                                 <StackPanel>
                                     <DockPanel VerticalAlignment="Center">
                                         <Button x:Name="BtnToolsCleanRam" DockPanel.Dock="Right" Content="Очистить ОЗУ"
@@ -888,20 +888,19 @@
                                         </StackPanel>
                                     </DockPanel>
 
-                                    <Grid x:Name="ToolsRamBarHost" Height="6" Margin="0,12,0,0">
+                                    <Grid x:Name="ToolsRamBarHost" Height="6" Margin="0,10,0,0">
                                         <Border Background="{StaticResource Surface2}" CornerRadius="3"/>
                                         <Border x:Name="ToolsRamBarFill" Background="{StaticResource Accent}" CornerRadius="3"
                                                 HorizontalAlignment="Left" Width="0"/>
                                     </Grid>
 
-                                    <TextBlock x:Name="ToolsRamResult" Style="{StaticResource SubText}" FontSize="12" Margin="0,10,0,0"
-                                               TextWrapping="Wrap"
-                                               Text="Сбрасывает неиспользуемые рабочие наборы процессов и системный кэш Windows."/>
+                                    <TextBlock x:Name="ToolsRamResult" Style="{StaticResource SubText}" FontSize="12" Margin="0,6,0,0"
+                                               TextWrapping="Wrap" Visibility="Collapsed"/>
 
                                     <Button x:Name="BtnToolsRamAreasToggle" Content="Настроить области ▾" Style="{StaticResource Ghost}"
-                                            HorizontalAlignment="Left" Padding="4,4" Margin="-4,10,0,0" FontSize="12" Foreground="{StaticResource Accent}"/>
+                                            HorizontalAlignment="Left" Padding="4,3" Margin="-4,6,0,0" FontSize="12" Foreground="{StaticResource Accent}"/>
 
-                                    <Border x:Name="ToolsRamAreasWrap" Visibility="Collapsed" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,8,0,0" Padding="0,10,0,0">
+                                    <Border x:Name="ToolsRamAreasWrap" Visibility="Collapsed" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,8,0,0">
                                         <UniformGrid x:Name="ToolsRamAreasGrid" Columns="2" Margin="0,0,-12,-6">
                                             <CheckBox x:Name="ChkRamWorkingSets" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
                                                       Content="Рабочие наборы процессов"
@@ -909,19 +908,40 @@
                                             <CheckBox x:Name="ChkRamSystemCache" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
                                                       Content="Системный файловый кэш"
                                                       ToolTip="Очищает кэш файловой системы Windows (System File Cache)"/>
-                                            <CheckBox x:Name="ChkRamStandby" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
-                                                      Content="Резервный список (Standby)"
-                                                      ToolTip="Очищает кэшированные страницы памяти всех приоритетов."/>
                                             <CheckBox x:Name="ChkRamStandbyLow" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
                                                       Content="Standby низкого приоритета"
-                                                      ToolTip="Очищает кэшированные страницы с нулевым приоритетом (Priority-0 Standby)"/>
+                                                      ToolTip="Очищает кэшированные страницы с нулевым приоритетом (Priority-0 Standby, без фризов)"/>
+                                            <CheckBox x:Name="ChkRamRegistryCache" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
+                                                      Content="Кэш реестра"
+                                                      ToolTip="Сбрасывает кэш кустов реестра Windows (Windows 8.1+, без фризов)"/>
                                             <CheckBox x:Name="ChkRamCombine" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
                                                       Content="Объединение страниц"
                                                       ToolTip="Объединяет одинаковые страницы физической памяти (Windows 10/11)"/>
+                                            <CheckBox x:Name="ChkRamStandby" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
+                                                      Content="Резервный список (Standby)*"
+                                                      ToolTip="Полный сброс Standby-кэша. Может вызывать фризы; автоматически пропускается при автоочистке."/>
                                             <CheckBox x:Name="ChkRamModified" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
-                                                      Content="Изменённые страницы"
-                                                      ToolTip="Сбрасывает изменённые страницы на диск (Modified Page List)."/>
+                                                      Content="Изменённые страницы*"
+                                                      ToolTip="Сбрасывает изменённые страницы на диск (Modified Page List). Может вызывать фризы; пропускается при автоочистке."/>
                                         </UniformGrid>
+                                    </Border>
+
+                                    <Border x:Name="ToolsRamAutoWrap" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,8,0,0">
+                                        <StackPanel>
+                                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,-4">
+                                                <CheckBox x:Name="ChkRamAutoClean" Style="{StaticResource Check}" FontSize="12.5"
+                                                          Content="Автоочистка" VerticalAlignment="Center" Margin="0,0,10,4"
+                                                          ToolTip="Плавная фоновая очистка ОЗУ (без фриз-областей Standby/Modified), пока запущен Merno"/>
+                                                <Button x:Name="BtnRamAutoInterval" Content="Каждые 30 мин ▾" Style="{StaticResource Outline}"
+                                                        Padding="9,3" FontSize="12" Margin="0,0,6,4" VerticalAlignment="Center"
+                                                        ToolTip="Интервал фоновой автоочистки ОЗУ"/>
+                                                <Button x:Name="BtnRamAutoThreshold" Content="Порог ≥ 80% ▾" Style="{StaticResource Outline}"
+                                                        Padding="9,3" FontSize="12" Margin="0,0,0,4" VerticalAlignment="Center"
+                                                        ToolTip="Запуск автоочистки при достижении порога загрузки ОЗУ (кулдаун 2 мин)"/>
+                                            </WrapPanel>
+                                            <TextBlock x:Name="ToolsRamAutoStatus" Style="{StaticResource SubText}" FontSize="11.5"
+                                                       Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                        </StackPanel>
                                     </Border>
                                 </StackPanel>
                             </Border>

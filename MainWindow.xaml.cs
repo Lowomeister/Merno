@@ -1047,6 +1047,7 @@ public partial class MainWindow : Window
         _settings.Advanced = on;
         if (SetAdvanced.IsChecked != on) SetAdvanced.IsChecked = on;
         if (!on && (NavTweaks.IsChecked == true || NavMenu.IsChecked == true)) NavHome.IsChecked = true;
+        OnAdvancedModeChangedForRamAutoClean();
         UpdateNavFit();
         if (save) _settings.Save();
     }

@@ -267,7 +267,7 @@ public partial class MainWindow
             "Инструмент",
             "Очистить ОЗУ (оперативную память)",
             "Инструменты",
-            "озу память ram mem reduct кэш standby рабочие наборы освободить",
+            "озу память ram кэш standby рабочие наборы освободить",
             () => OpenFeature("PageTools", "ToolsRamPanel"),
             Glyph: "\uE964"));
         list.Add(new SearchHit(

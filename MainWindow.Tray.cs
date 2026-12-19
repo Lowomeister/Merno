@@ -364,7 +364,7 @@ public partial class MainWindow
             TrayRun("Очистка ОЗУ", "Очищаю оперативную память…", () =>
             {
                 var mr = MemoryCleaner.Clean(areas);
-                Dispatcher.BeginInvoke(RefreshToolsRamSnapshot);
+                Dispatcher.BeginInvoke(() => { MarkRamCleanedNow(); RefreshToolsRamSnapshot(); });
                 if (!mr.Ok) return mr.Error ?? "Не удалось очистить оперативную память.";
                 return MemoryCleaner.FormatResultMessage(mr.FreedBytes);
             }, adminRequired: true);
@@ -377,6 +377,7 @@ public partial class MainWindow
                 "Очищаю оперативную память с правами администратора…",
                 "Очистка ОЗУ");
             if (r == null) return;
+            MarkRamCleanedNow();
             RefreshToolsRamSnapshot();
             string msg = MemoryCleaner.FormatResultMessage(r.Freed);
             if (!string.IsNullOrWhiteSpace(r.Message)) msg = $"{msg} {r.Message}";

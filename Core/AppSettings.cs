@@ -69,6 +69,12 @@ public class AppSettings
     public bool NetLimitByMerno { get; set; }
     /// <summary>Bitmask of MemoryCleanAreas selected by the user; 0 means default areas.</summary>
     public int RamCleanMask { get; set; }
+    /// <summary>Whether background automatic RAM cleaning is enabled.</summary>
+    public bool RamAutoCleanEnabled { get; set; }
+    /// <summary>Auto-clean interval in minutes (0 = off; 5, 15, 30, 60).</summary>
+    public int RamAutoCleanIntervalMinutes { get; set; } = MemoryCleaner.DefaultAutoCleanIntervalMinutes;
+    /// <summary>Auto-clean RAM load threshold in percent (0 = off; 70, 80, 90).</summary>
+    public int RamAutoCleanThresholdPercent { get; set; } = MemoryCleaner.DefaultAutoCleanThresholdPercent;
     /// <summary>Время последнего сохранения настроек интерфейса (UTC) — для выбора свежего слоя между system и user.</summary>
     public DateTime UiUpdatedUtc { get; set; }
 
@@ -101,6 +107,9 @@ public class AppSettings
         public Dictionary<string, string> UpdStuck { get; set; } = new();
         public Dictionary<string, string> UpdStuckHidden { get; set; } = new();
         public int RamCleanMask { get; set; }
+        public bool RamAutoCleanEnabled { get; set; }
+        public int RamAutoCleanIntervalMinutes { get; set; } = MemoryCleaner.DefaultAutoCleanIntervalMinutes;
+        public int RamAutoCleanThresholdPercent { get; set; } = MemoryCleaner.DefaultAutoCleanThresholdPercent;
 
         public static UserUiSettings From(AppSettings s) => new()
         {
@@ -127,7 +136,10 @@ public class AppSettings
             KeptDriverVersions = s.KeptDriverVersions ?? new(),
             UpdStuck = s.UpdStuck ?? new(),
             UpdStuckHidden = s.UpdStuckHidden ?? new(),
-            RamCleanMask = s.RamCleanMask
+            RamCleanMask = s.RamCleanMask,
+            RamAutoCleanEnabled = s.RamAutoCleanEnabled,
+            RamAutoCleanIntervalMinutes = s.RamAutoCleanIntervalMinutes,
+            RamAutoCleanThresholdPercent = s.RamAutoCleanThresholdPercent
         };
 
         public void ApplyTo(AppSettings target, bool includeCustomPaths)
@@ -156,6 +168,9 @@ public class AppSettings
             target.UpdStuck = UpdStuck ?? new();
             target.UpdStuckHidden = UpdStuckHidden ?? new();
             target.RamCleanMask = RamCleanMask;
+            target.RamAutoCleanEnabled = RamAutoCleanEnabled;
+            target.RamAutoCleanIntervalMinutes = MemoryCleaner.SanitizeAutoCleanInterval(RamAutoCleanIntervalMinutes, allowDevInterval: Advanced);
+            target.RamAutoCleanThresholdPercent = MemoryCleaner.SanitizeAutoCleanThreshold(RamAutoCleanThresholdPercent);
         }
     }
 

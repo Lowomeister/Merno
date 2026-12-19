@@ -16,9 +16,17 @@ public partial class MainWindow
 {
     private DateTime? _toolsShutdownDeadline;
     private int _toolsLastShutdownMinutes;
+    private const string ToolsRamNoAreasHint = "Выберите хотя бы одну область памяти.";
     private DispatcherTimer? _toolsShutdownTimer;
     private DispatcherTimer? _toolsRamTimer;
+    private DispatcherTimer? _toolsRamResultTimer;
+    private DispatcherTimer? _ramAutoCleanTimer;
     private bool _toolsRamGuard;
+    private bool _ramAutoGuard;
+    private bool _ramAutoRunning;
+    private DateTime _ramAutoIntervalBaseUtc = DateTime.UtcNow;
+    private DateTime _ramAutoLastCleanUtc = DateTime.MinValue;
+    private string? _ramAutoLastSummary;
     private MemorySnapshot _toolsRamLast = MemorySnapshot.Empty;
 
     private void InitToolsPage()
@@ -75,6 +83,8 @@ public partial class MainWindow
         {
             _toolsShutdownTimer?.Stop();
             _toolsRamTimer?.Stop();
+            _toolsRamResultTimer?.Stop();
+            _ramAutoCleanTimer?.Stop();
         };
 
         PageTools.IsVisibleChanged += (_, _) =>
@@ -153,7 +163,7 @@ public partial class MainWindow
 
         ApplyRamAreaCheckboxes(MemoryCleaner.SanitizeAreas(_settings.RamCleanMask));
 
-        foreach (var cb in new[] { ChkRamWorkingSets, ChkRamSystemCache, ChkRamStandby, ChkRamStandbyLow, ChkRamCombine, ChkRamModified })
+        foreach (var cb in new[] { ChkRamWorkingSets, ChkRamSystemCache, ChkRamStandby, ChkRamStandbyLow, ChkRamRegistryCache, ChkRamCombine, ChkRamModified })
         {
             cb.Checked += (_, _) => OnRamAreasChanged();
             cb.Unchecked += (_, _) => OnRamAreasChanged();
@@ -165,7 +175,252 @@ public partial class MainWindow
         _toolsRamTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _toolsRamTimer.Tick += (_, _) => RefreshToolsRamSnapshot();
 
+        InitToolsRamAutoClean();
+
         RefreshToolsRamSnapshot();
+    }
+
+    private void InitToolsRamAutoClean()
+    {
+        if (ChkRamAutoClean == null || BtnRamAutoInterval == null || BtnRamAutoThreshold == null) return;
+
+        _settings.RamAutoCleanIntervalMinutes = MemoryCleaner.SanitizeAutoCleanInterval(
+            _settings.RamAutoCleanIntervalMinutes, allowDevInterval: _settings.Advanced);
+        _settings.RamAutoCleanThresholdPercent = MemoryCleaner.SanitizeAutoCleanThreshold(_settings.RamAutoCleanThresholdPercent);
+
+        _ramAutoGuard = true;
+        try
+        {
+            ChkRamAutoClean.IsChecked = _settings.RamAutoCleanEnabled;
+        }
+        finally { _ramAutoGuard = false; }
+
+        ChkRamAutoClean.Checked += (_, _) => OnRamAutoCleanToggled();
+        ChkRamAutoClean.Unchecked += (_, _) => OnRamAutoCleanToggled();
+        BtnRamAutoInterval.Click += (_, _) => ShowRamAutoIntervalMenu();
+        BtnRamAutoThreshold.Click += (_, _) => ShowRamAutoThresholdMenu();
+
+        _ramAutoIntervalBaseUtc = DateTime.UtcNow;
+        _ramAutoCleanTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _ramAutoCleanTimer.Tick += (_, _) => _ = OnRamAutoCleanTickAsync();
+
+        UpdateRamAutoCleanUi();
+        SyncRamAutoCleanTimer();
+    }
+
+    private void OnRamAutoCleanToggled()
+    {
+        if (_ramAutoGuard || ChkRamAutoClean == null) return;
+        _settings.RamAutoCleanEnabled = ChkRamAutoClean.IsChecked == true;
+        if (_settings.RamAutoCleanEnabled)
+            _ramAutoIntervalBaseUtc = DateTime.UtcNow;
+        _settings.Save();
+        UpdateRamAutoCleanUi();
+        SyncRamAutoCleanTimer();
+    }
+
+    private void ShowRamAutoIntervalMenu()
+    {
+        if (BtnRamAutoInterval == null) return;
+        var menu = new ContextMenu { PlacementTarget = BtnRamAutoInterval, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var options = _settings.Advanced ? MemoryCleaner.AutoCleanDevIntervalOptions : MemoryCleaner.AutoCleanIntervalOptions;
+        foreach (int minutes in options)
+        {
+            int value = minutes;
+            string label = FormatRamIntervalMenuOption(value);
+            if (_settings.RamAutoCleanIntervalMinutes == value) label = "✓ " + label;
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) =>
+            {
+                _settings.RamAutoCleanIntervalMinutes = value;
+                _ramAutoIntervalBaseUtc = DateTime.UtcNow;
+                _settings.Save();
+                UpdateRamAutoCleanUi();
+                SyncRamAutoCleanTimer();
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    private void ShowRamAutoThresholdMenu()
+    {
+        if (BtnRamAutoThreshold == null) return;
+        var menu = new ContextMenu { PlacementTarget = BtnRamAutoThreshold, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        foreach (int percent in MemoryCleaner.AutoCleanThresholdOptions)
+        {
+            int value = percent;
+            string label = FormatRamThresholdMenuOption(value);
+            if (_settings.RamAutoCleanThresholdPercent == value) label = "✓ " + label;
+            var item = new MenuItem { Header = label };
+            item.Click += (_, _) =>
+            {
+                _settings.RamAutoCleanThresholdPercent = value;
+                _settings.Save();
+                UpdateRamAutoCleanUi();
+                SyncRamAutoCleanTimer();
+            };
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    private static string FormatRamIntervalButton(int minutes) =>
+        minutes <= 0 ? "Интервал: выкл ▾"
+        : minutes == MemoryCleaner.AutoCleanDevIntervalMinutes ? "Каждую 1 мин ▾"
+        : $"Каждые {minutes} мин ▾";
+
+    private static string FormatRamIntervalMenuOption(int minutes) =>
+        minutes <= 0 ? "Выкл (без таймера)"
+        : minutes == MemoryCleaner.AutoCleanDevIntervalMinutes ? "Каждую 1 мин (тест)"
+        : $"Каждые {minutes} мин";
+
+    private static string FormatRamThresholdButton(int percent) =>
+        percent <= 0 ? "Порог: выкл ▾" : $"Порог ≥ {percent}% ▾";
+
+    private static string FormatRamThresholdMenuOption(int percent) =>
+        percent <= 0 ? "Выкл (без порога)" : $"При загрузке ≥ {percent}%";
+
+    private void UpdateRamAutoCleanUi()
+    {
+        if (BtnRamAutoInterval == null || BtnRamAutoThreshold == null || ToolsRamAutoStatus == null) return;
+
+        bool enabled = _settings.RamAutoCleanEnabled;
+        int interval = MemoryCleaner.SanitizeAutoCleanInterval(_settings.RamAutoCleanIntervalMinutes, allowDevInterval: _settings.Advanced);
+        int threshold = MemoryCleaner.SanitizeAutoCleanThreshold(_settings.RamAutoCleanThresholdPercent);
+
+        BtnRamAutoInterval.Content = FormatRamIntervalButton(interval);
+        BtnRamAutoThreshold.Content = FormatRamThresholdButton(threshold);
+        BtnRamAutoInterval.IsEnabled = enabled;
+        BtnRamAutoThreshold.IsEnabled = enabled;
+
+        if (!enabled)
+        {
+            ToolsRamAutoStatus.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (!App.IsAdmin)
+        {
+            ToolsRamAutoStatus.Text = "Для фоновой автоочистки запустите Merno от имени администратора (UAC в фоне не запрашивается).";
+            ToolsRamAutoStatus.Foreground = B("Warn");
+            ToolsRamAutoStatus.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (interval <= 0 && threshold <= 0)
+        {
+            ToolsRamAutoStatus.Text = "Выберите интервал или порог загрузки ОЗУ, чтобы автоочистка срабатывала.";
+            ToolsRamAutoStatus.Foreground = B("Warn");
+            ToolsRamAutoStatus.Visibility = Visibility.Visible;
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(_ramAutoLastSummary))
+        {
+            ToolsRamAutoStatus.Text = _ramAutoLastSummary;
+            ToolsRamAutoStatus.Foreground = B("Sub");
+            ToolsRamAutoStatus.Visibility = Visibility.Visible;
+            return;
+        }
+
+        ToolsRamAutoStatus.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnAdvancedModeChangedForRamAutoClean()
+    {
+        if (!_settings.Advanced && _settings.RamAutoCleanIntervalMinutes == MemoryCleaner.AutoCleanDevIntervalMinutes)
+        {
+            _settings.RamAutoCleanIntervalMinutes = MemoryCleaner.DefaultAutoCleanIntervalMinutes;
+            _ramAutoIntervalBaseUtc = DateTime.UtcNow;
+        }
+        UpdateRamAutoCleanUi();
+        SyncRamAutoCleanTimer();
+    }
+
+    private void SyncRamAutoCleanTimer()
+    {
+        if (_ramAutoCleanTimer == null) return;
+        int interval = MemoryCleaner.SanitizeAutoCleanInterval(_settings.RamAutoCleanIntervalMinutes, allowDevInterval: _settings.Advanced);
+        int threshold = MemoryCleaner.SanitizeAutoCleanThreshold(_settings.RamAutoCleanThresholdPercent);
+        bool shouldRun = _settings.RamAutoCleanEnabled
+            && App.IsAdmin
+            && (interval > 0 || threshold > 0);
+
+        _ramAutoCleanTimer.Interval = interval == MemoryCleaner.AutoCleanDevIntervalMinutes
+            ? TimeSpan.FromSeconds(5)
+            : TimeSpan.FromSeconds(15);
+
+        if (shouldRun)
+        {
+            if (!_ramAutoCleanTimer.IsEnabled) _ramAutoCleanTimer.Start();
+        }
+        else
+        {
+            if (_ramAutoCleanTimer.IsEnabled) _ramAutoCleanTimer.Stop();
+        }
+    }
+
+    private void MarkRamCleanedNow()
+    {
+        var nowUtc = DateTime.UtcNow;
+        _ramAutoIntervalBaseUtc = nowUtc;
+        _ramAutoLastCleanUtc = nowUtc;
+    }
+
+    private async Task OnRamAutoCleanTickAsync()
+    {
+        if (_ramAutoRunning || _busy || _externalJobActive || !_settings.RamAutoCleanEnabled || !App.IsAdmin) return;
+
+        var selectedAreas = ReadSelectedRamAreas();
+        var areas = MemoryCleaner.GetAutoCleanAreas(selectedAreas);
+        if (areas == MemoryCleanAreas.None) return;
+
+        var snap = MemoryCleaner.GetSnapshot();
+        var trigger = MemoryCleaner.EvaluateAutoCleanTrigger(
+            _settings.RamAutoCleanEnabled,
+            _settings.RamAutoCleanIntervalMinutes,
+            _settings.RamAutoCleanThresholdPercent,
+            snap,
+            DateTime.UtcNow,
+            _ramAutoIntervalBaseUtc,
+            _ramAutoLastCleanUtc,
+            allowDevInterval: _settings.Advanced);
+
+        if (trigger == RamAutoCleanTrigger.None) return;
+
+        _ramAutoRunning = true;
+        try
+        {
+            var res = await Task.Run(() => MemoryCleaner.Clean(areas));
+            MarkRamCleanedNow();
+
+            if (res.Ok)
+            {
+                string reason = trigger == RamAutoCleanTrigger.Threshold ? $"порог {snap.LoadPercent}%" : "таймер";
+                string timeText = DateTime.Now.ToString("HH:mm");
+                string pctDelta = res.Before.IsValid && res.After.IsValid
+                    ? $" ({res.Before.LoadPercent}% → {res.After.LoadPercent}%)"
+                    : "";
+                _ramAutoLastSummary = res.FreedBytes > 0
+                    ? $"Автоочистка: {timeText} ({reason}) · −{Sh.Size(res.FreedBytes)}{pctDelta}"
+                    : $"Автоочистка: {timeText} ({reason}) · без изменений{pctDelta}";
+
+                ShowToolsRamResult(
+                    FormatCompactRamCleanResult(res.FreedBytes, res.Before, res.After),
+                    res.FreedBytes > 0 ? B("Ok") : B("Sub"));
+                RefreshToolsRamSnapshot();
+                UpdateRamAutoCleanUi();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Автоочистка ОЗУ: {ex.Message}");
+        }
+        finally
+        {
+            _ramAutoRunning = false;
+        }
     }
 
     private void ApplyRamAreaCheckboxes(MemoryCleanAreas areas)
@@ -177,6 +432,7 @@ public partial class MainWindow
             ChkRamSystemCache.IsChecked = (areas & MemoryCleanAreas.SystemFileCache) != 0;
             ChkRamStandby.IsChecked = (areas & MemoryCleanAreas.StandbyList) != 0;
             ChkRamStandbyLow.IsChecked = (areas & MemoryCleanAreas.StandbyListLowPriority) != 0;
+            ChkRamRegistryCache.IsChecked = (areas & MemoryCleanAreas.RegistryCache) != 0;
             ChkRamCombine.IsChecked = (areas & MemoryCleanAreas.CombineMemoryLists) != 0;
             ChkRamModified.IsChecked = (areas & MemoryCleanAreas.ModifiedPageList) != 0;
         }
@@ -191,6 +447,7 @@ public partial class MainWindow
         if (ChkRamSystemCache.IsChecked == true) areas |= MemoryCleanAreas.SystemFileCache;
         if (ChkRamStandby.IsChecked == true) areas |= MemoryCleanAreas.StandbyList;
         if (ChkRamStandbyLow.IsChecked == true) areas |= MemoryCleanAreas.StandbyListLowPriority;
+        if (ChkRamRegistryCache.IsChecked == true) areas |= MemoryCleanAreas.RegistryCache;
         if (ChkRamCombine.IsChecked == true) areas |= MemoryCleanAreas.CombineMemoryLists;
         if (ChkRamModified.IsChecked == true) areas |= MemoryCleanAreas.ModifiedPageList;
         return areas;
@@ -215,14 +472,45 @@ public partial class MainWindow
         BtnToolsCleanRam.IsEnabled = !_busy && hasAny;
         if (!hasAny && ToolsRamResult != null)
         {
-            ToolsRamResult.Text = "Выберите хотя бы одну область памяти для очистки.";
+            _toolsRamResultTimer?.Stop();
+            ToolsRamResult.Text = ToolsRamNoAreasHint;
             ToolsRamResult.Foreground = B("Warn");
+            ToolsRamResult.Visibility = Visibility.Visible;
         }
-        else if (ToolsRamResult != null && ToolsRamResult.Foreground == B("Warn"))
+        else if (ToolsRamResult != null && ToolsRamResult.Text == ToolsRamNoAreasHint)
         {
-            ToolsRamResult.Text = "Сбрасывает неиспользуемые рабочие наборы процессов и системный кэш Windows. Требует права администратора.";
-            ToolsRamResult.Foreground = B("Sub");
+            ToolsRamResult.Text = "";
+            ToolsRamResult.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private static string FormatCompactRamCleanResult(long freedBytes, MemorySnapshot before, MemorySnapshot after)
+    {
+        string delta = before.IsValid && after.IsValid ? $" ({before.LoadPercent}% → {after.LoadPercent}%)" : "";
+        return freedBytes > 0
+            ? $"Очищено {Sh.Size(freedBytes)}{delta}"
+            : $"ОЗУ уже на максимуме{delta}";
+    }
+
+    private void ShowToolsRamResult(string text, System.Windows.Media.Brush foreground)
+    {
+        if (ToolsRamResult == null) return;
+        ToolsRamResult.Text = text;
+        ToolsRamResult.Foreground = foreground;
+        ToolsRamResult.Visibility = Visibility.Visible;
+        _toolsRamResultTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _toolsRamResultTimer.Stop();
+        _toolsRamResultTimer.Tick -= OnToolsRamResultTimerTick;
+        _toolsRamResultTimer.Tick += OnToolsRamResultTimerTick;
+        _toolsRamResultTimer.Start();
+    }
+
+    private void OnToolsRamResultTimerTick(object? sender, EventArgs e)
+    {
+        _toolsRamResultTimer?.Stop();
+        if (ToolsRamResult == null || ReadSelectedRamAreas() == MemoryCleanAreas.None) return;
+        ToolsRamResult.Text = "";
+        ToolsRamResult.Visibility = Visibility.Collapsed;
     }
 
     private void RefreshToolsRamSnapshot()
@@ -233,13 +521,13 @@ public partial class MainWindow
         if (!snap.IsValid)
         {
             ToolsRamUsage.Text = "Оперативная память";
-            ToolsRamDetail.Text = "Не удалось получить сведения о памяти";
+            ToolsRamDetail.Text = "Нет данных о памяти";
             UpdateToolsRamBarWidth();
             return;
         }
 
-        ToolsRamUsage.Text = $"Занято {Sh.Size(snap.UsedPhysicalBytes)} из {Sh.Size(snap.TotalPhysicalBytes)} ({snap.LoadPercent}%)";
-        string cachePart = snap.SystemCacheBytes > 0 ? $" · системный кэш {Sh.Size(snap.SystemCacheBytes)}" : "";
+        ToolsRamUsage.Text = $"ОЗУ: {snap.LoadPercent}% · {Sh.Size(snap.UsedPhysicalBytes)} / {Sh.Size(snap.TotalPhysicalBytes)}";
+        string cachePart = snap.SystemCacheBytes > 0 ? $" · кэш {Sh.Size(snap.SystemCacheBytes)}" : "";
         ToolsRamDetail.Text = $"Свободно {Sh.Size(snap.AvailablePhysicalBytes)}{cachePart}";
 
         ToolsRamBarFill.Background = snap.LoadPercent >= 90 ? B("Bad")
@@ -297,15 +585,15 @@ public partial class MainWindow
             if (!string.IsNullOrWhiteSpace(jr.Message)) partialWarn = jr.Message;
         }
 
+        MarkRamCleanedNow();
         RefreshToolsRamSnapshot();
         var after = _toolsRamLast;
         string summary = MemoryCleaner.FormatResultMessage(freed);
+        string compact = FormatCompactRamCleanResult(freed, before, after);
         SetStatus(partialWarn ?? summary);
-        if (ToolsRamResult != null)
-        {
-            ToolsRamResult.Text = string.IsNullOrEmpty(partialWarn) ? summary : $"{summary} — {partialWarn}";
-            ToolsRamResult.Foreground = !string.IsNullOrEmpty(partialWarn) ? B("Warn") : freed > 0 ? B("Ok") : B("Sub");
-        }
+        ShowToolsRamResult(
+            string.IsNullOrEmpty(partialWarn) ? compact : $"{compact} — {partialWarn}",
+            !string.IsNullOrEmpty(partialWarn) ? B("Warn") : freed > 0 ? B("Ok") : B("Sub"));
         UpdateRamCleanButtonState();
     }
 
