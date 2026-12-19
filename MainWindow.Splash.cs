@@ -603,7 +603,17 @@ public partial class MainWindow
         _splashStatusTx = null;
 
         if (IsLoaded && IsVisible)
-            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(ShowPendingWhatsNew));
+        {
+            if (_tourPendingAfterSplash)
+            {
+                _tourPendingAfterSplash = false;
+                Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() => StartTour(0)));
+            }
+            else
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(ShowPendingWhatsNew));
+            }
+        }
     }
 
     // ---------------------------------------------------------------- theme artwork & ripples

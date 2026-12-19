@@ -39,21 +39,36 @@ public partial class MainWindow : Window
     private bool _isResizing;
     private bool? _homeCardTight;
     private System.Windows.Threading.DispatcherTimer? _tourResizeTimer;
+    private System.Windows.Threading.DispatcherTimer? _tourWatchTimer;
     private int _tourStep;
-    // Обучение: главная (проверка, мастер, мой компьютер), верхние хабы, поиск, строка состояния, справка/настройки и откат. Цели — TourTarget, что открыть — TourOpen.
-    private static readonly (string Title, string Text)[] TourSteps =
+    private bool _tourResultPhase;
+    private bool _tourPendingAfterSplash;
+    private bool _tourWaitingForCheck;
+    private bool _tourCheckSawBusy;
+    private bool _tourSkipConfirming;
+    private bool _adminBannerDismissed;
+
+    // Interactive 6-step onboarding tour: each step has an action phase (click through hole) and a result phase (instant "Дальше").
+    private static readonly (string Title, string ActionText, string ResultText)[] TourSteps =
     {
-        ("Проверьте компьютер", "Merno проверит компьютер, оценит объём мусора, автозагрузку и найдёт устройства без драйверов. Настройки и файлы не изменятся."),
-        ("Мастер настройки", "Пошаговая настройка Windows после переустановки: режим оптимизации, внешний вид, базовые программы и драйверы. Лишний шаг можно пропустить."),
-        ("Мой компьютер", "Характеристики железа, мониторы, частота экрана и температуры датчиков. Сводку можно скопировать одной кнопкой."),
-        ("Верхнее меню и хабы", "Все разделы собраны в пяти вкладках сверху, а внутри «Программ», «Системы» и «Инструментов» слева открывается подменю. Стрелки рядом с логотипом (Alt+← / Alt+→) возвращают назад."),
-        ("Программы и компоненты", "Каталог популярных программ, обновления, библиотеки для игр (DirectX, Visual C++), установленные приложения и Microsoft Store — в подменю слева."),
-        ("Диск и очистка", "Очистка временных файлов, кэша браузеров и системного мусора, а также анализ самых тяжёлых папок на диске."),
-        ("Драйверы и система", "Автозагрузка, драйверы видеокарты и устройств, обновления Windows. Расширенный режим в «Настройках» открывает тонкие твики, контекстное меню и пакеты oem.inf."),
-        ("Быстрый поиск", "Не помните, где что лежит? Нажмите сюда или Ctrl+K (Ctrl+F), чтобы найти нужный раздел, настройку, программу или окно Windows."),
-        ("Строка внизу", "Что Merno делает сейчас. Во время работы внизу видно, сколько уже сделано и сколько примерно осталось; нажмите на полоску, чтобы открыть список."),
-        ("Справка и настройки", "В «Справке» собраны частые вопросы и обзор разделов. Рядом в «Настройках» — тема, расширенный режим, повтор обучения и вкладка «Связаться с нами» (Telegram и GitHub)."),
-        ("Откат изменений", "Настройки, записи автозагрузки из реестра и лимит скорости можно вернуть как было. Очистку файлов и удалённые приложения вернуть нельзя."),
+        ("Проверьте компьютер",
+         "Нажмите «Проверить» — Merno безопасно оценит мусор, автозагрузку и драйверы, ничего не меняя.",
+         "Проверка завершена. Ничего не изменилось без вашего согласия."),
+        ("Мастер настройки",
+         "Откройте «Мастер настройки» — здесь можно настроить Windows за один проход.",
+         "Выберите профиль: «Обычный», «Игровой» или свой «Кастомный». Лишние шаги можно пропустить."),
+        ("Программы",
+         "Нажмите «Программы», чтобы увидеть каталог популярных приложений и обновления.",
+         "Установка и обновление программ в один клик, а также компоненты для игр в подменю слева."),
+        ("Инструменты",
+         "Откройте «Инструменты» — все быстрые утилиты собраны в одном месте.",
+         "Сетка 3×3 для ремонта и быстрых действий, очистка ОЗУ и таймер выключения. В подменю есть «Быстрый доступ»."),
+        ("Быстрый поиск",
+         "Нажмите сюда или Ctrl+K, чтобы найти любой раздел, настройку или окно Windows.",
+         "Попробуйте ввести, например: частота, автозагрузка или Chrome."),
+        ("Откат изменений",
+         "Нажмите «Откат изменений» в подменю слева.",
+         "Всё, что меняет Merno в настройках и автозагрузке, можно вернуть как было."),
     };
     private Dictionary<string, (bool ok, bool applied)> _state = new();
     private bool _navSync;
@@ -122,8 +137,6 @@ public partial class MainWindow : Window
         };
         BtnBack.Click += (_, _) => GoBack();
         BtnForward.Click += (_, _) => GoForward();
-        // плитки «Инструментов»: 2 или 3 колонки (6 плиток всегда ложатся ровной сеткой 2×3 или 3×2)
-        ToolList.SizeChanged += (_, e) => { if (!e.WidthChanged) return; int n = e.NewSize.Width < 700 ? 2 : 3; if (ToolList.Columns != n) ToolList.Columns = n; };
         // Alt+← / Alt+→ и боковые кнопки мыши «назад» / «вперёд»
         PreviewKeyDown += (_, e) =>
         {
@@ -173,7 +186,13 @@ public partial class MainWindow : Window
             bool ctrl = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0;
             bool win = System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.LWin) || System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.RWin);
             bool shift = (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Shift) != 0;
-            if (k == System.Windows.Input.Key.Escape && Tour.Visibility == Visibility.Visible) { EndTour(); e.Handled = true; return; }
+            if (k == System.Windows.Input.Key.Escape && Tour.Visibility == Visibility.Visible)
+            {
+                if (_tourSkipConfirming) HideTourSkipConfirm();
+                else ShowTourSkipConfirm();
+                e.Handled = true;
+                return;
+            }
             if (k == System.Windows.Input.Key.Escape && FeatureHint.Visibility == Visibility.Visible) { ClearHint(); e.Handled = true; return; }
             if (k == System.Windows.Input.Key.Snapshot || (win && shift && k == System.Windows.Input.Key.S))
             { Sh.Open("ms-screenclip:"); e.Handled = true; }
@@ -196,20 +215,27 @@ public partial class MainWindow : Window
         AppSearch.TextChanged += (_, _) => { SyncHint(); OnAppSearchTextChanged(); };
         AppSearch.GotKeyboardFocus += (_, _) => SyncHint();
         AppSearch.LostKeyboardFocus += (_, _) => SyncHint();
-        BtnTour.Click += (_, _) => StartTour();
+        BtnTour.Click += (_, _) => StartTour(0);
         FeatureHintClose.Click += (_, _) => ClearHint();
         FeatureHintGo.Click += (_, _) =>
         {
             _pendingReminder = false;   // пользователь сам идёт смотреть список — баннер больше не нужен
             ShowPageByName("PageHome");
         };
-        TourNext.Click += (_, _) => { if (TourNext.IsEnabled) NextTour(); };
-        TourSkip.Click += (_, _) => EndTour();
+        TourNext.Click += (_, _) => NextTour();
+        TourSkip.Click += (_, _) => ShowTourSkipConfirm();
+        TourResumeBtn.Click += (_, _) => HideTourSkipConfirm();
+        TourConfirmSkipBtn.Click += (_, _) => EndTour(skipped: true);
         AboutText.Text = $"Merno {App.Version}";
         Elevation.IsBusyCheck = () => HasActiveTasks;
-        System.Windows.Controls.ToolTipService.SetShowOnDisabled(AdminLogin, true);
+        System.Windows.Controls.ToolTipService.SetShowOnDisabled(AdminBadge, true);
         System.Windows.Controls.ToolTipService.SetShowOnDisabled(BtnSettingsAdminToggle, true);
-        AdminLogin.Click += (_, _) => ToggleAdminMode();
+        AdminBadge.Click += (_, _) => ToggleAdminMode();
+        AdminBannerClose.Click += (_, _) =>
+        {
+            _adminBannerDismissed = true;
+            AdminBanner.Visibility = Visibility.Collapsed;
+        };
         BtnSettingsAdminToggle.Click += (_, _) => ToggleAdminMode();
         SyncAdminModeUi();
         BuildLook();   // «Внешний вид» — после загрузки настроек, чтобы отметить выбранную тему
@@ -537,7 +563,7 @@ public partial class MainWindow : Window
         // «Откат» и «Журнал» — часть «Настроек»: подсвечиваем их в меню
         if ((page == PageRollback || page == PageLog) && NavSettings.IsChecked != true)
         { _navSync = true; try { NavSettings.IsChecked = true; } finally { _navSync = false; } }
-        if (page == PageHome) { HomeTabOpt.IsChecked = true; if (_ready) BuildHomeRecent(); }
+        if (page == PageHome) { HomeTabOpt.IsChecked = true; if (_ready) BuildHomeRecent(); UpdateHomeTourResume(); }
         if (page == PageSystem)
         {
             EnsureSystemBuilt();
@@ -627,21 +653,19 @@ public partial class MainWindow : Window
 
     private void SyncAdminModeUi()
     {
-        AdminBanner.Visibility = Visibility.Visible;
-        AdminLogin.Visibility = Visibility.Visible;
+        AdminBadge.Visibility = App.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
+        AdminBanner.Visibility = App.ModeSwitched && !_adminBannerDismissed ? Visibility.Visible : Visibility.Collapsed;
         if (App.IsAdmin)
         {
-            AdminBannerText.Text = "Merno работает от имени администратора. Выйти в обычный режим можно в «Настройках» или по кнопке справа.";
-            AdminLogin.Content = "Выйти из режима админа";
+            AdminBannerText.Text = "Merno перезапущен в режиме администратора";
             BtnSettingsAdminToggle.Content = "Выйти из режима админа";
             SetAdminSub.Text = "Merno сейчас запущен с правами администратора. Вы можете вернуться в обычный режим.";
         }
         else
         {
-            AdminBannerText.Text = "Merno работает в обычном режиме. Включить режим администратора можно в «Настройках» или по кнопке справа.";
-            AdminLogin.Content = "Войти в режим админа";
+            AdminBannerText.Text = "Merno перезапущен в обычном режиме";
             BtnSettingsAdminToggle.Content = "Войти в режим админа";
-            SetAdminSub.Text = "Merno сейчас работает в обычном режиме. Права администратора можно включить здесь или в нижней панели.";
+            SetAdminSub.Text = "Merno сейчас работает в обычном режиме. Права администратора можно включить здесь или по кнопке справа.";
         }
         UpdateAdminLoginEnabled();
     }
@@ -670,13 +694,16 @@ public partial class MainWindow : Window
     private void UpdateAdminLoginEnabled()
     {
         bool blocked = HasActiveTasks;
-        string? tip = blocked ? "Сначала дождитесь завершения текущих задач" : null;
-        AdminLogin.IsEnabled = !blocked;
-        AdminLogin.ToolTip = tip;
+        string? blockedTip = blocked ? "Сначала дождитесь завершения текущих задач" : null;
+        if (AdminBadge != null)
+        {
+            AdminBadge.IsEnabled = !blocked;
+            AdminBadge.ToolTip = blockedTip ?? "Merno работает от имени администратора. Нажмите, чтобы вернуться в обычный режим";
+        }
         if (BtnSettingsAdminToggle != null)
         {
             BtnSettingsAdminToggle.IsEnabled = !blocked;
-            BtnSettingsAdminToggle.ToolTip = tip;
+            BtnSettingsAdminToggle.ToolTip = blockedTip;
         }
     }
 
@@ -913,9 +940,14 @@ public partial class MainWindow : Window
             await pendingTask;
             UpdatePlan();
             _ready = true;
+            UpdateHomeTourResume();
             DismissStartupSplash();
-            if (!_settings.Onboarded && ShotDir == null) StartTour();
-            else HelpLine.Visibility = Visibility.Collapsed;
+            if (!_settings.Onboarded && ShotDir == null)
+            {
+                if (_splashRoot != null) _tourPendingAfterSplash = true;
+                else StartTour(0);
+            }
+            HelpLine.Visibility = Visibility.Collapsed;
 
             // Фоновый прогрев «Настроек Windows» после первого показа Главной (для UpdatePlan и быстрого открытия раздела)
             _ = Dispatcher.BeginInvoke(() => Fire(EnsureTweaksBuiltAsync, "Настройки Windows"), System.Windows.Threading.DispatcherPriority.Background);
@@ -1063,50 +1095,105 @@ public partial class MainWindow : Window
         if (save) _settings.Save();
     }
 
-    private void StartTour()
+    private void StartTour(int startStep = 0)
     {
-        _tourStep = 0;
-        HomeTabOpt.IsChecked = true;
-        NavHome.IsChecked = true;
-        ShowPage(PageHome);
-        PageHome.ScrollToTop();   // «Главная» могла быть прокручена вниз — тогда подсвечивать было бы нечего
+        _tourPendingAfterSplash = false;
+        _tourStep = Math.Clamp(startStep, 0, TourSteps.Length - 1);
+        _tourResultPhase = false;
+        _tourWaitingForCheck = false;
+        _tourCheckSawBusy = false;
+        _tourSkipConfirming = false;
+        TourSkipConfirm.Visibility = Visibility.Collapsed;
+        TourFooter.Visibility = Visibility.Visible;
+        TourWaitText.Visibility = Visibility.Collapsed;
         Tour.Visibility = Visibility.Visible;
-        LayoutUpdated -= TourFollow; LayoutUpdated += TourFollow;
+        UpdateHomeTourResume();
+        LayoutUpdated -= TourFollow;
+        LayoutUpdated += TourFollow;
+        EnsureTourWatchTimer();
         Dispatcher.BeginInvoke(new Action(ShowTourStep), System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
-    private FrameworkElement TourTarget() => _tourStep switch
+    private void EnsureTourWatchTimer()
+    {
+        if (_tourWatchTimer != null)
+        {
+            _tourWatchTimer.Start();
+            return;
+        }
+        _tourWatchTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(120)
+        };
+        _tourWatchTimer.Tick += (_, _) => CheckTourActionCompletion();
+        _tourWatchTimer.Start();
+    }
+
+    private void StopTourWatchTimer()
+    {
+        _tourWatchTimer?.Stop();
+    }
+
+    private FrameworkElement? FindRollbackSubNavButton()
+    {
+        if (HubSubNavList == null) return null;
+        foreach (UIElement child in HubSubNavList.Children)
+        {
+            if (child is RadioButton rb && rb.Content is TextBlock tb && tb.Text == "Откат изменений")
+                return rb;
+        }
+        return null;
+    }
+
+    private FrameworkElement TourActionTarget() => _tourStep switch
     {
         0 => BtnCheck,
         1 => HomeTabFirst,
-        2 => HubSystem,   // «Мой компьютер» в разделе «Система»
-        3 => BtnBack,
-        4 => HubApps,
-        5 => HubDisk,
-        6 => HubSystem,
-        7 => NavSearch,
-        8 => StatusBar,
-        9 => NavHelp,
-        _ => BtnRollback
+        2 => HubApps,
+        3 => HubTools,
+        4 => NavSearch,
+        5 => FindRollbackSubNavButton() ?? HubTools,
+        _ => BtnCheck
     };
 
-    // Что открыть на шаге обучения: сразу открываем нужный раздел, чтобы интерфейс под шапкой соответствовал подсказке
-    private Action? TourOpen() => _tourStep switch
+    private FrameworkElement TourResultTarget() => _tourStep switch
     {
-        0 or 1 => () => { HomeTabOpt.IsChecked = true; if (PageHome.Visibility != Visibility.Visible) ShowPageByName("PageHome"); },
-        2 => () => { if (PageSystem.Visibility != Visibility.Visible) ShowPageByName("Pc"); },
-        3 => () => { HomeTabOpt.IsChecked = true; if (PageHome.Visibility != Visibility.Visible) ShowPageByName("PageHome"); },
-        4 => () => ShowPageByName("PageApps"),
-        5 => () => ShowPageByName("PageClean"),
-        6 => () => { DrvTabDrv.IsChecked = true; ShowPageByName("PageDrivers"); },
-        7 => () => ShowPageByName("PageSearch"),
-        9 => () => ShowPageByName("PageHelp"),
-        10 => () => ShowPageByName("PageRollback"),
-        _ => null
+        0 => CheckResults.Visibility == Visibility.Visible
+            ? CheckResults
+            : (FindName("HomeTipsInline") as FrameworkElement is { Visibility: Visibility.Visible } inline ? inline : HomeStateText),
+        1 => FirstRunTopHost.ActualHeight > 10 ? FirstRunTopHost : PageFirstRun,
+        2 => AppsList.ActualHeight > 10 ? AppsList : PageApps,
+        3 => ToolList.ActualHeight > 10 ? ToolList : PageTools,
+        4 => GlobalSearch,
+        5 => BtnRollback,
+        _ => PageHome
     };
+
+    private FrameworkElement TourTarget() => _tourResultPhase ? TourResultTarget() : TourActionTarget();
+
+    private void PrepareTourActionPage()
+    {
+        switch (_tourStep)
+        {
+            case 0:
+            case 1:
+                HomeTabOpt.IsChecked = true;
+                NavHome.IsChecked = true;
+                ShowPage(PageHome);
+                PageHome.ScrollToTop();
+                break;
+            case 2:
+            case 3:
+            case 4:
+                break;
+            case 5:
+                if (PageTools.Visibility != Visibility.Visible) ShowPage(PageTools);
+                break;
+        }
+    }
+
     private int _tourToken;
 
-    /// <summary>Прокручивает страницу так, чтобы цель подсказки была видна (начало цели — сверху).</summary>
     private void BringTourTargetIntoView()
     {
         try
@@ -1125,8 +1212,6 @@ public partial class MainWindow : Window
         catch { }
     }
 
-    // Раздел может догрузиться уже после того, как подсказка встала (списки, проверка), и цель сдвинется.
-    // Пока обучение открыто, следим за положением цели и переставляем рамку и карточку.
     private Rect _tourLast;
     private bool _tourMovePending;
     private void TourFollow(object? sender, EventArgs e)
@@ -1143,38 +1228,114 @@ public partial class MainWindow : Window
     private async void ShowTourStep()
     {
         int token = ++_tourToken;
-        // раздел, о котором шаг, открываем сразу, подсказку ставим после перерисовки
-        TourFill.BeginAnimation(WidthProperty, null); TourFill.Width = 0;
-        var open = TourOpen();
-        open?.Invoke();
-        // цель могла оказаться за краем прокрутки (страница прокручена вниз) — показываем её
-        await Dispatcher.InvokeAsync(() => { BringTourTargetIntoView(); }, System.Windows.Threading.DispatcherPriority.Loaded);
-        // раздел въезжает с анимацией ~250 мс — рамку ставим после неё, иначе она смещается вместе с уезжающей кнопкой
-        if (open != null) { await Dispatcher.InvokeAsync(ShowTour, System.Windows.Threading.DispatcherPriority.Loaded); await Task.Delay(280); if (token != _tourToken) return; }
-        await Dispatcher.InvokeAsync(ShowTour, System.Windows.Threading.DispatcherPriority.Loaded);
-        // «Далее» доступна чуть позже: дорожка плавно заливается бирюзой, затем кнопка становится обычной основной
-        const int lockMs = 1200;
-        var track = (FrameworkElement)TourNext.Parent;
-        TourNext.IsEnabled = false; TourNext.Cursor = null;
-        TourNext.Foreground = B("Text");
-        TourFill.BeginAnimation(WidthProperty, new DoubleAnimation(0, track.ActualWidth, TimeSpan.FromMilliseconds(lockMs))
-            { EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut } });
-        await Task.Delay(lockMs);
+        _tourResultPhase = false;
+        _tourWaitingForCheck = false;
+        _tourCheckSawBusy = false;
+        _tourSkipConfirming = false;
+        TourSkipConfirm.Visibility = Visibility.Collapsed;
+        TourFooter.Visibility = Visibility.Visible;
+        TourNext.Visibility = Visibility.Collapsed;
+        TourWaitText.Visibility = Visibility.Collapsed;
+
+        PrepareTourActionPage();
+        await Dispatcher.InvokeAsync(BringTourTargetIntoView, System.Windows.Threading.DispatcherPriority.Loaded);
         if (token != _tourToken || Tour.Visibility != Visibility.Visible) return;
-        TourFill.BeginAnimation(WidthProperty, null); TourFill.Width = track.ActualWidth;   // остаётся залитой — это и есть «готово»
-        TourNext.Foreground = B("OnAccent");
-        TourNext.IsEnabled = true; TourNext.Cursor = System.Windows.Input.Cursors.Hand;
+        await Task.Delay(180);
+        if (token != _tourToken || Tour.Visibility != Visibility.Visible) return;
+        ShowTour();
+    }
+
+    private void CheckTourActionCompletion()
+    {
+        if (Tour.Visibility != Visibility.Visible || _tourResultPhase || _tourSkipConfirming) return;
+        switch (_tourStep)
+        {
+            case 0:
+                if (!_tourWaitingForCheck)
+                {
+                    if (_busy)
+                    {
+                        _tourWaitingForCheck = true;
+                        _tourCheckSawBusy = true;
+                        TourWaitText.Visibility = Visibility.Visible;
+                    }
+                }
+                else
+                {
+                    if (_busy) _tourCheckSawBusy = true;
+                    else if (_tourCheckSawBusy) EnterTourResultPhase();
+                }
+                break;
+            case 1:
+                if (PageFirstRun.Visibility == Visibility.Visible) EnterTourResultPhase();
+                break;
+            case 2:
+                if (PageApps.Visibility == Visibility.Visible) EnterTourResultPhase();
+                break;
+            case 3:
+                if (PageTools.Visibility == Visibility.Visible) EnterTourResultPhase();
+                break;
+            case 4:
+                if (PageSearch.Visibility == Visibility.Visible) EnterTourResultPhase();
+                break;
+            case 5:
+                if (PageRollback.Visibility == Visibility.Visible) EnterTourResultPhase();
+                break;
+        }
+    }
+
+    private async void EnterTourResultPhase()
+    {
+        if (_tourResultPhase || Tour.Visibility != Visibility.Visible) return;
+        int token = ++_tourToken;
+        _tourResultPhase = true;
+        _tourWaitingForCheck = false;
+        TourWaitText.Visibility = Visibility.Collapsed;
+        TourNext.Content = _tourStep == TourSteps.Length - 1 ? "Готово" : "Дальше";
+        TourNext.Visibility = Visibility.Visible;
+        TourNext.IsEnabled = true;
+
+        await Task.Delay(260);
+        if (token != _tourToken || Tour.Visibility != Visibility.Visible) return;
+        await Dispatcher.InvokeAsync(BringTourTargetIntoView, System.Windows.Threading.DispatcherPriority.Loaded);
+        if (token != _tourToken || Tour.Visibility != Visibility.Visible) return;
+        ShowTour();
         TourNext.Focus();
     }
 
-    /// <summary>Затемняет окно, оставляя «окошко» над тем, о чём подсказка, и ставит карточку рядом.</summary>
+    private string CurrentTourBodyText()
+    {
+        var (_, actionText, resultText) = TourSteps[_tourStep];
+        if (!_tourResultPhase) return actionText;
+        if (_tourStep == 0)
+        {
+            int count = CheckResults.Visibility == Visibility.Visible
+                ? Math.Max(0, CheckResults.Children.OfType<DockPanel>().Count() - 1)
+                : 0;
+            if (count == 0)
+                count = AdvicePolicy.VisibleIssues(_settings, _ctx.S?.Issues ?? new()).Count();
+            if (count > 0)
+                return $"Нашли {count} {Plural(count, "совет", "совета", "советов")}. Ничего не изменилось без вашего согласия.";
+            return "Компьютер проверен — всё в порядке. Ничего не изменилось без вашего согласия.";
+        }
+        return resultText;
+    }
+
+    /// <summary>Darkens the window except the cutout over the current target, keeping clicks pass-through inside the hole.</summary>
     private void ShowTour()
     {
         if (_tourStep < 0 || _tourStep >= TourSteps.Length) return;
-        var (title, text) = TourSteps[_tourStep];
+        var (title, _, _) = TourSteps[_tourStep];
         TourStep.Text = $"ШАГ {_tourStep + 1} ИЗ {TourSteps.Length}";
-        TourTitle.Text = title; TourText.Text = text;
-        TourNext.Content = _tourStep == TourSteps.Length - 1 ? "Понятно" : "Далее";
+        TourTitle.Text = title;
+        TourText.Text = CurrentTourBodyText();
+        TourNext.Content = _tourStep == TourSteps.Length - 1 ? "Готово" : "Дальше";
+        TourNext.Visibility = _tourResultPhase && !_tourSkipConfirming ? Visibility.Visible : Visibility.Collapsed;
+
+        double trackW = TourTrack.ActualWidth > 0 ? TourTrack.ActualWidth : 180;
+        double progress = (_tourStep + (_tourResultPhase ? 1.0 : 0.35)) / TourSteps.Length;
+        TourFill.Width = Math.Max(8, Math.Min(trackW, trackW * progress));
+
         UpdateLayout();
         double W = Tour.ActualWidth, H = Tour.ActualHeight;
         var t = TourTarget();
@@ -1182,10 +1343,7 @@ public partial class MainWindow : Window
         try { r = t.TransformToVisual(Tour).TransformBounds(new Rect(0, 0, t.ActualWidth, t.ActualHeight)); }
         catch { r = new Rect(W / 2, H / 2, 0, 0); }
         _tourLast = r;
-        // соседние элементы шапки можно объединять в одну рамку
-        FrameworkElement? until = t == BtnBack ? HubTabsStrip : t == NavHelp ? NavSettings : null;
-        if (until != null)
-            try { r.Union(until.TransformToVisual(Tour).TransformBounds(new Rect(0, 0, until.ActualWidth, until.ActualHeight))); } catch { }
+
         bool inTopBar = t != SideBar && t.IsDescendantOf(SideBar);
         bool inSubNav = HubSubNav.Visibility == Visibility.Visible && t != HubSubNav && t.IsDescendantOf(HubSubNav);
         Rect topRect = default, subRect = default;
@@ -1204,15 +1362,16 @@ public partial class MainWindow : Window
         r.Inflate(6, inTopBar ? 4 : 6);
         r.Intersect(new Rect(0, 0, W, H));
         if (r.IsEmpty) r = new Rect(W / 2, H / 2, 0, 0);
-        // верхняя шапка или левое подменю: затемняем только панель навигации — открытый раздел остаётся ярким и читаемым
-        var shadeArea = inTopBar ? topRect : inSubNav ? subRect : new Rect(0, 0, W, H);
-        TourShade.Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(shadeArea), new RectangleGeometry(r, 10, 10));
+
+        TourShade.Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, W, H)), new RectangleGeometry(r, 10, 10));
         Canvas.SetLeft(TourRing, r.X); Canvas.SetTop(TourRing, r.Y); TourRing.Width = r.Width; TourRing.Height = r.Height;
-        TourCard.Measure(new Size(400, double.PositiveInfinity));
-        double cw = 400, ch = TourCard.DesiredSize.Height, x, y;
+
+        const double cw = 380;
+        TourCard.Measure(new Size(cw, double.PositiveInfinity));
+        double ch = TourCard.DesiredSize.Height, x, y;
         TourArrow.Visibility = Visibility.Collapsed;
         if (inTopBar)
-        {   // элемент верхней шапки: карточка сразу под шапкой, по центру подсвеченного элемента, со стрелкой вверх
+        {
             double cx = r.X + r.Width / 2;
             x = Math.Min(Math.Max(16, cx - cw / 2), W - cw - 16);
             y = Math.Min(topRect.Bottom + 18, H - ch - 16);
@@ -1222,7 +1381,7 @@ public partial class MainWindow : Window
             TourArrow.Visibility = Visibility.Visible;
         }
         else if (inSubNav)
-        {   // пункт левого подменю: карточка сразу справа от подменю, на высоте пункта, со стрелкой влево
+        {
             double cy = r.Y + r.Height / 2;
             x = subRect.Right + 18;
             y = Math.Min(Math.Max(16, cy - 40), H - ch - 16);
@@ -1231,25 +1390,137 @@ public partial class MainWindow : Window
             Canvas.SetTop(TourArrow, Math.Min(Math.Max(cy - 9, y + 14), y + ch - 32));
             TourArrow.Visibility = Visibility.Visible;
         }
-        else if (r.Right + 24 + cw < W) { x = r.Right + 24; y = Math.Min(Math.Max(16, r.Y), H - ch - 16); }   // справа от цели
-        else if (r.Bottom + 24 + ch < H) { x = Math.Min(Math.Max(16, r.Right - cw), W - cw - 16); y = r.Bottom + 24; } // под целью
-        else if (r.Y - 24 - ch > 0) { x = Math.Min(Math.Max(16, r.Right - cw), W - cw - 16); y = r.Y - 24 - ch; }      // над целью
-        else { x = (W - cw) / 2; y = Math.Max(16, r.Y + Math.Min(120, r.Height / 3)); }                      // поверх большой цели
+        else if (r.Right + 24 + cw < W) { x = r.Right + 24; y = Math.Min(Math.Max(16, r.Y), H - ch - 16); }
+        else if (r.Left - 24 - cw > 0) { x = r.Left - 24 - cw; y = Math.Min(Math.Max(16, r.Y), H - ch - 16); }
+        else if (r.Bottom + 24 + ch < H) { x = Math.Min(Math.Max(16, r.Right - cw), W - cw - 16); y = r.Bottom + 24; }
+        else if (r.Y - 24 - ch > 0) { x = Math.Min(Math.Max(16, r.Right - cw), W - cw - 16); y = r.Y - 24 - ch; }
+        else { x = (W - cw) / 2; y = Math.Max(16, r.Y + Math.Min(120, r.Height / 3)); }
         Canvas.SetLeft(TourCard, x); Canvas.SetTop(TourCard, y);
     }
-    private void NextTour() { if (++_tourStep >= TourSteps.Length) EndTour(); else ShowTourStep(); }
-    private void EndTour()
+
+    private void ShowTourSkipConfirm()
+    {
+        if (Tour.Visibility != Visibility.Visible) return;
+        _tourSkipConfirming = true;
+        int left = Math.Max(1, TourSteps.Length - _tourStep);
+        int secs = Math.Max(15, left * 8);
+        TourSkipConfirmText.Text = $"Осталось {left} {Plural(left, "шаг", "шага", "шагов")}, это ~{secs} секунд";
+        TourFooter.Visibility = Visibility.Collapsed;
+        TourSkipConfirm.Visibility = Visibility.Visible;
+        ShowTour();
+        TourResumeBtn.Focus();
+    }
+
+    private void HideTourSkipConfirm()
+    {
+        _tourSkipConfirming = false;
+        TourSkipConfirm.Visibility = Visibility.Collapsed;
+        TourFooter.Visibility = Visibility.Visible;
+        ShowTour();
+    }
+
+    private void NextTour()
+    {
+        if (++_tourStep >= TourSteps.Length) EndTour(skipped: false);
+        else ShowTourStep();
+    }
+
+    private void EndTour(bool skipped)
     {
         _tourToken++;
+        _tourSkipConfirming = false;
+        _tourWaitingForCheck = false;
+        StopTourWatchTimer();
         LayoutUpdated -= TourFollow;
         Tour.Visibility = Visibility.Collapsed;
+
+        _settings.Onboarded = true;
+        if (skipped)
+        {
+            _settings.TourResumeStep = Math.Clamp(_tourStep, 0, TourSteps.Length - 1);
+            _settings.TourResumeDismissed = false;
+        }
+        else
+        {
+            _settings.TourResumeStep = -1;
+            _settings.TourResumeDismissed = false;
+        }
+        _settings.Save();
+
         var start = HomeStart();
         if (start == PageHome) HomeTabOpt.IsChecked = true;
         NavHome.IsChecked = true;
         ShowPage(start);
-        _settings.Onboarded = true;
-        _settings.Save();
+        UpdateHomeTourResume();
         HelpLine.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateHomeTourResume()
+    {
+        if (FindName("HomeTourResume") is not Border host) return;
+        bool show = _settings.TourResumeStep >= 0
+                    && _settings.TourResumeStep < TourSteps.Length
+                    && !_settings.TourResumeDismissed
+                    && Tour.Visibility != Visibility.Visible;
+        if (!show)
+        {
+            host.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        int stepNum = _settings.TourResumeStep + 1;
+        var row = new DockPanel { LastChildFill = true };
+        var closeBtn = new Button
+        {
+            Content = "\uE711",
+            FontFamily = (FontFamily)FindResource("Icons"),
+            FontSize = 11,
+            Style = (Style)FindResource("Ghost"),
+            Padding = new Thickness(6, 4, 6, 4),
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = "Скрыть"
+        };
+        closeBtn.Click += (_, _) =>
+        {
+            _settings.TourResumeDismissed = true;
+            _settings.Save();
+            host.Visibility = Visibility.Collapsed;
+        };
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        row.Children.Add(closeBtn);
+
+        var resumeBtn = new Button
+        {
+            Content = "Продолжить",
+            Style = (Style)FindResource("Outline"),
+            Padding = new Thickness(12, 5, 12, 5),
+            Margin = new Thickness(12, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        int resumeStep = _settings.TourResumeStep;
+        resumeBtn.Click += (_, _) => StartTour(resumeStep);
+        DockPanel.SetDock(resumeBtn, Dock.Right);
+        row.Children.Add(resumeBtn);
+
+        row.Children.Add(new TextBlock
+        {
+            Text = $"Продолжить знакомство с Merno ({stepNum}/{TourSteps.Length})",
+            FontSize = 13,
+            FontWeight = FontWeights.Medium,
+            Foreground = B("Text"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+
+        host.Background = B("AccentSoft");
+        host.BorderBrush = B("Accent");
+        host.BorderThickness = new Thickness(1);
+        host.CornerRadius = new CornerRadius(8);
+        host.Padding = new Thickness(14, 9, 10, 9);
+        host.Margin = new Thickness(0, 0, 0, 14);
+        host.Child = row;
+        host.Visibility = Visibility.Visible;
     }
 
 
@@ -1611,25 +1882,21 @@ public partial class MainWindow : Window
     // ================================================================== ИНСТРУМЕНТЫ
     private void BuildTools()
     {
-        // плитка: значок, название, пояснение и стрелка; нажимается вся карточка (btn сейчас не показывается)
+        // Compact tile: icon left, title + 1-line description, arrow right; full description goes to ToolTip.
         // confirm — подробно, что сделает инструмент: перед запуском всегда спрашиваем «Запустить / Отмена»,
-        // чтобы случайное нажатие на плитку ничего не начинало
+        // чтобы случайное нажатие на плитку ничего не начинало.
+        int insertAt = 0;
         void Tool(string glyph, string title, string desc, string btn, Func<Task> act, string? confirm = null, bool warn = false)
         {
-            var g = new Grid();
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var ic = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 18, Foreground = B("Accent"), Margin = new Thickness(0, 0, 0, 8) };
-            var t = new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
-            var d = new TextBlock { Text = Typo.Nbsp(desc), Style = (Style)FindResource("SubText"), FontSize = 12, Margin = new Thickness(0, 4, 12, 0), TextWrapping = TextWrapping.Wrap };
-            var arrow = new TextBlock { Text = "\uE72A", FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 0, 2) };
-            Grid.SetRow(t, 1); Grid.SetRow(d, 2); Grid.SetColumn(arrow, 1); Grid.SetRow(arrow, 2);
-            Grid.SetColumnSpan(ic, 2); Grid.SetColumnSpan(t, 2);
-            g.Children.Add(ic); g.Children.Add(t); g.Children.Add(d); g.Children.Add(arrow);
-            var tile = new Button { Style = (Style)FindResource("QuickTile"), Content = g, Padding = new Thickness(16, 14, 14, 13), Margin = new Thickness(0, 0, 10, 10) };
+            string cleanDesc = Typo.Nbsp(desc) ?? desc;
+            var content = BuildCompactTileContent(glyph, title, cleanDesc, showArrow: true);
+            var tile = new Button
+            {
+                Style = (Style)FindResource("CompactTile"),
+                Content = content,
+                Margin = new Thickness(0, 0, 10, 10),
+                ToolTip = cleanDesc
+            };
             tile.Click += (_, _) =>
             {
                 if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
@@ -1637,7 +1904,7 @@ public partial class MainWindow : Window
                 Fire(act, title);
             };
             _actionButtons.Add(tile);
-            ToolList.Children.Add(tile);
+            ToolList.Children.Insert(insertAt++, tile);
         }
         Tool("", "Проверить и починить Windows", "Помогает при ошибках и вылетах Windows. Займёт от 10 до 30 минут.", "Запустить",
              () => RunToolAsync("repair", "Чиню Windows… обычно от 10 до 30 минут", async () =>

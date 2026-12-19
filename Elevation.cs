@@ -92,7 +92,7 @@ internal static class Elevation
             {
                 UseShellExecute = true,
                 Verb = "runas",
-                Arguments = $"--updated {Environment.ProcessId}"
+                Arguments = $"--updated {Environment.ProcessId} --mode-switched"
             };
             Process.Start(psi);
             App.ForceExit = true;
@@ -123,7 +123,7 @@ internal static class Elevation
                 "Merno", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        if (Unelevated.RunAndWait(launcher, $"--updated {Environment.ProcessId}", 0, out int err))
+        if (Unelevated.RunAndWait(launcher, $"--updated {Environment.ProcessId} --mode-switched", 0, out int err))
         {
             App.ForceExit = true;
             Application.Current?.Shutdown();

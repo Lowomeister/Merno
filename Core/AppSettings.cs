@@ -20,6 +20,10 @@ public class AppSettings
     public bool Advanced { get; set; }
     public bool SideOpen { get; set; }
     public bool Onboarded { get; set; }
+    /// <summary>Step index (0-based) to resume the interactive tour from, or -1 if nothing to resume.</summary>
+    public int TourResumeStep { get; set; } = -1;
+    /// <summary>User dismissed the "Continue tour" banner on Overview.</summary>
+    public bool TourResumeDismissed { get; set; }
     /// <summary>Выбранная сортировка на страницах (номер варианта).</summary>
     public int SortUninstall { get; set; }
     public int SortStartup { get; set; }
@@ -93,6 +97,8 @@ public class AppSettings
         public bool Advanced { get; set; }
         public bool SideOpen { get; set; }
         public bool Onboarded { get; set; }
+        public int TourResumeStep { get; set; } = -1;
+        public bool TourResumeDismissed { get; set; }
         public bool FirstRunDone { get; set; }
         public int SortUninstall { get; set; }
         public int SortStartup { get; set; }
@@ -126,6 +132,8 @@ public class AppSettings
             Advanced = s.Advanced,
             SideOpen = s.SideOpen,
             Onboarded = s.Onboarded,
+            TourResumeStep = s.TourResumeStep,
+            TourResumeDismissed = s.TourResumeDismissed,
             FirstRunDone = s.FirstRunDone,
             SortUninstall = s.SortUninstall,
             SortStartup = s.SortStartup,
@@ -160,6 +168,8 @@ public class AppSettings
             target.Advanced = Advanced;
             target.SideOpen = SideOpen;
             target.Onboarded = Onboarded;
+            target.TourResumeStep = TourResumeStep;
+            target.TourResumeDismissed = TourResumeDismissed;
             target.FirstRunDone = FirstRunDone;
             target.SortUninstall = SortUninstall;
             target.SortStartup = SortStartup;

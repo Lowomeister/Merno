@@ -34,6 +34,7 @@ public static class Program
         bool Has(string a) => args.Any(x => x.Equals(a, StringComparison.OrdinalIgnoreCase));
         bool updated = Has("--updated") || Has("--restart");   // --restart: перезапуск после смены темы — ждём, пока закроется прежняя копия
         App.StartInTray = Has("--tray");
+        App.ModeSwitched = Has("--mode-switched");
         // служебный режим снимков экрана для проверки внешнего вида: --shot <папка> [страницы]
         int si = Array.FindIndex(args, a => a.Equals("--shot", StringComparison.OrdinalIgnoreCase));
         if (si >= 0 && si + 1 < args.Length)

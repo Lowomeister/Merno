@@ -75,27 +75,7 @@ public partial class MainWindow
                                                        Foreground = B("Text"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
         if (!string.IsNullOrWhiteSpace(spec))
         {
-            if (FileIcons.TryGetCached(spec, out var cached))
-            {
-                if (cached != null)
-                {
-                    box.Background = Brushes.Transparent;
-                    var img = new Image { Source = cached, Width = 28, Height = 28 };
-                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                    box.Child = img;
-                }
-            }
-            else
-            {
-                _ = FileIcons.GetAsync(spec).ContinueWith(t =>
-                {
-                    if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
-                    box.Background = Brushes.Transparent;
-                    var img = new Image { Source = t.Result, Width = 28, Height = 28 };
-                    RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-                    box.Child = img;
-                }, TaskScheduler.FromCurrentSynchronizationContext());
-            }
+            SetWinIcon(box, spec);
         }
         return box;
     }

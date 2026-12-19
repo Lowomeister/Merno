@@ -76,7 +76,9 @@ public partial class MainWindow
                 HomeTipsEmpty.Text = PendingBox.Visibility == Visibility.Visible
                     ? "Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows."
                     : "Критичных проблем не найдено. Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows.";
+            UpdateHomeTipsVisibility();
         };
+        CheckResults.IsVisibleChanged += (_, _) => UpdateHomeTipsVisibility();
         PageHome.IsVisibleChanged += (_, _) =>
         {
             if (!PageHome.IsVisible) return;
@@ -102,6 +104,7 @@ public partial class MainWindow
         };
 
         RenderHomeUpdates();
+        UpdateHomeTipsVisibility();
         Loaded += (_, _) =>
         {
             _ = RefreshHomeInspectorAsync();
@@ -765,24 +768,32 @@ public partial class MainWindow
             var d = shown[idx];
             bool isSys = string.Equals(d.Name, sysRoot, StringComparison.OrdinalIgnoreCase);
             string letter = d.Name.TrimEnd('\\');
-            string label = isSys ? $"Диск {letter} (Система)" : string.IsNullOrWhiteSpace(d.VolumeLabel) ? $"Диск {letter}" : $"Диск {letter} ({d.VolumeLabel})";
+            string fullLabel = isSys
+                ? $"Диск {letter} (Система)"
+                : string.IsNullOrWhiteSpace(d.VolumeLabel) ? $"Диск {letter}" : $"Диск {letter} ({d.VolumeLabel})";
+            string shortVol = !isSys && !string.IsNullOrWhiteSpace(d.VolumeLabel) && d.VolumeLabel.Length > 14
+                ? d.VolumeLabel[..13] + "…"
+                : d.VolumeLabel;
+            string label = isSys ? $"Диск {letter} (Система)" : string.IsNullOrWhiteSpace(shortVol) ? $"Диск {letter}" : $"Диск {letter} ({shortVol})";
+            string freeText = $"{Sh.Size(d.AvailableFreeSpace)} свободно";
             double usedRatio = Math.Clamp(1.0 - (d.AvailableFreeSpace / (double)d.TotalSize), 0.02, 1.0);
 
             var box = new StackPanel
             {
                 Margin = new Thickness(0, 0, 0, idx == shown.Count - 1 ? 0 : 14),
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = "Открыть анализ тяжёлых папок"
+                ToolTip = $"{fullLabel} — {freeText} из {Sh.Size(d.TotalSize)}\nНажмите, чтобы открыть анализ тяжёлых папок"
             };
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var freeTb = new TextBlock
             {
-                Text = $"{Sh.Size(d.AvailableFreeSpace)} свободно",
+                Text = freeText,
                 FontSize = 12,
                 FontFamily = new FontFamily("Consolas, Segoe UI"),
                 Foreground = B("Text"),
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 0, 0)
+                Margin = new Thickness(10, 0, 0, 0),
+                ToolTip = freeText
             };
             DockPanel.SetDock(freeTb, Dock.Right);
             var titleTb = new TextBlock
@@ -791,7 +802,8 @@ public partial class MainWindow
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                ToolTip = fullLabel
             };
             head.Children.Add(freeTb);
             head.Children.Add(titleTb);
@@ -810,27 +822,46 @@ public partial class MainWindow
             var reading = MatchDiskReading(d.Name, _homeDriveDiskModels, diskReadings);
             if (reading != null)
             {
-                var parts = new List<string> { reading.Name ?? "Диск" };
-                if (reading.C.HasValue) parts.Add($"{reading.C} °C");
-                if (!string.IsNullOrWhiteSpace(reading.Extra)) parts.Add(reading.Extra);
+                string modelName = reading.Name ?? "Диск";
                 box.Children.Add(new TextBlock
                 {
-                    Text = string.Join(" · ", parts),
+                    Text = modelName,
                     FontSize = 12,
                     FontFamily = MonoFont,
                     Foreground = B("Sub"),
-                    TextTrimming = TextTrimming.CharacterEllipsis
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    ToolTip = modelName
                 });
+
+                var statsParts = new List<string>();
+                if (reading.C.HasValue) statsParts.Add($"{reading.C} °C");
+                if (!string.IsNullOrWhiteSpace(reading.Extra)) statsParts.Add(reading.Extra);
+                if (statsParts.Count > 0)
+                {
+                    string statsText = string.Join(" · ", statsParts);
+                    box.Children.Add(new TextBlock
+                    {
+                        Text = statsText,
+                        FontSize = 11.5,
+                        FontFamily = MonoFont,
+                        Foreground = B("Sub"),
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 2, 0, 0),
+                        ToolTip = statsText
+                    });
+                }
             }
             else
             {
+                string totalText = $"Всего {Sh.Size(d.TotalSize)}";
                 box.Children.Add(new TextBlock
                 {
-                    Text = $"Всего {Sh.Size(d.TotalSize)}",
+                    Text = totalText,
                     FontSize = 12,
                     FontFamily = MonoFont,
                     Foreground = B("Sub"),
-                    TextTrimming = TextTrimming.CharacterEllipsis
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    ToolTip = totalText
                 });
             }
 

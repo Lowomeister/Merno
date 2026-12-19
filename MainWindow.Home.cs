@@ -72,6 +72,7 @@ public partial class MainWindow
         CheckResults.Children.Clear();
         CheckResults.Visibility = Visibility.Visible;
         HomeTipsEmpty.Visibility = Visibility.Collapsed;
+        UpdateHomeTipsVisibility();
         var todoIds = _adviceTodo; var gameIds = _adviceGameTodo;
         int todo = todoIds.Count, gameTodo = gameIds.Count;
         int startupOn = AdvicePolicy.StartupCandidates(_settings, _adviceStartup);
@@ -240,6 +241,7 @@ public partial class MainWindow
             CheckResults.Visibility = Visibility.Collapsed;
             HomeTipsEmpty.Text = "Советы скрыты до следующей проверки.";
             HomeTipsEmpty.Visibility = Visibility.Visible;
+            UpdateHomeTipsVisibility();
             SetHealth("issues", 0, ""); SetHealth("tweaks", 0, "");
         };
         DockPanel.SetDock(ok, Dock.Right);
@@ -259,6 +261,7 @@ public partial class MainWindow
                 HomeTipsEmpty.Text = "Советы скрыты до следующей проверки.";
                 HomeTipsEmpty.Visibility = Visibility.Visible;
             }
+            UpdateHomeTipsVisibility();
             SetHealth("issues", 0, "");
             return;   // «Понятно» — до следующей проверки
         }
@@ -293,6 +296,7 @@ public partial class MainWindow
                     : "Критичных проблем не найдено. Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows.";
             }
         }
+        UpdateHomeTipsVisibility();
         if (bad.Count == 1) SetHealth("issues", 2, bad[0].Text);
         else if (bad.Count > 1) SetHealth("issues", 2, $"Найдено проблем: {bad.Count}. Подробнее на «Главной»");
         else SetHealth("issues", tips > 0 ? 1 : 0, $"Есть {tips} {Plural(tips, "совет", "совета", "советов")}. Подробнее на «Главной»");
@@ -504,6 +508,25 @@ public partial class MainWindow
         HomeStateText.Text = text;
         HomeStateText.Foreground = B("Text");
         if (HomeStateDot != null) HomeStateDot.Fill = B(brush == "Text" ? "Sub" : brush);
+        UpdateHomeTipsVisibility();
+    }
+
+    /// <summary>Collapses «АКТУАЛЬНО СЕЙЧАС» card into a single inline line when there are no tips or pending items.</summary>
+    private void UpdateHomeTipsVisibility()
+    {
+        if (HomeTipsCard == null || HomeTipsHeader == null || HomeTipsInline == null || PendingBox == null || CheckResults == null) return;
+        bool hasPending = PendingBox.Visibility == Visibility.Visible;
+        bool hasResults = CheckResults.Visibility == Visibility.Visible;
+        bool showCard = hasPending || hasResults;
+        HomeTipsHeader.Visibility = showCard ? Visibility.Visible : Visibility.Collapsed;
+        HomeTipsCard.Visibility = showCard ? Visibility.Visible : Visibility.Collapsed;
+        HomeTipsInline.Visibility = showCard ? Visibility.Collapsed : Visibility.Visible;
+        if (!showCard)
+        {
+            HomeTipsInline.Text = _settings.CheckDismissed
+                ? "Советов нет · скрыты до следующей проверки"
+                : "Советов нет · нажмите «Проверить», чтобы оценить систему";
+        }
     }
 
     private int _homeRecentGen;

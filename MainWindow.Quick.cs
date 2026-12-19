@@ -167,9 +167,7 @@ public partial class MainWindow
         };
         if (img != null)
         {
-            var image = new Image { Source = img, Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-            box.Child = image;
+            ApplyNativeIconImage(box, img);
         }
         else
         {
@@ -184,13 +182,11 @@ public partial class MainWindow
         {
             string path = TrustedPaths.ExpandUserText(target.Trim().Trim('"'));
             if (string.IsNullOrWhiteSpace(path)) return;
-            _ = Task.Run(() => FileIcons.Get(path)).ContinueWith(t =>
-            {
-                if (t.Status != TaskStatus.RanToCompletion || t.Result == null) return;
-                var image = new Image { Source = t.Result, Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-                RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-                box.Child = image;
-            }, TaskScheduler.FromCurrentSynchronizationContext());
+            SetWinIcon(box, path);
+        }
+        else if (kind == "dir")
+        {
+            SetWinIcon(box, FolderIconSpec);
         }
         else if (kind == "web")
         {
@@ -208,9 +204,7 @@ public partial class MainWindow
             if (file == null) return;
             var bmp = await Task.Run(() => Apps.LoadCachedBitmap(file));
             if (bmp == null) return;
-            var image = new Image { Source = bmp, Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
-            box.Child = image;
+            ApplyNativeIconImage(box, bmp);
         }
         catch { }
     }
@@ -238,7 +232,7 @@ public partial class MainWindow
         catch (Exception ex) { Log.Warn($"Не удалось открыть «{name}»: {ex.Message}"); SetStatus($"Не удалось открыть «{name}»"); }
     }
 
-    private sealed record QuickItem(string Name, string? Info, string Glyph, ImageSource? Img, string File, string? Args, (string Text, Action Act, string? Done)[] Menu, bool PreferGlyph = false);
+    private sealed record QuickItem(string Name, string? Info, string Glyph, ImageSource? Img, string File, string? Args, (string Text, Action Act, string? Done)[] Menu, bool PreferGlyph = false, string? IconSpec = null);
 
     private string? _quickCat;   // null = "Все", otherwise "Мои" / "Система" / "Инструменты" / "Параметры"
     private bool _quickUiWired;
@@ -301,10 +295,15 @@ public partial class MainWindow
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var icon = QuickIcon(it.Glyph, it.Img);
-        if (!it.PreferGlyph && it.Img == null && !string.IsNullOrWhiteSpace(it.File))
+        if (!it.PreferGlyph && it.Img == null)
         {
-            var k = QuickKind(it.File);
-            if (k is "file" or "web") LoadQuickTileIconAsync(icon, k, it.Name, it.File);
+            if (!string.IsNullOrWhiteSpace(it.IconSpec))
+                SetWinIcon(icon, it.IconSpec);
+            else if (!string.IsNullOrWhiteSpace(it.File))
+            {
+                var k = QuickKind(it.File);
+                if (k is "file" or "dir" or "web") LoadQuickTileIconAsync(icon, k, it.Name, it.File);
+            }
         }
         Grid.SetColumn(icon, 0);
 
@@ -556,7 +555,8 @@ public partial class MainWindow
             {
                 var id = p.Id;
                 return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
-                    new (string, Action, string?)[] { ("Убрать из списка", () => _settings.QuickPanels = QuickChosen().Where(x => x != id).ToList(), $"Убрано из списка: «{p.Name}»") }, PreferGlyph: true);
+                    new (string, Action, string?)[] { ("Убрать из списка", () => _settings.QuickPanels = QuickChosen().Where(x => x != id).ToList(), $"Убрано из списка: «{p.Name}»") },
+                    PreferGlyph: false, IconSpec: WinIconSpec.GetValueOrDefault(id));
             }), showGroupHeaders);
         }
 
@@ -570,7 +570,8 @@ public partial class MainWindow
                 {
                     var id = p.Id;
                     return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
-                        new (string, Action, string?)[] { ("Добавить в список", () => _settings.QuickPanels = QuickChosen().Append(id).Distinct().ToList(), $"Добавлено в список: «{p.Name}»") }, PreferGlyph: true);
+                        new (string, Action, string?)[] { ("Добавить в список", () => _settings.QuickPanels = QuickChosen().Append(id).Distinct().ToList(), $"Добавлено в список: «{p.Name}»") },
+                        PreferGlyph: false, IconSpec: WinIconSpec.GetValueOrDefault(id));
                 }), showHeader: true);
             }
 

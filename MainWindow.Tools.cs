@@ -70,6 +70,10 @@ public partial class MainWindow
         BtnToolsTaskMgr.Click += (_, _) => Sh.Open(Sh.Sys32("taskmgr.exe"));
         BtnToolsResMon.Click += (_, _) => Sh.Open(Sh.Sys32("resmon.exe"));
 
+        // Native Windows icons for tiles that launch external Windows tools
+        SetWinIcon(ToolsTaskMgrIcon, "taskmgr.exe");
+        SetWinIcon(ToolsResMonIcon, "perfmon.exe");
+
         _actionButtons.Add(BtnToolsExplorer);
         _actionButtons.Add(BtnToolsDns);
         _actionButtons.Add(BtnToolsCleanRam);
@@ -140,10 +144,63 @@ public partial class MainWindow
         }
         if (ToolsRamAreasGrid != null)
             ToolsRamAreasGrid.Columns = stack ? 1 : 2;
-        if (ToolsQuickPanel != null)
-            ToolsQuickPanel.Columns = width < 700 ? 2 : 4;
         if (ToolList != null)
             ToolList.Columns = width < 700 ? 2 : 3;
+    }
+
+    private Grid BuildCompactTileContent(string glyph, string title, string desc, bool showArrow = false)
+    {
+        var g = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        if (showArrow)
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var iconBox = new Border
+        {
+            Style = (Style)FindResource("IconTile"),
+            Margin = new Thickness(0, 0, 10, 0),
+            Child = new TextBlock { Text = glyph, Style = (Style)FindResource("IconGlyph") }
+        };
+        Grid.SetColumn(iconBox, 0);
+        g.Children.Add(iconBox);
+
+        var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        textStack.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Text"),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        textStack.Children.Add(new TextBlock
+        {
+            Text = desc,
+            FontSize = 12,
+            Foreground = B("Sub"),
+            Margin = new Thickness(0, 1, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        Grid.SetColumn(textStack, 1);
+        g.Children.Add(textStack);
+
+        if (showArrow)
+        {
+            var arrow = new TextBlock
+            {
+                Text = "\uE72A",
+                FontFamily = (System.Windows.Media.FontFamily)FindResource("Icons"),
+                FontSize = 11,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            Grid.SetColumn(arrow, 2);
+            g.Children.Add(arrow);
+        }
+
+        return g;
     }
 
     private void InitToolsRam()

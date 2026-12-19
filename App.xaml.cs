@@ -16,6 +16,8 @@ public partial class App : Application
     public static bool IsAdmin;
     /// <summary>Запуск с --tray (автозапуск): окно не показываем, только значок в трее.</summary>
     public static bool StartInTray;
+    /// <summary>Launch right after toggling admin mode (--mode-switched): show the one-shot restart banner.</summary>
+    public static bool ModeSwitched;
     /// <summary>Программа действительно закрывается (выход из трея, обновление, выход из Windows) — окно не прячем в трей.</summary>
     public static bool ForceExit;
 

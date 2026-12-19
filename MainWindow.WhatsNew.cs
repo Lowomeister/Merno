@@ -84,6 +84,12 @@ public partial class MainWindow
     private void InitWhatsNew()
     {
         BtnWhatsNew.Click += (_, _) => ShowWhatsNew();
+        // On the very first launch, suppress "What's new" so it does not pop over the interactive tour.
+        if (!_settings.Onboarded && ShotDir == null)
+        {
+            try { WriteSeenWhatsNewVersion(WnSeenFile, CurrentWhatsNewKey()); } catch { }
+            return;
+        }
         string currentKey = CurrentWhatsNewKey();
         if (currentKey.StartsWith("next:", StringComparison.Ordinal) && HasExactSeenMarker(currentKey, WnUserSeenFile, WnCommonSeenFile))
             return;

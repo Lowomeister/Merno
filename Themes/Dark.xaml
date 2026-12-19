@@ -222,6 +222,17 @@
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="Background" Value="{StaticResource AccentSoft}"/>
     </Style>
+    <Style x:Key="IconTileNative" TargetType="Border">
+        <Setter Property="Width" Value="32"/>
+        <Setter Property="Height" Value="32"/>
+        <Setter Property="CornerRadius" Value="6"/>
+        <Setter Property="Margin" Value="0,0,12,0"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+    </Style>
     <Style x:Key="IconGlyph" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource Icons}"/>
         <Setter Property="FontSize" Value="14"/>
@@ -1044,6 +1055,11 @@
         </Setter>
     </Style>
     <Style x:Key="Tile" TargetType="Button" BasedOn="{StaticResource QuickTile}">
+        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style x:Key="CompactTile" TargetType="Button" BasedOn="{StaticResource QuickTile}">
+        <Setter Property="MinHeight" Value="56"/>
+        <Setter Property="Padding" Value="12,9"/>
         <Setter Property="VerticalContentAlignment" Value="Stretch"/>
     </Style>
 

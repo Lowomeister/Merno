@@ -96,6 +96,22 @@
                                 </Border>
                             </StackPanel>
                         </Button>
+                        <Button x:Name="AdminBadge" Width="24" Height="24" Margin="6,0,0,0" Visibility="Collapsed" Cursor="Hand"
+                                FocusVisualStyle="{x:Null}" VerticalAlignment="Center"
+                                ToolTip="Merno работает от имени администратора. Нажмите, чтобы вернуться в обычный режим">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="abBg" CornerRadius="6" Background="Transparent">
+                                        <TextBlock Text="&#xE83D;" FontFamily="{StaticResource Icons}" FontSize="13"
+                                                   Foreground="{StaticResource Warn}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="abBg" Property="Background" Value="{StaticResource Panel}"/></Trigger>
+                                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
                         <Button x:Name="BtnBack" Width="24" Height="24" Margin="10,0,2,0" IsEnabled="False" Cursor="Hand"
                                 ToolTip="Назад (Alt+←)" FocusVisualStyle="{x:Null}" Content="&#xE72B;" Template="{StaticResource NavArrowTpl}"/>
                         <Button x:Name="BtnForward" Width="24" Height="24" IsEnabled="False" Cursor="Hand"
@@ -187,6 +203,9 @@
 
                     <!-- ЛЕВОЕ ПОЛОТНО -->
                     <StackPanel x:Name="HomeLeftCanvas" Grid.Column="0" Margin="32,14,32,28">
+                        <!-- Плашка продолжения обучения (заполняется из кода тура) -->
+                        <Border x:Name="HomeTourResume" Visibility="Collapsed" Margin="0,0,0,16"/>
+
                         <!-- Подвкладки прямо внутри левой части -->
                         <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,22">
                             <StackPanel Orientation="Horizontal">
@@ -209,14 +228,17 @@
                                 <TextBlock x:Name="Step1Text" Foreground="{StaticResource Sub}" FontFamily="{StaticResource MonoFont}" FontSize="13"
                                            Margin="0,6,0,0" TextWrapping="Wrap"
                                            Text="Собираю сведения о системе…"/>
+                                <TextBlock x:Name="HomeTipsInline" Style="{StaticResource SubText}" FontSize="12.5"
+                                           Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"
+                                           Text="Советов нет · нажмите «Проверить», чтобы оценить систему."/>
                             </StackPanel>
                         </DockPanel>
 
                         <Border Style="{StaticResource Divider}" Margin="0,0,0,20"/>
 
                         <!-- АКТУАЛЬНО СЕЙЧАС -->
-                        <TextBlock Text="АКТУАЛЬНО СЕЙЧАС" Style="{StaticResource RailSecTitle}"/>
-                        <Border Style="{StaticResource CardBorder}" Padding="18,14" Margin="0,0,0,24">
+                        <TextBlock x:Name="HomeTipsHeader" Text="АКТУАЛЬНО СЕЙЧАС" Style="{StaticResource RailSecTitle}"/>
+                        <Border x:Name="HomeTipsCard" Style="{StaticResource CardBorder}" Padding="18,14" Margin="0,0,0,24">
                             <StackPanel>
                                 <StackPanel x:Name="PendingBox"/>
                                 <TextBlock x:Name="HomeTipsEmpty" Style="{StaticResource SubText}" TextWrapping="Wrap"
@@ -228,59 +250,95 @@
                         <!-- БЫСТРЫЕ ДЕЙСТВИЯ (5 выбранных кнопок + «Все инструменты») -->
                         <TextBlock Text="БЫСТРЫЕ ДЕЙСТВИЯ" Style="{StaticResource RailSecTitle}"/>
                         <UniformGrid x:Name="QaGrid" Columns="3" Margin="0,0,-10,14">
-                            <Button x:Name="QaRecycle" Style="{StaticResource QuickTile}" Margin="0,0,10,10" ToolTip="Очистить корзину без запроса прав администратора">
-                                <DockPanel VerticalAlignment="Center">
-                                    <TextBlock DockPanel.Dock="Left" Text="&#xE74D;" FontFamily="{StaticResource Icons}" FontSize="18" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Корзина" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock x:Name="QaRecycleSub" Text="Очистить" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            <Button x:Name="QaRecycle" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Очистить корзину без запроса прав администратора">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource IconTile}" Margin="0,0,10,0">
+                                        <TextBlock Text="&#xE74D;" Style="{StaticResource IconGlyph}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Корзина" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="QaRecycleSub" Text="Очистить" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                </DockPanel>
+                                </Grid>
                             </Button>
-                            <Button x:Name="QaExplorer" Style="{StaticResource QuickTile}" Margin="0,0,10,10" ToolTip="Перезапустить панель задач и Проводник">
-                                <DockPanel VerticalAlignment="Center">
-                                    <TextBlock DockPanel.Dock="Left" Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="18" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Проводник" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="Перезапустить" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            <Button x:Name="QaExplorer" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Перезапустить панель задач и Проводник">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource IconTile}" Margin="0,0,10,0">
+                                        <TextBlock Text="&#xE72C;" Style="{StaticResource IconGlyph}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Проводник" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="Перезапустить" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                </DockPanel>
+                                </Grid>
                             </Button>
-                            <Button x:Name="QaDns" Style="{StaticResource QuickTile}" Margin="0,0,10,10" ToolTip="Очистить кэш DNS, если плохо открываются сайты">
-                                <DockPanel VerticalAlignment="Center">
-                                    <TextBlock DockPanel.Dock="Left" Text="&#xE774;" FontFamily="{StaticResource Icons}" FontSize="18" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Кэш DNS" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="Сбросить сеть" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            <Button x:Name="QaDns" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Очистить кэш DNS, если плохо открываются сайты">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource IconTile}" Margin="0,0,10,0">
+                                        <TextBlock Text="&#xE774;" Style="{StaticResource IconGlyph}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Кэш DNS" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="Сбросить сеть" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                </DockPanel>
+                                </Grid>
                             </Button>
-                            <Button x:Name="QaDisk" Style="{StaticResource QuickTile}" Margin="0,0,10,10" ToolTip="Найти самые тяжёлые папки на системном диске">
-                                <DockPanel VerticalAlignment="Center">
-                                    <TextBlock DockPanel.Dock="Left" Text="&#xEDA2;" FontFamily="{StaticResource Icons}" FontSize="18" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Тяжёлые папки" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="Анализ диска C:" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            <Button x:Name="QaDisk" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Найти самые тяжёлые папки на системном диске">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource IconTile}" Margin="0,0,10,0">
+                                        <TextBlock Text="&#xEDA2;" Style="{StaticResource IconGlyph}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Тяжёлые папки" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="Анализ диска C:" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                </DockPanel>
+                                </Grid>
                             </Button>
-                            <Button x:Name="QaShutdown" Style="{StaticResource QuickTile}" Margin="0,0,10,10" ToolTip="Поставить или отменить таймер выключения компьютера">
-                                <DockPanel VerticalAlignment="Center">
-                                    <TextBlock DockPanel.Dock="Left" Text="&#xE916;" FontFamily="{StaticResource Icons}" FontSize="18" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Таймер выключения" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock x:Name="QaShutdownSub" Text="Выкл" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            <Button x:Name="QaShutdown" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Поставить или отменить таймер выключения компьютера">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource IconTile}" Margin="0,0,10,0">
+                                        <TextBlock Text="&#xE916;" Style="{StaticResource IconGlyph}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Таймер выключения" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock x:Name="QaShutdownSub" Text="Выкл" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                </DockPanel>
+                                </Grid>
                             </Button>
-                            <Button x:Name="QaTools" Style="{StaticResource QuickTile}" Margin="0,0,10,10" ToolTip="Открыть все инструменты обслуживания Windows">
-                                <DockPanel VerticalAlignment="Center">
-                                    <TextBlock DockPanel.Dock="Left" Text="&#xE90F;" FontFamily="{StaticResource Icons}" FontSize="18" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Все инструменты" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="Открыть раздел →" FontSize="12" Foreground="{StaticResource Accent}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                            <Button x:Name="QaTools" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Открыть все инструменты обслуживания Windows">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource IconTile}" Margin="0,0,10,0">
+                                        <TextBlock Text="&#xE90F;" Style="{StaticResource IconGlyph}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Все инструменты" FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="Открыть раздел →" FontSize="12" Foreground="{StaticResource Accent}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
                                     </StackPanel>
-                                </DockPanel>
+                                </Grid>
                             </Button>
                         </UniformGrid>
 
@@ -953,8 +1011,69 @@
                            Text="Обслуживание Windows, диагностика, память и быстрые системные утилиты."/>
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
                     <StackPanel Margin="0,0,0,24">
-                        <TextBlock Text="РЕМОНТ И ДИАГНОСТИКА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
-                        <UniformGrid x:Name="ToolList" Columns="3" Margin="0,0,-10,0" VerticalAlignment="Top"/>
+                        <TextBlock Text="РЕМОНТ И БЫСТРЫЕ ДЕЙСТВИЯ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
+                        <UniformGrid x:Name="ToolList" Columns="3" Margin="0,0,-10,0" VerticalAlignment="Top">
+                            <Button x:Name="BtnToolsExplorer" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Перезапустить панель задач и Проводник без перезагрузки ПК">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource IconTile}" Margin="0,0,10,0">
+                                        <TextBlock Text="&#xE72C;" Style="{StaticResource IconGlyph}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Перезапустить Проводник" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="Панель задач и рабочий стол" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="BtnToolsDns" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Выполнить ipconfig /flushdns без прав администратора">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Style="{StaticResource IconTile}" Margin="0,0,10,0">
+                                        <TextBlock Text="&#xE774;" Style="{StaticResource IconGlyph}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Сбросить кэш DNS" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="Если не открываются сайты" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="BtnToolsTaskMgr" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Открыть Диспетчер задач Windows (taskmgr.exe)">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="ToolsTaskMgrIcon" Style="{StaticResource IconTileNative}" Margin="0,0,10,0">
+                                        <TextBlock Text="&#xE9D9;" Style="{StaticResource IconGlyph}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Диспетчер задач" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="Процессы и нагрузка системы" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="BtnToolsResMon" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Открыть Монитор ресурсов Windows (resmon.exe)">
+                                <Grid VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border x:Name="ToolsResMonIcon" Style="{StaticResource IconTileNative}" Margin="0,0,10,0">
+                                        <TextBlock Text="&#xE950;" Style="{StaticResource IconGlyph}"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Монитор ресурсов" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="Диск, сеть и память подробно" FontSize="12" Foreground="{StaticResource Sub}" Margin="0,1,0,0" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Button>
+                        </UniformGrid>
 
                         <TextBlock Text="ПАМЯТЬ И ПИТАНИЕ" Style="{StaticResource RailSecTitle}" Margin="0,24,0,10"/>
                         <!-- 2-колоночная пара равной компактной высоты, стек в 1 колонку при < 700 px -->
@@ -970,7 +1089,7 @@
                             </Grid.RowDefinitions>
 
                             <!-- Левая карточка: Очистка ОЗУ (7 областей под раскрываемым блоком) -->
-                            <Border x:Name="ToolsRamPanel" Grid.Row="0" Grid.Column="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14">
+                            <Border x:Name="ToolsRamPanel" Grid.Row="0" Grid.Column="0" VerticalAlignment="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14">
                                 <StackPanel>
                                     <DockPanel VerticalAlignment="Center">
                                         <Button x:Name="BtnToolsCleanRam" DockPanel.Dock="Right" Content="Очистить ОЗУ"
@@ -1049,7 +1168,7 @@
                                           ToolTip="Потяните, чтобы изменить ширину панелей"/>
 
                             <!-- Правая карточка: Таймер выключения ПК -->
-                            <Border x:Name="ToolsShutdownPanel" Grid.Row="0" Grid.Column="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,16">
+                            <Border x:Name="ToolsShutdownPanel" Grid.Row="0" Grid.Column="2" VerticalAlignment="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14">
                                 <StackPanel>
                                     <DockPanel VerticalAlignment="Center">
                                         <TextBlock DockPanel.Dock="Left" Text="&#xE916;" FontFamily="{StaticResource Icons}" FontSize="18"
@@ -1086,35 +1205,6 @@
                                 </StackPanel>
                             </Border>
                         </Grid>
-
-                        <!-- Быстрые действия (1 клик): единая компактная горизонтальная полоса из 4 одинаковых кнопок -->
-                        <TextBlock Text="БЫСТРЫЕ ДЕЙСТВИЯ (1 КЛИК)" Style="{StaticResource RailSecTitle}" Margin="0,24,0,10"/>
-                        <UniformGrid x:Name="ToolsQuickPanel" Columns="4" Margin="0,0,-10,0">
-                            <Button x:Name="BtnToolsExplorer" Style="{StaticResource QuickTile}" Padding="14,12" Margin="0,0,10,10" ToolTip="Перезапустить панель задач и Проводник без перезагрузки ПК">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <TextBlock Text="Перезапустить Проводник" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="BtnToolsDns" Style="{StaticResource QuickTile}" Padding="14,12" Margin="0,0,10,10" ToolTip="Выполнить ipconfig /flushdns без прав администратора">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="&#xE774;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <TextBlock Text="Сбросить кэш DNS" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="BtnToolsTaskMgr" Style="{StaticResource QuickTile}" Padding="14,12" Margin="0,0,10,10" ToolTip="Открыть Диспетчер задач Windows (taskmgr.exe)">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="&#xE9D9;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <TextBlock Text="Диспетчер задач" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="BtnToolsResMon" Style="{StaticResource QuickTile}" Padding="14,12" Margin="0,0,10,10" ToolTip="Открыть Монитор ресурсов Windows (resmon.exe)">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="&#xE950;" FontFamily="{StaticResource Icons}" FontSize="15" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                    <TextBlock Text="Монитор ресурсов" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                            </Button>
-                        </UniformGrid>
 
                         <StackPanel Visibility="Collapsed">
                             <Button x:Name="BtnToolsContact"/>
@@ -2542,10 +2632,10 @@
             <Border x:Name="AdminBanner" Visibility="Collapsed" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}"
                     BorderThickness="0,1,0,0" Padding="24,7,24,7">
                 <DockPanel>
-                    <Button x:Name="AdminLogin" DockPanel.Dock="Right" Content="Запустить от администратора" Style="{StaticResource Outline}"
-                            Padding="12,4,12,4" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                    <Button x:Name="AdminBannerClose" DockPanel.Dock="Right" Content="&#xE711;" FontFamily="{StaticResource Icons}" FontSize="11"
+                            Style="{StaticResource Ghost}" Padding="6,4" Margin="12,0,0,0" VerticalAlignment="Center" ToolTip="Скрыть"/>
                     <DockPanel VerticalAlignment="Center">
-                        <TextBlock DockPanel.Dock="Left" Text="&#xE83D;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}"
+                        <TextBlock DockPanel.Dock="Left" Text="&#xE83D;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Warn}"
                                    VerticalAlignment="Center" Margin="0,1,8,0"/>
                         <TextBlock x:Name="AdminBannerText" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Sub}"
                                    TextTrimming="CharacterEllipsis"/>
@@ -2646,38 +2736,43 @@
             </Border>
             </StackPanel>
         </Grid>
-            <!-- ОБУЧЕНИЕ ПРИ ПЕРВОМ ЗАПУСКЕ -->
-        <Grid x:Name="Tour" Grid.RowSpan="2" Panel.ZIndex="10" Visibility="Collapsed" Background="Transparent">
-            <Path x:Name="TourShade" Fill="{StaticResource TourShadeBg}"/>
+            <!-- ИНТЕРАКТИВНОЕ ОБУЧЕНИЕ (6 шагов) -->
+        <Grid x:Name="Tour" Grid.RowSpan="2" Panel.ZIndex="10" Visibility="Collapsed" Background="{x:Null}">
+            <Path x:Name="TourShade" Fill="{StaticResource TourShadeBg}" IsHitTestVisible="True"/>
             <Canvas>
                 <Border x:Name="TourRing" BorderBrush="{StaticResource Accent}" BorderThickness="2" CornerRadius="8" IsHitTestVisible="False"/>
-                <!-- «хвостик» карточки, указывает на подсвеченный пункт меню -->
+                <!-- Arrow pointing to the highlighted element -->
                 <Path x:Name="TourArrow" Data="M 10,0 L 0,9 L 10,18 Z" Fill="{StaticResource Panel}" Stroke="{StaticResource Line}" StrokeThickness="1"
                       Panel.ZIndex="2" Visibility="Collapsed" IsHitTestVisible="False"/>
                 <Border x:Name="TourCard" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10"
-                        Width="400" Padding="24,20">
+                        Width="380" Padding="22,18">
                     <StackPanel>
-                        <TextBlock x:Name="TourStep" Foreground="{StaticResource Accent}" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" FontSize="11"/>
-                        <TextBlock x:Name="TourTitle" Style="{StaticResource H2}" Margin="0,6,0,8" TextWrapping="Wrap"/>
-                        <TextBlock x:Name="TourText" Style="{StaticResource SubText}" FontSize="14"/>
-                        <DockPanel Margin="0,20,0,0">
-                            <!-- «Далее» заполняется полоской, пока идёт показ шага; нажать можно, когда заполнится -->
-                            <!-- «Далее»: тёмная дорожка заполняется бирюзой слева направо; текст всегда поверх заливки и читается -->
-                            <Grid DockPanel.Dock="Right" Height="36" MinWidth="112" ClipToBounds="True">
-                                <Border x:Name="TourTrack" Background="{StaticResource TourTrackBg}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6"/>
-                                <Border x:Name="TourFill" HorizontalAlignment="Left" Width="0" Background="{StaticResource Accent}" CornerRadius="6"/>
-                                <Button x:Name="TourNext" Content="Далее" Cursor="Hand" FocusVisualStyle="{x:Null}" Padding="22,0"
-                                        FontWeight="SemiBold" Foreground="{StaticResource Text}">
-                                    <Button.Template>
-                                        <ControlTemplate TargetType="Button">
-                                            <Border Background="Transparent" Padding="{TemplateBinding Padding}">
-                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            </Border>
-                                        </ControlTemplate>
-                                    </Button.Template>
-                                </Button>
+                        <DockPanel Margin="0,0,0,8">
+                            <TextBlock x:Name="TourStep" DockPanel.Dock="Left" Foreground="{StaticResource Accent}" FontFamily="{StaticResource MonoFont}"
+                                       FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <Grid x:Name="TourTrack" Height="4" VerticalAlignment="Center" ClipToBounds="True">
+                                <Border Background="{StaticResource TourTrackBg}" CornerRadius="2"/>
+                                <Border x:Name="TourFill" HorizontalAlignment="Left" Width="0" Background="{StaticResource Accent}" CornerRadius="2"/>
                             </Grid>
-                            <Button x:Name="TourSkip" DockPanel.Dock="Left" Content="Пропустить обучение" Style="{StaticResource Ghost}" HorizontalAlignment="Left"
+                        </DockPanel>
+                        <TextBlock x:Name="TourTitle" Style="{StaticResource H2}" Margin="0,2,0,6" TextWrapping="Wrap"/>
+                        <TextBlock x:Name="TourText" Style="{StaticResource SubText}" FontSize="13.5" LineHeight="20"/>
+                        <TextBlock x:Name="TourWaitText" Text="Идёт проверка…" FontSize="12" FontWeight="Medium" Foreground="{StaticResource Accent}"
+                                   Margin="0,10,0,0" Visibility="Collapsed"/>
+                        <StackPanel x:Name="TourSkipConfirm" Visibility="Collapsed" Margin="0,14,0,0">
+                            <Border Height="1" Background="{StaticResource Line}" Margin="0,0,0,12"/>
+                            <TextBlock x:Name="TourSkipConfirmText" FontSize="12.5" Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                            <DockPanel LastChildFill="False">
+                                <Button x:Name="TourResumeBtn" DockPanel.Dock="Right" Content="Продолжить" Style="{StaticResource Primary}" Padding="14,6"/>
+                                <Button x:Name="TourConfirmSkipBtn" DockPanel.Dock="Left" Content="Всё равно пропустить" Style="{StaticResource Ghost}"
+                                        Padding="8,6" FontSize="12" Foreground="{StaticResource Sub}"/>
+                            </DockPanel>
+                        </StackPanel>
+                        <DockPanel x:Name="TourFooter" Margin="0,16,0,0" LastChildFill="False">
+                            <Button x:Name="TourNext" DockPanel.Dock="Right" Content="Дальше" Style="{StaticResource Primary}"
+                                    Padding="18,7" Visibility="Collapsed"/>
+                            <Button x:Name="TourSkip" DockPanel.Dock="Left" Content="Пропустить" Style="{StaticResource Ghost}"
+                                    HorizontalAlignment="Left" Padding="4,6" FontSize="12" Foreground="{StaticResource Sub}"
                                     ToolTip="Показать обучение снова можно в разделе «Настройки» → «Обучение»."/>
                         </DockPanel>
                     </StackPanel>
