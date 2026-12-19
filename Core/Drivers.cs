@@ -518,8 +518,6 @@ public static class Drivers
     /// <summary>Скачать и установить выбранные обновления драйверов. Возвращает (сколько установлено, нужна ли перезагрузка, ошибка).</summary>
     public static (int Installed, bool Reboot, string? Error) Install(IEnumerable<string> ids)
     {
-        using var operation = SystemOperation.TryEnter();
-        if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
         var rawIds = (ids ?? Array.Empty<string>()).Where(i => !string.IsNullOrWhiteSpace(i)).ToList();
         if (rawIds.Count == 0) return (0, false, null);
         // номера обновлений Windows — GUID; всё остальное в скрипт не пускаем (как в WinUpdate.InstallAll)
@@ -528,6 +526,8 @@ public static class Drivers
                              .Distinct(StringComparer.OrdinalIgnoreCase)
                              .ToList();
         if (validIds.Count == 0) return (0, false, "Не выбрано ни одного корректного драйвера");
+        using var operation = SystemOperation.TryEnter();
+        if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
         var idList = string.Join(",", validIds.Select(i => "'" + i + "'"));
         Log.Write("Устанавливаю драйверы…");
         var (psCode, o) = Sh.PS($@"try {{

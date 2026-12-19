@@ -12,6 +12,7 @@ namespace Merno.Tests;
 /// <summary>
 /// Regression tests for Windows Update, Drivers, Batch progress/process cleanup, and Clean post-processing fixes.
 /// </summary>
+[Collection("System operation")]
 public class UpdatesBatchCleanFixTests
 {
     [Fact]
@@ -126,6 +127,22 @@ public class UpdatesBatchCleanFixTests
         // Clean success.
         var success = Drivers.ParseInstallOutput("RES:2:1:2:2:", psCode: 0, requestedCount: 2);
         Assert.Equal((2, true, (string?)null), success);
+    }
+
+    [Fact]
+    public void Drivers_Install_ValidatesInputsBeforeSystemOperationLock()
+    {
+        using var lease = SystemOperation.TryEnter();
+        Assert.NotNull(lease);
+
+        var empty = Drivers.Install(Array.Empty<string>());
+        Assert.Equal((0, false, (string?)null), empty);
+
+        var invalid = Drivers.Install(new[] { "not-a-guid" });
+        Assert.Equal((0, false, "Не выбрано ни одного корректного драйвера"), invalid);
+
+        var busy = Drivers.Install(new[] { "12345678-1234-1234-1234-123456789012" });
+        Assert.Equal((0, false, "Очистка или другая установка ещё выполняется. Повторите позже."), busy);
     }
 
     [Fact]
