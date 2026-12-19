@@ -1,0 +1,926 @@
+[
+  {
+    "pattern": "DiagTrack",
+    "advice": "safe",
+    "summary": "Телеметрия и диагностика Windows (Connected User Experiences and Telemetry).",
+    "impact": "Отключает отправку диагностических данных в Microsoft; работа системы и приложений не нарушается.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "dmwappushservice",
+    "advice": "safe",
+    "summary": "Служба маршрутизации push-сообщений WAP для телеметрии и корпоративного MDM.",
+    "impact": "Не нужна на домашних ПК; на обычную работу Windows не влияет.",
+    "source": "Black Viper / WinUtil"
+  },
+  {
+    "pattern": "RetailDemo",
+    "advice": "safe",
+    "summary": "Демонстрационный режим для витринных ПК в магазинах.",
+    "impact": "На обычном компьютере никогда не используется.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "Fax",
+    "advice": "safe",
+    "summary": "Отправка и приём факсов через модем.",
+    "impact": "Перестанет работать встроенный факс Windows (если не пользуетесь факс-модемом — не влияет).",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "MapsBroker",
+    "advice": "safe",
+    "summary": "Фоновое обновление автономных карт Windows.",
+    "impact": "Перестанут автоматически обновляться офлайн-карты в приложении «Карты».",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "RemoteRegistry",
+    "advice": "safe",
+    "summary": "Разрешает удалённое редактирование реестра по сети.",
+    "impact": "На домашнем ПК не требуется; отключение повышает безопасность.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "WerSvc",
+    "advice": "safe",
+    "summary": "Служба регистрации ошибок Windows (отправка отчётов о сбоях в Microsoft).",
+    "impact": "Windows перестанет собирать и отправлять отчёты о падении программ.",
+    "source": "Black Viper / WinUtil"
+  },
+  {
+    "pattern": "diagnosticshub.standardcollector.service",
+    "advice": "safe",
+    "summary": "Сборщик диагностических трассировок Microsoft Diagnostics Hub.",
+    "impact": "Используется профилировщиками Visual Studio; в повседневной работе не нужен.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "DiagSvc",
+    "advice": "safe",
+    "summary": "Служба выполнения диагностических сценариев Windows.",
+    "impact": "Отключает фоновый сбор расширенной диагностики.",
+    "source": "WinUtil"
+  },
+  {
+    "pattern": "WMPNetworkSvc",
+    "advice": "safe",
+    "summary": "Общий доступ к медиатеке Windows Media Player по локальной сети (DLNA).",
+    "impact": "Другие устройства в сети не увидят библиотеку Windows Media Player.",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "lfsvc",
+    "advice": "safe",
+    "summary": "Служба геолокации Windows.",
+    "impact": "Приложения UWP не смогут определять ваше местоположение автоматически.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "PhoneSvc",
+    "advice": "safe",
+    "summary": "Управление состоянием телефонии и звонков на устройстве.",
+    "impact": "Не требуется на ПК без встроенного сотового модуля для звонков.",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "WpcMonSvc",
+    "advice": "safe",
+    "summary": "Служба родительского контроля Microsoft Family Safety.",
+    "impact": "Перестанут применяться ограничения «Семейной безопасности» Microsoft.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "wisvc",
+    "advice": "safe",
+    "summary": "Служба программы предварительной оценки Windows Insider.",
+    "impact": "Не нужна, если вы используете обычную стабильную версию Windows.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "SEMgrSvc",
+    "advice": "safe",
+    "summary": "Диспетчер платежей и защищённых элементов NFC.",
+    "impact": "Перестанет работать бесконтактная оплата NFC (на обычных ПК отсутствует).",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "SCardSvr",
+    "advice": "safe",
+    "summary": "Поддержка аппаратных смарт-карт и картридеров.",
+    "impact": "Перестанут работать смарт-карты (если не используете банковские/корпоративные токены — не влияет).",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "ScDeviceEnum",
+    "advice": "safe",
+    "summary": "Обнаружение считывателей смарт-карт.",
+    "impact": "Нужна только при использовании смарт-карт.",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "SCPolicySvc",
+    "advice": "safe",
+    "summary": "Политика блокировки ПК при извлечении смарт-карты.",
+    "impact": "Нужна только при входе в систему по смарт-карте.",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "RemoteAccess",
+    "advice": "safe",
+    "summary": "Маршрутизация и удалённый доступ (RRAS) для серверных сценариев.",
+    "impact": "Не используется на обычных домашних ПК.",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "SharedAccess",
+    "advice": "safe",
+    "summary": "Общий доступ к подключению к интернету (ICS).",
+    "impact": "Нельзя раздавать интернет с этого ПК на другие устройства средствами Windows.",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "NetTcpPortSharing",
+    "advice": "safe",
+    "summary": "Совместное использование TCP-портов для служб WCF.",
+    "impact": "Требуется только специфическим .NET-серверам; обычным программам не нужна.",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "icssvc",
+    "advice": "safe",
+    "summary": "Служба мобильного хот-спота Windows.",
+    "impact": "Перестанет работать встроенная раздача Wi-Fi с компьютера.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "PushToInstall",
+    "advice": "safe",
+    "summary": "Удалённая установка приложений из Microsoft Store через веб-сайт.",
+    "impact": "Обычная установка приложений из Microsoft Store продолжит работать.",
+    "source": "WinUtil"
+  },
+  {
+    "pattern": "WalletService",
+    "advice": "safe",
+    "summary": "Устаревшая служба электронного кошелька Microsoft Wallet.",
+    "impact": "Не используется в современных версиях Windows 10/11.",
+    "source": "Black Viper / WinUtil"
+  },
+  {
+    "pattern": "AssignedAccessManagerSvc",
+    "advice": "safe",
+    "summary": "Режим киоска (назначенный доступ к одному приложению).",
+    "impact": "Не нужен на личных компьютерах.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "shpamsvc",
+    "advice": "safe",
+    "summary": "Диспетчер учётных записей общих учебных/корпоративных ПК.",
+    "impact": "На домашнем ПК не используется.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "TrkWks",
+    "advice": "safe",
+    "summary": "Отслеживание перемещённых ярлыков NTFS внутри доменной сети.",
+    "impact": "Обычные ярлыки на локальном диске продолжат работать нормально.",
+    "source": "Black Viper / WinUtil"
+  },
+  {
+    "pattern": "edgeupdate*",
+    "advice": "safe",
+    "summary": "Фоновое обновление браузера Microsoft Edge.",
+    "impact": "Microsoft Edge перестанет обновляться в фоне (обновить можно вручную внутри браузера).",
+    "source": "r/Windows11 / WinUtil"
+  },
+  {
+    "pattern": "edgeupdatem*",
+    "advice": "safe",
+    "summary": "Дополнительная служба фонового обновления Microsoft Edge.",
+    "impact": "Microsoft Edge перестанет проверять обновления автоматически в фоне.",
+    "source": "r/Windows11 / WinUtil"
+  },
+  {
+    "pattern": "MicrosoftEdgeElevationService",
+    "advice": "safe",
+    "summary": "Служба повышения прав для фоновых обновлений Microsoft Edge.",
+    "impact": "Нужна только для тихого автообновления Edge.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "GoogleUpdater*",
+    "advice": "safe",
+    "summary": "Фоновый обновлятор продуктов Google (Chrome и др.).",
+    "impact": "Chrome обновится при открытии «О браузере», но не будет крутиться в фоне постоянно.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "gupdate*",
+    "advice": "safe",
+    "summary": "Служба автоматического обновления Google Update.",
+    "impact": "Браузер Chrome перестанет тихо обновляться в фоне; ручное обновление сохранится.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "AdobeARM*",
+    "advice": "safe",
+    "summary": "Служба фонового обновления Adobe Acrobat Reader.",
+    "impact": "Acrobat Reader не будет проверять обновления в фоне.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "AdobeUpdateService",
+    "advice": "safe",
+    "summary": "Фоновая служба обновлений Adobe Creative Cloud.",
+    "impact": "Обновления Adobe придётся запускать вручную в Creative Cloud.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "AGSService",
+    "advice": "safe",
+    "summary": "Adobe Genuine Software Integrity Service — фоновая проверка лицензий Adobe.",
+    "impact": "Снижает фоновую нагрузку; приложения Adobe запускаются как обычно.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "MozillaMaintenance",
+    "advice": "safe",
+    "summary": "Служба фонового обновления Mozilla Firefox без запроса UAC.",
+    "impact": "Firefox по-прежнему обновляется, но может запросить подтверждение администратора.",
+    "source": "Mozilla / r/Windows11"
+  },
+  {
+    "pattern": "NvTelemetry*",
+    "advice": "safe",
+    "summary": "Телеметрия драйверов NVIDIA.",
+    "impact": "Отключает отправку статистики NVIDIA; видеодрайвер и игры не затрагиваются.",
+    "source": "r/Windows11 / WinUtil"
+  },
+  {
+    "pattern": "SURSVC",
+    "advice": "safe",
+    "summary": "Intel System Usage Report — сбор телеметрии оборудования Intel.",
+    "impact": "Отключает фоновую статистику Intel; драйверы работают без изменений.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "Intel(R) Telemetry*",
+    "advice": "safe",
+    "summary": "Служба телеметрии драйверов и утилит Intel.",
+    "impact": "Отключает отправку диагностических данных в Intel.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "AsusUpdate*",
+    "advice": "safe",
+    "summary": "Фоновая проверка обновлений утилит ASUS.",
+    "impact": "Утилиты ASUS перестанут сами искать обновления в фоне.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "BraveElevationService",
+    "advice": "safe",
+    "summary": "Служба повышения прав для фоновых обновлений браузера Brave.",
+    "impact": "Brave будет обновляться при ручной проверке в настройках браузера.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "Spooler",
+    "advice": "optional",
+    "summary": "Диспетчер очереди печати Windows.",
+    "impact": "Перестанут работать все принтеры, а также виртуальная печать в PDF («Microsoft Print to PDF»).",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "PrintNotify",
+    "advice": "optional",
+    "summary": "Уведомления и расширения драйверов принтеров.",
+    "impact": "Не будут показываться окна состояния принтера и расширенные диалоги печати.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "WSearch",
+    "advice": "optional",
+    "summary": "Индексирование файлов для быстрого поиска Windows и Outlook.",
+    "impact": "Поиск в Проводнике и меню «Пуск» станет медленнее; перестанет работать быстрый поиск писем в Outlook.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "SysMain",
+    "advice": "optional",
+    "summary": "Предварительная загрузка часто используемых программ в свободную ОЗУ (ранее Superfetch).",
+    "impact": "Снижает фоновую активность диска на старых HDD/SSD, но программы могут открываться чуть медленнее.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "bthserv",
+    "advice": "optional",
+    "summary": "Базовая поддержка устройств Bluetooth.",
+    "impact": "Перестанут работать все Bluetooth-наушники, мыши, геймпады и передача файлов.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "BTAGService",
+    "advice": "optional",
+    "summary": "Шлюз Bluetooth-гарнитур (профиль громкой связи и микрофона).",
+    "impact": "Могут перестать работать кнопки и микрофон на Bluetooth-гарнитурах.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "BluetoothUserService*",
+    "advice": "optional",
+    "summary": "Пользовательская служба сопряжения и работы Bluetooth-устройств.",
+    "impact": "Не получится подключать и управлять Bluetooth-аксессуарами в сеансе пользователя.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "XblAuthManager",
+    "advice": "optional",
+    "summary": "Диспетчер проверки подлинности Xbox Live.",
+    "impact": "Не получится войти в приложение Xbox, PC Game Pass и игры Microsoft Store с аккаунтом Xbox.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "XblGameSave",
+    "advice": "optional",
+    "summary": "Облачные сохранения игр Xbox Live.",
+    "impact": "Перестанут синхронизироваться сохранения в играх Xbox / Game Pass.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "XboxGipSvc",
+    "advice": "optional",
+    "summary": "Служба аксессуаров Xbox (беспроводной адаптер и фирменные геймпады).",
+    "impact": "Могут перестать работать геймпады Xbox через фирменный адаптер и их доп. функции.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "XboxNetApiSvc",
+    "advice": "optional",
+    "summary": "Сетевая служба Xbox Live (Teredo и мультиплеер).",
+    "impact": "Перестанет работать сетевой режим и голосовой чат в играх Xbox / Forza / Sea of Thieves.",
+    "source": "Microsoft / WinUtil"
+  },
+  {
+    "pattern": "WbioSrvc",
+    "advice": "optional",
+    "summary": "Биометрическая служба Windows (Windows Hello).",
+    "impact": "Перестанет работать вход по отпечатку пальца и распознаванию лица.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "TabletInputService",
+    "advice": "optional",
+    "summary": "Служба сенсорной клавиатуры и панели рукописного ввода.",
+    "impact": "Перестанут работать экранная сенсорная клавиатура, стилус и иногда панель эмодзи (Win+.).",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "TouchKeyboard*",
+    "advice": "optional",
+    "summary": "Поддержка сенсорной клавиатуры и рукописного ввода.",
+    "impact": "Перестанет открываться сенсорная клавиатура на планшетах и ноутбуках с тачскрином.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "FrameServer",
+    "advice": "optional",
+    "summary": "Сервер кадров камеры Windows для одновременного доступа приложений к веб-камере.",
+    "impact": "Веб-камера перестанет работать в большинстве программ (Discord, Zoom, браузеры).",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "stisvc",
+    "advice": "optional",
+    "summary": "Служба загрузки изображений Windows (WIA) для сканеров и камер.",
+    "impact": "Перестанут работать сканеры и встроенное сканирование документов.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "WiaRpc",
+    "advice": "optional",
+    "summary": "Обработка событий кнопок сканеров и фотокамер.",
+    "impact": "Кнопки «Сканировать» на корпусе МФУ не будут запускать программу сканирования.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "TermService",
+    "advice": "optional",
+    "summary": "Службы удалённых рабочих столов (RDP).",
+    "impact": "Нельзя будет подключаться к этому компьютеру по протоколу RDP.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "UmRdpService",
+    "advice": "optional",
+    "summary": "Перенаправление принтеров, дисков и буфера обмена в сеансах RDP.",
+    "impact": "В сеансах удалённого рабочего стола перестанут пробрасываться локальные устройства.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "SessionEnv",
+    "advice": "optional",
+    "summary": "Настройка сеансов удалённых рабочих столов.",
+    "impact": "Перестанет работать входящее подключение по удалённому рабочему столу.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "LanmanServer",
+    "advice": "optional",
+    "summary": "Служба «Сервер» — предоставление общих папок и принтеров в локальной сети (SMB).",
+    "impact": "Другие компьютеры не смогут заходить в ваши общие папки и печатать на расшаренных принтерах.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "SSDPSRV",
+    "advice": "optional",
+    "summary": "Обнаружение сетевых устройств по протоколу SSDP/UPnP (телевизоры, роутеры, NAS).",
+    "impact": "Windows перестанет автоматически находить медиаустройства и принтеры в локальной сети.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "upnphost",
+    "advice": "optional",
+    "summary": "Узел универсальных PnP-устройств в локальной сети.",
+    "impact": "Не будет работать обнаружение и трансляция на UPnP-устройства.",
+    "source": "Black Viper"
+  },
+  {
+    "pattern": "fdPHost",
+    "advice": "optional",
+    "summary": "Поставщик обнаружения сетевых ресурсов (SMB/принтеры/DLNA).",
+    "impact": "В разделе «Сеть» Проводника перестанут отображаться соседние ПК и устройства.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "FDResPub",
+    "advice": "optional",
+    "summary": "Публикация этого компьютера в локальной сети.",
+    "impact": "Другие компьютеры в сети не увидят ваш ПК в списке «Сеть».",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "RasMan",
+    "advice": "optional",
+    "summary": "Диспетчер подключений удалённого доступа (встроенный VPN и PPPoE).",
+    "impact": "Перестанут работать встроенные VPN-подключения Windows и PPPoE-доступ.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "IKEEXT",
+    "advice": "optional",
+    "summary": "Модули ключей IKE и AuthIP для IPsec/L2TP VPN.",
+    "impact": "Перестанут подключаться VPN-соединения IKEv2 и L2TP/IPsec.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "PolicyAgent",
+    "advice": "optional",
+    "summary": "Агент политики IPsec для защищённых сетевых туннелей.",
+    "impact": "Могут не работать корпоративные и L2TP/IPsec VPN.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "WwanSvc",
+    "advice": "optional",
+    "summary": "Автонастройка WWAN для встроенных 4G/5G-модемов и SIM-карт.",
+    "impact": "Перестанет работать мобильный интернет через встроенный LTE/5G-модем ноутбука.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "DoSvc",
+    "advice": "optional",
+    "summary": "Оптимизация доставки обновлений Windows и приложений Microsoft Store.",
+    "impact": "Могут перестать скачиваться приложения из Microsoft Store и замедлиться обновления Windows.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "InstallService",
+    "advice": "optional",
+    "summary": "Служба установки приложений Microsoft Store.",
+    "impact": "Невозможно будет устанавливать и обновлять приложения из Microsoft Store.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "PcaSvc",
+    "advice": "optional",
+    "summary": "Помощник по совместимости программ для старых приложений и установщиков.",
+    "impact": "Некоторые старые игры и установщики могут запускаться без автоматических исправлений совместимости.",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "CDPUserSvc_*",
+    "advice": "optional",
+    "summary": "Платформа подключённых устройств (Nearby Share, синхронизация «Связь с телефоном»).",
+    "impact": "Перестанут работать «Обмен с устройствами поблизости» и часть функций синхронизации с телефоном.",
+    "source": "Microsoft / r/Windows11"
+  },
+  {
+    "pattern": "OneSyncSvc_*",
+    "advice": "optional",
+    "summary": "Служба синхронизации встроенных «Почты», «Календаря» и «Людей».",
+    "impact": "Перестанут синхронизироваться встроенные приложения Почта и Календарь Windows.",
+    "source": "Microsoft / r/Windows11"
+  },
+  {
+    "pattern": "WpnUserService_*",
+    "advice": "optional",
+    "summary": "Служба пользовательских push-уведомлений Windows.",
+    "impact": "Перестанут приходить всплывающие уведомления в Центр уведомлений Windows.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "DPS",
+    "advice": "optional",
+    "summary": "Служба политики диагностики и встроенных средств устранения неполадок.",
+    "impact": "Перестанут работать мастера «Устранение неполадок» Windows (сеть, звук и др.).",
+    "source": "Microsoft / Black Viper"
+  },
+  {
+    "pattern": "ArmouryCrate*",
+    "advice": "optional",
+    "summary": "Фоновые службы ASUS Armoury Crate (подсветка Aura, профили вентиляторов).",
+    "impact": "Перестанет работать управление RGB-подсветкой и режимами охлаждения в Armoury Crate.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "NahimicService",
+    "advice": "optional",
+    "summary": "Служба звуковых эффектов и эквалайзера Nahimic (MSI/ASUS/SteelSeries).",
+    "impact": "Отключатся программные улучшения звука Nahimic; обычный вывод звука сохранится.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "RzActionSvc",
+    "advice": "optional",
+    "summary": "Служба макросов и профилей периферии Razer Synapse.",
+    "impact": "Перестанут работать макросы и автоматическое переключение профилей мышей/клавиатур Razer.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "RazerGameManager*",
+    "advice": "optional",
+    "summary": "Служба Razer Cortex / Synapse для отслеживания запуска игр.",
+    "impact": "Не будут автоматически применяться игровые профили и ускоритель Razer.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "Steam Client Service",
+    "advice": "optional",
+    "summary": "Вспомогательная служба клиента Steam для установки и обновления игр без UAC.",
+    "impact": "Steam может чаще запрашивать права администратора при установке и первом запуске игр.",
+    "source": "Valve / r/Windows11"
+  },
+  {
+    "pattern": "EABackgroundService",
+    "advice": "optional",
+    "summary": "Фоновая служба клиента EA App.",
+    "impact": "EA App запустит её снова при открытии или не сможет обновлять игры в фоне.",
+    "source": "r/Windows11"
+  },
+  {
+    "pattern": "ClickToRunSvc",
+    "advice": "optional",
+    "summary": "Служба запуска и обновления Microsoft Office (Word, Excel, PowerPoint).",
+    "impact": "Приложения Microsoft Office (Click-to-Run) перестанут запускаться.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "NVDisplay.ContainerLocalSystem",
+    "advice": "optional",
+    "summary": "Служба панели управления NVIDIA и системных функций видеодрайвера.",
+    "impact": "Перестанет открываться Панель управления NVIDIA; часть функций дисплея станет недоступна.",
+    "source": "NVIDIA / r/Windows11"
+  },
+  {
+    "pattern": "RpcSs",
+    "advice": "critical",
+    "summary": "Удалённый вызов процедур (RPC) — базовый механизм связи компонентов Windows.",
+    "impact": "Отключение сделает Windows полностью неработоспособной.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "RpcEptMapper",
+    "advice": "critical",
+    "summary": "Сопоставитель конечных точек RPC для взаимодействия системных служб.",
+    "impact": "Без неё не запустится большинство компонентов Windows.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "DcomLaunch",
+    "advice": "critical",
+    "summary": "Модуль запуска процессов DCOM — фундамент запуска системных служб.",
+    "impact": "Отключение приведёт к невозможности загрузки Windows.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "LSM",
+    "advice": "critical",
+    "summary": "Диспетчер локальных сеансов пользователей Windows.",
+    "impact": "Невозможно будет войти в систему и управлять сеансом.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "BrokerInfrastructure",
+    "advice": "critical",
+    "summary": "Служба инфраструктуры фоновых задач Windows.",
+    "impact": "Отключение нарушает запуск критических системных процессов и загрузку ОС.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "Power",
+    "advice": "critical",
+    "summary": "Управление электропитанием, сном и частотами процессора.",
+    "impact": "Нарушит питание, выключение и стабильность системы.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "SystemEventsBroker",
+    "advice": "critical",
+    "summary": "Координация фоновых системных событий Windows.",
+    "impact": "Перестанут корректно работать оболочка Windows и системные компоненты.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "CoreMessagingRegistrar",
+    "advice": "critical",
+    "summary": "Обмен сообщениями между компонентами интерфейса и ядра Windows.",
+    "impact": "Перестанут работать панель задач, «Пуск» и приложения Windows.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "PlugPlay",
+    "advice": "critical",
+    "summary": "Plug and Play — обнаружение и подключение всего оборудования ПК.",
+    "impact": "Перестанут распознаваться USB-устройства, видеокарта и драйверы.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "ProfSvc",
+    "advice": "critical",
+    "summary": "Служба профилей пользователей Windows.",
+    "impact": "Вход в учётную запись Windows станет невозможен.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "UserManager",
+    "advice": "critical",
+    "summary": "Диспетчер пользователей и сред выполнения приложений.",
+    "impact": "Нарушит вход в систему и запуск приложений.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "SamSs",
+    "advice": "critical",
+    "summary": "Диспетчер учётных записей безопасности (SAM).",
+    "impact": "Перестанет работать авторизация и проверка прав администратора.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "VaultSvc",
+    "advice": "critical",
+    "summary": "Диспетчер учётных данных Windows (хранилище паролей и токенов).",
+    "impact": "Сломает вход в приложения, сеть, браузеры и Microsoft Account.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "CryptSvc",
+    "advice": "critical",
+    "summary": "Службы криптографии и проверки цифровых подписей Windows.",
+    "impact": "Перестанут работать обновления, сертификаты и установка драйверов.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "EventLog",
+    "advice": "critical",
+    "summary": "Журнал событий Windows — используется ядром и многими службами.",
+    "impact": "Отключение вызывает сбои в планировщике, безопасности и системных компонентах.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "Schedule",
+    "advice": "critical",
+    "summary": "Планировщик заданий Windows.",
+    "impact": "Нарушит обслуживание системы, обновления и автозапуск задач.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "BFE",
+    "advice": "critical",
+    "summary": "Служба базовой фильтрации сетевых пакетов (основа брандмауэра и VPN).",
+    "impact": "Сломает брандмауэр Windows, часть VPN и сетевых функций.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "mpssvc",
+    "advice": "critical",
+    "summary": "Брандмауэр Защитника Windows.",
+    "impact": "Отключение снижает защиту сети и ломает приложения Microsoft Store.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "WinDefend",
+    "advice": "critical",
+    "summary": "Антивирусная служба Microsoft Defender.",
+    "impact": "Защищена Windows от отключения через диспетчер служб.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "Sense",
+    "advice": "critical",
+    "summary": "Служба Microsoft Defender for Endpoint.",
+    "impact": "Защищённый системный компонент безопасности Windows.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "WdNisSvc",
+    "advice": "critical",
+    "summary": "Служба проверки сети антивируса Microsoft Defender.",
+    "impact": "Защищённый компонент антивируса Windows.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "SecurityHealthService",
+    "advice": "critical",
+    "summary": "Служба «Безопасность Windows» (центр защиты и уведомлений).",
+    "impact": "Отключение ломает приложение «Безопасность Windows».",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "wscsvc",
+    "advice": "critical",
+    "summary": "Центр обеспечения безопасности Windows.",
+    "impact": "Отслеживает состояние антивируса и брандмауэра; защищена системой.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "Dhcp",
+    "advice": "critical",
+    "summary": "DHCP-клиент — автоматическое получение IP-адреса от роутера.",
+    "impact": "Пропадёт интернет и локальная сеть при динамическом IP.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "Dnscache",
+    "advice": "critical",
+    "summary": "DNS-клиент — преобразование имён сайтов в IP-адреса.",
+    "impact": "Перестанут открываться сайты и сетевые сервисы.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "NlaSvc",
+    "advice": "critical",
+    "summary": "Служба сведений о сетях (определение статуса подключения к интернету).",
+    "impact": "Windows и приложения будут считать, что интернета нет.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "netprofm",
+    "advice": "critical",
+    "summary": "Служба списка сетей (профили Wi-Fi и Ethernet).",
+    "impact": "Перестанет отображаться и управляться сетевое подключение.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "nsi",
+    "advice": "critical",
+    "summary": "Служба интерфейса сохранения сети (NSI).",
+    "impact": "Полностью пропадёт сеть и интернет.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "Winmgmt",
+    "advice": "critical",
+    "summary": "Инструментарий управления Windows (WMI).",
+    "impact": "Перестанут работать многие системные утилиты, драйверы и сам Merno.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "AudioSrv",
+    "advice": "critical",
+    "summary": "Служба Windows Audio — воспроизведение и запись звука.",
+    "impact": "Полностью пропадёт звук на компьютере.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "AudioEndpointBuilder",
+    "advice": "critical",
+    "summary": "Средство построения конечных точек Windows Audio.",
+    "impact": "Система перестанет видеть колонки, наушники и микрофоны.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "Themes",
+    "advice": "critical",
+    "summary": "Темы оформления и визуальные стили интерфейса Windows.",
+    "impact": "Нарушит отрисовку окон и элементов интерфейса.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "UxSms",
+    "advice": "critical",
+    "summary": "Диспетчер сеансов диспетчера окон рабочего стола.",
+    "impact": "Отвечает за композицию и отображение рабочего стола.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "FontCache",
+    "advice": "critical",
+    "summary": "Служба кэша шрифтов Windows.",
+    "impact": "Замедлит запуск всех программ и может сломать отображение текста.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "StateRepository",
+    "advice": "critical",
+    "summary": "Хранилище состояния приложений и оболочки Windows.",
+    "impact": "Перестанут открываться «Пуск», «Параметры» и встроенные приложения.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "Appinfo",
+    "advice": "critical",
+    "summary": "Сведения о приложениях (запуск программ с правами администратора UAC).",
+    "impact": "Невозможно будет запускать программы от имени администратора.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "TrustedInstaller",
+    "advice": "critical",
+    "summary": "Установщик модулей Windows (установка обновлений и компонентов ОС).",
+    "impact": "Перестанут устанавливаться обновления и системные компоненты Windows.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "wuauserv",
+    "advice": "critical",
+    "summary": "Центр обновления Windows (Windows Update).",
+    "impact": "Перестанут приходить обновления безопасности, драйверы и компоненты .NET.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "UsoSvc",
+    "advice": "critical",
+    "summary": "Служба оркестратора обновлений Windows.",
+    "impact": "Отключение ломает проверку и установку обновлений Windows.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "WaaSMedicSvc",
+    "advice": "critical",
+    "summary": "Служба восстановления Центра обновления Windows.",
+    "impact": "Защищённый компонент системы обновления Windows.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "BITS",
+    "advice": "critical",
+    "summary": "Фоновая интеллектуальная служба передачи (загрузка обновлений и файлов).",
+    "impact": "Перестанет скачивать обновления Windows, Microsoft Store и часть программ.",
+    "source": "Microsoft"
+  },
+  {
+    "pattern": "vgc",
+    "advice": "critical",
+    "summary": "Античит Riot Vanguard (Valorant, League of Legends).",
+    "impact": "Отключение заблокирует запуск игр Riot и потребует перезагрузки ПК.",
+    "source": "Riot Games"
+  },
+  {
+    "pattern": "vgtray",
+    "advice": "critical",
+    "summary": "Компонент античита Riot Vanguard.",
+    "impact": "Необходим для корректной работы Riot Vanguard.",
+    "source": "Riot Games"
+  },
+  {
+    "pattern": "BEService",
+    "advice": "critical",
+    "summary": "Античит BattlEye (PUBG, Rainbow Six, Tarkov и др.).",
+    "impact": "Отключение не позволит зайти в игры с защитой BattlEye.",
+    "source": "BattlEye"
+  },
+  {
+    "pattern": "EasyAntiCheat",
+    "advice": "critical",
+    "summary": "Античит Easy Anti-Cheat (Apex Legends, Fortnite, Rust и др.).",
+    "impact": "Отключение заблокирует запуск онлайн-игр с защитой EAC.",
+    "source": "Epic Games"
+  },
+  {
+    "pattern": "EasyAntiCheat_EOS",
+    "advice": "critical",
+    "summary": "Античит Easy Anti-Cheat (Epic Online Services).",
+    "impact": "Отключение заблокирует запуск онлайн-игр с защитой EAC EOS.",
+    "source": "Epic Games"
+  },
+  {
+    "pattern": "FACEITService",
+    "advice": "critical",
+    "summary": "Служба античита FACEIT AC.",
+    "impact": "Отключение заблокирует игру на серверах FACEIT.",
+    "source": "FACEIT"
+  }
+]

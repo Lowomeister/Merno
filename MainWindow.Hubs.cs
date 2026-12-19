@@ -120,7 +120,7 @@ public partial class MainWindow
             || page == PageUninstall
             || page == PageStore;
         bool isSystem = page == PageSystem || page == PageStartup || page == PageDrivers || page == PageTweaks || page == PageMenu;
-        bool isTools = page == PageTools || page == PageQuick || page == PageRollback || page == PageLog;
+        bool isTools = page == PageTools || page == PageTaskMgr || page == PageQuick || page == PageRollback || page == PageLog;
 
         _hubSync = true;
         try
@@ -208,6 +208,8 @@ public partial class MainWindow
         else if (isTools)
         {
             AddSubNavItem("Обслуживание", p => p == PageTools, page, () => ShowPage(PageTools));
+            if (_settings.Advanced)
+                AddSubNavItem("Процессы и службы", p => p == PageTaskMgr, page, () => ShowPage(PageTaskMgr));
             AddSubNavItem("Быстрый доступ", p => p == PageQuick, page, () => ShowPage(PageQuick));
             AddSubNavItem("Откат изменений", p => p == PageRollback, page, () => ShowPage(PageRollback));
             AddSubNavItem("Журнал", p => p == PageLog, page, () => ShowPage(PageLog));

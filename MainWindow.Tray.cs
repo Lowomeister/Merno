@@ -25,6 +25,7 @@ public partial class MainWindow
 
     private void InitTray()
     {
+        if (ShotDir != null) return;
         TrayIcon? tray = null;
         try
         {
@@ -364,7 +365,11 @@ public partial class MainWindow
             TrayRun("Очистка ОЗУ", "Очищаю оперативную память…", () =>
             {
                 var mr = MemoryCleaner.Clean(areas);
-                Dispatcher.BeginInvoke(() => { MarkRamCleanedNow(); RefreshToolsRamSnapshot(); });
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (mr.Ok) MarkRamCleanedNow(mr.FreedBytes, isAuto: false);
+                    RefreshToolsRamSnapshot();
+                });
                 if (!mr.Ok) return mr.Error ?? "Не удалось очистить оперативную память.";
                 return MemoryCleaner.FormatResultMessage(mr.FreedBytes);
             }, adminRequired: true);
@@ -377,7 +382,7 @@ public partial class MainWindow
                 "Очищаю оперативную память с правами администратора…",
                 "Очистка ОЗУ");
             if (r == null) return;
-            MarkRamCleanedNow();
+            MarkRamCleanedNow(r.Freed, isAuto: false);
             RefreshToolsRamSnapshot();
             string msg = MemoryCleaner.FormatResultMessage(r.Freed);
             if (!string.IsNullOrWhiteSpace(r.Message)) msg = $"{msg} {r.Message}";

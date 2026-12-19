@@ -75,6 +75,12 @@ public class AppSettings
     public int RamAutoCleanIntervalMinutes { get; set; } = MemoryCleaner.DefaultAutoCleanIntervalMinutes;
     /// <summary>Auto-clean RAM load threshold in percent (0 = off; 70, 80, 90).</summary>
     public int RamAutoCleanThresholdPercent { get; set; } = MemoryCleaner.DefaultAutoCleanThresholdPercent;
+    /// <summary>UTC timestamp of the last successful RAM cleanup (default if never cleaned).</summary>
+    public DateTime RamLastCleanUtc { get; set; }
+    /// <summary>Bytes freed during the last successful RAM cleanup.</summary>
+    public long RamLastCleanFreedBytes { get; set; }
+    /// <summary>Whether the last successful RAM cleanup was triggered automatically.</summary>
+    public bool RamLastCleanAuto { get; set; }
     /// <summary>Время последнего сохранения настроек интерфейса (UTC) — для выбора свежего слоя между system и user.</summary>
     public DateTime UiUpdatedUtc { get; set; }
 
@@ -110,6 +116,9 @@ public class AppSettings
         public bool RamAutoCleanEnabled { get; set; }
         public int RamAutoCleanIntervalMinutes { get; set; } = MemoryCleaner.DefaultAutoCleanIntervalMinutes;
         public int RamAutoCleanThresholdPercent { get; set; } = MemoryCleaner.DefaultAutoCleanThresholdPercent;
+        public DateTime RamLastCleanUtc { get; set; }
+        public long RamLastCleanFreedBytes { get; set; }
+        public bool RamLastCleanAuto { get; set; }
 
         public static UserUiSettings From(AppSettings s) => new()
         {
@@ -139,7 +148,10 @@ public class AppSettings
             RamCleanMask = s.RamCleanMask,
             RamAutoCleanEnabled = s.RamAutoCleanEnabled,
             RamAutoCleanIntervalMinutes = s.RamAutoCleanIntervalMinutes,
-            RamAutoCleanThresholdPercent = s.RamAutoCleanThresholdPercent
+            RamAutoCleanThresholdPercent = s.RamAutoCleanThresholdPercent,
+            RamLastCleanUtc = s.RamLastCleanUtc,
+            RamLastCleanFreedBytes = s.RamLastCleanFreedBytes,
+            RamLastCleanAuto = s.RamLastCleanAuto
         };
 
         public void ApplyTo(AppSettings target, bool includeCustomPaths)
@@ -171,6 +183,9 @@ public class AppSettings
             target.RamAutoCleanEnabled = RamAutoCleanEnabled;
             target.RamAutoCleanIntervalMinutes = MemoryCleaner.SanitizeAutoCleanInterval(RamAutoCleanIntervalMinutes, allowDevInterval: Advanced);
             target.RamAutoCleanThresholdPercent = MemoryCleaner.SanitizeAutoCleanThreshold(RamAutoCleanThresholdPercent);
+            target.RamLastCleanUtc = RamLastCleanUtc;
+            target.RamLastCleanFreedBytes = RamLastCleanFreedBytes < 0 ? 0 : RamLastCleanFreedBytes;
+            target.RamLastCleanAuto = RamLastCleanAuto;
         }
     }
 

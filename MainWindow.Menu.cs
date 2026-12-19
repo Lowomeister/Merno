@@ -15,7 +15,7 @@ public partial class MainWindow
 {
     private List<MenuItemInfo> _menuItems = new();
     private readonly List<(MenuItemInfo It, Border Row)> _menuRows = new();
-    private readonly List<(FrameworkElement Head, Border Surface, StackPanel Stack, TextBlock Count, TextBlock Jump, List<MenuItemInfo> Items)> _menuGroups = new();
+    private readonly List<(FrameworkElement Head, Border Surface, StackPanel Stack, TextBlock Count, List<MenuItemInfo> Items)> _menuGroups = new();
     /// <summary>Изменили пункт-обработчик — Проводник покажет это только после перезапуска.</summary>
     private bool _menuNeedsRestart, _menuClassicGuard, _menuBatchGuard, _menuPreviewShowHidden;
     private bool? _menuWorkbenchStacked;
@@ -92,6 +92,7 @@ public partial class MainWindow
             {
                 MenuSplitColLeft.Width = new GridLength(1, GridUnitType.Star);
                 MenuSplitColGap.Width = new GridLength(0);
+                MenuSplitter.Visibility = Visibility.Collapsed;
                 MenuSplitColRight.Width = new GridLength(0);
                 MenuSplitColRight.MinWidth = 0;
                 MenuSplitRowTop.Height = GridLength.Auto;
@@ -106,6 +107,7 @@ public partial class MainWindow
             {
                 MenuSplitColLeft.Width = new GridLength(1.1, GridUnitType.Star);
                 MenuSplitColGap.Width = new GridLength(18);
+                MenuSplitter.Visibility = Visibility.Visible;
                 MenuSplitColRight.Width = new GridLength(0.9, GridUnitType.Star);
                 MenuSplitColRight.MinWidth = 400;
                 MenuSplitRowTop.Height = new GridLength(1, GridUnitType.Star);
@@ -170,7 +172,7 @@ public partial class MainWindow
         int gen = ++_genMenu;
         try
         {
-            MenuList.Children.Clear(); _menuRows.Clear(); _menuGroups.Clear(); MenuJump.Children.Clear();
+            MenuList.Children.Clear(); _menuRows.Clear(); _menuGroups.Clear();
             _menuSel.Clear(); _menuChecks.Clear(); _menuCheckMap.Clear(); _menuEmpty = null;
             MenuList.Children.Add(new TextBlock { Text = "Читаю пункты меню…", Foreground = B("Sub"), Margin = new Thickness(4, 4, 0, 0) });
             MenuJunkCount.Text = "…";
@@ -185,17 +187,14 @@ public partial class MainWindow
             _menuClassicGuard = true; MenuClassic.IsChecked = classic; _menuClassicGuard = false;
             _menuItems = items;
             bool first = true;
-            void Group(string title, string jumpTitle, IEnumerable<MenuItemInfo> group)
+            void Group(string title, IEnumerable<MenuItemInfo> group)
             {
                 var g = group.OrderBy(i => i.Where).ThenBy(i => i.Name).ToList();
                 if (g.Count == 0) return;
                 var (head, cnt) = ListHeader(title, first); first = false;
                 MenuList.Children.Add(head);
-                var jump = SideJump(jumpTitle, head, out var jr);
-                MenuJump.Children.Add(jump);
-                head.Tag = jump;
                 var surface = MakeGroupedSurface(out var stack);
-                _menuGroups.Add((head, surface, stack, cnt, jr, g));
+                _menuGroups.Add((head, surface, stack, cnt, g));
                 foreach (var it in g)
                 {
                     var r = MenuRow(it);
@@ -205,8 +204,8 @@ public partial class MainWindow
                 UpdateGroupDividers(stack);
                 MenuList.Children.Add(surface);
             }
-            Group("Пункты Windows", "Пункты Windows", items.Where(i => i.System));
-            Group("Пункты ваших программ", "Пункты программ", items.Where(i => !i.System));
+            Group("Пункты Windows", items.Where(i => i.System));
+            Group("Пункты ваших программ", items.Where(i => !i.System));
             _menuEmpty = new TextBlock { Style = (Style)FindResource("SubText"), Margin = new Thickness(4, 4, 0, 0), Visibility = Visibility.Collapsed };
             FlowColumns.SetFull(_menuEmpty, true);
             MenuList.Children.Add(_menuEmpty);
@@ -232,7 +231,7 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Сводка справа, счётчики вкладок областей, групп, «Разделов», фильтра и предпросмотр меню Windows.</summary>
+    /// <summary>Сводка справа, счётчики вкладок областей, групп, фильтра и предпросмотр меню Windows.</summary>
     private void UpdateMenuSummary()
     {
         var scope = CurrentMenuScope();
@@ -263,15 +262,13 @@ public partial class MainWindow
         SetOwn(BtnMenuJunk, junk > 0);
         var restart = _menuNeedsRestart ? Visibility.Visible : Visibility.Collapsed;
         MenuRestartNote.Visibility = restart; BtnMenuExplorer.Visibility = restart;
-        foreach (var (_, _, _, cnt, jr, g) in _menuGroups)
+        foreach (var (_, _, _, cnt, g) in _menuGroups)
         {
             var sg = scope == MenuScope.All ? g : g.Where(i => MenuPreviewBuilder.MatchesScope(i, scope)).ToList();
             int shown = sg.Count(i => !i.Hidden), sel = sg.Count(i => _menuSel.Contains(i));
             cnt.Inlines.Clear();
             cnt.Inlines.Add(new Run($"{shown} ИЗ {sg.Count}"));
             if (sel > 0) cnt.Inlines.Add(new Run($"  ·  ОТМЕЧЕНО {sel}") { Foreground = B("Accent") });
-            jr.Text = $"{shown}/{sg.Count}";
-            jr.Foreground = sel > 0 ? B("Accent") : B("Sub");
         }
         MenuFilterAll.Content = $"Все · {scopedItems.Count}";
         MenuFilterShown.Content = $"Включены · {scopedItems.Count(i => !i.Hidden)}";
@@ -575,13 +572,12 @@ public partial class MainWindow
             row.Visibility = vis ? Visibility.Visible : Visibility.Collapsed;
             if (vis) visibleRows++;
         }
-        foreach (var (head, surface, stack, _, _, g) in _menuGroups)
+        foreach (var (head, surface, stack, _, g) in _menuGroups)
         {
             bool any = _menuRows.Any(x => g.Contains(x.It) && x.Row.Visibility == Visibility.Visible);
             head.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
             surface.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
             if (any) UpdateGroupDividers(stack);
-            if (head.Tag is FrameworkElement jump) jump.Visibility = head.Visibility;
         }
         if (_menuEmpty != null && _menuItems.Count > 0)
         {

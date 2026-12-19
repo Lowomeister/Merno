@@ -1430,7 +1430,6 @@ public partial class MainWindow
         {
             UpdateRuntimeAll();
             UpdateRuntimeFilterCounts();
-            BuildRuntimeDllCard();
         }
     }
 }

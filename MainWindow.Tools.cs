@@ -26,7 +26,6 @@ public partial class MainWindow
     private bool _ramAutoRunning;
     private DateTime _ramAutoIntervalBaseUtc = DateTime.UtcNow;
     private DateTime _ramAutoLastCleanUtc = DateTime.MinValue;
-    private string? _ramAutoLastSummary;
     private MemorySnapshot _toolsRamLast = MemorySnapshot.Empty;
 
     private void InitToolsPage()
@@ -200,6 +199,7 @@ public partial class MainWindow
         BtnRamAutoInterval.Click += (_, _) => ShowRamAutoIntervalMenu();
         BtnRamAutoThreshold.Click += (_, _) => ShowRamAutoThresholdMenu();
 
+        _ramAutoLastCleanUtc = _settings.RamLastCleanUtc;
         _ramAutoIntervalBaseUtc = DateTime.UtcNow;
         _ramAutoCleanTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
         _ramAutoCleanTimer.Tick += (_, _) => _ = OnRamAutoCleanTickAsync();
@@ -294,15 +294,37 @@ public partial class MainWindow
         BtnRamAutoInterval.IsEnabled = enabled;
         BtnRamAutoThreshold.IsEnabled = enabled;
 
+        bool hasHistory = _settings.RamLastCleanUtc != default;
+        string statusLine = MemoryCleaner.FormatLastCleanStatus(
+            _settings.RamLastCleanUtc,
+            _settings.RamLastCleanFreedBytes,
+            _settings.RamLastCleanAuto,
+            DateTime.Now,
+            enabled,
+            App.IsAdmin,
+            interval,
+            _ramAutoIntervalBaseUtc,
+            thresholdPercent: threshold);
+
         if (!enabled)
         {
-            ToolsRamAutoStatus.Visibility = Visibility.Collapsed;
+            if (hasHistory)
+            {
+                ToolsRamAutoStatus.Text = statusLine;
+                ToolsRamAutoStatus.Foreground = B("Sub");
+                ToolsRamAutoStatus.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ToolsRamAutoStatus.Visibility = Visibility.Collapsed;
+            }
             return;
         }
 
         if (!App.IsAdmin)
         {
-            ToolsRamAutoStatus.Text = "Для фоновой автоочистки запустите Merno от имени администратора (UAC в фоне не запрашивается).";
+            string warn = "Для фоновой автоочистки запустите Merno от имени администратора (UAC в фоне не запрашивается).";
+            ToolsRamAutoStatus.Text = hasHistory ? $"{warn}\n{statusLine}" : warn;
             ToolsRamAutoStatus.Foreground = B("Warn");
             ToolsRamAutoStatus.Visibility = Visibility.Visible;
             return;
@@ -310,21 +332,16 @@ public partial class MainWindow
 
         if (interval <= 0 && threshold <= 0)
         {
-            ToolsRamAutoStatus.Text = "Выберите интервал или порог загрузки ОЗУ, чтобы автоочистка срабатывала.";
+            string warn = "Выберите интервал или порог загрузки ОЗУ, чтобы автоочистка срабатывала.";
+            ToolsRamAutoStatus.Text = hasHistory ? $"{warn}\n{statusLine}" : warn;
             ToolsRamAutoStatus.Foreground = B("Warn");
             ToolsRamAutoStatus.Visibility = Visibility.Visible;
             return;
         }
 
-        if (!string.IsNullOrEmpty(_ramAutoLastSummary))
-        {
-            ToolsRamAutoStatus.Text = _ramAutoLastSummary;
-            ToolsRamAutoStatus.Foreground = B("Sub");
-            ToolsRamAutoStatus.Visibility = Visibility.Visible;
-            return;
-        }
-
-        ToolsRamAutoStatus.Visibility = Visibility.Collapsed;
+        ToolsRamAutoStatus.Text = statusLine;
+        ToolsRamAutoStatus.Foreground = B("Sub");
+        ToolsRamAutoStatus.Visibility = Visibility.Visible;
     }
 
     private void OnAdvancedModeChangedForRamAutoClean()
@@ -361,11 +378,16 @@ public partial class MainWindow
         }
     }
 
-    private void MarkRamCleanedNow()
+    private void MarkRamCleanedNow(long freedBytes, bool isAuto)
     {
         var nowUtc = DateTime.UtcNow;
         _ramAutoIntervalBaseUtc = nowUtc;
         _ramAutoLastCleanUtc = nowUtc;
+        _settings.RamLastCleanUtc = nowUtc;
+        _settings.RamLastCleanFreedBytes = Math.Max(0, freedBytes);
+        _settings.RamLastCleanAuto = isAuto;
+        _settings.Save();
+        UpdateRamAutoCleanUi();
     }
 
     private async Task OnRamAutoCleanTickAsync()
@@ -393,24 +415,18 @@ public partial class MainWindow
         try
         {
             var res = await Task.Run(() => MemoryCleaner.Clean(areas));
-            MarkRamCleanedNow();
-
             if (res.Ok)
             {
-                string reason = trigger == RamAutoCleanTrigger.Threshold ? $"порог {snap.LoadPercent}%" : "таймер";
-                string timeText = DateTime.Now.ToString("HH:mm");
-                string pctDelta = res.Before.IsValid && res.After.IsValid
-                    ? $" ({res.Before.LoadPercent}% → {res.After.LoadPercent}%)"
-                    : "";
-                _ramAutoLastSummary = res.FreedBytes > 0
-                    ? $"Автоочистка: {timeText} ({reason}) · −{Sh.Size(res.FreedBytes)}{pctDelta}"
-                    : $"Автоочистка: {timeText} ({reason}) · без изменений{pctDelta}";
-
+                MarkRamCleanedNow(res.FreedBytes, isAuto: true);
                 ShowToolsRamResult(
                     FormatCompactRamCleanResult(res.FreedBytes, res.Before, res.After),
                     res.FreedBytes > 0 ? B("Ok") : B("Sub"));
                 RefreshToolsRamSnapshot();
-                UpdateRamAutoCleanUi();
+            }
+            else
+            {
+                _ramAutoIntervalBaseUtc = DateTime.UtcNow;
+                _ramAutoLastCleanUtc = DateTime.UtcNow;
             }
         }
         catch (Exception ex)
@@ -523,6 +539,7 @@ public partial class MainWindow
             ToolsRamUsage.Text = "Оперативная память";
             ToolsRamDetail.Text = "Нет данных о памяти";
             UpdateToolsRamBarWidth();
+            UpdateRamAutoCleanUi();
             return;
         }
 
@@ -534,6 +551,7 @@ public partial class MainWindow
             : snap.LoadPercent >= 75 ? B("Warn")
             : B("Accent");
         UpdateToolsRamBarWidth();
+        UpdateRamAutoCleanUi();
     }
 
     private void UpdateToolsRamBarWidth()
@@ -585,7 +603,7 @@ public partial class MainWindow
             if (!string.IsNullOrWhiteSpace(jr.Message)) partialWarn = jr.Message;
         }
 
-        MarkRamCleanedNow();
+        MarkRamCleanedNow(freed, isAuto: false);
         RefreshToolsRamSnapshot();
         var after = _toolsRamLast;
         string summary = MemoryCleaner.FormatResultMessage(freed);

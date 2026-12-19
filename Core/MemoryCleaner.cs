@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System.Globalization;
 using System.Runtime.InteropServices;
 
 namespace Merno.Core;
@@ -346,6 +347,98 @@ public static class MemoryCleaner
         freedBytes > 0
             ? $"ОЗУ очищена: освобождено {Sh.Size(freedBytes)}"
             : "ОЗУ очищена (свободная память уже была на максимуме)";
+
+    /// <summary>Formats the persisted last RAM cleanup status line and optional next auto-clean schedule.</summary>
+    public static string FormatLastCleanStatus(
+        DateTime lastCleanUtc,
+        long freedBytes,
+        bool wasAuto,
+        DateTime nowLocal,
+        bool autoEnabled,
+        bool isAdmin,
+        int intervalMinutes,
+        DateTime intervalBaseUtc,
+        int thresholdPercent = 0)
+    {
+        string prefix;
+        if (lastCleanUtc != default)
+        {
+            DateTime lastLocal = (lastCleanUtc.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(lastCleanUtc, DateTimeKind.Utc)
+                : lastCleanUtc).ToLocalTime();
+
+            string when;
+            if (lastLocal.Date == nowLocal.Date)
+                when = lastLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
+            else if (lastLocal.Date == nowLocal.Date.AddDays(-1))
+                when = "вчера в " + lastLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
+            else
+                when = lastLocal.ToString("dd.MM", CultureInfo.InvariantCulture) + " в " + lastLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+            string src = wasAuto ? "авто" : "вручную";
+            string freed = freedBytes > 0 ? $"−{Sh.Size(freedBytes)}" : "без изменений";
+            prefix = $"Последняя очистка: {when} ({src} · {freed})";
+        }
+        else
+        {
+            prefix = "Последняя очистка: ещё не выполнялась";
+        }
+
+        if (autoEnabled && isAdmin)
+        {
+            if (intervalMinutes > 0)
+            {
+                DateTime nowUtc = nowLocal.ToUniversalTime();
+                DateTime baseUtc = intervalBaseUtc == default
+                    ? nowUtc
+                    : intervalBaseUtc.Kind switch
+                    {
+                        DateTimeKind.Local => intervalBaseUtc.ToUniversalTime(),
+                        DateTimeKind.Unspecified => DateTime.SpecifyKind(intervalBaseUtc, DateTimeKind.Utc),
+                        _ => intervalBaseUtc
+                    };
+
+                DateTime nextUtc = baseUtc.AddMinutes(intervalMinutes);
+                DateTime nextLocal = nextUtc.ToLocalTime();
+
+                string nextWhen;
+                if (nextLocal.Date == nowLocal.Date)
+                    nextWhen = nextLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
+                else if (nextLocal.Date == nowLocal.Date.AddDays(1))
+                    nextWhen = "завтра в " + nextLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
+                else
+                    nextWhen = nextLocal.ToString("dd.MM", CultureInfo.InvariantCulture) + " в " + nextLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
+
+                bool hasPreposition = nextWhen.Contains(" в ", StringComparison.Ordinal);
+                TimeSpan remaining = nextUtc - nowUtc;
+                string timerPart;
+                if (remaining <= TimeSpan.FromMinutes(1))
+                {
+                    timerPart = hasPreposition
+                        ? $"скоро ({nextWhen})"
+                        : $"скоро (в {nextWhen})";
+                }
+                else
+                {
+                    int minutes = (int)Math.Ceiling(remaining.TotalMinutes);
+                    string minStr = minutes.ToString(CultureInfo.InvariantCulture);
+                    timerPart = hasPreposition
+                        ? $"{nextWhen} (через ~{minStr} мин)"
+                        : $"в {nextWhen} (через ~{minStr} мин)";
+                }
+
+                if (thresholdPercent > 0)
+                    return $"{prefix} · следующая {timerPart} или при ≥ {thresholdPercent.ToString(CultureInfo.InvariantCulture)}%";
+
+                return $"{prefix} · следующая {timerPart}";
+            }
+
+            if (thresholdPercent > 0)
+                return $"{prefix} · следующая при загрузке ≥ {thresholdPercent.ToString(CultureInfo.InvariantCulture)}%";
+        }
+
+        return prefix;
+    }
 
     private static bool EnablePrivilege(string name)
     {

@@ -67,7 +67,7 @@ public partial class MainWindow
             string dir = ShotDir;
             Directory.CreateDirectory(dir);
             _settings.Advanced = true;   // только в памяти: чтобы открылись «Настройки Windows» и «Контекстное меню»
-            Left = -20000; Top = 0; WindowState = WindowState.Normal;
+            ShowInTaskbar = false; Left = -20000; Top = 0; WindowState = WindowState.Normal;
             // проверка связи с GitHub Releases (--shot <папка> updcheck): пишет итог в updcheck.txt, ничего не ставит
             if (string.Equals(ShotPages, "updcheck", StringComparison.OrdinalIgnoreCase))
             {

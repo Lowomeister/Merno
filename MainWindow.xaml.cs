@@ -87,7 +87,15 @@ public partial class MainWindow : Window
         Loaded += (_, _) => Fire(InitAsync, "Запуск");
         // новое окно после смены темы — сразу там, где тему выбирали (MainWindow.Look.cs)
         Loaded += (_, _) => { if (OpenLookOnStart) { SetTabLook.IsChecked = true; ShowPage(PageSettings); } };
-        if (ShotDir != null) Loaded += (_, _) => Fire(RunShotsAsync, "Снимки");   // служебный режим --shot (MainWindow.Shots.cs)
+        if (ShotDir != null)
+        {
+            ShowInTaskbar = false;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = -20000;
+            Top = 0;
+            ShowActivated = false;
+            Loaded += (_, _) => Fire(RunShotsAsync, "Снимки");   // служебный режим --shot (MainWindow.Shots.cs)
+        }
         SizeChanged += (_, _) =>
         {
             if (Tour.Visibility != Visibility.Visible) return;
@@ -293,7 +301,7 @@ public partial class MainWindow : Window
         InitUpdate();     // MainWindow.Update.cs
         InitSorting();    // MainWindow.Builtin.cs
         InitAbout();      // MainWindow.About.cs
-        InitTray();       // MainWindow.Tray.cs
+        if (ShotDir == null) InitTray();       // MainWindow.Tray.cs
         // переключатель частей «Программ»: «Программы» в меню остаются подсвеченными
         void ToPart(FrameworkElement pg) { if (pg.Visibility != Visibility.Visible) { if (NavApps.IsChecked != true) NavApps.IsChecked = true; ShowPage(pg); } }
         foreach (var (rb, pg) in new (RadioButton, FrameworkElement)[] { (ApAInst, PageApps), (ApADel, PageUninstall), (ApAWin, PageStore),
@@ -327,6 +335,7 @@ public partial class MainWindow : Window
         BuildHelp();
         BuildTools();
         InitToolsPage();   // MainWindow.Tools.cs: таймер выключения и быстрые системные утилиты
+        InitTaskMgrPage(); // MainWindow.TaskMgr.cs: процессы и службы Windows (для опытных)
         // боковые переходы страниц на каркасе PageShell
         BtnToolsRollback.Click += (_, _) => NavRollback.IsChecked = true;
         BtnToolsContact.Click += (_, _) => NavContact.IsChecked = true;
@@ -455,7 +464,7 @@ public partial class MainWindow : Window
     private readonly List<string> _forward = new();
     private bool _goingBack, _goingForward;
 
-    private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageStartup", "PageApps", "PageAppUpdates", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
+    private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageStartup", "PageApps", "PageAppUpdates", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTaskMgr", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
 
     /// <summary>Имя открытого раздела в том же виде, что в истории («Windows» — «Обновления Windows»).</summary>
     private string? CurrentPageName()
@@ -502,7 +511,7 @@ public partial class MainWindow : Window
             UnViewBuiltin.IsChecked = true;
             page = PageUninstall;
         }
-        var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
+        var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTaskMgr, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
         int from = Array.FindIndex(pages, p => p.Visibility == Visibility.Visible), to = Array.IndexOf(pages, page);
         // история для «Назад»
         if (from >= 0 && from != to && !_goingBack)
@@ -1047,6 +1056,8 @@ public partial class MainWindow : Window
         _settings.Advanced = on;
         if (SetAdvanced.IsChecked != on) SetAdvanced.IsChecked = on;
         if (!on && (NavTweaks.IsChecked == true || NavMenu.IsChecked == true)) NavHome.IsChecked = true;
+        if (!on && (PageTweaks.Visibility == Visibility.Visible || PageMenu.Visibility == Visibility.Visible || PageTaskMgr.Visibility == Visibility.Visible))
+            ShowPage(PageHome);
         OnAdvancedModeChangedForRamAutoClean();
         UpdateNavFit();
         if (save) _settings.Save();

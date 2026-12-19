@@ -3,9 +3,7 @@
 
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Input;
-using System.Windows.Media;
 using Merno.Core;
 
 namespace Merno;
@@ -27,8 +25,6 @@ public partial class MainWindow
             _runtimeToolbarWired = true;
             NarrowToolbar(RuntimeFilter, searchMin: 240);
         }
-        if (RuntimeDllList.Children.Count == 0)
-            BuildRuntimeDllCard();
     }
 
     private void OnRuntimeSearchChanged(object sender, TextChangedEventArgs e)
@@ -63,8 +59,6 @@ public partial class MainWindow
             _runtimeEmptyNote = null;
             SetOwn(BtnRuntimeAll, false);   // до конца проверки список пуст — иначе «всё установлено» по ошибке
             RuntimeList.Children.Add(new TextBlock { Text = "Проверяю, что уже установлено…", Foreground = B("Sub") });
-            if (RuntimeDllList.Children.Count == 0)
-                BuildRuntimeDllCard();
 
             var apps = Apps.Load().Where(a => a.tab == "runtime" && (_ctx.S == null || Apps.Fits(a, _ctx.S))).ToList();
             HashSet<string> installed = new();
@@ -84,7 +78,6 @@ public partial class MainWindow
             UpdateSelBars();
             UpdateRuntimeAll();
             UpdateRuntimeFilterCounts();
-            BuildRuntimeDllCard();
             _runtimeBuilt = true;
         }
         catch (Exception ex)
@@ -211,114 +204,6 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Горизонтальная 4-чиповая полоса «Диагностика ошибок игр (DLL)» под строкой поиска: статус и действие в 1 клик.</summary>
-    private void BuildRuntimeDllCard()
-    {
-        if (RuntimeDllList == null) return;
-        RuntimeDllList.Children.Clear();
-
-        var hints = DllDiagnostics.CommonErrors();
-        for (int i = 0; i < hints.Count; i++)
-        {
-            var hint = hints[i];
-            AppItem? target = _runtimeAll.FirstOrDefault(a =>
-                string.Equals(a.name, hint.TargetAppName, StringComparison.OrdinalIgnoreCase))
-                ?? DllDiagnostics.ResolveRuntime(hint.ExampleQuery, _runtimeAll);
-
-            bool hasCatalog = target != null;
-            bool isInst = hasCatalog && _runtimeInstalled.Contains(target!.name);
-            bool canAuto = hasCatalog && !isInst && _wingetOk && !string.IsNullOrEmpty(target!.winget);
-
-            var chip = new Border
-            {
-                Background = B("Panel"),
-                BorderBrush = B("Line"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(10, 7, 10, 7),
-                Margin = new Thickness(0, 0, i < hints.Count - 1 ? 8 : 0, 0),
-                Cursor = hasCatalog ? Cursors.Hand : null,
-                ToolTip = hasCatalog
-                    ? $"{hint.ErrorLabel} — {target!.name} ({(isInst ? "установлен" : "отсутствует")}). Нажмите, чтобы перейти к компоненту."
-                    : $"{hint.ErrorLabel} — {hint.TargetAppName}"
-            };
-            chip.MouseEnter += (_, _) => chip.Background = B("CardHover");
-            chip.MouseLeave += (_, _) => chip.Background = B("Panel");
-
-            var stack = new StackPanel();
-            var top = new DockPanel();
-            var dot = new TextBlock
-            {
-                Text = "●",
-                FontSize = 11,
-                Foreground = hasCatalog ? B(isInst ? "Ok" : "Warn") : B("Sub"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 0, 0, 0)
-            };
-            DockPanel.SetDock(dot, Dock.Right);
-            top.Children.Add(dot);
-
-            top.Children.Add(new TextBlock
-            {
-                Text = hint.ExampleQuery,
-                FontFamily = MonoFont,
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            stack.Children.Add(top);
-
-            var bottom = new DockPanel { Margin = new Thickness(0, 3, 0, 0) };
-            Button? instBtn = null;
-            if (canAuto)
-            {
-                var capturedTarget = target!;
-                instBtn = new Button
-                {
-                    Content = "Поставить",
-                    Style = (Style)FindResource("Link"),
-                    FontSize = 12,
-                    FontWeight = FontWeights.SemiBold,
-                    Padding = new Thickness(0),
-                    Margin = new Thickness(6, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = $"Установить {capturedTarget.name}"
-                };
-                instBtn.Click += (_, e) =>
-                {
-                    e.Handled = true;
-                    Fire(() => InstallRuntimeFromHintAsync(capturedTarget, instBtn), "Компоненты");
-                };
-                DockPanel.SetDock(instBtn, Dock.Right);
-                bottom.Children.Add(instBtn);
-            }
-            bottom.Children.Add(new TextBlock
-            {
-                Text = hasCatalog ? target!.name : hint.TargetAppName,
-                FontSize = 12,
-                Foreground = B("Sub"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            stack.Children.Add(bottom);
-
-            if (hasCatalog)
-            {
-                var capturedTarget = target!;
-                chip.MouseLeftButtonUp += (_, e) =>
-                {
-                    if (instBtn != null && e.OriginalSource is DependencyObject d && IsInside(d, instBtn)) return;
-                    ShowRuntimeItem(capturedTarget);
-                };
-            }
-
-            chip.Child = stack;
-            RuntimeDllList.Children.Add(chip);
-        }
-    }
-
     /// <summary>Строка компонента в табличном контейнере с приоритетом полного названия.</summary>
     private Border BuildRuntimeRow(AppItem a, bool isInst)
     {
@@ -377,113 +262,6 @@ public partial class MainWindow
         }
     }
 
-    private Border? FindRuntimeRow(AppItem target)
-    {
-        foreach (var (_, _, _, stack) in _runtimeGroups)
-        {
-            foreach (UIElement child in stack.Children)
-            {
-                if (child is Border row && row.Tag is AppItem a &&
-                    string.Equals(a.name, target.name, StringComparison.OrdinalIgnoreCase))
-                    return row;
-            }
-        }
-        return null;
-    }
-
-    /// <summary>Сбрасывает фильтр при необходимости, прокручивает к нужному компоненту и подсвечивает его строку.</summary>
-    private void ShowRuntimeItem(AppItem target)
-    {
-        var row = FindRuntimeRow(target);
-        if (row == null) return;
-
-        if (row.Visibility != Visibility.Visible)
-        {
-            if (RuntimeSearch != null && RuntimeSearch.Text.Length > 0)
-                RuntimeSearch.Text = "";
-            if (RuntimeFilterAll != null && RuntimeFilterAll.IsChecked != true)
-                RuntimeFilterAll.IsChecked = true;
-            FilterRuntime();
-        }
-
-        RuntimeList.UpdateLayout();
-        Highlight(row);
-    }
-
-    private async Task InstallRuntimeFromHintAsync(AppItem target, Button triggerBtn)
-    {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
-        if (BlockedByWinInstall("Установите компонент")) return;
-        if (_runtimeInstalled.Contains(target.name))
-        {
-            UpdateRuntimeFilterCounts();
-            FilterRuntime();
-            BuildRuntimeDllCard();
-            ShowRuntimeItem(target);
-            return;
-        }
-
-        if (!App.IsAdmin)
-        {
-            triggerBtn.IsEnabled = false;
-            triggerBtn.Content = "Устанавливаю…";
-            var jr = await RunElevatedJobAsync(new ElevatedJob { InstallApps = new() { target.name } }, $"Устанавливаю {target.name}…");
-            if (jr == null)
-            {
-                triggerBtn.IsEnabled = true;
-                triggerBtn.Content = "Установить";
-                return;
-            }
-            if (jr.Installed > 0)
-            {
-                _runtimeInstalled.Add(target.name);
-                _runtimeBuilt = false;
-                await BuildRuntimeAsync();
-                SetStatus($"{target.name} установлен");
-                ShowRuntimeItem(target);
-            }
-            else
-            {
-                triggerBtn.IsEnabled = true;
-                triggerBtn.Content = "Установить";
-                Info(string.IsNullOrEmpty(jr.Message) ? "Не получилось установить компонент." : jr.Message);
-            }
-            return;
-        }
-
-        triggerBtn.IsEnabled = false;
-        triggerBtn.Content = "Устанавливаю…";
-        (bool Ok, string? Message) r = (false, "");
-        QueueStart("Установка", new[] { target.name }, card: false);
-        QueueSet(0, QState.Now);
-        bool ran = await Busy($"Устанавливаю {target.name}…", () => r = Apps.Install(target));
-        if (ran) QueueSet(0, r.Ok ? QState.Done : QState.Fail, r.Ok ? null : r.Message);
-        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-        QueueFinish();
-
-        if (!ran)
-        {
-            triggerBtn.IsEnabled = true;
-            triggerBtn.Content = "Установить";
-            return;
-        }
-
-        if (r.Ok)
-        {
-            _runtimeInstalled.Add(target.name);
-            _runtimeBuilt = false;
-            await BuildRuntimeAsync();
-            SetStatus($"{target.name} установлен");
-            ShowRuntimeItem(target);
-        }
-        else
-        {
-            triggerBtn.IsEnabled = true;
-            triggerBtn.Content = "Установить";
-            Info(string.IsNullOrEmpty(r.Message) ? "Не получилось установить компонент." : r.Message);
-        }
-    }
-
     /// <summary>Удаление установленного компонента (после предупреждения) и обновление его строки.</summary>
     private async Task RemoveRuntimeAsync(AppItem a, Border row)
     {
@@ -519,7 +297,6 @@ public partial class MainWindow
         UpdateRuntimeAll();
         UpdateRuntimeFilterCounts();
         FilterRuntime();
-        BuildRuntimeDllCard();
         if (r.Ok) SetStatus(still ? $"{a.name} не удалён" : $"{a.name} удалён");
     }
 

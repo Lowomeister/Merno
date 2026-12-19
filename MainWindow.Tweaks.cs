@@ -17,7 +17,8 @@ namespace Merno;
 public partial class MainWindow
 {
     private readonly HashSet<string> _tweakSel = new();
-    private readonly List<(string Cat, TextBlock Count, TextBlock Jump, List<Tweak> Items)> _tweakCats = new();
+    private bool _tweakBatchGuard;
+    private readonly List<(string Cat, TextBlock Count, List<Tweak> Items)> _tweakCats = new();
     private readonly Dictionary<string, (Border Surface, StackPanel Stack)> _tweakCatSurfaces = new();
 
     /// <summary>Единый контейнер групповой таблицы (GroupedSurface): 1px рамка, скругление 8px, 1 колонка во всю ширину.</summary>
@@ -63,10 +64,21 @@ public partial class MainWindow
         foreach (var rb in new[] { TweakFilterAll, TweakFilterChanged, TweakFilterRisk }) rb.Checked += (_, _) => FilterTweaks();
         NarrowToolbar(TweakFilter, searchMin: 220);
         BtnApply.Click += (_, _) => Fire(ApplyTweaksAsync, "Применение настроек");
-        BtnResetSel.Click += (_, _) => { foreach (var (id, cb) in _tweakChecks) if (cb.IsEnabled) cb.IsChecked = TweakOn(id); };
+        BtnResetSel.Click += (_, _) =>
+        {
+            _tweakBatchGuard = true;
+            try
+            {
+                foreach (var (id, cb) in _tweakChecks)
+                    if (cb.IsEnabled) cb.IsChecked = TweakOn(id);
+            }
+            finally { _tweakBatchGuard = false; }
+            UpdateCount();
+        };
         TweakRollbackLink.Click += (_, _) => NavRollback.IsChecked = true;
         SetOwn(BtnApply, false);
         UpdatePresetButtons();
+        InitTweaksPreview();
     }
 
     // ---------- общее для страниц-списков ----------
@@ -364,8 +376,7 @@ public partial class MainWindow
             _adviceGameTodo = chosen ? new() : _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && state.TryGetValue(t.Id, out var value) && value.ok && !value.applied).Select(t => t.Id).ToList();
             RenderCheckAdvice();
         }
-        TweakList.Children.Clear(); _tweakChecks.Clear(); _tweakRows.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); _tweakCatSurfaces.Clear();
-        TweakJump.Children.Clear();
+        TweakList.Children.Clear(); _tweakChecks.Clear(); _tweakRows.Clear(); _tweakRowBars.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); _tweakCatSurfaces.Clear();
         bool first = true;
         foreach (var cat in Catalog.Categories)
         {
@@ -373,10 +384,7 @@ public partial class MainWindow
             if (items.Count == 0) continue;
             var (head, cnt) = ListHeader(cat, first); first = false;
             TweakList.Children.Add(head); _catHeaders[cat] = head;
-            var jump = SideJump(cat, head, out var jr);
-            TweakJump.Children.Add(jump);
-            head.Tag = jump;   // ссылка прячется вместе с заголовком, когда фильтр не оставил строк
-            _tweakCats.Add((cat, cnt, jr, items));
+            _tweakCats.Add((cat, cnt, items));
             var surface = MakeGroupedSurface(out var stack);
             _tweakCatSurfaces[cat] = (surface, stack);
             foreach (var t in items) stack.Children.Add(TweakRow(t, state[t.Id].ok, state[t.Id].applied));
@@ -385,11 +393,12 @@ public partial class MainWindow
         }
         FilterTweaks();
         UpdateCount();
+        SyncTweakPreviewAfterBuild();
         }
         catch (Exception ex)
         {
             Log.Warn("Список настроек: " + ex.Message); Log.Skip(ex.ToString());
-            if (gen == _genTweaks) { _tweakChecks.Clear(); _tweakRows.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); ShowError(TweakList, "Не получилось загрузить настройки.", BuildTweaksAsync); }
+            if (gen == _genTweaks) { _tweakChecks.Clear(); _tweakRows.Clear(); _tweakRowBars.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); ShowError(TweakList, "Не получилось загрузить настройки.", BuildTweaksAsync); }
         }
     }
 
@@ -435,7 +444,14 @@ public partial class MainWindow
             IsChecked = keep ? !applied : applied,
             ToolTip = applied && !t.CanRevert ? "Уже сделано. Отменить кнопкой нельзя" : null
         };
-        void Changed() { if (cb.IsChecked != applied) _tweakSel.Add(t.Id); else _tweakSel.Remove(t.Id); SyncTweakToFirstRun(t.Id, cb.IsChecked == true); UpdateCount(); }
+        void Changed()
+        {
+            if (cb.IsChecked != applied) _tweakSel.Add(t.Id); else _tweakSel.Remove(t.Id);
+            SyncTweakToFirstRun(t.Id, cb.IsChecked == true);
+            if (_tweakBatchGuard) return;
+            UpdateCount();
+            OnTweakRowToggled(t.Id, cb.IsChecked == true);
+        }
         cb.Checked += (_, _) => Changed();
         cb.Unchecked += (_, _) => Changed();
 
@@ -457,6 +473,32 @@ public partial class MainWindow
         string? rowTip = tipParts.Count > 0 ? string.Join("\n\n", tipParts) : null;
 
         var row = CompactSelRow(cb, left, icon: null, rightMeta: rightTag, more: more, minHeight: 42, rowTip: rowTip);
+        if (row.Child is Grid rowGrid)
+        {
+            var accentBar = new Border
+            {
+                Width = 3,
+                Height = 20,
+                CornerRadius = new CornerRadius(1.5),
+                Background = B("Accent"),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(-11, 0, 0, 0),
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
+            Grid.SetColumn(accentBar, 0);
+            rowGrid.Children.Add(accentBar);
+            _tweakRowBars[t.Id] = accentBar;
+        }
+        row.MouseEnter += (_, _) => OnTweakRowMouseEnter(t.Id);
+        row.MouseLeave += (_, _) => OnTweakRowMouseLeave(t.Id);
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            if (cb.IsEnabled) return;
+            if (e.OriginalSource is DependencyObject d && (IsInside(d, cb) || IsInside(d, more))) return;
+            PinTweakPreview(t.Id, showAfter: applied);
+        };
         if (!ok) row.Opacity = 0.5;
         _tweakChecks[t.Id] = cb; _tweakRows[t.Id] = row;
         return row;
@@ -479,8 +521,13 @@ public partial class MainWindow
     {
         var (on, off) = Pending();
         int n = on.Count + off.Count;
-        TweakCount.Text = n == 0 ? "" : $"Отмечено: {n}";
-        TweakSelDock.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        TweakCount.Text = n == 0
+            ? "Галочка — состояние настройки. Отметьте нужное и примените."
+            : string.Join(" · ", new[]
+            {
+                on.Count > 0 ? $"включить: {on.Count}" : null,
+                off.Count > 0 ? $"выключить: {off.Count}" : null
+            }.Where(x => x != null));
         TweakRebootNote.Visibility = on.Concat(off).Any(t => t.Reboot) ? Visibility.Visible : Visibility.Collapsed;
         TweakOptions.Visibility = on.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         BtnApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
@@ -488,21 +535,20 @@ public partial class MainWindow
         SetOwn(BtnApply, n > 0);
         BtnResetSel.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        foreach (var (_, cnt, jr, items) in _tweakCats)
+        foreach (var (_, cnt, items) in _tweakCats)
         {
             int applied = items.Count(t => _state.TryGetValue(t.Id, out var st) && st.applied);
             int sel = items.Count(t => _tweakSel.Contains(t.Id));
             cnt.Inlines.Clear();
             cnt.Inlines.Add(new Run($"{applied} ИЗ {items.Count}"));
             if (sel > 0) cnt.Inlines.Add(new Run($"  ·  ИЗМЕНЕНО {sel}") { Foreground = B("Accent") });
-            jr.Text = $"{applied}/{items.Count}";
-            jr.Foreground = sel > 0 ? B("Accent") : B("Sub");
         }
         TweakFilterAll.Content = $"Все · {_tweakRows.Count}";
         TweakFilterChanged.Content = n > 0 ? $"Изменено · {n}" : "Изменено";
         TweakFilterRisk.Content = $"Осторожно · {_tweaks.Count(t => t.Risk >= 1 && _tweakRows.ContainsKey(t.Id))}";
         if (n == 0 && TweakFilterChanged.IsChecked == true) TweakFilterAll.IsChecked = true;
         UpdatePresetButtons();
+        RefreshTweakPreviewMeta();
     }
 
     private bool TweakOn(string id) => _state.TryGetValue(id, out var st) && st.applied;
@@ -610,8 +656,14 @@ public partial class MainWindow
     /// <summary>Набор отмечает свои выключенные настройки; уже отмеченное не снимается.</summary>
     private void SetPreset(IEnumerable<string> ids)
     {
-        foreach (var id in ids)
-            if (_tweakChecks.TryGetValue(id, out var cb) && cb.IsEnabled && !TweakOn(id)) cb.IsChecked = true;
+        _tweakBatchGuard = true;
+        try
+        {
+            foreach (var id in ids)
+                if (_tweakChecks.TryGetValue(id, out var cb) && cb.IsEnabled && !TweakOn(id)) cb.IsChecked = true;
+        }
+        finally { _tweakBatchGuard = false; }
+        UpdateCount();
     }
 
     /// <summary>Поиск + фильтр «Все / Отмечено / Осторожно». Пустые разделы прячутся вместе со ссылкой в «Разделах».</summary>
@@ -632,13 +684,13 @@ public partial class MainWindow
         {
             bool any = _tweaks.Any(t => t.Cat == cat && _tweakRows.TryGetValue(t.Id, out var r) && r.Visibility == Visibility.Visible);
             h.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
-            if (h.Tag is FrameworkElement jump) jump.Visibility = h.Visibility;
             if (_tweakCatSurfaces.TryGetValue(cat, out var grp))
             {
                 grp.Surface.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
                 if (any) UpdateGroupDividers(grp.Stack);
             }
         }
+        SyncTweakPreviewAfterFilter();
     }
 
     private void SavePreset()

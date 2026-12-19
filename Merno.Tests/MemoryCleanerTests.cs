@@ -200,4 +200,190 @@ public class MemoryCleanerTests
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
+
+    [Fact]
+    public void RamLastCleanFields_PersistInAppSettingsAndUserUiSettings()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "merno-test-ram-last-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            string sysPath = Path.Combine(root, "settings.json");
+            string userPath = Path.Combine(root, "ui-settings.json");
+            var cleanUtc = new DateTime(2026, 12, 19, 11, 25, 0, DateTimeKind.Utc);
+            long freedBytes = 512L * 1024 * 1024;
+
+            var sys = new AppSettings
+            {
+                RamLastCleanUtc = cleanUtc,
+                RamLastCleanFreedBytes = freedBytes,
+                RamLastCleanAuto = true,
+                UiUpdatedUtc = new DateTime(2026, 12, 19, 11, 26, 0, DateTimeKind.Utc)
+            };
+            sys.SaveTo(sysPath);
+
+            var loadedSys = AppSettings.LoadFrom(sysPath, warning: m => throw new Exception(m));
+            Assert.Equal(cleanUtc, loadedSys.RamLastCleanUtc);
+            Assert.Equal(freedBytes, loadedSys.RamLastCleanFreedBytes);
+            Assert.True(loadedSys.RamLastCleanAuto);
+
+            var newerCleanUtc = new DateTime(2026, 12, 19, 14, 10, 0, DateTimeKind.Utc);
+            long newerFreedBytes = 256L * 1024 * 1024;
+            var user = new AppSettings
+            {
+                RamLastCleanUtc = newerCleanUtc,
+                RamLastCleanFreedBytes = newerFreedBytes,
+                RamLastCleanAuto = false,
+                UiUpdatedUtc = new DateTime(2026, 12, 19, 14, 11, 0, DateTimeKind.Utc)
+            };
+            user.SaveUserTo(userPath);
+
+            var merged = AppSettings.LoadMerged(sysPath, userPath, isPrivileged: false, warning: m => throw new Exception(m));
+            Assert.Equal(newerCleanUtc, merged.RamLastCleanUtc);
+            Assert.Equal(newerFreedBytes, merged.RamLastCleanFreedBytes);
+            Assert.False(merged.RamLastCleanAuto);
+        }
+        finally { try { Directory.Delete(root, true); } catch { } }
+    }
+
+    [Fact]
+    public void FormatLastCleanStatus_NeverCleanedAndDateBuckets()
+    {
+        var nowLocal = new DateTime(2026, 12, 19, 15, 30, 0, DateTimeKind.Local);
+        long freed = 128L * 1024 * 1024;
+        string expectedFreed = Sh.Size(freed);
+
+        // Never cleaned
+        string never = MemoryCleaner.FormatLastCleanStatus(
+            default, 0, false, nowLocal, autoEnabled: false, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: default);
+        Assert.Equal("Последняя очистка: ещё не выполнялась", never);
+
+        // Today, manual, freed > 0
+        var todayLocal = new DateTime(2026, 12, 19, 14, 5, 0, DateTimeKind.Local);
+        string todayManual = MemoryCleaner.FormatLastCleanStatus(
+            todayLocal.ToUniversalTime(), freed, wasAuto: false, nowLocal,
+            autoEnabled: false, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: default);
+        Assert.Equal($"Последняя очистка: 14:05 (вручную · −{expectedFreed})", todayManual);
+
+        // DateTimeKind.Unspecified treated as UTC
+        var unspecifiedUtc = DateTime.SpecifyKind(todayLocal.ToUniversalTime(), DateTimeKind.Unspecified);
+        string fromUnspecified = MemoryCleaner.FormatLastCleanStatus(
+            unspecifiedUtc, freed, wasAuto: false, nowLocal,
+            autoEnabled: false, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: default);
+        Assert.Equal(todayManual, fromUnspecified);
+
+        // Yesterday, auto, freed == 0
+        var yesterdayLocal = new DateTime(2026, 12, 18, 22, 40, 0, DateTimeKind.Local);
+        string yesterdayAutoZero = MemoryCleaner.FormatLastCleanStatus(
+            yesterdayLocal.ToUniversalTime(), 0, wasAuto: true, nowLocal,
+            autoEnabled: false, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: default);
+        Assert.Equal("Последняя очистка: вчера в 22:40 (авто · без изменений)", yesterdayAutoZero);
+
+        // Older date, auto, freed > 0
+        var olderLocal = new DateTime(2026, 12, 5, 8, 9, 0, DateTimeKind.Local);
+        string olderAuto = MemoryCleaner.FormatLastCleanStatus(
+            olderLocal.ToUniversalTime(), freed, wasAuto: true, nowLocal,
+            autoEnabled: false, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: default);
+        Assert.Equal($"Последняя очистка: 05.12 в 08:09 (авто · −{expectedFreed})", olderAuto);
+    }
+
+    [Fact]
+    public void FormatLastCleanStatus_AppendsNextScheduleOnlyWhenEligible()
+    {
+        var nowLocal = new DateTime(2026, 12, 19, 15, 30, 0, DateTimeKind.Local);
+        var nowUtc = nowLocal.ToUniversalTime();
+        var lastUtc = new DateTime(2026, 12, 19, 15, 0, 0, DateTimeKind.Local).ToUniversalTime();
+
+        // Interval only: 14m 10s remaining -> exact clock time 15:44 + ceiling to 15 min
+        var base15 = nowUtc.AddMinutes(-15).AddSeconds(-50);
+        string withCountdown = MemoryCleaner.FormatLastCleanStatus(
+            lastUtc, 0, wasAuto: true, nowLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: base15);
+        Assert.Equal("Последняя очистка: 15:00 (авто · без изменений) · следующая в 15:44 (через ~15 мин)", withCountdown);
+
+        // Interval only: <= 1 min remaining -> "скоро (в HH:mm)"
+        var baseSoon = nowUtc.AddMinutes(-29);
+        string soon = MemoryCleaner.FormatLastCleanStatus(
+            default, 0, wasAuto: false, nowLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: baseSoon);
+        Assert.Equal("Последняя очистка: ещё не выполнялась · следующая скоро (в 15:31)", soon);
+
+        // Interval only: overdue (remaining < 0) -> "скоро (в HH:mm)"
+        var baseOverdue = nowUtc.AddMinutes(-45);
+        string overdue = MemoryCleaner.FormatLastCleanStatus(
+            lastUtc, 0, wasAuto: true, nowLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: baseOverdue);
+        Assert.Equal("Последняя очистка: 15:00 (авто · без изменений) · следующая скоро (в 15:15)", overdue);
+
+        // Interval only: default intervalBaseUtc uses nowLocal
+        string defaultBase = MemoryCleaner.FormatLastCleanStatus(
+            default, 0, wasAuto: false, nowLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: default);
+        Assert.Equal("Последняя очистка: ещё не выполнялась · следующая в 16:00 (через ~30 мин)", defaultBase);
+
+        // Interval only: Unspecified intervalBaseUtc treated as UTC
+        var baseUnspecified = DateTime.SpecifyKind(base15, DateTimeKind.Unspecified);
+        string fromUnspecifiedBase = MemoryCleaner.FormatLastCleanStatus(
+            lastUtc, 0, wasAuto: true, nowLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: baseUnspecified);
+        Assert.Equal(withCountdown, fromUnspecifiedBase);
+
+        // Interval only: midnight crossing -> "завтра в HH:mm (через ~N мин)"
+        var lateLocal = new DateTime(2026, 12, 19, 23, 45, 0, DateTimeKind.Local);
+        var lateUtc = lateLocal.ToUniversalTime();
+        string midnight = MemoryCleaner.FormatLastCleanStatus(
+            default, 0, wasAuto: false, lateLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: lateUtc);
+        Assert.Equal("Последняя очистка: ещё не выполнялась · следующая завтра в 00:15 (через ~30 мин)", midnight);
+
+        // Interval only: midnight crossing with <= 1 min -> "скоро (завтра в HH:mm)" without double "в"
+        var justBeforeMidnightLocal = new DateTime(2026, 12, 19, 23, 59, 30, DateTimeKind.Local);
+        var justBeforeMidnightBaseUtc = justBeforeMidnightLocal.ToUniversalTime().AddMinutes(-29).AddSeconds(-30);
+        string midnightSoon = MemoryCleaner.FormatLastCleanStatus(
+            default, 0, wasAuto: false, justBeforeMidnightLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: justBeforeMidnightBaseUtc);
+        Assert.Equal("Последняя очистка: ещё не выполнялась · следующая скоро (завтра в 00:00)", midnightSoon);
+
+        // Threshold only: interval off, threshold on
+        string thresholdOnly = MemoryCleaner.FormatLastCleanStatus(
+            lastUtc, 0, wasAuto: true, nowLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 0, intervalBaseUtc: base15, thresholdPercent: 70);
+        Assert.Equal("Последняя очистка: 15:00 (авто · без изменений) · следующая при загрузке ≥ 70%", thresholdOnly);
+
+        // Interval + threshold
+        string intervalAndThreshold = MemoryCleaner.FormatLastCleanStatus(
+            lastUtc, 0, wasAuto: true, nowLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: base15, thresholdPercent: 70);
+        Assert.Equal("Последняя очистка: 15:00 (авто · без изменений) · следующая в 15:44 (через ~15 мин) или при ≥ 70%", intervalAndThreshold);
+
+        // Interval + threshold with <= 1 min
+        string soonAndThreshold = MemoryCleaner.FormatLastCleanStatus(
+            default, 0, wasAuto: false, nowLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: baseSoon, thresholdPercent: 80);
+        Assert.Equal("Последняя очистка: ещё не выполнялась · следующая скоро (в 15:31) или при ≥ 80%", soonAndThreshold);
+
+        // Interval + threshold across midnight
+        string midnightAndThreshold = MemoryCleaner.FormatLastCleanStatus(
+            default, 0, wasAuto: false, lateLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: lateUtc, thresholdPercent: 80);
+        Assert.Equal("Последняя очистка: ещё не выполнялась · следующая завтра в 00:15 (через ~30 мин) или при ≥ 80%", midnightAndThreshold);
+
+        // Not eligible: autoEnabled == false (no suffix even with interval + threshold)
+        string autoOff = MemoryCleaner.FormatLastCleanStatus(
+            lastUtc, 0, wasAuto: true, nowLocal,
+            autoEnabled: false, isAdmin: true, intervalMinutes: 30, intervalBaseUtc: base15, thresholdPercent: 70);
+        Assert.Equal("Последняя очистка: 15:00 (авто · без изменений)", autoOff);
+
+        // Not eligible: isAdmin == false (no suffix even with interval + threshold)
+        string nonAdmin = MemoryCleaner.FormatLastCleanStatus(
+            lastUtc, 0, wasAuto: true, nowLocal,
+            autoEnabled: true, isAdmin: false, intervalMinutes: 30, intervalBaseUtc: base15, thresholdPercent: 70);
+        Assert.Equal("Последняя очистка: 15:00 (авто · без изменений)", nonAdmin);
+
+        // Not eligible: intervalMinutes == 0 and thresholdPercent == 0
+        string bothOff = MemoryCleaner.FormatLastCleanStatus(
+            lastUtc, 0, wasAuto: true, nowLocal,
+            autoEnabled: true, isAdmin: true, intervalMinutes: 0, intervalBaseUtc: base15, thresholdPercent: 0);
+        Assert.Equal("Последняя очистка: 15:00 (авто · без изменений)", bothOff);
+    }
 }
