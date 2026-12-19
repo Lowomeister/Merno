@@ -493,7 +493,14 @@ public partial class MainWindow
         if (!await ConfirmCloseRunningAsync(a)) return;
         (bool Ok, string? Message) r = (false, null);
         bool still = true;
-        if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); })) return;
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(new[] { a.name }), $"Удаляю {a.name} с правами администратора…", returnOnPartialFailure: true);
+            if (jr == null) return;
+            r = (jr.Ok && jr.Removed > 0, jr.Message);
+            await Task.Run(() => { still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); });
+        }
+        else if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); })) return;
         if (!r.Ok) Warn(string.IsNullOrEmpty(r.Message) ? "Не получилось удалить компонент. Попробуйте ещё раз." : r.Message);
         // обновляем только эту строку
         if (!still)

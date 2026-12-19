@@ -363,7 +363,7 @@ public partial class MainWindow
                         if (!await ConfirmCloseProcessesAsync(Uninstall.RunningFor(item), aName)) return;
                         if (!App.IsAdmin)
                         {
-                            var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { aName } }, $"Удаляю {aName} с правами администратора…", returnOnPartialFailure: true);
+                            var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(new[] { aName }), $"Удаляю {aName} с правами администратора…", returnOnPartialFailure: true);
                             if (jr == null) return;
                             InvalidateProgramCaches();
                             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);

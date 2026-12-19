@@ -196,6 +196,8 @@ public partial class MainWindow
             {
                 wg = Apps.WingetAvailable();
                 if (wg) all = Apps.Updates();
+                // Значки обновлений на «Главной» тоже ищутся в списке установленного (и среди Appx).
+                if (Uninstall.TryGetCachedList() == null) Uninstall.List();
             });
             _homeWingetAvailable = wg;
             _homeUpdCheckedOnce = true;

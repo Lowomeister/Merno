@@ -36,6 +36,7 @@ public class ElevationTests
             Clean = new() { "tmp_user" },
             InstallApps = new() { "Google Chrome" },
             UninstallApps = new() { "Old App" },
+            CloseAppsBeforeUninstall = true,
             InstallDriverUpdates = true,
             MuteGpuSound = true,
             WindowsUpdates = true,
@@ -62,6 +63,7 @@ public class ElevationTests
         Assert.Equal(job.Clean, copy.Clean);
         Assert.Equal(job.InstallApps, copy.InstallApps);
         Assert.Equal(job.UninstallApps, copy.UninstallApps);
+        Assert.True(copy.CloseAppsBeforeUninstall);
         Assert.Equal(job.WindowsUpdateIds, copy.WindowsUpdateIds);
         Assert.Equal(job.HideMenu, copy.HideMenu);
         Assert.Equal(job.HideMenuItems, copy.HideMenuItems);

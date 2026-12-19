@@ -1746,28 +1746,33 @@ public static class Apps
         return (await resp.Content.ReadAsStringAsync(), resp.RequestMessage?.RequestUri);
     }
 
-    static async Task<byte[]?> FetchBestWebIconPngAsync(string site)
+    /// <summary>Куда идти за значком сайта: для github.com/<владелец> — аватар владельца, для остальных —
+    /// обычные favicon-сервисы (поддомены вроде cli.github.com не являются страницами репозитория).</summary>
+    internal static List<string> IconCandidateUrls(string site)
     {
-        if (!Uri.TryCreate(site, UriKind.Absolute, out var uri)) return null;
         var candidates = new List<string>();
+        if (!Uri.TryCreate(site, UriKind.Absolute, out var uri)) return candidates;
 
         if (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
-            uri.Host.EndsWith(".github.com", StringComparison.OrdinalIgnoreCase))
+            uri.Host.Equals("www.github.com", StringComparison.OrdinalIgnoreCase))
         {
             var owner = uri.AbsolutePath.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
             if (!string.IsNullOrEmpty(owner) && owner is not ("sponsors" or "orgs" or "topics" or "explore" or "features" or "apps" or "marketplace"))
                 candidates.Add($"https://github.com/{Uri.EscapeDataString(owner)}.png?size=128");
-            else
-                return null;
         }
-        else
+        if (candidates.Count == 0)
         {
             candidates.Add("https://www.google.com/s2/favicons?sz=128&domain_url=" + Uri.EscapeDataString(site));
             candidates.Add("https://icon.horse/icon/" + Uri.EscapeDataString(uri.Host));
             candidates.Add("https://icons.duckduckgo.com/ip3/" + Uri.EscapeDataString(uri.Host) + ".ico");
         }
+        return candidates;
+    }
 
-        foreach (var url in candidates)
+    static async Task<byte[]?> FetchBestWebIconPngAsync(string site)
+    {
+        if (!Uri.TryCreate(site, UriKind.Absolute, out var uri)) return null;
+        foreach (var url in IconCandidateUrls(site))
         {
             try
             {

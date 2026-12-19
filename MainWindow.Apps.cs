@@ -491,9 +491,10 @@ public partial class MainWindow
             AppUpdList.Children.Clear();
             _updCurrent = new();
             List<Apps.WingetUpdate>? all = !forceRefresh ? _updLast : null;
-            // не запускаем полный PowerShell Get-AppxPackage (Uninstall.List) только ради значков обновлений:
-            // берём уже готовый список, если есть, а для остальных UpdateRowIcon найдёт значок в кэше реестра Uninstall
+            // Значки обновлений сверяются с установленными программами и пакетами Appx: берём уже готовый
+            // список, а если его нет — загружаем в фоне, чтобы не оставлять обновления без значков.
             List<InstalledApp>? installed = _unLoaded ? _unApps : Uninstall.TryGetCachedList();
+            if (installed == null) installed = await Task.Run(() => Uninstall.List());
             if (all == null)
             {
                 AppUpdSub.Text = "Проверяю обновления…";
@@ -1140,7 +1141,7 @@ public partial class MainWindow
                 if (!App.IsAdmin)
                 {
                     del.IsEnabled = false; del.Content = "Удаляю…";
-                    var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { a.name } }, $"Удаляю {a.name}…", returnOnPartialFailure: true);
+                    var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(new[] { a.name }), $"Удаляю {a.name}…", returnOnPartialFailure: true);
                     if (jr == null) { del.IsEnabled = true; del.Content = "Удалить"; return; }
                     // Для одного выбранного приложения частичный успех — это всё ещё неудача:
                     // helper вернёт Ok=false, если хоть один совпавший пакет/запись удалить не получилось.

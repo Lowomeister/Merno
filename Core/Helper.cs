@@ -7,6 +7,8 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Windows;
 using System.Windows.Interop;
@@ -179,6 +181,24 @@ internal static class Helper
         return true;
     }
 
+    /// <summary>
+    /// Права на именованный канал helper-процесса. Канал создаёт повышенный Merno: без явного дескриптора
+    /// безопасности Windows даёт каналу высокую метку целостности, и обычный helper (средняя целостность,
+    /// запуск из Проводника) не может подключиться. С явным PipeSecurity канал получает среднюю метку;
+    /// доступ разрешён текущему пользователю и его обычному токену из Проводника. Имя канала — случайный GUID.
+    /// </summary>
+    internal static PipeSecurity CreateHelperPipeSecurity()
+    {
+        var security = new PipeSecurity();
+        using var identity = WindowsIdentity.GetCurrent();
+        if (identity.User != null)
+            security.AddAccessRule(new PipeAccessRule(identity.User, PipeAccessRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), PipeAccessRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), PipeAccessRights.ReadWrite, AccessControlType.Allow));
+        return security;
+    }
+
     private static bool ReadExact(Stream stream, byte[] buffer, int count, CancellationToken ct)
     {
         int offset = 0;
@@ -217,7 +237,15 @@ internal static class Helper
         if (IsInCooldown(Volatile.Read(ref _cooldownUntilTicks), DateTime.UtcNow.Ticks)) return false;
 
         string pipe = "Merno.Helper." + Guid.NewGuid().ToString("N");
-        var server = new NamedPipeServerStream(pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        var server = NamedPipeServerStreamAcl.Create(
+            pipe,
+            PipeDirection.InOut,
+            1,
+            PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous,
+            65536,
+            65536,
+            CreateHelperPipeSecurity());
         try
         {
             using var connectCts = new CancellationTokenSource(10_000);

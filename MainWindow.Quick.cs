@@ -238,7 +238,7 @@ public partial class MainWindow
         catch (Exception ex) { Log.Warn($"Не удалось открыть «{name}»: {ex.Message}"); SetStatus($"Не удалось открыть «{name}»"); }
     }
 
-    private sealed record QuickItem(string Name, string? Info, string Glyph, ImageSource? Img, string File, string? Args, (string Text, Action Act, string? Done)[] Menu);
+    private sealed record QuickItem(string Name, string? Info, string Glyph, ImageSource? Img, string File, string? Args, (string Text, Action Act, string? Done)[] Menu, bool PreferGlyph = false);
 
     private string? _quickCat;   // null = "Все", otherwise "Мои" / "Система" / "Инструменты" / "Параметры"
     private bool _quickUiWired;
@@ -301,7 +301,7 @@ public partial class MainWindow
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var icon = QuickIcon(it.Glyph, it.Img);
-        if (it.Img == null && !string.IsNullOrWhiteSpace(it.File))
+        if (!it.PreferGlyph && it.Img == null && !string.IsNullOrWhiteSpace(it.File))
         {
             var k = QuickKind(it.File);
             if (k is "file" or "web") LoadQuickTileIconAsync(icon, k, it.Name, it.File);
@@ -556,7 +556,7 @@ public partial class MainWindow
             {
                 var id = p.Id;
                 return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
-                    new (string, Action, string?)[] { ("Убрать из списка", () => _settings.QuickPanels = QuickChosen().Where(x => x != id).ToList(), $"Убрано из списка: «{p.Name}»") });
+                    new (string, Action, string?)[] { ("Убрать из списка", () => _settings.QuickPanels = QuickChosen().Where(x => x != id).ToList(), $"Убрано из списка: «{p.Name}»") }, PreferGlyph: true);
             }), showGroupHeaders);
         }
 
@@ -570,7 +570,7 @@ public partial class MainWindow
                 {
                     var id = p.Id;
                     return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
-                        new (string, Action, string?)[] { ("Добавить в список", () => _settings.QuickPanels = QuickChosen().Append(id).Distinct().ToList(), $"Добавлено в список: «{p.Name}»") });
+                        new (string, Action, string?)[] { ("Добавить в список", () => _settings.QuickPanels = QuickChosen().Append(id).Distinct().ToList(), $"Добавлено в список: «{p.Name}»") }, PreferGlyph: true);
                 }), showHeader: true);
             }
 

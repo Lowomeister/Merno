@@ -33,6 +33,9 @@ public sealed class ElevatedJob
     /// <summary>ID пакетов winget, найденных через поиск (только проверенный формат Publisher.Package, без Яндекса).</summary>
     public List<string> InstallWingetIds { get; set; } = new();
     public List<string> UninstallApps { get; set; } = new();
+    /// <summary>Перед удалением закрыть запущенные процессы удаляемых программ. Закрывает повышенный helper-процесс:
+    /// без прав администратора часть процессов (запущенных от администратора) закрыть нельзя.</summary>
+    public bool CloseAppsBeforeUninstall { get; set; }
     /// <summary>Appx package names (BuiltinApp.Pkgs) to remove via Uninstall.Remove after matching against Uninstall.List().</summary>
     public List<string> UninstallAppxPackages { get; set; } = new();
     public bool InstallStore { get; set; }
@@ -835,6 +838,27 @@ internal static class ElevatedJobRunner
             {
                 var catalog = job.UninstallApps.Count > 0 ? Apps.Load() : new List<AppItem>();
                 var installed = Uninstall.List();
+                bool closeRunningApps = job.CloseAppsBeforeUninstall;
+                bool TryCloseInstalled(InstalledApp target)
+                {
+                    if (!closeRunningApps) return true;
+                    ReportProgress("Закрываю " + target.Name + "…");
+                    var (closed, closeError) = Uninstall.CloseRunning(target);
+                    if (closed) return true;
+                    errors.Add(target.Name + ": " + closeError);
+                    RecordItem(target.Name, "Failed", closeError);
+                    return false;
+                }
+                bool TryCloseCatalog(AppItem target)
+                {
+                    if (!closeRunningApps) return true;
+                    ReportProgress("Закрываю " + target.name + "…");
+                    var (closed, closeError) = Uninstall.CloseRunning(target);
+                    if (closed) return true;
+                    errors.Add(target.name + ": " + closeError);
+                    RecordItem(target.name, "Failed", closeError);
+                    return false;
+                }
                 foreach (var name in job.UninstallApps.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     try
@@ -851,6 +875,7 @@ internal static class ElevatedJobRunner
                                 RecordItem(item.Name, "Skipped", "Другая учётная запись администратора");
                                 continue;
                             }
+                            if (!TryCloseInstalled(item)) continue;
                             ReportProgress("Удаляю " + item.Name + "…");
                             var (rok, rmessage) = Uninstall.Remove(item);
                             if (rok) { result.Removed++; RecordItem(item.Name, "Done"); }
@@ -860,6 +885,7 @@ internal static class ElevatedJobRunner
                         var app = catalog.FirstOrDefault(a => string.Equals(a.name, name, StringComparison.OrdinalIgnoreCase));
                         if (app != null)
                         {
+                            if (!TryCloseCatalog(app)) continue;
                             ReportProgress("Удаляю " + app.name + "…");
                             var (ok, message) = Apps.Uninstall(app);
                             if (ok) { result.Removed++; RecordItem(app.name, "Done"); }
@@ -886,6 +912,17 @@ internal static class ElevatedJobRunner
                                 RecordItem(name, "Skipped", "Другая учётная запись администратора");
                                 anyFailed = true; lastError = "Другая учётная запись администратора";
                                 continue;
+                            }
+                            if (closeRunningApps)
+                            {
+                                ReportProgress("Закрываю " + found.Name + "…");
+                                var (closed, closeError) = Uninstall.CloseRunning(found);
+                                if (!closed)
+                                {
+                                    errors.Add(found.Name + ": " + closeError);
+                                    anyFailed = true; lastError = closeError;
+                                    continue;
+                                }
                             }
                             ReportProgress("Удаляю " + found.Name + "…");
                             var (fok, fmessage) = Uninstall.Remove(found);

@@ -4,6 +4,7 @@
 #nullable enable
 
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
 
@@ -124,7 +125,115 @@ public static class Uninstall
         }
         var exe = FindAppExe(dir, name);
         if (exe != null) return exe;
+        // MSI часто не пишет DisplayIcon в «Программы и компоненты», но Windows Installer помнит
+        // значок продукта (ProductIcon): Node.js, Notepad++, Chrome, VirtualBox и другие.
+        var msiIcon = MsiProductIcon(cmd);
+        if (msiIcon != null) return msiIcon;
+        // У части MSI нет и ProductIcon (например, GitHub CLI) — ищем папку с именем программы
+        // в Program Files и берём значок её exe.
+        var namedExe = FindInstallDirExe(name);
+        if (namedExe != null) return namedExe;
         return cmd.Contains("MsiExec", StringComparison.OrdinalIgnoreCase) ? null : cmd;
+    }
+
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiGetProductInfoW(string productCode, string property, System.Text.StringBuilder valueBuf, ref uint cchValueBuf);
+
+    /// <summary>Значок MSI-продукта из Windows Installer по коду продукта в команде удаления.</summary>
+    static string? MsiProductIcon(string? cmd)
+    {
+        string? code = MsiProductCode(cmd);
+        if (code == null) return null;
+        try
+        {
+            uint length = 512;
+            var sb = new System.Text.StringBuilder((int)length);
+            uint rc = MsiGetProductInfoW(code, "ProductIcon", sb, ref length);
+            if (rc == 234)   // ERROR_MORE_DATA: length — нужный размер вместе с завершающим нулём
+            {
+                sb = new System.Text.StringBuilder((int)length + 1);
+                length = (uint)sb.Capacity;
+                rc = MsiGetProductInfoW(code, "ProductIcon", sb, ref length);
+            }
+            if (rc != 0) return null;
+            string icon = sb.ToString().Trim();
+            if (icon.Length == 0) return null;
+            icon = Environment.ExpandEnvironmentVariables(icon);
+            var (file, _) = FileIcons.Parse(icon);
+            return file != null && File.Exists(file) ? icon : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Код MSI-продукта из команды вида «MsiExec.exe /X{GUID}» или «MsiExec.exe /I{GUID}».</summary>
+    internal static string? MsiProductCode(string? cmd)
+    {
+        if (string.IsNullOrEmpty(cmd) || !IsMsiExec(cmd)) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(cmd,
+            @"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}");
+        return m.Success ? m.Value : null;
+    }
+
+    /// <summary>Ищет в Program Files папку с именем программы (например, «GitHub CLI» → gh.exe),
+    /// когда ни DisplayIcon, ни ProductIcon не заданы.</summary>
+    static string? FindInstallDirExe(string name)
+    {
+        static string Key(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        string key = Key(name ?? "");
+        if (key.Length < 3) return null;
+        var roots = new List<string>();
+        foreach (var folder in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 })
+        {
+            string r = Environment.GetFolderPath(folder);
+            if (!string.IsNullOrEmpty(r)) roots.Add(r);
+        }
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrEmpty(local)) roots.Add(Path.Combine(local, "Programs"));
+        var dirs = new List<(string Path, string Key)>();
+        foreach (var root in roots)
+        {
+            try
+            {
+                foreach (var dir in Directory.EnumerateDirectories(root))
+                {
+                    string dirName = Key(Path.GetFileName(dir));
+                    if (dirName.Length >= 3) dirs.Add((dir, dirName));
+                }
+            }
+            catch { }
+        }
+        // Сначала точное имя папки: иначе «GitHub CLI» находит стоящую рядом папку «Git» и её git-bash.exe.
+        foreach (var (dir, dirName) in dirs)
+            if (string.Equals(dirName, key, StringComparison.Ordinal))
+            {
+                var exe = FindAppExe(dir, name ?? "");
+                if (exe != null) return exe;
+            }
+        // Затем папка, имя которой — часть названия программы; exe сверяем по его версии,
+        // чтобы не принять чужую программу из похожей папки.
+        foreach (var (dir, dirName) in dirs)
+        {
+            if (dirName.Length < 5) continue;
+            if (!dirName.StartsWith(key, StringComparison.Ordinal) && !key.StartsWith(dirName, StringComparison.Ordinal)) continue;
+            var exe = FindAppExe(dir, name ?? "");
+            if (exe != null && ExecutableMatchesName(exe, key)) return exe;
+        }
+        return null;
+    }
+
+    static bool ExecutableMatchesName(string exe, string key)
+    {
+        try
+        {
+            var info = FileVersionInfo.GetVersionInfo(exe);
+            foreach (var raw in new[] { info.ProductName, info.FileDescription, info.OriginalFilename })
+            {
+                string norm = new string((raw ?? "").Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+                if (norm.Length >= 3 && (norm == key || key.Contains(norm) || norm.Contains(key))) return true;
+            }
+        }
+        catch { }
+        return false;
     }
 
     sealed class LocalIconEntry
@@ -336,6 +445,14 @@ public static class Uninstall
     static Task<List<InstalledApp>>? _listInFlight;
     const long ListCacheTtlMs = 30_000;
 
+    /// <summary>Имя Appx для списка: из манифеста, если это обычная строка, иначе имя пакета без префикса.</summary>
+    internal static string AppxDisplayName(string fallback, string? manifestDisplayName)
+    {
+        string dn = (manifestDisplayName ?? "").Trim();
+        if (dn.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase)) return fallback;
+        return dn.Length > 0 ? dn : fallback;
+    }
+
     /// <summary>Есть ли уже готовый список установленного в памяти (чтобы не запускать PowerShell ради пары значков).</summary>
     internal static List<InstalledApp>? TryGetCachedList()
     {
@@ -434,9 +551,9 @@ public static class Uninstall
         try
         {
             var (code, o) = Sh.PS(@"Get-AppxPackage -ErrorAction Stop | Where-Object { -not $_.IsFramework -and $_.SignatureKind -ne 'System' -and -not $_.NonRemovable } |
-  ForEach-Object { $logo = ''; $sq = ''; $appId = 'App'
+  ForEach-Object { $logo = ''; $sq = ''; $appId = 'App'; $dn = ''
     try { $m = Join-Path $_.InstallLocation 'AppxManifest.xml'; if (Test-Path -LiteralPath $m) {
-      $x = [xml][IO.File]::ReadAllText($m); $logo = [string]$x.Package.Properties.Logo
+      $x = [xml][IO.File]::ReadAllText($m); $logo = [string]$x.Package.Properties.Logo; $dn = [string]$x.Package.Properties.DisplayName
       $app = $x.Package.Applications.Application | Where-Object { $_.VisualElements.AppListEntry -ne 'none' } | Select-Object -First 1
       if (-not $app) { $app = $x.Package.Applications.Application | Select-Object -First 1 }
       if ($app.Id) { $appId = [string]$app.Id }
@@ -444,7 +561,7 @@ public static class Uninstall
       if (-not $sq) { $sq = [string]$app.VisualElements.Square150x150Logo }
       if (-not $sq) { $sq = [string]$app.VisualElements.Square30x30Logo }
     } } catch { }
-    [pscustomobject]@{ Name = $_.Name; PackageFullName = $_.PackageFullName; Pfn = $_.PackageFamilyName; Publisher = $_.Publisher; Version = [string]$_.Version; Dir = $_.InstallLocation; Logo = $logo; Sq = $sq; AppId = $appId } } |
+    [pscustomobject]@{ Name = $_.Name; PackageFullName = $_.PackageFullName; Pfn = $_.PackageFamilyName; Publisher = $_.Publisher; Version = [string]$_.Version; Dir = $_.InstallLocation; Logo = $logo; Sq = $sq; AppId = $appId; DisplayName = $dn } } |
   ConvertTo-Json -Compress", 180_000);
             o = o.Trim();
             if (code != 0) Log.Warn("Список приложений Windows (PowerShell): " + (string.IsNullOrWhiteSpace(o) ? $"код {code}" : o));
@@ -456,8 +573,10 @@ public static class Uninstall
                 {
                     string g(string p) => e.TryGetProperty(p, out var v) && v.ValueKind != JsonValueKind.Null ? v.ToString() : "";
                     var n = g("Name");
-                    // имя пакета SpotifyAB.SpotifyMusic → SpotifyMusic; у Microsoft.* — без префикса
-                    var nice = NiceAppxName(n);
+                    // имя пакета SpotifyAB.SpotifyMusic → SpotifyMusic; у Microsoft.* — без префикса.
+                    // В манифесте бывает нормальное имя для меню «Пуск» (OpenAI.Codex → «ChatGPT»):
+                    // по нему обновления winget и поиск находят значок установленного пакета.
+                    var nice = AppxDisplayName(NiceAppxName(n), g("DisplayName"));
                     if (!seen.Add("appx:" + n)) continue;
                     var pub = g("Publisher"); var cn = Drivers.NiceVendor(System.Text.RegularExpressions.Regex.Match(pub, "CN=([^,]+)").Groups[1].Value.Trim('"'));
                     if (System.Text.RegularExpressions.Regex.IsMatch(pub, "CN=Microsoft", System.Text.RegularExpressions.RegexOptions.IgnoreCase)) cn = "Microsoft";
@@ -625,6 +744,14 @@ public static class Uninstall
         };
     }
 
+    /// <summary>Задание повышенному helper-процессу: удалить программы и закрыть их запущенные процессы уже с правами
+    /// администратора. UI вызывает его только после того, как человек подтвердил закрытие найденных программ.</summary>
+    internal static ElevatedJob BuildUninstallJob(IEnumerable<string>? names) => new()
+    {
+        UninstallApps = (names ?? Enumerable.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).ToList(),
+        CloseAppsBeforeUninstall = true
+    };
+
     /// <summary>Удаляет встроенное приложение для текущего пользователя (все его пакеты).</summary>
     public static (bool Ok, string? Error) RemoveBuiltin(BuiltinApp b, IEnumerable<InstalledApp> installed) =>
         RemoveBuiltinPackages(PackagesOf(b, installed), a => Remove(a));
@@ -745,6 +872,40 @@ public static class Uninstall
             finally { try { p.Dispose(); } catch { } }
         }
         return ok;
+    }
+
+    /// <summary>Имена процессов без повторов — для сообщения человеку.</summary>
+    internal static string ProcessNames(IEnumerable<Process> processes)
+    {
+        var names = new List<string>();
+        foreach (var p in processes ?? Enumerable.Empty<Process>())
+        {
+            try
+            {
+                string n = p.ProcessName;
+                if (!string.IsNullOrWhiteSpace(n) && !names.Contains(n, StringComparer.CurrentCultureIgnoreCase)) names.Add(n);
+            }
+            catch { }
+        }
+        return string.Join(", ", names);
+    }
+
+    /// <summary>Закрывает запущенные процессы программы перед удалением. Вызывается в повышенном helper-процессе:
+    /// без прав администратора процессы, запущенные от имени администратора, закрыть нельзя.</summary>
+    public static (bool Ok, string? Error) CloseRunning(InstalledApp a) =>
+        a == null ? (true, null) : CloseRunning(RunningFor(a), a.Name);
+
+    /// <summary>Закрывает запущенные процессы приложения каталога перед удалением (в повышенном helper-процессе).</summary>
+    public static (bool Ok, string? Error) CloseRunning(AppItem a) =>
+        a == null ? (true, null) : CloseRunning(RunningFor(a), a.name);
+
+    private static (bool Ok, string? Error) CloseRunning(List<Process> running, string fallbackName)
+    {
+        if (running.Count == 0) return (true, null);
+        string names = ProcessNames(running);
+        if (CloseAll(running)) return (true, null);
+        if (names.Length == 0) names = string.IsNullOrWhiteSpace(fallbackName) ? "программа" : fallbackName;
+        return (false, $"Не удалось закрыть: {names}. Закройте программу вручную и повторите удаление.");
     }
 
     static string Norm(string s)

@@ -115,7 +115,7 @@ public partial class MainWindow
 
         if (!App.IsAdmin)
         {
-            var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = todo.Select(a => string.IsNullOrEmpty(a.Name) ? "" : a.Name).Where(n => n.Length > 0).ToList() }, "Удаляю отмеченные программы с правами администратора…", returnOnPartialFailure: true);
+            var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(todo.Select(a => a.Name)), "Удаляю отмеченные программы с правами администратора…", returnOnPartialFailure: true);
             if (jr == null) return;
             _unSel.Clear();
             InvalidateProgramCaches();
@@ -289,7 +289,7 @@ public partial class MainWindow
         {
             var job = install
                 ? new ElevatedJob { InstallApps = todo.Select(a => a.name).ToList() }
-                : new ElevatedJob { UninstallApps = todo.Select(a => a.name).ToList() };
+                : Uninstall.BuildUninstallJob(todo.Select(a => a.name));
             var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю отмеченные программы с правами администратора…" : "Удаляю отмеченные программы с правами администратора…", returnOnPartialFailure: true);
             if (jr == null) return;
             _appSel.Clear();
@@ -364,7 +364,7 @@ public partial class MainWindow
         {
             var job = install
                 ? new ElevatedJob { InstallApps = todo.Select(a => a.name).ToList() }
-                : new ElevatedJob { UninstallApps = todo.Select(a => a.name).ToList() };
+                : Uninstall.BuildUninstallJob(todo.Select(a => a.name));
             var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю компоненты с правами администратора…" : "Удаляю компоненты с правами администратора…", returnOnPartialFailure: true);
             if (jr == null) return;
             _runtimeSel.Clear();
@@ -477,7 +477,7 @@ public partial class MainWindow
         {
             var job = install
                 ? new ElevatedJob { InstallApps = todo.Select(a => a.name).ToList() }
-                : new ElevatedJob { UninstallApps = todo.Select(a => a.name).ToList() };
+                : Uninstall.BuildUninstallJob(todo.Select(a => a.name));
             var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю отмеченное с правами администратора…" : "Удаляю отмеченное с правами администратора…", returnOnPartialFailure: true);
             if (jr == null) return;
             g.Sel.Clear();
@@ -536,6 +536,10 @@ public partial class MainWindow
                                               .Distinct(StringComparer.CurrentCultureIgnoreCase));
             if (!MernoDialog($"Сейчас запущено: {names}.\n\nЕсли не закрыть, {what} могут не удалиться. Merno закроет их сам — несохранённые данные в них могут пропасть. Закрыть и продолжить?",
                     "Программа запущена", "Закрыть и продолжить", "Отмена", true, B("Warn"))) return false;
+            // Без прав администратора UI не закроет программы, запущенные от администратора (и процессы с более
+            // высокой целостностью). В обычном режиме их закроет повышенный helper перед удалением
+            // (ElevatedJob.CloseAppsBeforeUninstall), а здесь закрываем только когда Merno сам запущен от админа.
+            if (!App.IsAdmin) return true;
             // ожидание закрытия (до 10 с на программу) не на потоке окна, иначе Merno подвисает
             bool closed = false;
             if (!await Busy("Закрываю программы…", () => { closed = Uninstall.CloseAll(list); Thread.Sleep(700); }, adminRequired: false)) return false;
