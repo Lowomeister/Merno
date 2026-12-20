@@ -14,8 +14,8 @@ namespace Merno;
 /// </summary>
 public class FlowColumns : StackPanel
 {
-    /// <summary>Минимальная ширина одной колонки: уже — строка становится тесной.</summary>
-    public double MinColumnWidth { get; set; } = 460;
+    /// <summary>Минимальная ширина одной колонки: уже — подписи начинают обрезаться многоточием.</summary>
+    public double MinColumnWidth { get; set; } = 500;
     public double Gap { get; set; } = 16;
 
     /// <summary>Строки не тянутся до высоты соседа: каждая встаёт в ту колонку, где сейчас ниже.
@@ -100,16 +100,16 @@ public class FlowColumns : StackPanel
         }
     }
 
+    internal static int FitColumns(double width, double minColumnWidth, double gap, int maxColumns)
+    {
+        if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0) return 1;
+        return Math.Max(1, Math.Min(maxColumns, (int)((width + gap) / (minColumnWidth + gap))));
+    }
+
     internal int Columns(double width)
     {
-        if (double.IsInfinity(width) || width <= 0) return 1;
-        return _forcedColumns switch
-        {
-            1 => 1,
-            2 => width < 600 ? 1 : 2,
-            3 => width < 580 ? 1 : width < 920 ? 2 : 3,
-            _ => Math.Max(1, Math.Min(2, (int)((width + Gap) / (MinColumnWidth + Gap))))
-        };
+        int maxColumns = _forcedColumns switch { 1 => 1, 2 => 2, 3 => 3, _ => 2 };
+        return FitColumns(width, MinColumnWidth, Gap, maxColumns);
     }
 
     protected override Size MeasureOverride(Size avail)

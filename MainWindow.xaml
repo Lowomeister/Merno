@@ -828,7 +828,7 @@
                                                    VerticalAlignment="Center" Margin="10,0,0,0"/>
                                         <TextBlock Text="Нажмите на папку, чтобы посмотреть её содержимое. Кнопка справа откроет её в Проводнике"
                                                    FontSize="11" Foreground="{StaticResource Sub}"
-                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                   TextWrapping="Wrap" VerticalAlignment="Center"/>
                                     </DockPanel>
                                 </Border>
                             </Grid>
@@ -1099,9 +1099,9 @@
                                                    Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock x:Name="ToolsRamUsage" Text="Оперативная память (ОЗУ)" FontSize="14" FontWeight="SemiBold"
-                                                       Foreground="{StaticResource Text}" TextTrimming="CharacterEllipsis"/>
+                                                       Foreground="{StaticResource Text}" TextWrapping="Wrap"/>
                                             <TextBlock x:Name="ToolsRamDetail" Text="Считываю состояние памяти…" FontSize="12"
-                                                       Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                                       Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </DockPanel>
 

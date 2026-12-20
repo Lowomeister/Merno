@@ -145,7 +145,16 @@ public partial class MainWindow
         if (ToolsRamAreasGrid != null)
             ToolsRamAreasGrid.Columns = stack ? 1 : 2;
         if (ToolList != null)
-            ToolList.Columns = width < 700 ? 2 : 3;
+            ToolList.Columns = ToolColumns(width);
+    }
+
+    private const double ToolTileMinWidth = 350;
+    private const double ToolTileGap = 10;
+
+    internal static int ToolColumns(double width)
+    {
+        if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0) return 1;
+        return Math.Max(1, Math.Min(3, (int)((width + ToolTileGap) / (ToolTileMinWidth + ToolTileGap))));
     }
 
     private Grid BuildCompactTileContent(string glyph, string title, string desc, bool showArrow = false)

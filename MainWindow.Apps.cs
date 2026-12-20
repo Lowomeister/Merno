@@ -39,12 +39,17 @@ public partial class MainWindow
         };
     }
 
-    private static int CalcShowcaseColumns(int mode, double width) => mode switch
+    private const double ShowcaseMinColumnWidth = 500;
+    private const double ShowcaseGap = 10;
+
+    /// <summary>Число колонок по ширине карточки, а не только по ширине окна: подписи должны влезать целиком.</summary>
+    internal static int CalcShowcaseColumns(int mode, double width)
     {
-        1 => 1,
-        2 => width >= 620 || width <= 0 ? 2 : 1,
-        _ => width >= 960 || width <= 0 ? 3 : width >= 620 ? 2 : 1
-    };
+        int maxColumns = mode switch { 1 => 1, 2 => 2, _ => 3 };
+        if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0) return maxColumns;
+        int fit = (int)((width + ShowcaseGap) / (ShowcaseMinColumnWidth + ShowcaseGap));
+        return Math.Max(1, Math.Min(maxColumns, fit));
+    }
 
     private void OnFlowViewChanged(object sender, RoutedEventArgs e)
     {
