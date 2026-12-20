@@ -586,7 +586,8 @@ public static class Drivers
             string inf = d.Inf.Trim();
             if (!seenOut.Add(inf)) continue;
             bool isActive = activeSet.Contains(inf);
-            bool isSuperseded = !isActive && supersededBy.TryGetValue(inf, out var byInfName);
+            string? byInfName = null;
+            bool isSuperseded = !isActive && supersededBy.TryGetValue(inf, out byInfName);
             result.Add(new DriverPackageStatus(byInf[inf], isActive, isSuperseded, isSuperseded ? byInfName : null));
         }
         return result;
