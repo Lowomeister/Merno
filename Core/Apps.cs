@@ -902,6 +902,325 @@ public static class Apps
     /// <summary>Обновляет сам winget (App Installer) — его ставим последним: после него winget какое-то время не отвечает.</summary>
     public static bool IsWingetItself(WingetUpdate u) => u.Id.Equals("Microsoft.AppInstaller", StringComparison.OrdinalIgnoreCase);
 
+    public sealed record FilteredUpdates(
+        List<WingetUpdate> Available,
+        List<WingetUpdate> Stuck,
+        List<WingetUpdate> Ignored,
+        List<WingetUpdate> Skipped);
+
+    /// <summary>
+    /// Splits winget updates into actionable, stuck, ignored apps, and skipped versions.
+    /// Skipped versions only suppress the exact skipped target version (To); a newer or changed version reappears.
+    /// </summary>
+    public static FilteredUpdates FilterUpdates(
+        IEnumerable<WingetUpdate>? all,
+        IDictionary<string, string>? stuckMap,
+        IEnumerable<string>? ignoredIds,
+        IDictionary<string, string>? skippedVersions)
+    {
+        var available = new List<WingetUpdate>();
+        var stuck = new List<WingetUpdate>();
+        var ignored = new List<WingetUpdate>();
+        var skipped = new List<WingetUpdate>();
+        if (all == null) return new FilteredUpdates(available, stuck, ignored, skipped);
+
+        var ignoredSet = BuildCaseInsensitiveSet(ignoredIds);
+        var skippedLookup = BuildCaseInsensitiveMap(skippedVersions);
+        var stuckLookup = BuildCaseInsensitiveMap(stuckMap);
+
+        foreach (var u in all)
+        {
+            if (u == null || string.IsNullOrWhiteSpace(u.Id)) continue;
+            if (ignoredSet.Contains(u.Id))
+            {
+                ignored.Add(u);
+                continue;
+            }
+            if (skippedLookup.TryGetValue(u.Id, out var skippedVer) &&
+                string.Equals((u.To ?? "").Trim(), skippedVer.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                skipped.Add(u);
+                continue;
+            }
+            if (stuckLookup.TryGetValue(u.Id, out var stuckFrom) &&
+                string.Equals(stuckFrom, u.From, StringComparison.Ordinal))
+            {
+                stuck.Add(u);
+                continue;
+            }
+            available.Add(u);
+        }
+
+        return new FilteredUpdates(available, stuck, ignored, skipped);
+    }
+
+    /// <summary>
+    /// Counts actionable updates for the header/badge counter, excluding stuck, ignored, skipped versions, and optional hidden IDs.
+    /// </summary>
+    public static int CountActionableUpdates(
+        IEnumerable<WingetUpdate>? all,
+        IDictionary<string, string>? stuckMap,
+        IEnumerable<string>? ignoredIds,
+        IDictionary<string, string>? skippedVersions,
+        IEnumerable<string>? hiddenIds = null)
+    {
+        var filtered = FilterUpdates(all, stuckMap, ignoredIds, skippedVersions);
+        if (hiddenIds == null) return filtered.Available.Count;
+        var hiddenSet = BuildCaseInsensitiveSet(hiddenIds);
+        if (hiddenSet.Count == 0) return filtered.Available.Count;
+        return filtered.Available.Count(u => !hiddenSet.Contains(u.Id));
+    }
+
+    public static bool IgnoreUpdateApp(ICollection<string> ignoredIds, IDictionary<string, string>? skippedVersions, string? id)
+    {
+        if (ignoredIds == null || !IsWingetId(id)) return false;
+        string trimmed = id!.Trim();
+        bool added = false;
+        if (!ignoredIds.Any(x => string.Equals(x, trimmed, StringComparison.OrdinalIgnoreCase)))
+        {
+            ignoredIds.Add(trimmed);
+            added = true;
+        }
+        if (skippedVersions != null)
+        {
+            foreach (var key in skippedVersions.Keys.Where(k => string.Equals(k, trimmed, StringComparison.OrdinalIgnoreCase)).ToList())
+                skippedVersions.Remove(key);
+        }
+        return added;
+    }
+
+    public static bool UnignoreUpdateApp(ICollection<string> ignoredIds, string? id)
+    {
+        if (ignoredIds == null || string.IsNullOrWhiteSpace(id)) return false;
+        string trimmed = id.Trim();
+        var matches = ignoredIds.Where(x => string.Equals(x, trimmed, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var m in matches) ignoredIds.Remove(m);
+        return matches.Count > 0;
+    }
+
+    public static bool SkipUpdateVersion(IDictionary<string, string> skippedVersions, string? id, string? version)
+    {
+        if (skippedVersions == null || !IsWingetId(id) || string.IsNullOrWhiteSpace(version)) return false;
+        string trimmedId = id!.Trim();
+        string trimmedVer = version.Trim();
+        foreach (var key in skippedVersions.Keys.Where(k => string.Equals(k, trimmedId, StringComparison.OrdinalIgnoreCase) && !string.Equals(k, trimmedId, StringComparison.Ordinal)).ToList())
+            skippedVersions.Remove(key);
+        skippedVersions[trimmedId] = trimmedVer;
+        return true;
+    }
+
+    public static bool UnskipUpdateVersion(IDictionary<string, string> skippedVersions, string? id)
+    {
+        if (skippedVersions == null || string.IsNullOrWhiteSpace(id)) return false;
+        string trimmed = id.Trim();
+        var keys = skippedVersions.Keys.Where(k => string.Equals(k, trimmed, StringComparison.OrdinalIgnoreCase)).ToList();
+        foreach (var k in keys) skippedVersions.Remove(k);
+        return keys.Count > 0;
+    }
+
+    /// <summary>Removes skipped-version entries that are no longer present with that exact target version.</summary>
+    public static int PruneStaleSkippedVersions(IDictionary<string, string>? skippedVersions, IEnumerable<WingetUpdate>? all)
+    {
+        if (skippedVersions == null || skippedVersions.Count == 0 || all == null) return 0;
+        var list = all as IList<WingetUpdate> ?? all.ToList();
+        int removed = 0;
+        foreach (var kv in skippedVersions.ToList())
+        {
+            bool stillSameTarget = list.Any(u =>
+                u != null &&
+                string.Equals(u.Id, kv.Key, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals((u.To ?? "").Trim(), (kv.Value ?? "").Trim(), StringComparison.OrdinalIgnoreCase));
+            if (!stillSameTarget)
+            {
+                skippedVersions.Remove(kv.Key);
+                removed++;
+            }
+        }
+        return removed;
+    }
+
+    private static HashSet<string> BuildCaseInsensitiveSet(IEnumerable<string>? ids)
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (ids == null) return set;
+        foreach (var id in ids)
+        {
+            if (!string.IsNullOrWhiteSpace(id)) set.Add(id.Trim());
+        }
+        return set;
+    }
+
+    private static Dictionary<string, string> BuildCaseInsensitiveMap(IDictionary<string, string>? map)
+    {
+        var res = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (map == null) return res;
+        foreach (var kv in map)
+        {
+            if (!string.IsNullOrWhiteSpace(kv.Key) && kv.Value != null)
+                res[kv.Key.Trim()] = kv.Value;
+        }
+        return res;
+    }
+
+    // ---------- standalone app bundle ("пакет программ") ----------
+    public const string AppBundleFormat = "merno-app-bundle";
+    public const int AppBundleVersion = 1;
+    public const int MaxAppBundleFileBytes = 512 * 1024;
+    public const int MaxAppBundleEntries = 500;
+
+    public sealed class AppBundleFile
+    {
+        public string Format { get; set; } = AppBundleFormat;
+        public int Version { get; set; } = AppBundleVersion;
+        public List<string> Apps { get; set; } = new();
+    }
+
+    public sealed record AppBundleImportResult(
+        bool Ok,
+        string? Error,
+        List<string> ValidIds,
+        List<string> KnownIds,
+        List<string> UnknownIds,
+        List<string> RejectedEntries);
+
+    /// <summary>Validates a winget/catalog ID for standalone app bundles (rejects flag injection and traversal sequences).</summary>
+    public static bool IsSafeAppBundleId(string? id) =>
+        IsWingetId(id) && !id!.StartsWith('-') && !id.Contains("..", StringComparison.Ordinal);
+
+    /// <summary>Serializes a validated, deduplicated list of winget/catalog app IDs into standalone JSON.</summary>
+    public static string SerializeAppBundle(IEnumerable<string>? appIds)
+    {
+        var unique = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (appIds != null)
+        {
+            foreach (var raw in appIds)
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                foreach (var part in raw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (!IsSafeAppBundleId(part)) continue;
+                    if (unique.Count >= MaxAppBundleEntries) break;
+                    unique.Add(part);
+                }
+                if (unique.Count >= MaxAppBundleEntries) break;
+            }
+        }
+        var bundle = new AppBundleFile
+        {
+            Format = AppBundleFormat,
+            Version = AppBundleVersion,
+            Apps = unique.ToList()
+        };
+        return JsonSerializer.Serialize(bundle, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    /// <summary>Validates and parses a standalone app-bundle JSON string, rejecting invalid entries and separating known/unknown IDs.</summary>
+    public static AppBundleImportResult ParseAppBundle(string? json, IEnumerable<AppItem>? catalog = null)
+    {
+        var validIds = new List<string>();
+        var knownIds = new List<string>();
+        var unknownIds = new List<string>();
+        var rejected = new List<string>();
+
+        if (string.IsNullOrWhiteSpace(json))
+            return new AppBundleImportResult(false, "Файл пакета программ пуст.", validIds, knownIds, unknownIds, rejected);
+        if (System.Text.Encoding.UTF8.GetByteCount(json) > MaxAppBundleFileBytes)
+            return new AppBundleImportResult(false, "Файл пакета программ слишком большой.", validIds, knownIds, unknownIds, rejected);
+
+        JsonDocument doc;
+        try { doc = JsonDocument.Parse(json); }
+        catch (JsonException)
+        {
+            return new AppBundleImportResult(false, "Файл повреждён или не является корректным JSON.", validIds, knownIds, unknownIds, rejected);
+        }
+
+        using (doc)
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return new AppBundleImportResult(false, "Неверный формат пакета программ: ожидается JSON-объект.", validIds, knownIds, unknownIds, rejected);
+
+            if (TryGetPropertyIgnoreCase(root, "format", out var formatEl))
+            {
+                if (formatEl.ValueKind != JsonValueKind.String ||
+                    !string.Equals(formatEl.GetString(), AppBundleFormat, StringComparison.OrdinalIgnoreCase))
+                    return new AppBundleImportResult(false, "Этот файл не является пакетом программ Merno.", validIds, knownIds, unknownIds, rejected);
+            }
+            else
+            {
+                return new AppBundleImportResult(false, "В файле отсутствует поле format пакета программ Merno.", validIds, knownIds, unknownIds, rejected);
+            }
+
+            if (TryGetPropertyIgnoreCase(root, "version", out var versionEl))
+            {
+                if (versionEl.ValueKind != JsonValueKind.Number || !versionEl.TryGetInt32(out int ver) || ver != AppBundleVersion)
+                    return new AppBundleImportResult(false, "Неподдерживаемая версия формата пакета программ.", validIds, knownIds, unknownIds, rejected);
+            }
+
+            if (!TryGetPropertyIgnoreCase(root, "apps", out var appsEl) || appsEl.ValueKind != JsonValueKind.Array)
+                return new AppBundleImportResult(false, "В файле отсутствует список программ (apps).", validIds, knownIds, unknownIds, rejected);
+
+            if (appsEl.GetArrayLength() > MaxAppBundleEntries)
+                return new AppBundleImportResult(false, $"В пакете слишком много записей (максимум {MaxAppBundleEntries}).", validIds, knownIds, unknownIds, rejected);
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in appsEl.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String)
+                {
+                    string raw = item.ToString();
+                    rejected.Add(raw.Length > 60 ? raw[..60] : raw);
+                    continue;
+                }
+                string id = (item.GetString() ?? "").Trim();
+                if (!IsSafeAppBundleId(id))
+                {
+                    rejected.Add(id.Length > 60 ? id[..60] : id);
+                    continue;
+                }
+                if (seen.Add(id)) validIds.Add(id);
+            }
+        }
+
+        if (catalog != null)
+        {
+            var knownCatalogIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var app in catalog)
+            {
+                if (string.IsNullOrWhiteSpace(app?.winget)) continue;
+                foreach (var part in app.winget.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (IsSafeAppBundleId(part)) knownCatalogIds.Add(part);
+                }
+            }
+            foreach (var id in validIds)
+            {
+                if (knownCatalogIds.Contains(id)) knownIds.Add(id);
+                else unknownIds.Add(id);
+            }
+        }
+        else
+        {
+            unknownIds.AddRange(validIds);
+        }
+
+        return new AppBundleImportResult(true, null, validIds, knownIds, unknownIds, rejected);
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+        value = default;
+        return false;
+    }
+
     /// <summary>Обновить одну программу через winget (или LoaderSpot для Spotify).</summary>
     public static bool Upgrade(WingetUpdate u)
     {

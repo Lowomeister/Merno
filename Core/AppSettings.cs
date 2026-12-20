@@ -67,6 +67,10 @@ public class AppSettings
     public Dictionary<string, string> UpdStuck { get; set; } = new();
     /// <summary>«Застрявшие» обновления, которые пользователь скрыл («✕»): Id → версия (To). Новая версия — снова показываем.</summary>
     public Dictionary<string, string> UpdStuckHidden { get; set; } = new();
+    /// <summary>Winget IDs of apps whose updates the user chose to ignore completely.</summary>
+    public List<string> UpdIgnored { get; set; } = new();
+    /// <summary>Winget ID -> skipped target version (To). When a newer/different version appears, the update is shown again.</summary>
+    public Dictionary<string, string> UpdSkippedVersions { get; set; } = new();
     /// <summary>Ограничение скорости скачивания, Мбит/с; 0 — без ограничения (Core/NetLimit.cs).</summary>
     public int DownloadLimitMbps { get; set; }
     /// <summary>Способ скачивания winget «do» поставил Merno (для лимита) — при снятии лимита убрать.</summary>
@@ -121,6 +125,8 @@ public class AppSettings
         public Dictionary<string, string> KeptDriverVersions { get; set; } = new();
         public Dictionary<string, string> UpdStuck { get; set; } = new();
         public Dictionary<string, string> UpdStuckHidden { get; set; } = new();
+        public List<string> UpdIgnored { get; set; } = new();
+        public Dictionary<string, string> UpdSkippedVersions { get; set; } = new();
         public int RamCleanMask { get; set; }
         public bool RamAutoCleanEnabled { get; set; }
         public int RamAutoCleanIntervalMinutes { get; set; } = MemoryCleaner.DefaultAutoCleanIntervalMinutes;
@@ -157,6 +163,8 @@ public class AppSettings
             KeptDriverVersions = s.KeptDriverVersions ?? new(),
             UpdStuck = s.UpdStuck ?? new(),
             UpdStuckHidden = s.UpdStuckHidden ?? new(),
+            UpdIgnored = s.UpdIgnored ?? new(),
+            UpdSkippedVersions = s.UpdSkippedVersions ?? new(),
             RamCleanMask = s.RamCleanMask,
             RamAutoCleanEnabled = s.RamAutoCleanEnabled,
             RamAutoCleanIntervalMinutes = s.RamAutoCleanIntervalMinutes,
@@ -194,6 +202,8 @@ public class AppSettings
             target.KeptDriverVersions = KeptDriverVersions ?? new();
             target.UpdStuck = UpdStuck ?? new();
             target.UpdStuckHidden = UpdStuckHidden ?? new();
+            target.UpdIgnored = UpdIgnored ?? new();
+            target.UpdSkippedVersions = UpdSkippedVersions ?? new();
             target.RamCleanMask = RamCleanMask;
             target.RamAutoCleanEnabled = RamAutoCleanEnabled;
             target.RamAutoCleanIntervalMinutes = MemoryCleaner.SanitizeAutoCleanInterval(RamAutoCleanIntervalMinutes, allowDevInterval: Advanced);

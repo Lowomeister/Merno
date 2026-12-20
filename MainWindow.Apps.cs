@@ -113,6 +113,7 @@ public partial class MainWindow
         AppsList.Children.Add(_searchBox);
         if (!_wingetOk)
             AppsList.Children.Add(WingetBanner(WingetSetup.Check()));
+        AppsList.Children.Add(BuildAppBundleBar());
         AppsCats.Children.Clear();
         _appChecks.Clear();
         var cmp = StringComparer.CurrentCultureIgnoreCase;
@@ -435,6 +436,7 @@ public partial class MainWindow
     internal int _appUpdatesCount;
     partial void OnAppUpdatesCountChanged(int count);
 
+    private bool _updHiddenExpanded;
     private bool _appUpdChecking, _updRunning;
     private readonly HashSet<string> _updSel = new(StringComparer.OrdinalIgnoreCase);   // Id отмеченных; новые — отмечены
     private readonly HashSet<string> _updSeen = new(StringComparer.OrdinalIgnoreCase);
@@ -511,16 +513,27 @@ public partial class MainWindow
             AppUpdList.Children.Clear();
             _updLast = all;
 
-            // «застрявшие»: winget уже «обновлял» их, а версия та же (ChatGPT и др.) — отдельно, без галочки
+            // Filter stuck, ignored apps, and skipped versions (a newer/different version supersedes a skipped version).
             var stuckMap = _settings.UpdStuck ??= new();
+            var ignoredList = _settings.UpdIgnored ??= new();
+            var skippedMap = _settings.UpdSkippedVersions ??= new();
             List<Apps.WingetUpdate> stuck = new();
             List<Apps.WingetUpdate>? list = all;
             if (all != null)
             {
+                bool dirty = false;
                 foreach (var k in stuckMap.Keys.ToList())
-                    if (!all.Any(u => u.Id.Equals(k, StringComparison.OrdinalIgnoreCase) && u.From == stuckMap[k])) { stuckMap.Remove(k); _settings.Save(); }
-                stuck = all.Where(u => stuckMap.ContainsKey(u.Id)).ToList();
-                list = all.Except(stuck).ToList();
+                    if (!all.Any(u => u.Id.Equals(k, StringComparison.OrdinalIgnoreCase) && u.From == stuckMap[k]))
+                    {
+                        stuckMap.Remove(k);
+                        dirty = true;
+                    }
+                if (Apps.PruneStaleSkippedVersions(skippedMap, all) > 0) dirty = true;
+                if (dirty) _settings.Save();
+
+                var filtered = Apps.FilterUpdates(all, stuckMap, ignoredList, skippedMap);
+                stuck = filtered.Stuck;
+                list = filtered.Available;
             }
 
             _appUpdatesCount = list?.Count ?? 0;
@@ -532,6 +545,7 @@ public partial class MainWindow
                     list == null ? "Не получилось проверить обновления. Попробуйте через минуту." : "Все установленные программы свежие.",
                     warn: list == null);
                 AddStuck(stuck, installed, catalogById);
+                AddIgnoredAndSkippedSection(installed, catalogById);
                 return;
             }
 
@@ -640,6 +654,46 @@ public partial class MainWindow
                 };
                 one.Click += (_, _) => Fire(() => RunUpgradesAsync(new List<Apps.WingetUpdate> { upd }), "Обновление программы");
                 right.Children.Add(one);
+
+                var more = new Button
+                {
+                    Content = "⋯",
+                    Style = (Style)FindResource("GhostCompact"),
+                    Margin = new Thickness(4, 0, 0, 0),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "Пропустить версию или игнорировать программу"
+                };
+                var menu = new ContextMenu();
+                var skipItem = new MenuItem { Header = $"Пропустить эту версию ({upd.To})" };
+                skipItem.Click += (_, _) =>
+                {
+                    var skipped = _settings.UpdSkippedVersions ??= new();
+                    Apps.SkipUpdateVersion(skipped, upd.Id, upd.To);
+                    _updSel.Remove(upd.Id);
+                    _settings.Save();
+                    SetStatus($"«{upd.Name}» ({upd.To}) пропущено до следующей версии");
+                    _ = BuildUpdatesCardAsync();
+                };
+                var ignoreItem = new MenuItem { Header = "Игнорировать приложение" };
+                ignoreItem.Click += (_, _) =>
+                {
+                    var ignored = _settings.UpdIgnored ??= new();
+                    var skipped = _settings.UpdSkippedVersions ??= new();
+                    Apps.IgnoreUpdateApp(ignored, skipped, upd.Id);
+                    _updSel.Remove(upd.Id);
+                    _settings.Save();
+                    SetStatus($"Обновления «{upd.Name}» игнорируются");
+                    _ = BuildUpdatesCardAsync();
+                };
+                menu.Items.Add(skipItem);
+                menu.Items.Add(ignoreItem);
+                more.Click += (_, _) =>
+                {
+                    menu.PlacementTarget = more;
+                    menu.IsOpen = true;
+                };
+                right.Children.Add(more);
                 dp.Children.Add(right);
 
                 var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
@@ -686,6 +740,7 @@ public partial class MainWindow
 
             Refresh();
             AddStuck(stuck, installed, catalogById);
+            AddIgnoredAndSkippedSection(installed, catalogById);
         }
         catch (Exception ex) { Log.Skip("Обновления программ: " + ex.Message); }
         finally { _appUpdChecking = false; BtnAppUpdCheck.IsEnabled = true; }
@@ -1433,5 +1488,321 @@ public partial class MainWindow
             UpdateRuntimeAll();
             UpdateRuntimeFilterCounts();
         }
+    }
+
+    // ---------- app bundle export/import ("пакет программ") ----------
+    private FrameworkElement BuildAppBundleBar()
+    {
+        var dp = new DockPanel { Margin = new Thickness(2, 2, 2, 8) };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(actions, Dock.Right);
+
+        var exportBtn = new Button
+        {
+            Content = "Экспорт пакета",
+            Style = (Style)FindResource("GhostCompact"),
+            Margin = new Thickness(0, 0, 4, 0),
+            ToolTip = "Сохранить список ID выбранных (или установленных) программ в JSON"
+        };
+        exportBtn.Click += (_, _) => ExportAppBundle();
+        actions.Children.Add(exportBtn);
+
+        var importBtn = new Button
+        {
+            Content = "Импорт пакета",
+            Style = (Style)FindResource("GhostCompact"),
+            ToolTip = "Загрузить список ID программ из JSON и отметить найденные в каталоге"
+        };
+        importBtn.Click += (_, _) => ImportAppBundle();
+        actions.Children.Add(importBtn);
+
+        dp.Children.Add(actions);
+        dp.Children.Add(new TextBlock
+        {
+            Text = "ПАКЕТ ПРОГРАММ",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        return dp;
+    }
+
+    private void ExportAppBundle()
+    {
+        bool fromSelection = _appSel.Count > 0;
+        var sourceApps = fromSelection
+            ? _appsAll.Where(a => _appSel.Contains(a.name))
+            : _appsAll.Where(a => _appsInstalled.Contains(a.name));
+        var ids = sourceApps
+            .Where(a => !string.IsNullOrWhiteSpace(a.winget))
+            .Select(a => a.winget!)
+            .ToList();
+        if (ids.Count == 0)
+        {
+            SetStatus(fromSelection
+                ? "Среди отмеченных программ нет ID winget для экспорта."
+                : "Среди установленных программ каталога нет ID winget для экспорта.");
+            return;
+        }
+
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "Пакет программ Merno (*.json)|*.json",
+            FileName = "merno-app-bundle.json",
+            Title = "Экспорт пакета программ"
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            string json = Apps.SerializeAppBundle(ids);
+            File.WriteAllText(dlg.FileName, json, System.Text.Encoding.UTF8);
+            string origin = fromSelection ? "отмеченных" : "установленных";
+            SetStatus($"Пакет программ сохранён ({ids.Count} из {origin}).");
+        }
+        catch (Exception ex)
+        {
+            Warn("Не удалось сохранить пакет программ: " + ex.Message);
+        }
+    }
+
+    private void ImportAppBundle()
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Filter = "Пакет программ Merno (*.json)|*.json",
+            Title = "Импорт пакета программ"
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            var info = new FileInfo(dlg.FileName);
+            if (info.Length > Apps.MaxAppBundleFileBytes)
+            {
+                Warn("Файл пакета программ слишком большой.");
+                return;
+            }
+            string json = File.ReadAllText(dlg.FileName, System.Text.Encoding.UTF8);
+            var result = Apps.ParseAppBundle(json, Apps.Load());
+            if (!result.Ok)
+            {
+                Warn(result.Error ?? "Не удалось прочитать пакет программ.");
+                return;
+            }
+
+            var knownSet = new HashSet<string>(result.KnownIds, StringComparer.OrdinalIgnoreCase);
+            int selectedCount = 0;
+            foreach (var app in _appsAll)
+            {
+                if (string.IsNullOrWhiteSpace(app.winget)) continue;
+                var parts = app.winget.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (parts.Any(p => knownSet.Contains(p)))
+                {
+                    if (_appSel.Add(app.name)) selectedCount++;
+                }
+            }
+            if (_appsBuilt) RenderAppsCatalog();
+            else UpdateSelBars();
+
+            var lines = new List<string>
+            {
+                $"Найдено в каталоге: {result.KnownIds.Count}. Новых отмечено: {selectedCount}."
+            };
+            if (result.UnknownIds.Count > 0)
+            {
+                var sample = string.Join(", ", result.UnknownIds.Take(8));
+                string tail = result.UnknownIds.Count > 8 ? $" и ещё {result.UnknownIds.Count - 8}" : "";
+                lines.Add($"Неизвестные ID (пропущены): {sample}{tail}.");
+            }
+            if (result.RejectedEntries.Count > 0)
+            {
+                lines.Add($"Отклонено некорректных записей: {result.RejectedEntries.Count}.");
+            }
+
+            string summary = string.Join("\n", lines);
+            if (result.UnknownIds.Count == 0 && result.RejectedEntries.Count == 0)
+                SetStatus($"Пакет загружен: отмечено программ ({selectedCount}).");
+            else
+                Info(summary);
+        }
+        catch (Exception ex)
+        {
+            Warn("Не удалось прочитать пакет программ: " + ex.Message);
+        }
+    }
+
+    // ---------- ignored apps & skipped versions management (PageAppUpdates) ----------
+    private void AddIgnoredAndSkippedSection(List<InstalledApp>? installed, Dictionary<string, AppItem> catalogById)
+    {
+        var ignoredList = _settings.UpdIgnored ??= new();
+        var skippedMap = _settings.UpdSkippedVersions ??= new();
+        var ignoredItems = ignoredList
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var skippedItems = skippedMap
+            .Where(kv => !string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+            .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        int total = ignoredItems.Count + skippedItems.Count;
+        if (total == 0) return;
+
+        var headRow = new DockPanel { Margin = new Thickness(2, 18, 2, 8) };
+        var rightActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(rightActions, Dock.Right);
+
+        if (total > 1)
+        {
+            var restoreAllBtn = new Button
+            {
+                Content = "Вернуть все",
+                Style = (Style)FindResource("GhostCompact"),
+                Margin = new Thickness(0, 0, 6, 0),
+                ToolTip = "Снова показывать все пропущенные и игнорируемые обновления"
+            };
+            restoreAllBtn.Click += (_, _) =>
+            {
+                ignoredList.Clear();
+                skippedMap.Clear();
+                _settings.Save();
+                SetStatus("Все пропущенные и игнорируемые программы возвращены");
+                _ = BuildUpdatesCardAsync();
+            };
+            rightActions.Children.Add(restoreAllBtn);
+        }
+
+        var toggleBtn = new Button
+        {
+            Content = _updHiddenExpanded ? "Скрыть" : "Показать",
+            Style = (Style)FindResource("GhostCompact")
+        };
+        rightActions.Children.Add(toggleBtn);
+        headRow.Children.Add(rightActions);
+
+        headRow.Children.Add(new TextBlock
+        {
+            Text = $"ПРОПУЩЕННЫЕ И ИГНОРИРУЕМЫЕ ({total})",
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Sub"),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        AppUpdList.Children.Add(headRow);
+
+        var surface = MakeGroupedSurface(out var stack);
+        surface.Visibility = _updHiddenExpanded ? Visibility.Visible : Visibility.Collapsed;
+        toggleBtn.Click += (_, _) =>
+        {
+            _updHiddenExpanded = !_updHiddenExpanded;
+            surface.Visibility = _updHiddenExpanded ? Visibility.Visible : Visibility.Collapsed;
+            toggleBtn.Content = _updHiddenExpanded ? "Скрыть" : "Показать";
+        };
+
+        string ResolveDisplayName(string id)
+        {
+            var match = _updLast?.FirstOrDefault(u => string.Equals(u.Id, id, StringComparison.OrdinalIgnoreCase));
+            if (match != null && !string.IsNullOrWhiteSpace(match.Name)) return match.Name;
+            if (catalogById.TryGetValue(id, out var cat) && !string.IsNullOrWhiteSpace(cat.name)) return cat.name;
+            return id;
+        }
+
+        foreach (var id in ignoredItems)
+        {
+            string appId = id;
+            string name = ResolveDisplayName(appId);
+            var row = new Border { Style = (Style)FindResource("RowStatic"), Padding = new Thickness(14, 9, 14, 9), Opacity = 0.88 };
+            var dp = new DockPanel();
+
+            var restoreBtn = new Button
+            {
+                Content = "Вернуть",
+                Style = (Style)FindResource("GhostCompact"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            restoreBtn.Click += (_, _) =>
+            {
+                Apps.UnignoreUpdateApp(ignoredList, appId);
+                _settings.Save();
+                SetStatus($"«{name}» снова проверяется на обновления");
+                _ = BuildUpdatesCardAsync();
+            };
+            DockPanel.SetDock(restoreBtn, Dock.Right);
+            dp.Children.Add(restoreBtn);
+
+            var tag = new TextBlock
+            {
+                Text = "игнорируется",
+                FontSize = 12,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            DockPanel.SetDock(tag, Dock.Right);
+            dp.Children.Add(tag);
+
+            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
+            sp.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
+            if (!string.Equals(name, appId, StringComparison.OrdinalIgnoreCase))
+                sp.Children.Add(new TextBlock { Text = appId, FontFamily = MonoFont, FontSize = 11, Foreground = B("Sub"), Opacity = 0.78, TextTrimming = TextTrimming.CharacterEllipsis });
+            dp.Children.Add(sp);
+
+            row.Child = dp;
+            stack.Children.Add(row);
+        }
+
+        foreach (var kv in skippedItems)
+        {
+            string appId = kv.Key;
+            string skippedVer = kv.Value;
+            string name = ResolveDisplayName(appId);
+            var row = new Border { Style = (Style)FindResource("RowStatic"), Padding = new Thickness(14, 9, 14, 9), Opacity = 0.88 };
+            var dp = new DockPanel();
+
+            var restoreBtn = new Button
+            {
+                Content = "Вернуть",
+                Style = (Style)FindResource("GhostCompact"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            restoreBtn.Click += (_, _) =>
+            {
+                Apps.UnskipUpdateVersion(skippedMap, appId);
+                _settings.Save();
+                SetStatus($"«{name}» ({skippedVer}) возвращено в список обновлений");
+                _ = BuildUpdatesCardAsync();
+            };
+            DockPanel.SetDock(restoreBtn, Dock.Right);
+            dp.Children.Add(restoreBtn);
+
+            var tag = new TextBlock
+            {
+                Text = $"пропущена {skippedVer}",
+                FontFamily = MonoFont,
+                FontSize = 12,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            DockPanel.SetDock(tag, Dock.Right);
+            dp.Children.Add(tag);
+
+            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
+            sp.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
+            if (!string.Equals(name, appId, StringComparison.OrdinalIgnoreCase))
+                sp.Children.Add(new TextBlock { Text = appId, FontFamily = MonoFont, FontSize = 11, Foreground = B("Sub"), Opacity = 0.78, TextTrimming = TextTrimming.CharacterEllipsis });
+            dp.Children.Add(sp);
+
+            row.Child = dp;
+            stack.Children.Add(row);
+        }
+
+        UpdateGroupDividers(stack);
+        AppUpdList.Children.Add(surface);
     }
 }
