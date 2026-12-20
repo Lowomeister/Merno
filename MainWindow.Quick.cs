@@ -77,8 +77,57 @@ public partial class MainWindow
 
     private static readonly bool ShowMenuToggleInQuick = false;
 
-    /// <summary>Одна строка пояснения к окну из каталога — зачем оно нужно.</summary>
+    /// <summary>Короткая строка под заголовком плитки — чтобы не обрезалась в сетке (как в «Программах»).</summary>
     private static readonly Dictionary<string, string> QuickInfo = new()
+    {
+        ["devmgmt"] = "Видеокарта, звук, USB и драйверы",
+        ["diskmgmt"] = "Разделы и форматирование (стирает)",
+        ["services"] = "Фоновые службы Windows",
+        ["taskmgr"] = "Нагрузка и зависшие программы",
+        ["msconfig"] = "Параметры загрузки Windows",
+        ["eventvwr"] = "Ошибки и журналы Windows",
+        ["ncpa"] = "Адаптеры, параметры и DNS",
+        ["mmsys"] = "Воспроизведение, запись и звук",
+        ["powercfg"] = "Схемы и параметры питания",
+        ["appwiz"] = "Классический список программ",
+        ["control"] = "Классическая Панель управления",
+        ["envvars"] = "Переменные PATH, TEMP и другие",
+        ["sysprops"] = "Быстродействие, подкачка, имя ПК",
+        ["regedit"] = "Настройки системы · осторожно",
+        ["taskschd"] = "Задачи по расписанию и событиям",
+        ["gpedit"] = "Политики Windows (для опытных)",
+        ["wf"] = "Правила сетевых подключений",
+        ["resmon"] = "Процессор, память, диск и сеть",
+        ["msinfo"] = "Сведения о системе и оборудовании",
+        ["features"] = "Hyper-V, песочница и компоненты",
+        ["netplwiz"] = "Учётные записи · риск автовхода",
+        ["rstrui"] = "Возврат к точке восстановления",
+        ["cleanmgr"] = "Встроенная очистка Windows",
+        ["cmdadmin"] = "Команды PowerShell или cmd",
+        ["display"] = "Разрешение, масштаб, мониторы",
+        ["sound"] = "Устройства ввода, вывода и звук",
+        ["power"] = "Гашение экрана и режим сна",
+        ["network"] = "Wi-Fi, Ethernet, VPN, прокси",
+        ["bluetooth"] = "Наушники, мышь, клавиатура",
+        ["mouse"] = "Скорость, кнопки и тачпад",
+        ["defaultapps"] = "Программы для файлов и ссылок",
+        ["windowsupdate"] = "Проверка и пауза обновлений",
+        ["privacy"] = "Доступ приложений к данным",
+        ["gamemode"] = "Приоритет для запущенных игр",
+        ["graphics"] = "Выбор видеокарты для программ",
+        ["display-adv"] = "Частота обновления экрана (Гц)",
+        ["storage"] = "Автоочистка временных файлов",
+        ["startupapps"] = "Программы при входе в Windows",
+        ["defender"] = "Защита от угроз и брандмауэр",
+        ["recovery"] = "Сброс и варианты загрузки",
+        ["activation"] = "Состояние активации Windows",
+        ["about"] = "Версия Windows, CPU и память",
+        ["nightlight"] = "Тёплые тона экрана вечером",
+        ["mic"] = "Разрешения на микрофон",
+    };
+
+    /// <summary>Полное пояснение для всплывающей подсказки, окна выбора и поиска.</summary>
+    private static readonly Dictionary<string, string> QuickTip = new()
     {
         ["devmgmt"] = "Устройства компьютера и их драйверы: видеокарта, звук, USB и другие",
         ["diskmgmt"] = "Разделы, буквы дисков и форматирование. Форматирование удаляет данные с раздела",
@@ -310,7 +359,7 @@ public partial class MainWindow
         }
         Grid.SetColumn(icon, 0);
 
-        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), ClipToBounds = true };
         Grid.SetColumn(sp, 1);
         sp.Children.Add(new TextBlock
         {
@@ -328,8 +377,8 @@ public partial class MainWindow
                 Text = Typo.Nbsp(it.Info),
                 FontSize = 12,
                 Foreground = B("Sub"),
-                Opacity = 0.85,
-                Margin = new Thickness(0, 2, 0, 0),
+                Opacity = 0.82,
+                Margin = new Thickness(0, 1, 0, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 TextWrapping = TextWrapping.NoWrap
             });
@@ -559,9 +608,11 @@ public partial class MainWindow
             AddGroup(grp.Key, grp.Select(p =>
             {
                 var id = p.Id;
+                var tip = QuickTip.GetValueOrDefault(id);
                 return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
                     new (string, Action, string?)[] { ("Убрать из списка", () => _settings.QuickPanels = QuickChosen().Where(x => x != id).ToList(), $"Убрано из списка: «{p.Name}»") },
-                    PreferGlyph: false, IconSpec: WinIconSpec.GetValueOrDefault(id));
+                    PreferGlyph: false, IconSpec: WinIconSpec.GetValueOrDefault(id),
+                    DetailTip: string.IsNullOrWhiteSpace(tip) ? null : $"{p.Name}\n{tip}");
             }), showGroupHeaders);
         }
 
@@ -574,9 +625,11 @@ public partial class MainWindow
                 AddGroup("Нет в вашем списке · " + grp.Key, grp.Select(p =>
                 {
                     var id = p.Id;
+                    var tip = QuickTip.GetValueOrDefault(id);
                     return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
                         new (string, Action, string?)[] { ("Добавить в список", () => _settings.QuickPanels = QuickChosen().Append(id).Distinct().ToList(), $"Добавлено в список: «{p.Name}»") },
-                        PreferGlyph: false, IconSpec: WinIconSpec.GetValueOrDefault(id));
+                        PreferGlyph: false, IconSpec: WinIconSpec.GetValueOrDefault(id),
+                        DetailTip: string.IsNullOrWhiteSpace(tip) ? null : $"{p.Name}\n{tip}");
                 }), showHeader: true);
             }
 
@@ -585,7 +638,7 @@ public partial class MainWindow
                 if (_quickCat != null)
                 {
                     int otherMatches = custom.Count(c => Match(c.Name, c.Target))
-                        + QuickCatalog.Count(p => Match(p.Name, QuickInfo.GetValueOrDefault(p.Id)));
+                        + QuickCatalog.Count(p => Match(p.Name, QuickInfo.GetValueOrDefault(p.Id), QuickTip.GetValueOrDefault(p.Id)));
                     if (otherMatches > 0)
                     {
                         QuickAdvList.Children.Add(BuildQuickEmptyState(
@@ -734,7 +787,7 @@ public partial class MainWindow
             {
                 var cb = new CheckBox { Style = checkStyle, IsChecked = chosen.Contains(p.Id), Width = 270, Margin = new Thickness(0, 4, 8, 4),
                                         Content = new TextBlock { Text = p.Name, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis },
-                                        ToolTip = QuickInfo.GetValueOrDefault(p.Id) };
+                                        ToolTip = QuickTip.GetValueOrDefault(p.Id) ?? QuickInfo.GetValueOrDefault(p.Id) };
                 checks.Add((cb, p)); wrap.Children.Add(cb);
             }
             list.Children.Add(wrap);
