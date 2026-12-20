@@ -889,6 +889,9 @@
                             <RadioButton x:Name="StartSortStatus" Style="{StaticResource Seg}" GroupName="startSort" Content="Статус" Tag="3" ToolTip="Сначала включённые" Checked="OnCatalogSortChanged"/>
                         </StackPanel>
                     </Border>
+                    <CheckBox x:Name="StartFilterThirdParty" DockPanel.Dock="Right" Style="{StaticResource Check}"
+                              Content="Только сторонние" FontSize="12" VerticalAlignment="Center" Margin="10,0,0,0"
+                              ToolTip="Скрыть записи Microsoft"/>
                     <Border x:Name="StartFilter" DockPanel.Dock="Right" Style="{StaticResource SegBox}" Margin="10,0,0,0">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="StartFilterAll" Style="{StaticResource Seg}" GroupName="startFilter" Content="Все" IsChecked="True"/>
