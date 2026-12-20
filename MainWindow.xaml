@@ -1951,6 +1951,7 @@
                             </StackPanel>
                         </Border>
                         <Button x:Name="UnSort" Visibility="Collapsed"/>
+                        <Button x:Name="BtnUnExport" Content="Экспорт" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" VerticalAlignment="Center" Margin="4,0,0,0" Click="OnUnExportClick" ToolTip="Сохранить список установленных программ в HTML, JSON или TXT"/>
                         <Button x:Name="BtnUnRefresh" Content="Обновить" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" VerticalAlignment="Center" Margin="4,0,0,0"/>
                     </StackPanel>
                     <Grid>

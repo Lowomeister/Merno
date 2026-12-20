@@ -2334,6 +2334,7 @@ public partial class MainWindow
         var was = keepChecks ? _cleanChecks.ToDictionary(kv => kv.Key, kv => kv.Value.IsChecked == true) : new Dictionary<string, bool>();
         foreach (var box in _cleanSizeBox.Values) StopSpinners(box);
         CleanList.Children.Clear(); _cleanChecks.Clear(); _cleanSizes.Clear(); _cleanSizeBox.Clear();
+        ClearCleanPreviewUi();
 
         CleanPaneTitle.Text = $"ОЧИСТКА · {_clean.Count} {Plural(_clean.Count, "КАТЕГОРИЯ", "КАТЕГОРИИ", "КАТЕГОРИЙ").ToUpperInvariant()}";
 
@@ -2382,6 +2383,7 @@ public partial class MainWindow
                 var c = items[i];
                 bool isLastInGroup = i == items.Count - 1;
                 CleanList.Children.Add(CleanRow(c, was.TryGetValue(c.Id, out var on) ? on : c.Default, showBottomBorder: !isLastInGroup));
+                CleanList.Children.Add(BuildCleanPreviewHost(c, showBottomBorder: !isLastInGroup));
             }
         }
         HighlightBiggestClean();
@@ -2412,6 +2414,7 @@ public partial class MainWindow
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var cb = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = isChecked, VerticalAlignment = VerticalAlignment.Center };
@@ -2445,13 +2448,20 @@ public partial class MainWindow
             TextAlignment = TextAlignment.Right,
             MinWidth = 82
         };
+        var previewBtn = MakeCleanPreviewToggle(c);
+        Grid.SetColumn(previewBtn, 3);
         box.Children.Add(size);
 
         g.Children.Add(cb);
         g.Children.Add(titleWrap);
         g.Children.Add(box);
+        g.Children.Add(previewBtn);
         row.Child = g;
-        row.MouseLeftButtonUp += (_, e) => { if (!(e.OriginalSource is FrameworkElement fe && IsInside(fe, cb))) cb.IsChecked = cb.IsChecked != true; };
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            if (e.OriginalSource is FrameworkElement fe && (IsInside(fe, cb) || IsInside(fe, previewBtn))) return;
+            ToggleCleanPreview(c);
+        };
 
         _cleanChecks[c.Id] = cb; _cleanSizes[c.Id] = size; _cleanSizeBox[c.Id] = box;
         SetCleanSize(c);
@@ -2829,7 +2839,11 @@ public partial class MainWindow
         if (todo.Count == 0) { UpdateCleanSummary(); return; }
         int gen = ++_cleanMeasureGen;
         _cleanMeasuring = true;
-        if (force) foreach (var c in todo) c.Size = -2;
+        if (force)
+        {
+            foreach (var c in todo) c.Size = -2;
+            InvalidateCleanPreviewCache(todo.Select(c => c.Id));
+        }
         foreach (var c in todo) if (c.Size == -2) SetCleanSize(c);
         UpdateCleanSummary(allowAnimation: false);
         try
@@ -3060,6 +3074,7 @@ public partial class MainWindow
     private Task FinishCleanAsync(IReadOnlyCollection<CleanTarget> sel, long freed, bool rebuildList, string statusText, string? warning = null)
     {
         ResetCleanedTargets(sel, _cleanMeasuredAt);
+        InvalidateCleanPreviewCache(sel.Select(c => c.Id));
         bool onlyRecycle = sel.Count > 0 && sel.All(c => c.Recycle);
         bool cleanedRecycle = sel.Any(c => c.Recycle);
         if (cleanedRecycle)
