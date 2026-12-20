@@ -497,6 +497,7 @@ public partial class MainWindow
         _ = RefreshHomeInspectorAsync();
         if (_updLast == null) _ = RefreshHomeUpdatesAsync(force: false);
         await BuildTweaksAsync(checkedState, chosen);
+        CheckTweakDriftFromState(checkedState, s, manualCheck: true);
         UpdatePlan();
     }
 
@@ -661,7 +662,19 @@ public partial class MainWindow
                               (r.Report != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось.") +
                               " Перезагрузите компьютер, чтобы всё заработало.";
             SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
+            if (r.Items.Count > 0)
+            {
+                var failedIds = r.Items.Where(x => string.Equals(x.Status, "Failed", StringComparison.OrdinalIgnoreCase)).Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                TweakDrift.RecordTweakChanges(_settings, list.Select(t => t.Id).Where(id => !failedIds.Contains(id)), null, TweakDrift.BuildSnapshot(_ctx.S));
+                _settings.Save();
+            }
+            else if (r.Ok && r.Applied > 0)
+            {
+                TweakDrift.RecordTweakChanges(_settings, list.Select(t => t.Id), null, TweakDrift.BuildSnapshot(_ctx.S));
+                _settings.Save();
+            }
             try { await RefreshTweaksSubsetAsync(list); } catch (Exception ex) { Log.Warn("Обновление настроек: " + ex.Message); }
+            RemoveRestoredFromDrift(list.Select(t => t.Id));
             BuildCleanList();
             if (doClean) await RefreshCleanupAdviceAsync(cleanList);
             UpdatePlan();
@@ -717,6 +730,12 @@ public partial class MainWindow
                           (_lastReport != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось, но сделанные изменения в силе.") +
                           " Перезагрузите компьютер, чтобы всё заработало.";
         SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
+        if (applied.Count > 0)
+        {
+            TweakDrift.RecordTweakChanges(_settings, applied.Select(t => t.Id), null, TweakDrift.BuildSnapshot(_ctx.S));
+            _settings.Save();
+            RemoveRestoredFromDrift(applied.Select(t => t.Id));
+        }
         await RefreshTweaksSubsetAsync(applied.Count > 0 ? applied : list);
         if (_health.ContainsKey("tweaks"))
         {
@@ -824,8 +843,9 @@ public partial class MainWindow
     {
         if (HomeTipsCard == null || HomeTipsHeader == null || HomeTipsInline == null || PendingBox == null || CheckResults == null) return;
         bool hasPending = PendingBox.Visibility == Visibility.Visible;
+        bool hasDrift = DriftBox != null && DriftBox.Visibility == Visibility.Visible;
         bool hasResults = CheckResults.Visibility == Visibility.Visible;
-        bool showCard = hasPending || hasResults;
+        bool showCard = hasPending || hasDrift || hasResults;
         HomeTipsHeader.Visibility = showCard ? Visibility.Visible : Visibility.Collapsed;
         HomeTipsCard.Visibility = showCard ? Visibility.Visible : Visibility.Collapsed;
         HomeTipsInline.Visibility = showCard ? Visibility.Collapsed : Visibility.Visible;
@@ -874,6 +894,313 @@ public partial class MainWindow
     }
 
     /// <summary>Прозрачность: заранее показать, что именно поменяет выбранный режим. Ничего не меняет.</summary>
+    private List<Tweak> _driftDrifted = new();
+    private bool _driftBuildChanged;
+    private string? _driftPrevBuild;
+    private string? _driftCurBuild;
+    private bool _driftChecking;
+    private readonly Dictionary<string, CheckBox> _driftChecks = new(StringComparer.OrdinalIgnoreCase);
+
+    private void RemoveRestoredFromDrift(IEnumerable<string> restoredIds)
+    {
+        if (_driftDrifted.Count == 0) return;
+        var set = new HashSet<string>(restoredIds.Where(id => !string.IsNullOrWhiteSpace(id)), StringComparer.OrdinalIgnoreCase);
+        if (set.Count == 0) return;
+        int removed = _driftDrifted.RemoveAll(t => set.Contains(t.Id));
+        if (removed > 0)
+        {
+            foreach (var id in set) _driftChecks.Remove(id);
+            RenderDriftBox();
+        }
+    }
+
+    private void CheckTweakDriftFromState(Dictionary<string, (bool ok, bool applied)>? checkedState, SysInfo? s, bool manualCheck)
+    {
+        if (checkedState == null || s == null) return;
+        string currentBuild = TweakDrift.BuildSnapshot(s);
+        string? prevBuild = _settings.LastOsBuild;
+        bool buildChanged = TweakDrift.HasOsBuildChanged(prevBuild, currentBuild);
+
+        if (!TweakDrift.ShouldCheckDrift(_settings.AppliedTweakIds, prevBuild, currentBuild, manualCheck))
+            return;
+
+        var drifted = TweakDrift.DetectDrift(
+            _tweaks,
+            _settings.AppliedTweakIds,
+            t => checkedState.TryGetValue(t.Id, out var st) && st.ok,
+            t => checkedState.TryGetValue(t.Id, out var st) && st.applied);
+
+        _driftBuildChanged = buildChanged;
+        _driftPrevBuild = prevBuild;
+        _driftCurBuild = currentBuild;
+        _driftDrifted = drifted;
+
+        if (drifted.Count == 0 && buildChanged && !string.IsNullOrWhiteSpace(currentBuild))
+        {
+            _settings.LastOsBuild = currentBuild;
+            _settings.Save();
+        }
+
+        RenderDriftBox();
+    }
+
+    private async Task CheckTweakDriftAsync(bool manualCheck)
+    {
+        if (_driftChecking || _ctx.S == null) return;
+        string currentBuild = TweakDrift.BuildSnapshot(_ctx.S);
+        if (!TweakDrift.ShouldCheckDrift(_settings.AppliedTweakIds, _settings.LastOsBuild, currentBuild, manualCheck))
+            return;
+
+        _driftChecking = true;
+        try
+        {
+            var result = await Task.Run(() => TweakDrift.Check(_tweaks, _settings, _ctx, manualCheck));
+            if (!result.Checked) return;
+
+            _driftBuildChanged = result.BuildChanged;
+            _driftPrevBuild = result.PreviousBuild;
+            _driftCurBuild = result.CurrentBuild;
+            _driftDrifted = result.Drifted.ToList();
+
+            if (_driftDrifted.Count == 0 && result.BuildChanged && !string.IsNullOrWhiteSpace(result.CurrentBuild))
+            {
+                _settings.LastOsBuild = result.CurrentBuild;
+                _settings.Save();
+            }
+
+            RenderDriftBox();
+        }
+        catch (Exception ex)
+        {
+            Log.Skip("Проверка слетевших настроек: " + ex.Message);
+        }
+        finally
+        {
+            _driftChecking = false;
+        }
+    }
+
+    private void RenderDriftBox()
+    {
+        if (DriftBox == null) return;
+        DriftBox.Children.Clear();
+        _driftChecks.Clear();
+
+        if (_driftDrifted.Count == 0)
+        {
+            DriftBox.Visibility = Visibility.Collapsed;
+            UpdateHomeTipsVisibility();
+            return;
+        }
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var stripe = new Border { Background = B("Warn"), CornerRadius = new CornerRadius(8, 0, 0, 8) };
+        Grid.SetColumn(stripe, 0);
+        grid.Children.Add(stripe);
+
+        var content = new StackPanel { Margin = new Thickness(16, 13, 16, 13) };
+        string title = _driftBuildChanged
+            ? $"После обновления Windows слетели настройки ({_driftDrifted.Count})"
+            : $"Обнаружены слетевшие настройки ({_driftDrifted.Count})";
+        content.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 14,
+            Foreground = B("Text"),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        string sub = "Windows могла сбросить ранее применённые параметры. Ничего не возвращается автоматически: отметьте нужные и нажмите «Вернуть выбранные».";
+        if (_driftBuildChanged && !string.IsNullOrWhiteSpace(_driftPrevBuild) && !string.IsNullOrWhiteSpace(_driftCurBuild))
+            sub += $" Сборка: {_driftPrevBuild} -> {_driftCurBuild}.";
+
+        content.Children.Add(new TextBlock
+        {
+            Text = sub,
+            Style = (Style)FindResource("SubText"),
+            FontSize = 12,
+            Margin = new Thickness(0, 3, 0, 10),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var listPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        foreach (var tweak in _driftDrifted)
+        {
+            var cb = new CheckBox
+            {
+                Style = (Style)FindResource("Check"),
+                IsChecked = true,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            _driftChecks[tweak.Id] = cb;
+
+            var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+            DockPanel.SetDock(cb, Dock.Left);
+            row.Children.Add(cb);
+
+            if (tweak.Risk >= 1)
+            {
+                var chip = Chip(tweak.Risk >= 2 ? "Риск" : "Осторожно", tweak.Risk >= 2 ? "Bad" : "Warn");
+                chip.Margin = new Thickness(8, 0, 0, 0);
+                DockPanel.SetDock(chip, Dock.Right);
+                row.Children.Add(chip);
+            }
+
+            row.Children.Add(new TextBlock
+            {
+                Text = tweak.Name,
+                FontSize = 13,
+                Foreground = B("Text"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            });
+            listPanel.Children.Add(row);
+        }
+        content.Children.Add(listPanel);
+
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var hideBtn = new Button
+        {
+            Content = "Скрыть",
+            Style = (Style)FindResource("Ghost"),
+            FontSize = 12,
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(0, 0, 8, 0)
+        };
+        hideBtn.Click += (_, _) =>
+        {
+            if (_driftBuildChanged && !string.IsNullOrWhiteSpace(_driftCurBuild))
+            {
+                _settings.LastOsBuild = _driftCurBuild;
+                _settings.Save();
+            }
+            _driftDrifted.Clear();
+            RenderDriftBox();
+        };
+        var restoreBtn = new Button
+        {
+            Content = "Вернуть выбранные",
+            Style = (Style)FindResource("Outline"),
+            Padding = new Thickness(12, 6, 12, 6)
+        };
+        restoreBtn.Click += (_, _) => Fire(ReapplyDriftedTweaksAsync, "Возврат слетевших настроек");
+        btns.Children.Add(hideBtn);
+        btns.Children.Add(restoreBtn);
+        content.Children.Add(btns);
+
+        Grid.SetColumn(content, 1);
+        grid.Children.Add(content);
+
+        DriftBox.Children.Add(new Border
+        {
+            Background = B("Panel"),
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Margin = new Thickness(0, 0, 0, 12),
+            Child = grid
+        });
+        DriftBox.Visibility = Visibility.Visible;
+        UpdateHomeTipsVisibility();
+    }
+
+    private async Task ReapplyDriftedTweaksAsync()
+    {
+        if (_busy) return;
+        var selected = _driftDrifted
+            .Where(t => _driftChecks.TryGetValue(t.Id, out var cb) && cb.IsChecked == true)
+            .ToList();
+        if (selected.Count == 0)
+        {
+            SetStatus("Выберите хотя бы одну настройку для возврата");
+            return;
+        }
+
+        var irreversible = selected.Where(t => !t.CanRevert).ToList();
+        if (irreversible.Count > 0 && !Ask("Эти действия нельзя отменить кнопкой отката:\n\n" + string.Join("\n", irreversible.Select(t => "• " + t.Name)) + "\n\nПродолжить?", "Merno", MessageBoxImage.Warning, "Продолжить")) return;
+        var risky = selected.Where(t => t.Risk == 2).ToList();
+        if (risky.Count > 0 && !Ask("Эти настройки могут сломать Windows:\n\n" + string.Join("\n", risky.Select(r => "• " + r.Name)) + "\n\nВключить всё равно?", "Merno", MessageBoxImage.Warning, "Включить")) return;
+        foreach (var t in selected)
+            if (t.Confirm is string confirm && !MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", "Да, включить", "Отмена", true, B("Bad"), confirm)) return;
+
+        bool rp = RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, selected);
+        if (rp && !Ask($"Вернуть выбранные настройки ({selected.Count})?\n\n{RestorePointPolicy.ConfirmNotice}", "Слетевшие настройки", MessageBoxImage.Question, "Вернуть")) return;
+
+        string currentBuild = TweakDrift.BuildSnapshot(_ctx.S);
+        if (!App.IsAdmin)
+        {
+            var job = UI.TweaksPlanner.BuildElevatedJob(selected, Array.Empty<Tweak>(), rp, report: false);
+            var r = await RunElevatedJobAsync(job, "Возвращаю выбранные настройки с правами администратора…");
+            if (r == null) return;
+
+            var failedIds = r.Items
+                .Where(x => string.Equals(x.Status, "Failed", StringComparison.OrdinalIgnoreCase))
+                .Select(x => x.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var restoredIds = r.Items.Count > 0
+                ? selected.Select(t => t.Id).Where(id => !failedIds.Contains(id)).ToList()
+                : (r.Ok ? selected.Select(t => t.Id).ToList() : new List<string>());
+
+            if (restoredIds.Count > 0)
+            {
+                TweakDrift.RecordTweakChanges(_settings, restoredIds, null, currentBuild);
+                _settings.Save();
+                RemoveRestoredFromDrift(restoredIds);
+            }
+            if (NeedsAppxRefresh(selected))
+                await Task.Run(() => _ctx.RefreshAppx(force: true));
+            await RefreshTweaksSubsetAsync(selected);
+            var (dlg, status) = SummarizeElevatedApplyResult(selected.Count, 0, r);
+            if (dlg != null) Warn(dlg);
+            SetStatus(status);
+            return;
+        }
+
+        if (rp)
+        {
+            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            if (!proceed) return;
+        }
+
+        var applied = new List<Tweak>();
+        var failed = new List<string>();
+        bool started = await Busy("Возвращаю выбранные настройки…", () =>
+        {
+            Log.Head($"Возврат слетевших настроек: {selected.Count}");
+            using var backupSession = Backup.Session();
+            foreach (var t in selected)
+            {
+                try { t.Apply(_ctx); applied.Add(t); Log.Ok(t.Name); }
+                catch (Exception ex)
+                {
+                    string reason = ForPerson(ex, "Не получилось включить");
+                    Log.Warn($"{t.Name}: {ex.Message}");
+                    failed.Add($"{t.Name}: {reason}");
+                }
+            }
+            Backup.Save();
+            if (NeedsAppxRefresh(selected)) _ctx.RefreshAppx(force: true);
+        });
+        if (!started) return;
+
+        if (applied.Count > 0)
+        {
+            TweakDrift.RecordTweakChanges(_settings, applied.Select(t => t.Id), null, currentBuild);
+            _settings.Save();
+            RemoveRestoredFromDrift(applied.Select(t => t.Id));
+        }
+        await RefreshTweaksSubsetAsync(selected);
+        var summary = SummarizeApplyResult(selected.Count, applied.Count, 0, failed, Array.Empty<string>(), applied.Any(t => t.Reboot));
+        if (summary.DialogMessage != null) Warn(summary.DialogMessage);
+        SetStatus(summary.StatusText);
+        if (summary.ShouldAskReboot) AskReboot();
+    }
+
     private void UpdatePlan()
     {
         if (_ctx.S == null || PlanList == null || Wizard.Visibility != Visibility.Visible) return;

@@ -61,7 +61,7 @@ public partial class MainWindow
             cm.PlacementTarget = TweakMore; cm.Placement = PlacementMode.Bottom; cm.IsOpen = true;
         };
         Search.TextChanged += (_, _) => FilterTweaks();
-        foreach (var rb in new[] { TweakFilterAll, TweakFilterChanged, TweakFilterRisk }) rb.Checked += (_, _) => FilterTweaks();
+        foreach (var rb in new[] { TweakFilterAll, TweakFilterChanged, TweakFilterApplied, TweakFilterRisk }) rb.Checked += (_, _) => FilterTweaks();
         NarrowToolbar(TweakFilter, searchMin: 220);
         BtnApply.Click += (_, _) => Fire(ApplyTweaksAsync, "Применение настроек");
         BtnResetSel.Click += (_, _) =>
@@ -499,9 +499,85 @@ public partial class MainWindow
             if (e.OriginalSource is DependencyObject d && (IsInside(d, cb) || IsInside(d, more))) return;
             PinTweakPreview(t.Id, showAfter: applied);
         };
+        if (_settings.Advanced && row.Child is Grid baseRowGrid)
+        {
+            var expander = BuildTweakTechExpander(t);
+            var wrapper = new StackPanel();
+            row.Child = null;
+            wrapper.Children.Add(baseRowGrid);
+            wrapper.Children.Add(expander);
+            row.Child = wrapper;
+            expander.MouseLeftButtonUp += (_, e) => e.Handled = true;
+        }
         if (!ok) row.Opacity = 0.5;
         _tweakChecks[t.Id] = cb; _tweakRows[t.Id] = row;
         return row;
+    }
+
+    private Expander BuildTweakTechExpander(Tweak t)
+    {
+        var body = new StackPanel { Margin = new Thickness(32, 6, 4, 2) };
+        var expander = new Expander
+        {
+            Header = new TextBlock
+            {
+                Text = "Технические детали",
+                FontSize = 12,
+                Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Center
+            },
+            Content = body,
+            Margin = new Thickness(0, 4, 0, 0),
+            Foreground = B("Sub"),
+            IsExpanded = false
+        };
+        bool loaded = false;
+        expander.Expanded += (_, _) =>
+        {
+            if (loaded) return;
+            loaded = true;
+            body.Children.Clear();
+            body.Children.Add(new TextBlock
+            {
+                Text = "Читаю текущие значения...",
+                FontSize = 11,
+                Foreground = B("Sub"),
+                FontFamily = MonoFont
+            });
+            var sys = _ctx.S;
+            _ = Task.Run(() => TweakTechnicalDetails.BuildLive(t, sys)).ContinueWith(task =>
+            {
+                var entries = task.IsCompletedSuccessfully
+                    ? task.Result
+                    : new List<TweakDetailEntry> { new("Ошибка", t.Id, "Не удалось прочитать технические детали") };
+                Dispatcher.BeginInvoke(() =>
+                {
+                    body.Children.Clear();
+                    foreach (var entry in entries)
+                    {
+                        var itemPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 5) };
+                        itemPanel.Children.Add(new TextBlock
+                        {
+                            Text = $"[{entry.Kind}] {entry.Target}",
+                            FontFamily = MonoFont,
+                            FontSize = 11,
+                            Foreground = B("Text"),
+                            TextWrapping = TextWrapping.Wrap
+                        });
+                        itemPanel.Children.Add(new TextBlock
+                        {
+                            Text = "  " + entry.Change,
+                            FontFamily = MonoFont,
+                            FontSize = 11,
+                            Foreground = B("Sub"),
+                            TextWrapping = TextWrapping.Wrap
+                        });
+                        body.Children.Add(itemPanel);
+                    }
+                });
+            });
+        };
+        return expander;
     }
 
     /// <summary>Текст для «Подробнее»: только то, чего нет в строке. Описание, «не подходит» и плашка «Осторожно»
@@ -545,6 +621,8 @@ public partial class MainWindow
         }
         TweakFilterAll.Content = $"Все · {_tweakRows.Count}";
         TweakFilterChanged.Content = n > 0 ? $"Изменено · {n}" : "Изменено";
+        int modifiedCount = _tweaks.Count(t => _tweakRows.ContainsKey(t.Id) && IsTweakModified(t.Id));
+        TweakFilterApplied.Content = modifiedCount > 0 ? $"Только изменённые · {modifiedCount}" : "Только изменённые";
         TweakFilterRisk.Content = $"Осторожно · {_tweaks.Count(t => t.Risk >= 1 && _tweakRows.ContainsKey(t.Id))}";
         if (n == 0 && TweakFilterChanged.IsChecked == true) TweakFilterAll.IsChecked = true;
         UpdatePresetButtons();
@@ -552,6 +630,9 @@ public partial class MainWindow
     }
 
     private bool TweakOn(string id) => _state.TryGetValue(id, out var st) && st.applied;
+
+    private bool IsTweakModified(string id) =>
+        TweakDrift.IsModified(id, TweakOn(id), _tweakSel.Contains(id), _settings.AppliedTweakIds);
 
     /// <summary>Кнопки наборов: название, пояснение и сколько набор ещё отметит.</summary>
     private void UpdatePresetButtons()
@@ -666,18 +747,22 @@ public partial class MainWindow
         UpdateCount();
     }
 
-    /// <summary>Поиск + фильтр «Все / Отмечено / Осторожно». Пустые разделы прячутся вместе со ссылкой в «Разделах».</summary>
+    /// <summary>Поиск + фильтр «Все / Изменено / Только изменённые / Осторожно». Пустые разделы прячутся вместе со ссылкой в «Разделах».</summary>
     private void FilterTweaks()
     {
         SearchHint.Visibility = Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         string q = Search.Text.Trim();
-        int mode = TweakFilterChanged.IsChecked == true ? 1 : TweakFilterRisk.IsChecked == true ? 2 : 0;
+        int mode = TweakFilterChanged.IsChecked == true ? 1
+            : TweakFilterApplied.IsChecked == true ? 2
+            : TweakFilterRisk.IsChecked == true ? 3
+            : 0;
         foreach (var t in _tweaks)
         {
             if (!_tweakRows.TryGetValue(t.Id, out var row)) continue;
             bool vis = q.Length == 0 || t.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || (t.Desc ?? "").Contains(q, StringComparison.OrdinalIgnoreCase);
             if (mode == 1) vis &= _tweakSel.Contains(t.Id);
-            if (mode == 2) vis &= t.Risk >= 1;
+            if (mode == 2) vis &= IsTweakModified(t.Id);
+            if (mode == 3) vis &= t.Risk >= 1;
             row.Visibility = vis ? Visibility.Visible : Visibility.Collapsed;
         }
         foreach (var (cat, h) in _catHeaders)
@@ -829,9 +914,29 @@ public partial class MainWindow
             var r = await RunElevatedJobAsync(job, "Применяю настройки с правами администратора…");
             if (r == null) return;
             foreach (var t in sel.Concat(undo)) _tweakSel.Remove(t.Id);
+            if (r.Items.Count > 0)
+            {
+                var failedIds = r.Items.Where(x => string.Equals(x.Status, "Failed", StringComparison.OrdinalIgnoreCase)).Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                TweakDrift.RecordTweakChanges(
+                    _settings,
+                    sel.Select(t => t.Id).Where(id => !failedIds.Contains(id)),
+                    undo.Select(t => t.Id).Where(id => !failedIds.Contains(id)),
+                    TweakDrift.BuildSnapshot(_ctx.S));
+                _settings.Save();
+            }
+            else if (r.Ok)
+            {
+                TweakDrift.RecordTweakChanges(
+                    _settings,
+                    sel.Select(t => t.Id),
+                    undo.Select(t => t.Id),
+                    TweakDrift.BuildSnapshot(_ctx.S));
+                _settings.Save();
+            }
             if (NeedsAppxRefresh(sel, undo))
                 await Task.Run(() => _ctx.RefreshAppx(force: true));
             await RefreshTweaksSubsetAsync(sel.Concat(undo));
+            RemoveRestoredFromDrift(sel.Select(t => t.Id));
             UpdatePlan();
             MarkStartupDirty();
             var (dlg, status) = SummarizeElevatedApplyResult(sel.Count, undo.Count, r);
@@ -885,6 +990,18 @@ public partial class MainWindow
         QueueFinish();
         if (!started) return;
         foreach (var t in sel.Concat(undo)) _tweakSel.Remove(t.Id);
+        var failedRevertSet = failedRevert.Select(x => x.Split(':')[0]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var revertedIds = undo.Where(t => !failedRevertSet.Contains(t.Name)).Select(t => t.Id).ToList();
+        if (applied.Count > 0 || revertedIds.Count > 0)
+        {
+            TweakDrift.RecordTweakChanges(
+                _settings,
+                applied.Select(t => t.Id),
+                revertedIds,
+                TweakDrift.BuildSnapshot(_ctx.S));
+            _settings.Save();
+            RemoveRestoredFromDrift(applied.Select(t => t.Id));
+        }
         // список перестраивается на месте: прокрутка и фильтр остаются
         double offset = TweakScroll.VerticalOffset;
         await RefreshTweaksSubsetAsync(sel.Concat(undo));

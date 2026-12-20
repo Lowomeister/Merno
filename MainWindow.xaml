@@ -269,6 +269,7 @@
                         <Border x:Name="HomeTipsCard" Style="{StaticResource CardBorder}" Padding="18,14" Margin="0,0,0,24">
                             <StackPanel>
                                 <StackPanel x:Name="PendingBox"/>
+                                <StackPanel x:Name="DriftBox" Visibility="Collapsed"/>
                                 <TextBlock x:Name="HomeTipsEmpty" Style="{StaticResource SubText}" TextWrapping="Wrap"
                                            Text="Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows."/>
                                 <StackPanel x:Name="CheckResults" Visibility="Collapsed"/>
@@ -470,6 +471,7 @@
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="TweakFilterAll" Style="{StaticResource Seg}" GroupName="tweakFilter" Content="Все" IsChecked="True"/>
                             <RadioButton x:Name="TweakFilterChanged" Style="{StaticResource Seg}" GroupName="tweakFilter" Content="Изменено"/>
+                            <RadioButton x:Name="TweakFilterApplied" Style="{StaticResource Seg}" GroupName="tweakFilter" Content="Только изменённые"/>
                             <RadioButton x:Name="TweakFilterRisk" Style="{StaticResource Seg}" GroupName="tweakFilter" Content="Осторожно"/>
                         </StackPanel>
                     </Border>

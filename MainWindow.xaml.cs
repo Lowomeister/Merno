@@ -953,6 +953,7 @@ public partial class MainWindow : Window
             await pendingTask;
             UpdatePlan();
             _ready = true;
+            _ = CheckTweakDriftAsync(manualCheck: false);
             UpdateHomeTourResume();
             DismissStartupSplash();
             if (!_settings.Onboarded && ShotDir == null)
