@@ -43,6 +43,10 @@ public sealed class ElevatedJob
     public List<string> InstallDrivers { get; set; } = new();
     /// <summary>Пакеты oemNN.inf для удаления.</summary>
     public List<string> RemoveDrivers { get; set; } = new();
+    /// <summary>oemNN.inf packages to export/backup into ExportDriversDir before deletion.</summary>
+    public List<string> ExportDrivers { get; set; } = new();
+    /// <summary>Validated local target folder for ExportDrivers (no symlinks, junctions, or traversal).</summary>
+    public string? ExportDriversDir { get; set; }
     /// <summary>Установить ожидающие обновления Windows (без драйверов).</summary>
     public bool WindowsUpdates { get; set; }
     /// <summary>Selected update GUIDs; null means install all pending updates, non-null empty/invalid is an error.</summary>
@@ -156,6 +160,7 @@ public sealed class ElevatedResult
     public int Installed { get; set; }
     public int AppsInstalled { get; set; }
     public int DriversInstalled { get; set; }
+    public int DriversExported { get; set; }
     public int Upgraded { get; set; }
     public int Removed { get; set; }
     public int StartupRemoved { get; set; }
@@ -251,7 +256,7 @@ internal static class ElevatedJobRunner
     internal static ElevatedJob DeserializeJob(string json)
     {
         var job = JsonSerializer.Deserialize<ElevatedJob>(json) ?? throw new InvalidDataException("Пустое задание.");
-        job.Apply ??= new(); job.Revert ??= new(); job.Clean ??= new(); job.InstallApps ??= new(); job.InstallWingetIds ??= new(); job.UpgradeApps ??= new(); job.UninstallApps ??= new(); job.UninstallAppxPackages ??= new(); job.InstallDrivers ??= new(); job.RemoveDrivers ??= new(); job.HideMenu ??= new(); job.SoundDevices ??= new(); job.SoundParts ??= new(); job.HideMenuItems ??= new(); job.ShowMenuItems ??= new(); job.RemoveStartup ??= new(); job.ToggleStartup ??= new();
+        job.Apply ??= new(); job.Revert ??= new(); job.Clean ??= new(); job.InstallApps ??= new(); job.InstallWingetIds ??= new(); job.UpgradeApps ??= new(); job.UninstallApps ??= new(); job.UninstallAppxPackages ??= new(); job.InstallDrivers ??= new(); job.RemoveDrivers ??= new(); job.ExportDrivers ??= new(); job.HideMenu ??= new(); job.SoundDevices ??= new(); job.SoundParts ??= new(); job.HideMenuItems ??= new(); job.ShowMenuItems ??= new(); job.RemoveStartup ??= new(); job.ToggleStartup ??= new();
         // Keep job.WindowsUpdateIds as null when omitted (null = all pending updates; empty/invalid list = error).
         return job;
     }
@@ -416,7 +421,8 @@ internal static class ElevatedJobRunner
         if (job.UninstallApps.Count > 0 || job.UninstallAppxPackages.Count > 0) return "Удаление программ";
         if (job.Clean.Count > 0) return "Очистка диска";
         if (job.Apply.Count > 0 || job.Revert.Count > 0) return "Настройки Windows";
-        if (job.InstallDrivers.Count > 0 || job.RemoveDrivers.Count > 0 || job.InstallDriverUpdates) return "Драйверы";
+        if (job.ExportDrivers.Count > 0 && job.RemoveDrivers.Count == 0 && job.InstallDrivers.Count == 0) return "Резервная копия драйверов";
+        if (job.InstallDrivers.Count > 0 || job.RemoveDrivers.Count > 0 || job.ExportDrivers.Count > 0 || job.InstallDriverUpdates) return "Драйверы";
         if (job.WindowsUpdates) return "Обновления Windows";
         if (job.InstallWinget) return "Установка winget";
         if (job.InstallStore) return "Установка Microsoft Store";
@@ -457,8 +463,9 @@ internal static class ElevatedJobRunner
         if (job.Clean.Count > 0)
             names.AddRange(job.Clean.Distinct().Where(n => !string.IsNullOrWhiteSpace(n)));
 
-        if (job.InstallDrivers.Count > 0 || job.RemoveDrivers.Count > 0)
+        if (job.InstallDrivers.Count > 0 || job.RemoveDrivers.Count > 0 || job.ExportDrivers.Count > 0)
             names.AddRange(job.InstallDrivers.Distinct(StringComparer.OrdinalIgnoreCase)
+                .Concat(job.ExportDrivers.Distinct(StringComparer.OrdinalIgnoreCase))
                 .Concat(job.RemoveDrivers.Distinct(StringComparer.OrdinalIgnoreCase))
                 .Where(n => !string.IsNullOrWhiteSpace(n)));
 
@@ -480,7 +487,7 @@ internal static class ElevatedJobRunner
             + job.Apply.Count + job.Revert.Count + job.Clean.Count
             + job.InstallApps.Count + job.InstallWingetIds.Count + job.UpgradeApps.Count
             + job.UninstallApps.Count + job.UninstallAppxPackages.Count
-            + job.InstallDrivers.Count + job.RemoveDrivers.Count
+            + job.InstallDrivers.Count + job.RemoveDrivers.Count + job.ExportDrivers.Count
             + job.RemoveStartup.Count + job.ToggleStartup.Count
             + (job.WindowsUpdates ? 1 : 0)
             + (job.InstallDriverUpdates ? 1 : 0)
@@ -1020,14 +1027,43 @@ internal static class ElevatedJobRunner
                     catch (Exception ex) { errors.Add(pkg + ": " + ex.Message); }
                 }
             }
-            foreach (var inf in job.RemoveDrivers.Distinct(StringComparer.OrdinalIgnoreCase))
+            bool skipDriverRemovalAfterExportError = false;
+            if (job.ExportDrivers.Count > 0)
             {
                 try
                 {
-                    var error = Drivers.Remove(new DriverInfo { Inf = inf, Device = inf });
-                    if (error == null) result.Removed++; else errors.Add(inf + ": " + error);
+                    ReportProgress("Сохраняю резервную копию драйверов…");
+                    var (exported, exportError) = Drivers.ExportPackages(job.ExportDrivers, job.ExportDriversDir ?? "");
+                    result.DriversExported = exported;
+                    if (exportError != null)
+                    {
+                        errors.Add("Резервная копия драйверов: " + exportError);
+                        if (job.RemoveDrivers.Count > 0)
+                            skipDriverRemovalAfterExportError = true;
+                    }
                 }
-                catch (Exception ex) { errors.Add(inf + ": " + ex.Message); }
+                catch (Exception ex)
+                {
+                    errors.Add("Резервная копия драйверов: " + ex.Message);
+                    if (job.RemoveDrivers.Count > 0)
+                        skipDriverRemovalAfterExportError = true;
+                }
+            }
+            if (skipDriverRemovalAfterExportError)
+            {
+                errors.Add("Удаление драйверов отменено, так как резервная копия не была создана.");
+            }
+            else
+            {
+                foreach (var inf in job.RemoveDrivers.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        var error = Drivers.Remove(new DriverInfo { Inf = inf, Device = inf });
+                        if (error == null) result.Removed++; else errors.Add(inf + ": " + error);
+                    }
+                    catch (Exception ex) { errors.Add(inf + ": " + ex.Message); }
+                }
             }
             if (job.InstallDrivers.Count > 0)
             {

@@ -18,9 +18,13 @@ public partial class MainWindow
     private bool _drvBuilt, _drvSearching, _drvTabsWired;
     private int _drvGen;
     private List<DriverInfo> _drvOemCache = new();
+    private List<DriverPackageStatus> _drvOemStatuses = new();
+    private readonly HashSet<string> _drvOemSelected = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, CheckBox> _drvOemChecks = new(StringComparer.OrdinalIgnoreCase);
     private string _drvOemQuery = "";
     private StackPanel? _drvOemList;
-    private TextBlock? _drvOemEmpty;
+    private TextBlock? _drvOemEmpty, _drvOemSelInfo;
+    private Button? _drvOemClearSelBtn, _drvOemBackupBtn, _drvOemDeleteSelBtn;
 
     private static SolidColorBrush AlphaBrush(Color c, byte alpha)
     {
@@ -678,12 +682,15 @@ public partial class MainWindow
         return g;
     }
 
-    private void BuildOemPackagesTab(List<DriverInfo> third)
+    private void BuildOemPackagesTab(List<DriverInfo> third, ISet<string> activeInfs)
     {
         _drvOemCache = third;
+        _drvOemStatuses = Drivers.AnalyzePackages(third, activeInfs);
+        _drvOemSelected.IntersectWith(_drvOemStatuses.Select(s => s.Driver.Inf));
+        _drvOemChecks.Clear();
         DrvOemMain.Children.Clear();
 
-        var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var searchWrap = new Grid { Width = 280, Height = 38, VerticalAlignment = VerticalAlignment.Center };
         var searchBox = new TextBox
         {
@@ -745,13 +752,90 @@ public partial class MainWindow
 
         topBar.Children.Add(new TextBlock
         {
-            Text = "Сторонние пакеты драйверов. Удаляйте только если драйвер мешает — Merno сначала создаст точку восстановления.",
+            Text = "Сторонние пакеты драйверов. Удаляйте только если драйвер мешает: Merno сначала создаст точку восстановления.",
             Style = (Style)FindResource("SubText"),
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 16, 0)
         });
         DrvOemMain.Children.Add(topBar);
+
+        var actionBar = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        _drvOemSelInfo = new TextBlock
+        {
+            Style = (Style)FindResource("SubText"),
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(12, 0, 0, 0)
+        };
+        DockPanel.SetDock(_drvOemSelInfo, Dock.Right);
+        actionBar.Children.Add(_drvOemSelInfo);
+
+        var btns = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var selectOldBtn = new Button
+        {
+            Content = "Выбрать старые",
+            Style = (Style)FindResource("Outline"),
+            Padding = new Thickness(11, 5, 11, 5),
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 8, 0),
+            ToolTip = "Отметить только устаревшие дубликаты, которые не используются устройствами"
+        };
+        selectOldBtn.Click += (_, _) =>
+        {
+            var old = Drivers.SelectSuperseded(_drvOemStatuses);
+            _drvOemSelected.Clear();
+            foreach (var s in old)
+                _drvOemSelected.Add(s.Driver.Inf);
+            SyncOemSelectionUi();
+            if (old.Count == 0)
+                SetStatus("Устаревших неиспользуемых дубликатов не найдено. Активные драйверы защищены.");
+            else
+                SetStatus($"Выбрано старых пакетов: {old.Count}");
+        };
+        btns.Children.Add(selectOldBtn);
+
+        _drvOemBackupBtn = new Button
+        {
+            Content = "Сохранить копию",
+            Style = (Style)FindResource("Outline"),
+            Padding = new Thickness(11, 5, 11, 5),
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 8, 0),
+            ToolTip = "Экспортировать выбранные пакеты oem.inf в безопасную локальную папку"
+        };
+        _drvOemBackupBtn.Click += (_, _) => EnqueueOrRun("Резервная копия драйверов", ExportSelectedOemAsync, "Резервная копия драйверов");
+        btns.Children.Add(_drvOemBackupBtn);
+
+        _drvOemDeleteSelBtn = new Button
+        {
+            Content = "Удалить выбранные",
+            Style = (Style)FindResource("ActionRemove"),
+            Padding = new Thickness(11, 5, 11, 5),
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 8, 0),
+            ToolTip = "Удалить выбранные пакеты oem.inf после подтверждения"
+        };
+        _drvOemDeleteSelBtn.Click += (_, _) => EnqueueOrRun("Удаление выбранных драйверов", DeleteSelectedOemAsync, "Удаление драйверов");
+        btns.Children.Add(_drvOemDeleteSelBtn);
+
+        _drvOemClearSelBtn = new Button
+        {
+            Content = "Снять выбор",
+            Style = (Style)FindResource("Ghost"),
+            Padding = new Thickness(9, 5, 9, 5),
+            FontSize = 12,
+            Visibility = Visibility.Collapsed
+        };
+        _drvOemClearSelBtn.Click += (_, _) =>
+        {
+            _drvOemSelected.Clear();
+            SyncOemSelectionUi();
+        };
+        btns.Children.Add(_drvOemClearSelBtn);
+
+        actionBar.Children.Add(btns);
+        DrvOemMain.Children.Add(actionBar);
 
         var surface = MakeGroupedSurface(out _drvOemList);
         DrvOemMain.Children.Add(surface);
@@ -766,16 +850,166 @@ public partial class MainWindow
         DrvOemMain.Children.Add(_drvOemEmpty);
 
         BuildOemRowsOnce();
+        SyncOemSelectionUi();
         FilterOemRows();
+    }
+
+    private void SyncOemSelectionUi()
+    {
+        foreach (var (inf, cb) in _drvOemChecks)
+            cb.IsChecked = _drvOemSelected.Contains(inf);
+
+        int sel = _drvOemSelected.Count;
+        int oldCount = Drivers.SelectSuperseded(_drvOemStatuses).Count;
+        if (_drvOemBackupBtn != null) SetOwn(_drvOemBackupBtn, sel > 0);
+        if (_drvOemDeleteSelBtn != null) SetOwn(_drvOemDeleteSelBtn, sel > 0);
+        if (_drvOemClearSelBtn != null) _drvOemClearSelBtn.Visibility = sel > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_drvOemSelInfo != null)
+        {
+            _drvOemSelInfo.Text = sel > 0
+                ? $"Выбрано: {sel}"
+                : (oldCount > 0 ? $"Устаревших: {oldCount}" : "Активные драйверы защищены");
+        }
+    }
+
+    private string? PickSafeDriverBackupFolder()
+    {
+        var initial = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var dlg = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "Куда сохранить резервную копию драйверов",
+            InitialDirectory = string.IsNullOrWhiteSpace(initial) ? "" : initial
+        };
+        if (dlg.ShowDialog(this) != true) return null;
+        var (valid, fullPath, error) = Drivers.ValidateBackupFolder(dlg.FolderName);
+        if (!valid || string.IsNullOrEmpty(fullPath))
+        {
+            Warn(error ?? "Выберите обычную локальную папку без ссылок.");
+            return null;
+        }
+        return fullPath;
+    }
+
+    private async Task ExportSelectedOemAsync()
+    {
+        var infs = _drvOemSelected.Where(Drivers.IsOemInf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (infs.Count == 0) { SetStatus("Сначала выберите хотя бы один пакет oem.inf."); return; }
+
+        var folder = PickSafeDriverBackupFolder();
+        if (folder == null) return;
+
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(
+                new ElevatedJob { ExportDrivers = infs, ExportDriversDir = folder },
+                "Сохраняю резервную копию драйверов…",
+                returnOnPartialFailure: true);
+            if (jr == null) return;
+            if (jr.DriversExported == infs.Count && jr.Ok)
+                SetStatus($"Резервная копия сохранена ({jr.DriversExported}): {folder}");
+            else if (jr.DriversExported > 0)
+                Warn($"Сохранено пакетов: {jr.DriversExported} из {infs.Count}.\n\n{jr.Message}");
+            else
+                Warn(string.IsNullOrEmpty(jr.Message) ? "Не удалось сохранить резервную копию драйверов." : jr.Message);
+            return;
+        }
+
+        int exported = 0;
+        string? error = null;
+        bool started = await Busy("Сохраняю резервную копию драйверов…", () =>
+        {
+            (exported, error) = Drivers.ExportPackages(infs, folder);
+        });
+        if (!started) return;
+        if (error != null)
+            Warn(exported > 0 ? $"Сохранено пакетов: {exported} из {infs.Count}.\n\n{error}" : error);
+        else
+            SetStatus($"Резервная копия сохранена ({exported}): {folder}");
+    }
+
+    private async Task DeleteSelectedOemAsync()
+    {
+        if (BlockedByWinInstall("Удалите драйверы")) return;
+        var targets = _drvOemStatuses
+            .Where(s => _drvOemSelected.Contains(s.Driver.Inf) && Drivers.IsOemInf(s.Driver.Inf))
+            .ToList();
+        if (targets.Count == 0) { SetStatus("Сначала выберите хотя бы один пакет oem.inf."); return; }
+
+        int activeCount = targets.Count(t => t.IsActive);
+        bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverRemove);
+        string activeWarn = activeCount > 0
+            ? $"\n\nВнимание: среди выбранных есть активные драйверы ({activeCount}). Устройства вернутся к стандартным драйверам Windows."
+            : "";
+        string backupTip = "\n\nПеред удалением можно сохранить копию кнопкой «Сохранить копию».";
+        if (!MernoDialog(
+                $"Удалить выбранные пакеты драйверов ({targets.Count})?" +
+                activeWarn + backupTip +
+                (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
+                "Удалить драйверы?", "Удалить", "Отмена", true, B("Bad")))
+            return;
+
+        var infs = targets.Select(t => t.Driver.Inf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(
+                new ElevatedJob { RemoveDrivers = infs, RestorePoint = needsRp },
+                "Удаляю выбранные драйверы…",
+                returnOnPartialFailure: true);
+            if (jr == null) return;
+            if (jr.Removed > 0)
+            {
+                _drvOemSelected.Clear();
+                _drvBuilt = false;
+                await BuildDriversAsync();
+                if (!string.IsNullOrEmpty(jr.Message))
+                    Warn($"Удалено пакетов: {jr.Removed} из {infs.Count}.\n\n{jr.Message}");
+                else
+                    SetStatus($"Удалено драйверов: {jr.Removed}. Перезагрузите компьютер.");
+            }
+            else
+            {
+                Warn(string.IsNullOrEmpty(jr.Message) ? "Не удалось удалить выбранные драйверы." : jr.Message);
+            }
+            return;
+        }
+
+        if (needsRp)
+        {
+            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            if (!proceed) return;
+        }
+        int removed = 0;
+        var failed = new List<string>();
+        bool started = await Busy("Удаляю выбранные драйверы…", () =>
+        {
+            foreach (var t in targets)
+            {
+                var err = Drivers.Remove(t.Driver);
+                if (err == null) removed++;
+                else failed.Add($"{t.Driver.Inf}: {err}");
+            }
+        });
+        if (!started) return;
+        if (removed > 0)
+        {
+            _drvOemSelected.Clear();
+            _drvBuilt = false;
+            await BuildDriversAsync();
+        }
+        if (failed.Count > 0)
+            Warn($"Удалено пакетов: {removed} из {targets.Count}.\n\n{string.Join("\n", failed.Take(5))}");
+        else
+            SetStatus($"Удалено драйверов: {removed}. Перезагрузите компьютер.");
     }
 
     private void BuildOemRowsOnce()
     {
         if (_drvOemList == null) return;
         _drvOemList.Children.Clear();
-        foreach (var d in _drvOemCache)
+        _drvOemChecks.Clear();
+        foreach (var status in _drvOemStatuses)
         {
-            var drv = d;
+            var drv = status.Driver;
             var row = new Border
             {
                 Style = (Style)FindResource("RowStatic"),
@@ -783,6 +1017,22 @@ public partial class MainWindow
                 Tag = $"{drv.Device} {drv.Class} {drv.Provider} {drv.Inf}"
             };
             var dp = new DockPanel();
+
+            var cb = new CheckBox
+            {
+                Style = (Style)FindResource("Check"),
+                IsChecked = _drvOemSelected.Contains(drv.Inf),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0),
+                ToolTip = status.IsActive
+                    ? "Активный драйвер устройства. «Выбрать старые» его не отмечает."
+                    : (status.IsSuperseded ? $"Устаревший дубликат (есть более новая версия: {status.SupersededByInf})" : "Отметить пакет")
+            };
+            cb.Checked += (_, _) => { _drvOemSelected.Add(drv.Inf); SyncOemSelectionUi(); };
+            cb.Unchecked += (_, _) => { _drvOemSelected.Remove(drv.Inf); SyncOemSelectionUi(); };
+            _drvOemChecks[drv.Inf] = cb;
+            DockPanel.SetDock(cb, Dock.Left);
+            dp.Children.Add(cb);
 
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
             if (!string.IsNullOrWhiteSpace(drv.Provider))
@@ -844,6 +1094,7 @@ public partial class MainWindow
                     if (jr == null) return;
                     if (jr.Removed > 0)
                     {
+                        _drvOemSelected.Remove(drv.Inf);
                         _drvBuilt = false;
                         await BuildDriversAsync();
                         SetStatus($"Драйвер «{drv.Device}» удалён. Перезагрузите компьютер.");
@@ -863,6 +1114,7 @@ public partial class MainWindow
                 });
                 if (!started) return;
                 if (error != null) { Warn(error); return; }
+                _drvOemSelected.Remove(drv.Inf);
                 _drvBuilt = false;
                 await BuildDriversAsync();
                 SetStatus($"Драйвер «{drv.Device}» удалён. Перезагрузите компьютер.");
@@ -894,6 +1146,22 @@ public partial class MainWindow
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock { Text = drv.Class, FontSize = 11, Foreground = B("Sub") }
                 });
+            }
+            if (status.IsSuperseded)
+            {
+                var chip = Chip("Старая версия", "Warn");
+                chip.Margin = new Thickness(8, 0, 0, 0);
+                chip.VerticalAlignment = VerticalAlignment.Center;
+                chip.ToolTip = $"Есть более новая версия ({status.SupersededByInf})";
+                left.Children.Add(chip);
+            }
+            else if (status.IsActive)
+            {
+                var chip = Chip("Активен", "Ok");
+                chip.Margin = new Thickness(8, 0, 0, 0);
+                chip.VerticalAlignment = VerticalAlignment.Center;
+                chip.ToolTip = "Драйвер используется устройством. «Выбрать старые» его не трогает.";
+                left.Children.Add(chip);
             }
             dp.Children.Add(left);
             row.Child = dp;
@@ -964,15 +1232,18 @@ public partial class MainWindow
 
             // Подвкладка «Пакеты oem.inf» в опытном режиме
             var third = _settings.Advanced
-                ? installed.Where(d => Regex.IsMatch(d.Inf ?? "", @"^oem\d+\.inf$", RegexOptions.IgnoreCase)).ToList()
+                ? installed.Where(d => Drivers.IsOemInf(d.Inf)).ToList()
                 : new List<DriverInfo>();
+            var activeInfs = new HashSet<string>(
+                installed.Where(d => Drivers.IsOemInf(d.Inf)).Select(d => d.Inf.Trim()),
+                StringComparer.OrdinalIgnoreCase);
             bool showOemTab = _settings.Advanced && third.Count > 0;
             DrvViewTabs.Visibility = showOemTab ? Visibility.Visible : Visibility.Collapsed;
             DockPanel.SetDock(DrvNoteBox, showOemTab ? Dock.Right : Dock.Left);
             if (showOemTab)
             {
                 DrvViewOem.Content = $"Пакеты oem.inf ({third.Count})";
-                BuildOemPackagesTab(third);
+                BuildOemPackagesTab(third, activeInfs);
             }
             else
             {

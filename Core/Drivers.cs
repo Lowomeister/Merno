@@ -3,13 +3,16 @@
 
 #nullable enable
 
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Merno.Core;
 
 public class DeviceProblem { public string Name = "", Class = "", Problem = "", HwId = "", Maker = ""; public int Code; }
 public class DriverInfo { public string Device = "", DeviceId = "", Class = "", Version = "", Date = "", Provider = "", Inf = ""; }
 public class DriverUpdate { public string Id = "", Title = "", Class = "", Date = "", Size = "", Raw = ""; }
+public sealed record DriverPackageStatus(DriverInfo Driver, bool IsActive, bool IsSuperseded, string? SupersededByInf);
 
 /// <summary>Драйверы: проблемные устройства, установленные драйверы и обновления через Центр обновления Windows.</summary>
 public static class Drivers
@@ -431,16 +434,292 @@ public static class Drivers
         return res.DistinctBy(a => a.App).ToList();
     }
 
+    private static readonly Regex OemInfRx = new(@"^oem\d+\.inf\z", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>True only for valid third-party DriverStore INF names like oem12.inf.</summary>
+    public static bool IsOemInf(string? inf) =>
+        !string.IsNullOrWhiteSpace(inf) && OemInfRx.IsMatch(inf.Trim());
+
+    /// <summary>Parses a 1..4 component numeric driver version (optional leading 'v') into a normalized 4-part Version.</summary>
+    internal static bool TryParseDriverVersion(string? raw, out Version version)
+    {
+        version = new Version(0, 0, 0, 0);
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        string s = raw.Trim();
+        if (s.StartsWith("v", StringComparison.OrdinalIgnoreCase)) s = s[1..].Trim();
+        var parts = s.Split('.');
+        if (parts.Length is < 1 or > 4) return false;
+        int[] nums = new int[4];
+        for (int i = 0; i < parts.Length; i++)
+        {
+            if (parts[i].Length == 0 || !parts[i].All(char.IsAsciiDigit)) return false;
+            if (!int.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out nums[i]) || nums[i] < 0)
+                return false;
+        }
+        version = new Version(nums[0], nums[1], nums[2], nums[3]);
+        return true;
+    }
+
+    /// <summary>Parses a driver date formatted as dd.MM.yyyy, yyyy-MM-dd, or MM/dd/yyyy.</summary>
+    internal static bool TryParseDriverDate(string? raw, out DateTime date)
+    {
+        date = default;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        return DateTime.TryParseExact(
+            raw.Trim(),
+            new[] { "dd.MM.yyyy", "yyyy-MM-dd", "MM/dd/yyyy", "M/d/yyyy" },
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out date);
+    }
+
+    /// <summary>
+    /// Compares freshness conservatively: positive if a is newer than b, negative if older, 0 if equal or indeterminate.
+    /// </summary>
+    internal static int CompareDriverFreshness(DriverInfo a, DriverInfo b)
+    {
+        bool hasVa = TryParseDriverVersion(a.Version, out var va);
+        bool hasVb = TryParseDriverVersion(b.Version, out var vb);
+        if (hasVa && hasVb)
+        {
+            int cmp = va.CompareTo(vb);
+            if (cmp != 0) return cmp;
+        }
+        bool hasDa = TryParseDriverDate(a.Date, out var da);
+        bool hasDb = TryParseDriverDate(b.Date, out var db);
+        if (hasDa && hasDb)
+        {
+            int cmp = da.CompareTo(db);
+            if (cmp != 0) return cmp;
+        }
+        return 0;
+    }
+
+    private static string NormalizeGroupPart(string? raw) =>
+        string.IsNullOrWhiteSpace(raw) ? "" : Regex.Replace(raw.Trim(), @"\s+", " ").ToLowerInvariant();
+
+    /// <summary>
+    /// Builds a conservative grouping key from provider, class, and device name.
+    /// Returns null when any required field is missing so unrelated packages are never grouped together.
+    /// </summary>
+    internal static string? DriverGroupKey(DriverInfo d)
+    {
+        if (d == null || !IsOemInf(d.Inf)) return null;
+        string provider = NormalizeGroupPart(d.Provider);
+        string cls = NormalizeGroupPart(d.Class);
+        string device = NormalizeGroupPart(d.Device);
+        if (provider.Length == 0 || cls.Length == 0 || device.Length == 0) return null;
+        if (string.Equals(device, NormalizeGroupPart(d.Inf), StringComparison.Ordinal)) return null;
+        return $"{provider}|{cls}|{device}";
+    }
+
+    /// <summary>
+    /// Analyzes third-party oemNN.inf packages to detect superseded duplicates while strictly protecting active drivers.
+    /// </summary>
+    public static List<DriverPackageStatus> AnalyzePackages(IEnumerable<DriverInfo>? packages, ISet<string>? activeInfs = null)
+    {
+        var list = (packages ?? Array.Empty<DriverInfo>())
+            .Where(d => d != null && IsOemInf(d.Inf))
+            .ToList();
+        if (list.Count == 0) return new();
+
+        var activeSet = activeInfs != null
+            ? new HashSet<string>(activeInfs.Where(IsOemInf).Select(i => i.Trim()), StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        // Deduplicate by INF name while keeping the richest record for comparison.
+        var byInf = new Dictionary<string, DriverInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in list)
+        {
+            string inf = d.Inf.Trim();
+            if (!byInf.TryGetValue(inf, out var existing))
+            {
+                byInf[inf] = d;
+                continue;
+            }
+            if (CompareDriverFreshness(d, existing) > 0)
+                byInf[inf] = d;
+        }
+
+        // Group unique packages by conservative (provider, class, device) key.
+        var supersededBy = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var group in byInf.Values
+                     .Select(d => (Driver: d, Key: DriverGroupKey(d)))
+                     .Where(x => x.Key != null)
+                     .GroupBy(x => x.Key!, StringComparer.Ordinal))
+        {
+            var members = group.Select(x => x.Driver).ToList();
+            if (members.Count < 2) continue;
+
+            // Find a strictly newest candidate: it must beat or tie every other member,
+            // and never lose to any member.
+            DriverInfo? newest = null;
+            foreach (var cand in members)
+            {
+                bool losesToAny = members.Any(other => !ReferenceEquals(other, cand) && CompareDriverFreshness(other, cand) > 0);
+                if (losesToAny) continue;
+                bool beatsAtLeastOne = members.Any(other => !ReferenceEquals(other, cand) && CompareDriverFreshness(cand, other) > 0);
+                if (!beatsAtLeastOne) continue;
+
+                // Prefer an active package when there is a tie at the top.
+                if (newest == null || (activeSet.Contains(cand.Inf.Trim()) && !activeSet.Contains(newest.Inf.Trim())))
+                    newest = cand;
+            }
+            if (newest == null) continue;
+
+            string newestInf = newest.Inf.Trim();
+            foreach (var m in members)
+            {
+                string mInf = m.Inf.Trim();
+                if (string.Equals(mInf, newestInf, StringComparison.OrdinalIgnoreCase)) continue;
+                // Strictly protect active/in-use drivers from being flagged as superseded.
+                if (activeSet.Contains(mInf)) continue;
+                if (CompareDriverFreshness(newest, m) > 0)
+                    supersededBy[mInf] = newestInf;
+            }
+        }
+
+        var seenOut = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<DriverPackageStatus>(list.Count);
+        foreach (var d in list)
+        {
+            string inf = d.Inf.Trim();
+            if (!seenOut.Add(inf)) continue;
+            bool isActive = activeSet.Contains(inf);
+            bool isSuperseded = !isActive && supersededBy.TryGetValue(inf, out var byInfName);
+            result.Add(new DriverPackageStatus(byInf[inf], isActive, isSuperseded, isSuperseded ? byInfName : null));
+        }
+        return result;
+    }
+
+    /// <summary>Returns only inactive, superseded oemNN.inf packages safe to pre-select for cleanup.</summary>
+    public static List<DriverPackageStatus> SelectSuperseded(IEnumerable<DriverPackageStatus>? statuses) =>
+        (statuses ?? Array.Empty<DriverPackageStatus>())
+            .Where(s => s != null && s.IsSuperseded && !s.IsActive && IsOemInf(s.Driver?.Inf))
+            .ToList();
+
+    /// <summary>Default timestamped backup folder inside Merno writable data directory.</summary>
+    public static string DefaultDriverBackupDir() =>
+        Path.Combine(Log.WritableDataDir, "driver-backups", DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture));
+
+    /// <summary>
+    /// Validates a driver export target folder: must be a local absolute path without traversal,
+    /// quotes/control characters, critical system roots, or symlinks/reparse points.
+    /// </summary>
+    public static (bool Valid, string? FullPath, string? Error) ValidateBackupFolder(string? folder, Func<string, bool>? noReparseCheck = null)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+            return (false, null, "Не указана папка для резервной копии.");
+        string raw = folder.Trim();
+        if (raw.IndexOfAny(new[] { '\0', '\r', '\n', '"' }) >= 0 || raw.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            return (false, null, "Путь к папке содержит недопустимые символы.");
+        if (!Path.IsPathFullyQualified(raw))
+            return (false, null, "Нужен полный путь к локальной папке.");
+
+        // Reject explicit traversal segments before normalization.
+        foreach (var seg in raw.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (seg == "..")
+                return (false, null, "Переход по «..» в пути резервной копии запрещён.");
+        }
+
+        string full;
+        try { full = Path.GetFullPath(raw).TrimEnd('\\'); }
+        catch { return (false, null, "Не удалось разобрать путь к папке."); }
+
+        if (!SafeFs.IsLocal(full + "\\"))
+            return (false, null, "Резервную копию можно сохранять только на локальный диск.");
+
+        string? root = Path.GetPathRoot(full)?.TrimEnd('\\');
+        if (string.IsNullOrEmpty(root) || string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
+            return (false, null, "Выберите отдельную папку, а не корень диска.");
+
+        foreach (var sys in new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        })
+        {
+            if (string.IsNullOrWhiteSpace(sys)) continue;
+            string normSys = Path.GetFullPath(sys).TrimEnd('\\');
+            if (string.Equals(full, normSys, StringComparison.OrdinalIgnoreCase) ||
+                full.StartsWith(normSys + "\\", StringComparison.OrdinalIgnoreCase))
+                return (false, null, "Нельзя сохранять резервную копию в системную папку Windows.");
+        }
+
+        var checkReparse = noReparseCheck ?? ElevatedJobRunner.HasNoReparsePoints;
+        if (!checkReparse(full))
+            return (false, null, "Путь содержит ссылку (symlink или junction). Выберите обычную папку.");
+        if (noReparseCheck == null && Directory.Exists(full) && !SafeFs.IsLocalNoLinks(full))
+            return (false, null, "Папка недоступна или содержит символьную ссылку.");
+
+        return (true, full, null);
+    }
+
+    /// <summary>Exports validated oemNN.inf driver packages to a validated local backup folder via pnputil.</summary>
+    public static (int Exported, string? Error) ExportPackages(IEnumerable<string>? infNames, string? targetFolder)
+    {
+        var (okPath, fullPath, pathError) = ValidateBackupFolder(targetFolder);
+        if (!okPath || string.IsNullOrEmpty(fullPath))
+            return (0, pathError ?? "Недопустимая папка для резервной копии.");
+
+        var validInfs = (infNames ?? Array.Empty<string>())
+            .Where(IsOemInf)
+            .Select(i => i.Trim().ToLowerInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (validInfs.Count == 0)
+            return (0, "Не выбрано ни одного корректного пакета oem.inf.");
+
+        using var operation = SystemOperation.TryEnter();
+        if (operation == null) return (0, SystemOperation.BusyMessage);
+
+        try
+        {
+            Directory.CreateDirectory(fullPath);
+            if (!ElevatedJobRunner.HasNoReparsePoints(fullPath) || !SafeFs.IsLocalNoLinks(fullPath))
+                return (0, "Папка резервной копии содержит ссылку. Операция остановлена.");
+        }
+        catch (Exception ex)
+        {
+            return (0, "Не удалось создать папку резервной копии: " + ex.Message);
+        }
+
+        int exported = 0;
+        var failed = new List<string>();
+        foreach (var inf in validInfs)
+        {
+            Log.Write($"Сохраняю резервную копию драйвера: {inf} -> {fullPath}");
+            var (code, o) = Sh.Run(Sh.Sys32("pnputil.exe"), $"/export-driver {inf} \"{fullPath}\"", 180_000);
+            if (code == 0)
+            {
+                exported++;
+                Log.Ok($"Копия драйвера сохранена: {inf}");
+            }
+            else
+            {
+                failed.Add(inf);
+                Log.Warn($"Не удалось сохранить копию драйвера {inf}: {o}");
+            }
+        }
+
+        if (failed.Count > 0)
+            return (exported, $"Не удалось сохранить копию для: {string.Join(", ", failed.Take(6))}.");
+        return (exported, null);
+    }
+
     /// <summary>Удалить сторонний драйвер (oemNN.inf) из системы. Устройство откатится на драйвер Windows. null — успех.</summary>
     public static string? Remove(DriverInfo d)
     {
         if (d == null) return "Драйвер не найден.";
-        if (string.IsNullOrEmpty(d.Inf) || !System.Text.RegularExpressions.Regex.IsMatch(d.Inf, @"^oem\d+\.inf$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        if (!IsOemInf(d.Inf))
             return "Это драйвер Windows, его удалять не нужно.";
+        string inf = d.Inf.Trim();
         using var operation = SystemOperation.TryEnter();
         if (operation == null) return SystemOperation.BusyMessage;
-        Log.Write($"Удаляю драйвер: {d.Device} ({d.Inf}, {d.Provider} {d.Version})");
-        var (code, o) = Sh.Run(Sh.Sys32("pnputil.exe"), $"/delete-driver {d.Inf} /uninstall /force", 180_000);
+        Log.Write($"Удаляю драйвер: {d.Device} ({inf}, {d.Provider} {d.Version})");
+        var (code, o) = Sh.Run(Sh.Sys32("pnputil.exe"), $"/delete-driver {inf} /uninstall /force", 180_000);
         // 3010 — готово, нужна перезагрузка
         if (code == 0 || code == 3010) { Log.Ok($"Драйвер удалён: {d.Device}"); return null; }
         Log.Warn($"Драйвер «{d.Device}» удалить не получилось: {o}");
