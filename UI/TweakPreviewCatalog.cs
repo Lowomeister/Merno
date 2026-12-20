@@ -129,6 +129,24 @@ public static class TweakPreviewCatalog
                 "Обновления идут только от Microsoft без раздачи другим узлам",
                 "P2P-раздача другим ПК → загрузка только с Microsoft"),
 
+            // ================= WINDOWS AI =================
+            new("ai_recall_off", TweakPreviewSceneKind.PrivacyAndNetwork, "Windows AI · Recall (Policies)", "\uE753",
+                "Снимки экрана Recall и анализ истории могут быть включены на Copilot+ ПК",
+                "Через политики Windows (Policies) запрещены снимки и включение Recall",
+                "Recall доступен → запрещён через политики WindowsAI"),
+            new("ai_click_to_do_off", TweakPreviewSceneKind.WindowVisual, "Windows AI · Click To Do (Policies)", "\uE737",
+                "Контекстная ИИ-панель Click To Do может появляться поверх экрана",
+                "Через политики Windows (Policies) функция Click To Do отключена",
+                "Click To Do разрешён → отключён через политики WindowsAI"),
+            new("ai_notepad_paint_off", TweakPreviewSceneKind.WindowVisual, "Windows AI · Блокнот и Paint (Policies)", "\uE790",
+                "В Блокноте и Paint доступны встроенные ИИ-функции и генерация контента",
+                "Через политики Windows (Policies) ИИ-функции Блокнота и Paint выключены",
+                "ИИ в Блокноте и Paint → выключены через политики"),
+            new("ai_agents_block_window", TweakPreviewSceneKind.Security, "Windows AI · Доступ агентов к окнам (Policies)", "\uE83D",
+                "Встроенный ИИ-агент параметров и анализ данных Windows AI не ограничены политиками",
+                "Через политики Windows (Policies) отключены Settings Agent и анализ данных Windows AI",
+                "ИИ-агенты Windows не ограничены → ограничены через политики WindowsAI"),
+
             // ================= ИНТЕРФЕЙС =================
             new("classic_menu", TweakPreviewSceneKind.WindowVisual, "Интерфейс · Контекстное меню", "\uE737",
                 "Компактное меню Windows 11 прячет часть пунктов за лишним кликом",
@@ -222,8 +240,16 @@ public static class TweakPreviewCatalog
                 "Крупные обновления функций приходят сразу после выхода",
                 "Крупные обновления отложены на 365 дней, патчи безопасности приходят сразу",
                 "Крупные релизы сразу → отсрочка +365 дн., безопасность ✓"),
+            new("defer_quality_4d", TweakPreviewSceneKind.Updates, "Центр обновления · Отсрочка качества (Policies)", "\uE777",
+                "Обновления безопасности и качества ставятся сразу после публикации",
+                "Через политики Windows (Policies) обновления качества и безопасности отложены на 4 дня без отключения службы",
+                "Патчи сразу → отсрочка на 4 дня через политики"),
 
             // ================= ЗАЩИТА WINDOWS =================
+            new("wpbt_block", TweakPreviewSceneKind.Security, "Загрузка · Таблица WPBT (UEFI)", "\uE83D",
+                "Windows при старте может запускать бинарный файл из прошивки UEFI (WPBT)",
+                "Запуск WPBT запрещён параметром DisableWpbtExecution=1 после перезагрузки",
+                "Выполнение WPBT разрешено → заблокировано при старте"),
             new("defender_off", TweakPreviewSceneKind.Security, "Безопасность · Защитник Windows", "\uE83D",
                 "Защита в реальном времени проверяет файлы, загрузки и процессы",
                 "Защитник Windows выключен — нужен сторонний антивирус",

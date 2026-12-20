@@ -440,7 +440,7 @@ public static class Catalog
     }
 
     public static readonly string[] Categories =
-        { "Производительность", "Игры", "Конфиденциальность", "Интерфейс", "Удобство", "Проводник", "Службы", "Обновления", "Приложения", "Защита Windows" };
+        { "Производительность", "Игры", "Конфиденциальность", "Windows AI", "Интерфейс", "Удобство", "Проводник", "Службы", "Обновления", "Приложения", "Защита Windows" };
 
     /// <summary>Windows закрепила VBS в UEFI: реестр её не выключит.</summary>
     static bool VbsLocked() => Reg.Get(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard", "Locked") is int locked && locked == 1;
@@ -799,6 +799,39 @@ foreach ($a in @({list})) {{
             Cond = s => s.HasManagedPolicies && s.Build >= 10240,
             Reg = { D(LM, @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode", 0) } },
 
+        // ================= WINDOWS AI =================
+        new Tweak { Id="ai_recall_off", Cat="Windows AI",
+            Name="Отключить Windows Recall",
+            Desc="Запрещает снимки экрана и анализ истории работы в Windows Recall. Применяется через политики Windows (Policies).",
+            Hint="Использует политики HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI (DisableAIDataAnalysis и AllowRecallEnablement). Действует в поддерживаемых редакциях (Pro, Enterprise, Education) на свежих сборках Windows 11.",
+            Cond = s => s.SupportsRecallPolicy,
+            Reg = { D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsAI", "DisableAIDataAnalysis", 1),
+                    D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsAI", "AllowRecallEnablement", 0) } },
+        new Tweak { Id="ai_click_to_do_off", Cat="Windows AI",
+            Name="Отключить Click To Do",
+            Desc="Отключает контекстную ИИ-панель Click To Do поверх экрана. Применяется через политики Windows (Policies).",
+            Hint="Использует политику HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI (DisableClickToDo). Действует в поддерживаемых редакциях (Pro, Enterprise, Education) на свежих сборках Windows 11.",
+            Cond = s => s.SupportsRecallPolicy,
+            Reg = { D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsAI", "DisableClickToDo", 1) } },
+        new Tweak { Id="ai_notepad_paint_off", Cat="Windows AI",
+            Name="Отключить ИИ-функции в Блокноте и Paint",
+            Desc="Отключает генерацию текста и изображений, Cocreator, генеративное заполнение и удаление фона с ИИ. Применяется через политики Windows (Policies).",
+            Hint="Использует политики HKLM\\SOFTWARE\\Policies\\WindowsNotepad (DisableAIFeatures) и HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Paint. Если установленные версии Блокнота или Paint не поддерживают часть параметров, они безопасно игнорируются.",
+            Cond = s => s.IsWin11 && s.HasManagedPolicies,
+            Reg = { D(LM, @"SOFTWARE\Policies\WindowsNotepad", "DisableAIFeatures", 1),
+                    D(LM, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint", "DisableCocreator", 1),
+                    D(LM, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint", "DisableGenerativeFill", 1),
+                    D(LM, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint", "DisableImageCreator", 1),
+                    D(LM, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint", "DisableGenerativeErase", 1),
+                    D(LM, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint", "DisableRemoveBackground", 1) } },
+        new Tweak { Id="ai_agents_block_window", Cat="Windows AI",
+            Name="Запретить ИИ-агентам читать содержимое окон",
+            Desc="Ограничивает доступ встроенного ИИ-агента параметров и локального анализа данных Windows AI к данным окон. Применяется через политики Windows (Policies).",
+            Hint="Использует политики HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI (DisableSettingsAgent и DisableAIDataAnalysis). Не блокирует сторонние приложения и расширения браузеров, которые сами снимают экран.",
+            Cond = s => s.SupportsRecallPolicy,
+            Reg = { D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsAI", "DisableSettingsAgent", 1),
+                    D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsAI", "DisableAIDataAnalysis", 1) } },
+
         // ================= ИНТЕРФЕЙС =================
         new Tweak { Id="classic_menu", Cat="Интерфейс", Rec=false,
             Name="Классическое меню правой кнопки мыши",
@@ -908,8 +941,20 @@ foreach ($a in @({list})) {{
             Cond = s => s.HasManagedPolicies && s.Build >= 14393,
             Reg = { D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate", "DeferFeatureUpdates", 1),
                     D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate", "DeferFeatureUpdatesPeriodInDays", 365) } },
+        new Tweak { Id="defer_quality_4d", Cat="Обновления", Risk=1,
+            Name="Откладывать обновления безопасности и качества на 4 дня",
+            Desc="Откладывает ежемесячные исправления безопасности и качества на 4 дня без отключения Центра обновления. Применяется через политики Windows (Policies).",
+            Hint="Использует политики HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate (DeferQualityUpdates и DeferQualityUpdatesPeriodInDays = 4). Помогает переждать первые дни после выхода проблемных патчей, но свежие исправления уязвимостей тоже придут на 4 дня позже.",
+            Cond = s => s.HasManagedPolicies && s.Build >= 14393,
+            Reg = { D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate", "DeferQualityUpdates", 1),
+                    D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate", "DeferQualityUpdatesPeriodInDays", 4) } },
 
         // ================= ЗАЩИТА WINDOWS (только вручную, мастер не трогает) =================
+        new Tweak { Id="wpbt_block", Cat="Защита Windows", Risk=1, Reboot=true,
+            Name="Заблокировать WPBT (тихую установку ПО от производителя)",
+            Desc="Запрещает Windows запускать программу из таблицы WPBT прошивки UEFI при загрузке. Помогает избежать скрытой установки OEM-утилит.",
+            Hint="Меняет параметр HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\DisableWpbtExecution (значение 1). Не используйте, если вам нужна встроенная в BIOS защита от кражи или фирменные утилиты ноутбука. Действует после перезагрузки.",
+            Reg = { D(LM, @"SYSTEM\CurrentControlSet\Control\Session Manager", "DisableWpbtExecution", 1) } },
         new Tweak { Id="defender_off", Cat="Защита Windows", Risk=2, Reboot=true,
             Name="Отключить Защитник Windows",
             Confirm="Компьютер останется без защиты от вирусов: Защитник перестанет проверять файлы, загрузки и программы. Включайте, только если у вас стоит другой антивирус.",
@@ -1103,6 +1148,7 @@ if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path "
         [K(CU, ADV, "Start_TrackDocs")] = Absent,
         [K(CU, ADV, "AutoCheckSelect")] = 0L,
         [K(CU, ADV, "Hidden")] = 2L,
+        [K(LM, @"SYSTEM\CurrentControlSet\Control\Session Manager", "DisableWpbtExecution")] = Absent,
     };
     static string K(string hive, string path, string name) => hive + "|" + path + "|" + name;
 
