@@ -253,7 +253,7 @@ public static class Leftovers
                 if (k == null) return (true, null);
                 using var backupSession = Backup.Session();
                 Backup.Current!.Title = "Убрана осиротевшая запись: " + (entry.Name ?? path);
-                foreach (var v in k.GetValueNames()) Backup.Record(hive, path, v, k);
+                RecordKeyTree(hive, path, k);
                 Backup.Save();
             }
             using (var b = Reg.Root(hive))
@@ -625,6 +625,28 @@ public static class Leftovers
         };
     }
 
+    private static void RecordKeyTree(string hive, string path, Microsoft.Win32.RegistryKey key, int depth = 0)
+    {
+        if (depth > 8) return;
+        foreach (var v in key.GetValueNames()) Backup.Record(hive, path, v, key);
+        foreach (var sub in key.GetSubKeyNames())
+        {
+            try
+            {
+                using var child = key.OpenSubKey(sub);
+                if (child != null) RecordKeyTree(hive, path + "\\" + sub, child, depth + 1);
+            }
+            catch { }
+        }
+    }
+
+    private static string[] AllowedLeftoverRoots() => new[]
+    {
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
+    }.Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+
     /// <summary>Удаляет только выбранные пользователем остатки (папки и безопасные ключи HKCU\Software).</summary>
     public static (int DeletedDirs, int DeletedReg, List<string> Errors) CleanForApp(
         IReadOnlyList<string> dirs,
@@ -648,7 +670,7 @@ public static class Leftovers
                         using var b = Reg.Root(e.Hive!);
                         using var k = b.OpenSubKey(e.Path!);
                         if (k == null) continue;
-                        foreach (var v in k.GetValueNames()) Backup.Record(e.Hive!, e.Path!, v, k);
+                        RecordKeyTree(e.Hive!, e.Path!, k);
                     }
                     Backup.Save();
                 }
@@ -678,10 +700,11 @@ public static class Leftovers
 
         if (dirs != null)
         {
+            var allowedRoots = AllowedLeftoverRoots();
             foreach (var d in dirs)
             {
                 progress?.Invoke($"Удаляю остатки: {Path.GetFileName(d)}…");
-                string? root = CleanupPaths.ApprovedRoot(d, new[] { d });
+                string? root = CleanupPaths.ApprovedRoot(d, allowedRoots);
                 if (root == null)
                 {
                     Log.Skip($"  {d}: пропущено (ссылка или нет доступа)");

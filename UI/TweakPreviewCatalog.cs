@@ -143,9 +143,9 @@ public static class TweakPreviewCatalog
                 "Через политики Windows (Policies) ИИ-функции Блокнота и Paint выключены",
                 "ИИ в Блокноте и Paint → выключены через политики"),
             new("ai_agents_block_window", TweakPreviewSceneKind.Security, "Windows AI · Доступ агентов к окнам (Policies)", "\uE83D",
-                "Встроенный ИИ-агент параметров и анализ данных Windows AI не ограничены политиками",
-                "Через политики Windows (Policies) отключены Settings Agent и анализ данных Windows AI",
-                "ИИ-агенты Windows не ограничены → ограничены через политики WindowsAI"),
+                "Встроенный ИИ-агент параметров Windows AI не ограничен политикой",
+                "Через политику Windows (Policies) отключён Settings Agent (DisableSettingsAgent)",
+                "ИИ-агент Windows не ограничен → отключён через политику WindowsAI"),
 
             // ================= ИНТЕРФЕЙС =================
             new("classic_menu", TweakPreviewSceneKind.WindowVisual, "Интерфейс · Контекстное меню", "\uE737",

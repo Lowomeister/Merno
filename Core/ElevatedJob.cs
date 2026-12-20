@@ -1045,10 +1045,6 @@ internal static class ElevatedJobRunner
                     catch (Exception ex) { errors.Add(pkg + ": " + ex.Message); }
                 }
             }
-<<<<<<< HEAD
-            bool skipDriverRemovalAfterExportError = false;
-            if (job.ExportDrivers.Count > 0)
-=======
             if (job.RemoveOrphanUninstall.Count > 0)
             {
                 foreach (var cmd in job.RemoveOrphanUninstall)
@@ -1084,8 +1080,8 @@ internal static class ElevatedJobRunner
                     catch (Exception ex) { errors.Add($"{label}: {ex.Message}"); RecordItem(label, "Failed", ex.Message); }
                 }
             }
-            foreach (var inf in job.RemoveDrivers.Distinct(StringComparer.OrdinalIgnoreCase))
->>>>>>> 679b841 (Add post-uninstall leftover scan and safe orphan uninstall detection)
+            bool skipDriverRemovalAfterExportError = false;
+            if (job.ExportDrivers.Count > 0)
             {
                 try
                 {

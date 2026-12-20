@@ -616,11 +616,13 @@ public static class Drivers
         if (!Path.IsPathFullyQualified(raw))
             return (false, null, "Нужен полный путь к локальной папке.");
 
-        // Reject explicit traversal segments before normalization.
+        // Reject explicit traversal segments, ADS colons, and trailing dots/spaces before normalization.
+        if (raw.IndexOf(':', 2) >= 0)
+            return (false, null, "Путь к папке содержит недопустимые символы.");
         foreach (var seg in raw.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
         {
-            if (seg == "..")
-                return (false, null, "Переход по «..» в пути резервной копии запрещён.");
+            if (seg == ".." || seg.EndsWith('.') || seg.EndsWith(' '))
+                return (false, null, "Недопустимый сегмент в пути резервной копии.");
         }
 
         string full;
@@ -639,6 +641,7 @@ public static class Drivers
             Environment.GetFolderPath(Environment.SpecialFolder.Windows),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
             Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         })
         {
             if (string.IsNullOrWhiteSpace(sys)) continue;
@@ -655,6 +658,96 @@ public static class Drivers
             return (false, null, "Папка недоступна или содержит символьную ссылку.");
 
         return (true, full, null);
+    }
+
+    /// <summary>
+    /// Parses output of `pnputil.exe /enum-drivers` (English or Russian locale) into DriverInfo entries.
+    /// Captures all staged third-party oemNN.inf packages, including inactive/superseded versions.
+    /// </summary>
+    internal static List<DriverInfo> ParsePnpUtilEnumDrivers(string? output)
+    {
+        var list = new List<DriverInfo>();
+        if (string.IsNullOrWhiteSpace(output)) return list;
+
+        string? inf = null;
+        string orig = "", provider = "", cls = "", date = "", version = "";
+
+        void Flush()
+        {
+            if (IsOemInf(inf))
+            {
+                string device = !string.IsNullOrWhiteSpace(orig) ? orig : (!string.IsNullOrWhiteSpace(cls) ? cls : inf!);
+                list.Add(new DriverInfo
+                {
+                    Inf = inf!.Trim().ToLowerInvariant(),
+                    Device = device,
+                    Provider = provider,
+                    Class = cls,
+                    Date = date,
+                    Version = version
+                });
+            }
+            inf = null; orig = ""; provider = ""; cls = ""; date = ""; version = "";
+        }
+
+        foreach (var raw in output.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0)
+            {
+                Flush();
+                continue;
+            }
+            int colon = line.IndexOf(':');
+            if (colon <= 0) continue;
+            string key = line[..colon].Trim().ToLowerInvariant();
+            string val = line[(colon + 1)..].Trim();
+            if (val.Length == 0) continue;
+
+            if (key.Contains("published name") || key.Contains("опубликованное имя"))
+            {
+                Flush();
+                if (IsOemInf(val)) inf = val;
+            }
+            else if (key.Contains("original name") || key.Contains("исходное имя"))
+                orig = val;
+            else if (key.Contains("provider name") || key.Contains("имя поставщика") || key == "provider" || key == "поставщик")
+                provider = val;
+            else if (key.Contains("class name") || key.Contains("имя класса") || key == "class" || key == "класс")
+                cls = val;
+            else if (key.Contains("driver version") || key.Contains("версия драйвера"))
+            {
+                // Format: "04/12/2025 32.0.15.7283" or "12.04.2025 32.0.15.7283"
+                var parts = val.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2)
+                {
+                    date = parts[0];
+                    version = parts[1];
+                }
+                else
+                {
+                    version = val;
+                }
+            }
+        }
+        Flush();
+        return list;
+    }
+
+    /// <summary>Lists all third-party oemNN.inf packages staged in DriverStore via pnputil.exe /enum-drivers.</summary>
+    public static List<DriverInfo>? DriverStorePackagesOrNull()
+    {
+        try
+        {
+            var (code, o) = Sh.Run(Sh.Sys32("pnputil.exe"), "/enum-drivers", 30_000);
+            if (code != 0 || string.IsNullOrWhiteSpace(o)) return null;
+            return ParsePnpUtilEnumDrivers(o);
+        }
+        catch (Exception ex)
+        {
+            Log.Skip("DriverStore (pnputil /enum-drivers): " + ex.Message);
+            return null;
+        }
     }
 
     /// <summary>Exports validated oemNN.inf driver packages to a validated local backup folder via pnputil.</summary>

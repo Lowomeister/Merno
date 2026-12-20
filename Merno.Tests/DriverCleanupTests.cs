@@ -218,4 +218,63 @@ public class DriverCleanupTests
         Assert.Equal("Резервная копия драйверов", ElevatedJobRunner.DescribeJobTitle(job));
         Assert.Contains(ElevatedJobRunner.BuildJobItems(job), item => item.Name == "oem1.inf");
     }
+
+    [Fact]
+    public void ValidateBackupFolder_RejectsProgramDataAdsAndTrailingDots()
+    {
+        string pdDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        if (!string.IsNullOrWhiteSpace(pdDir))
+            Assert.False(Drivers.ValidateBackupFolder(Path.Combine(pdDir, "MernoBackup"), _ => true).Valid);
+
+        Assert.False(Drivers.ValidateBackupFolder(@"C:\Backups\Drivers:stream", _ => true).Valid);
+        Assert.False(Drivers.ValidateBackupFolder(@"C:\Backups\Drivers.", _ => true).Valid);
+        Assert.False(Drivers.ValidateBackupFolder(@"C:\Backups\Drivers ", _ => true).Valid);
+    }
+
+    [Fact]
+    public void ParsePnpUtilEnumDrivers_ParsesEnglishAndRussianOutput()
+    {
+        string en = """
+            Microsoft PnP Utility
+
+            Published Name:     oem12.inf
+            Original Name:      nv_dispig.inf
+            Provider Name:      NVIDIA
+            Class Name:         Display
+            Driver Version:     01/15/2025 32.0.15.6636
+
+            Published Name:     oem44.inf
+            Original Name:      nv_dispig.inf
+            Provider Name:      NVIDIA
+            Class Name:         Display
+            Driver Version:     04/12/2025 32.0.15.7283
+            """;
+        var parsedEn = Drivers.ParsePnpUtilEnumDrivers(en);
+        Assert.Equal(2, parsedEn.Count);
+        Assert.Equal("oem12.inf", parsedEn[0].Inf);
+        Assert.Equal("nv_dispig.inf", parsedEn[0].Device);
+        Assert.Equal("NVIDIA", parsedEn[0].Provider);
+        Assert.Equal("Display", parsedEn[0].Class);
+        Assert.Equal("01/15/2025", parsedEn[0].Date);
+        Assert.Equal("32.0.15.6636", parsedEn[0].Version);
+
+        var statuses = Drivers.AnalyzePackages(parsedEn, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "oem44.inf" });
+        Assert.Single(Drivers.SelectSuperseded(statuses));
+        Assert.Equal("oem12.inf", Drivers.SelectSuperseded(statuses)[0].Driver.Inf);
+
+        string ru = """
+            Служебная программа PnP Майкрософт
+
+            Опубликованное имя:     oem5.inf
+            Исходное имя:           rt640x64.inf
+            Имя поставщика:         Realtek
+            Имя класса:             Net
+            Версия драйвера:        10.05.2024 10.71.312.2024
+            """;
+        var parsedRu = Drivers.ParsePnpUtilEnumDrivers(ru);
+        Assert.Single(parsedRu);
+        Assert.Equal("oem5.inf", parsedRu[0].Inf);
+        Assert.Equal("Realtek", parsedRu[0].Provider);
+        Assert.Equal("10.71.312.2024", parsedRu[0].Version);
+    }
 }

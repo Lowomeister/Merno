@@ -826,11 +826,10 @@ foreach ($a in @({list})) {{
                     D(LM, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint", "DisableRemoveBackground", 1) } },
         new Tweak { Id="ai_agents_block_window", Cat="Windows AI",
             Name="Запретить ИИ-агентам читать содержимое окон",
-            Desc="Ограничивает доступ встроенного ИИ-агента параметров и локального анализа данных Windows AI к данным окон. Применяется через политики Windows (Policies).",
-            Hint="Использует политики HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI (DisableSettingsAgent и DisableAIDataAnalysis). Не блокирует сторонние приложения и расширения браузеров, которые сами снимают экран.",
+            Desc="Ограничивает доступ встроенного ИИ-агента параметров Windows AI к данным окон. Применяется через политики Windows (Policies).",
+            Hint="Использует политику HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI (DisableSettingsAgent). Не блокирует сторонние приложения и расширения браузеров, которые сами снимают экран.",
             Cond = s => s.SupportsRecallPolicy,
-            Reg = { D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsAI", "DisableSettingsAgent", 1),
-                    D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsAI", "DisableAIDataAnalysis", 1) } },
+            Reg = { D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsAI", "DisableSettingsAgent", 1) } },
 
         // ================= ИНТЕРФЕЙС =================
         new Tweak { Id="classic_menu", Cat="Интерфейс", Rec=false,

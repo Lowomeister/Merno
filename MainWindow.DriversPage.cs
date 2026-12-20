@@ -1230,13 +1230,14 @@ public partial class MainWindow
             var (wgOk, vi) = await appsTask;
             if (drvApps.Count > 0) _wingetOk = wgOk;
 
-            // Подвкладка «Пакеты oem.inf» в опытном режиме
-            var third = _settings.Advanced
-                ? installed.Where(d => Drivers.IsOemInf(d.Inf)).ToList()
-                : new List<DriverInfo>();
+            // Подвкладка «Пакеты oem.inf» в опытном режиме: берём ВСЕ пакеты из DriverStore (pnputil /enum-drivers),
+            // а активные oemNN.inf помечаем по списку Win32_PnPSignedDriver, чтобы находить неактивные старые дубликаты.
             var activeInfs = new HashSet<string>(
                 installed.Where(d => Drivers.IsOemInf(d.Inf)).Select(d => d.Inf.Trim()),
                 StringComparer.OrdinalIgnoreCase);
+            var third = _settings.Advanced
+                ? (await Task.Run(() => Drivers.DriverStorePackagesOrNull()) ?? installed.Where(d => Drivers.IsOemInf(d.Inf)).ToList())
+                : new List<DriverInfo>();
             bool showOemTab = _settings.Advanced && third.Count > 0;
             DrvViewTabs.Visibility = showOemTab ? Visibility.Visible : Visibility.Collapsed;
             DockPanel.SetDock(DrvNoteBox, showOemTab ? Dock.Right : Dock.Left);

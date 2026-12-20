@@ -1104,7 +1104,7 @@ public partial class MainWindow
     {
         if (!MernoDialog(
             $"Переместить этот файл в Корзину?\n\n{filePath}\nРазмер: {Sh.Size(group.FileSize)}\n\nДругие копии в группе останутся на месте.",
-            "Удаление дубликата", "В корзину", "Отмена", safe: false))
+            "Удаление дубликата", "В корзину", "Отмена", safe: true))
         {
             return;
         }
