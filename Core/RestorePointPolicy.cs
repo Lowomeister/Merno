@@ -16,7 +16,8 @@ public enum RestorePointOperation
     DiskClean,
     StartupChange,
     ContextMenuChange,
-    TransferImport
+    TransferImport,
+    ForcedUninstall
 }
 
 /// <summary>
@@ -35,6 +36,7 @@ public static class RestorePointPolicy
         RestorePointOperation.DriverUpdate => true,
         RestorePointOperation.IrreversibleBuiltinRemove => true,
         RestorePointOperation.TransferImport => true,
+        RestorePointOperation.ForcedUninstall => true,
         RestorePointOperation.WindowsUpdate => false,
         RestorePointOperation.RegularAppAction => false,
         RestorePointOperation.DiskClean => false,

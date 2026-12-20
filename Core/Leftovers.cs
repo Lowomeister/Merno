@@ -16,6 +16,52 @@ public class LeftoverEntry
     public bool IsPerUser => string.Equals(Hive, "HKCU", StringComparison.OrdinalIgnoreCase);
 }
 
+/// <summary>Confidence level for a forced-uninstall leftover match.</summary>
+public enum ForcedMatchKind { Exact, Ambiguous }
+
+/// <summary>Category of item collected for forced uninstall preview and execution.</summary>
+public enum ForcedItemKind
+{
+    InstallDir,
+    UninstallRegistry,
+    Process,
+    Service,
+    Shortcut,
+    StartupEntry,
+    ScheduledTask,
+    LeftoverDir,
+    LeftoverRegistry
+}
+
+/// <summary>A single candidate item shown in the forced uninstall preview dialog.</summary>
+public sealed class ForcedUninstallItem
+{
+    public ForcedItemKind Kind { get; init; }
+    public string Target { get; init; } = "";
+    public string DisplayName { get; init; } = "";
+    public string? Hive { get; init; }
+    public string? RegistryPath { get; init; }
+    public string? RegistryValueName { get; init; }
+    public string? Detail { get; init; }
+    public long Bytes { get; init; }
+    public ForcedMatchKind MatchKind { get; init; } = ForcedMatchKind.Exact;
+    public bool SelectedByDefault => MatchKind == ForcedMatchKind.Exact;
+    public bool RequiresElevation { get; init; }
+}
+
+/// <summary>Full forced uninstall plan gathered before confirmation and execution.</summary>
+public sealed class ForcedUninstallPlan
+{
+    public string AppName { get; init; } = "";
+    public string? Publisher { get; init; }
+    public string? InstallDir { get; init; }
+    public string? UninstallRegistryHive { get; init; }
+    public string? UninstallRegistryPath { get; init; }
+    public List<ForcedUninstallItem> Items { get; init; } = new();
+    public bool HasItems => Items.Count > 0;
+    public long TotalBytes => Items.Sum(i => i.Bytes);
+}
+
 /// <summary>Результат поиска остатков конкретной удалённой программы.</summary>
 public sealed class AppLeftoverScanResult
 {
@@ -81,6 +127,23 @@ public static class Leftovers
         "temp", "tmp", "tools", "update", "updater", "user", "users", "windows", "windowsapps",
         "classes", "policies", "registeredapplications", "clients", "wow6432node", "merno"
     };
+
+    // Shared vendor root keys/folders that must never be deleted during deep leftover scanning.
+    static readonly HashSet<string> ProtectedVendorRoots = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "microsoft", "google", "windows", "apple", "adobe", "nvidia", "intel", "amd",
+        "realtek", "oracle", "mozilla", "qualcomm", "broadcom", "hp", "dell", "lenovo",
+        "asus", "acer", "msi", "samsung", "sony", "logitech", "razer", "corsair", "steelseries",
+        "valve", "epic games", "electronic arts", "ubisoft", "meta", "amazon", "jetbrains",
+        "common files", "windowsapps", "packages", "microsoft shared", "windows nt",
+        "windows defender", "windows powershell", "internet explorer", "dotnet", "python",
+        "nodejs", "docker", "github", "gitlab", "system", "system32", "syswow64",
+        "software", "classes", "policies", "clients", "registeredapplications",
+        "wow6432node", "merno"
+    };
+
+    const string AppPathsRoot = @"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths";
+    const string MuiCacheRoot = @"Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\MuiCache";
 
     // программа (как её ищем в списке установленных) → её папки с данными
     static readonly (Regex Detect, string[] Dirs)[] Known =
@@ -625,7 +688,7 @@ public static class Leftovers
         };
     }
 
-    private static void RecordKeyTree(string hive, string path, Microsoft.Win32.RegistryKey key, int depth = 0)
+    internal static void RecordKeyTree(string hive, string path, Microsoft.Win32.RegistryKey key, int depth = 0)
     {
         if (depth > 8) return;
         foreach (var v in key.GetValueNames()) Backup.Record(hive, path, v, key);
@@ -814,5 +877,378 @@ public static class Leftovers
             if (SafeFs.DeleteRoot(d, root)) Log.Ok($"  Удалена папка с остатками программы: {d}");
             else Log.Warn($"  {d}: удалено не всё, часть файлов занята другими программами");
         }
+    }
+
+    /// <summary>Returns true if the name represents a shared vendor root that must never be touched.</summary>
+    internal static bool IsProtectedVendorRoot(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return true;
+        string s = name.Trim();
+        if (GenericNames.Contains(s) || ProtectedVendorRoots.Contains(s)) return true;
+        // Also catch suffixes/variants like "Microsoft Corporation" or "Google LLC".
+        string firstWord = s.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+        return firstWord.Length > 0 && ProtectedVendorRoots.Contains(firstWord) &&
+               (firstWord.Equals("microsoft", StringComparison.OrdinalIgnoreCase) ||
+                firstWord.Equals("google", StringComparison.OrdinalIgnoreCase) ||
+                firstWord.Equals("windows", StringComparison.OrdinalIgnoreCase) ||
+                firstWord.Equals("apple", StringComparison.OrdinalIgnoreCase));
+    }
+
+    static string NormalizeToken(string? s)
+    {
+        if (string.IsNullOrWhiteSpace(s)) return "";
+        return new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Classifies whether a leftover folder/registry name is an exact match (checked by default)
+    /// or an ambiguous/fuzzy match (unchecked by default for manual review).
+    /// </summary>
+    internal static ForcedMatchKind ClassifyLeftoverMatch(string? candidateName, string? appName, string? publisher = null)
+    {
+        string cand = NormalizeToken(candidateName);
+        string app = NormalizeToken(appName);
+        string cleanApp = NormalizeToken(CleanAppToken(appName ?? ""));
+        if (cand.Length == 0 || (app.Length == 0 && cleanApp.Length == 0))
+            return ForcedMatchKind.Ambiguous;
+
+        if (cand == app || (cleanApp.Length >= 3 && cand == cleanApp))
+            return ForcedMatchKind.Exact;
+
+        string pub = NormalizeToken(CleanAppToken(publisher ?? ""));
+        if (pub.Length >= 3 && cleanApp.Length >= 3 && cand == pub + cleanApp)
+            return ForcedMatchKind.Exact;
+
+        return ForcedMatchKind.Ambiguous;
+    }
+
+    static bool LooksFuzzyMatch(string candidateName, string cleanApp, string cleanPub)
+    {
+        if (IsProtectedVendorRoot(candidateName) || GenericNames.Contains(candidateName.Trim())) return false;
+        string candNorm = NormalizeToken(candidateName);
+        string appNorm = NormalizeToken(cleanApp);
+        if (candNorm.Length < 4 || appNorm.Length < 4) return false;
+        if (candNorm.Contains(appNorm, StringComparison.OrdinalIgnoreCase)) return true;
+        if (candNorm.Length >= 5 && appNorm.Contains(candNorm, StringComparison.OrdinalIgnoreCase)) return true;
+        // Token overlap for multi-word names (ignore short generic words).
+        var appTokens = cleanApp.Split(new[] { ' ', '-', '_', '.', '(', ')' }, StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => t.Length >= 5 && !GenericNames.Contains(t) && !ProtectedVendorRoots.Contains(t))
+            .ToArray();
+        if (appTokens.Length > 0 && appTokens.All(t => candNorm.Contains(NormalizeToken(t), StringComparison.OrdinalIgnoreCase)))
+            return true;
+        _ = cleanPub;
+        return false;
+    }
+
+    /// <summary>
+    /// Validates a registry path/value targeted by forced uninstall deep cleanup.
+    /// Never allows deleting shared vendor roots (Microsoft, Google, Windows, Apple, etc.).
+    /// </summary>
+    internal static bool IsSafeDeepLeftoverRegistryPath(string? hive, string? path, string? valueName = null)
+    {
+        if (string.IsNullOrWhiteSpace(hive) || string.IsNullOrWhiteSpace(path)) return false;
+        string h = hive.Trim().ToUpperInvariant();
+        if (h is not ("HKCU" or "HKLM")) return false;
+        string p = path.Trim().Trim('\\');
+        if (p.Contains('\0') || p.Contains('/') || p.Contains("..")) return false;
+
+        // 1. Standard Uninstall direct subkey.
+        if (IsAllowedUninstallKey(h, p)) return true;
+
+        // 2. MUICache value deletion only (HKCU only, never delete the MuiCache key itself).
+        if (string.Equals(p, MuiCacheRoot, StringComparison.OrdinalIgnoreCase))
+            return h == "HKCU" && !string.IsNullOrWhiteSpace(valueName) && valueName.Contains('\\');
+
+        // 3. App Paths single .exe subkey.
+        string appPathsPrefix = AppPathsRoot + "\\";
+        string appPathsWowPrefix = @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\";
+        if (p.StartsWith(appPathsPrefix, StringComparison.OrdinalIgnoreCase) ||
+            (h == "HKLM" && p.StartsWith(appPathsWowPrefix, StringComparison.OrdinalIgnoreCase)))
+        {
+            string exeSub = p.StartsWith(appPathsPrefix, StringComparison.OrdinalIgnoreCase)
+                ? p[appPathsPrefix.Length..]
+                : p[appPathsWowPrefix.Length..];
+            return !string.IsNullOrWhiteSpace(exeSub) &&
+                   !exeSub.Contains('\\') &&
+                   exeSub.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                   string.IsNullOrEmpty(valueName);
+        }
+
+        // 4. HKCU/HKLM\SOFTWARE\<App> or SOFTWARE\<Publisher>\<App> (plus WOW6432Node for HKLM).
+        string? sub = null;
+        if (p.StartsWith(@"SOFTWARE\WOW6432Node\", StringComparison.OrdinalIgnoreCase))
+        {
+            if (h != "HKLM") return false;
+            sub = p[@"SOFTWARE\WOW6432Node\".Length..];
+        }
+        else if (p.StartsWith(@"SOFTWARE\", StringComparison.OrdinalIgnoreCase))
+        {
+            sub = p[@"SOFTWARE\".Length..];
+        }
+
+        if (string.IsNullOrWhiteSpace(sub)) return false;
+        var parts = sub.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length is < 1 or > 2) return false;
+        if (IsProtectedVendorRoot(parts[0])) return false;
+        if (parts[^1].Length < 3 || IsProtectedVendorRoot(parts[^1])) return false;
+        if (GenericNames.Contains(parts[0]) || GenericNames.Contains(parts[^1])) return false;
+        return string.IsNullOrEmpty(valueName);
+    }
+
+    static bool IsAllowedDeepLeftoverDir(string path)
+    {
+        if (!SafeFs.IsValidPendingDeletePath(path)) return false;
+        string? norm = CleanupPaths.Normalize(path);
+        if (norm == null) return false;
+
+        var roots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow"),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
+        }.Where(r => !string.IsNullOrWhiteSpace(r))
+         .Select(CleanupPaths.Normalize)
+         .Where(r => !string.IsNullOrEmpty(r))
+         .Select(r => r!.TrimEnd('\\') + "\\")
+         .ToArray();
+
+        if (!roots.Any(r => norm.StartsWith(r, StringComparison.OrdinalIgnoreCase))) return false;
+        string leaf = Path.GetFileName(norm.TrimEnd('\\'));
+        if (IsProtectedVendorRoot(leaf) || GenericNames.Contains(leaf)) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// Deep safe leftover scan for forced uninstall:
+    /// AppData (Roaming/Local/LocalLow), ProgramData, HKCU/HKLM\Software\<Publisher>\<App>, App Paths, MUICache.
+    /// Exact matches are checked by default; ambiguous/fuzzy matches are left unchecked.
+    /// </summary>
+    public static List<ForcedUninstallItem> ScanDeepForApp(string appName, string? publisher = null, string? installLocation = null)
+    {
+        var items = new List<ForcedUninstallItem>();
+        if (string.IsNullOrWhiteSpace(appName)) return items;
+
+        string cleanApp = CleanAppToken(appName);
+        string cleanPub = CleanAppToken(publisher ?? "");
+        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenReg = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAddDir(string dir, ForcedMatchKind matchKind, string detail)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return;
+                if (!IsAllowedDeepLeftoverDir(dir)) return;
+                string full = Path.GetFullPath(dir).TrimEnd('\\');
+                if (!seenDirs.Add(full)) return;
+                long bytes = DirSize(full);
+                items.Add(new ForcedUninstallItem
+                {
+                    Kind = ForcedItemKind.LeftoverDir,
+                    Target = full,
+                    DisplayName = full,
+                    Detail = detail,
+                    Bytes = bytes,
+                    MatchKind = matchKind,
+                    RequiresElevation = full.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)
+                });
+            }
+            catch { }
+        }
+
+        // 1. Folders in AppData (Roaming, Local, LocalLow) and ProgramData.
+        var scanRoots = new (string Label, string Path)[]
+        {
+            ("AppData\\Roaming", Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)),
+            ("AppData\\Local", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)),
+            ("AppData\\LocalLow", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow")),
+            ("ProgramData", Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData))
+        };
+
+        var exactNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (IsSafeAppFolderName(appName.Trim()) && !IsProtectedVendorRoot(appName.Trim())) exactNames.Add(appName.Trim());
+        if (IsSafeAppFolderName(cleanApp) && !IsProtectedVendorRoot(cleanApp)) exactNames.Add(cleanApp);
+
+        foreach (var (label, root) in scanRoots)
+        {
+            if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
+            // Direct exact matches.
+            foreach (var name in exactNames)
+            {
+                TryAddDir(Path.Combine(root, name), ForcedMatchKind.Exact, label);
+                if (IsSafeAppFolderName(cleanPub) && !IsProtectedVendorRoot(cleanPub))
+                    TryAddDir(Path.Combine(root, cleanPub, name), ForcedMatchKind.Exact, label);
+                if (!string.IsNullOrWhiteSpace(publisher) && IsSafeAppFolderName(publisher.Trim()) && !IsProtectedVendorRoot(publisher.Trim()))
+                    TryAddDir(Path.Combine(root, publisher.Trim(), name), ForcedMatchKind.Exact, label);
+            }
+
+            // Fuzzy/ambiguous top-level matches (unchecked by default).
+            try
+            {
+                foreach (var subDir in Directory.EnumerateDirectories(root))
+                {
+                    string dirName = Path.GetFileName(subDir);
+                    if (string.IsNullOrWhiteSpace(dirName) || exactNames.Contains(dirName)) continue;
+                    if (IsProtectedVendorRoot(dirName) || GenericNames.Contains(dirName)) continue;
+                    if (!LooksFuzzyMatch(dirName, cleanApp, cleanPub)) continue;
+                    TryAddDir(subDir, ForcedMatchKind.Ambiguous, label + " (похожее имя)");
+                }
+            }
+            catch { }
+        }
+
+        // Known game/launcher patterns from Leftovers.Known.
+        string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string programDataDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        foreach (var (rx, list) in Known)
+        {
+            if (!rx.IsMatch(appName)) continue;
+            foreach (var d in list)
+            {
+                try
+                {
+                    var p = CleanupPaths.Expand(d, CleanupPaths.Profile, windowsDir, programDataDir);
+                    TryAddDir(p, ForcedMatchKind.Exact, "Известный каталог данных");
+                }
+                catch { }
+            }
+        }
+
+        void TryAddRegKey(string hive, string regPath, ForcedMatchKind matchKind, string detail)
+        {
+            if (!IsSafeDeepLeftoverRegistryPath(hive, regPath)) return;
+            string id = $"{hive}\\{regPath}";
+            if (!seenReg.Add(id)) return;
+            items.Add(new ForcedUninstallItem
+            {
+                Kind = ForcedItemKind.LeftoverRegistry,
+                Target = id,
+                DisplayName = id,
+                Hive = hive,
+                RegistryPath = regPath,
+                Detail = detail,
+                MatchKind = matchKind,
+                RequiresElevation = hive.Equals("HKLM", StringComparison.OrdinalIgnoreCase)
+            });
+        }
+
+        // 2. HKCU / HKLM Software\<App> and Software\<Publisher>\<App> (plus WOW6432Node for HKLM).
+        var softwareRoots = new (string Hive, string Root)[]
+        {
+            ("HKCU", @"SOFTWARE"),
+            ("HKLM", @"SOFTWARE"),
+            ("HKLM", @"SOFTWARE\WOW6432Node")
+        };
+
+        foreach (var (hive, swRoot) in softwareRoots)
+        {
+            try
+            {
+                using var baseKey = Reg.Root(hive);
+                using var sw = baseKey.OpenSubKey(swRoot);
+                if (sw == null) continue;
+
+                // Direct exact matches.
+                foreach (var name in exactNames)
+                {
+                    string direct = swRoot + "\\" + name;
+                    if (IsSafeDeepLeftoverRegistryPath(hive, direct))
+                    {
+                        using var k = baseKey.OpenSubKey(direct);
+                        if (k != null) TryAddRegKey(hive, direct, ForcedMatchKind.Exact, "Ключ программы в реестре");
+                    }
+                    foreach (var pub in new[] { cleanPub, publisher?.Trim() ?? "" }.Distinct(StringComparer.OrdinalIgnoreCase))
+                    {
+                        if (!IsSafeAppFolderName(pub) || IsProtectedVendorRoot(pub)) continue;
+                        string nested = swRoot + "\\" + pub + "\\" + name;
+                        if (!IsSafeDeepLeftoverRegistryPath(hive, nested)) continue;
+                        using var k = baseKey.OpenSubKey(nested);
+                        if (k != null) TryAddRegKey(hive, nested, ForcedMatchKind.Exact, "Ключ программы в реестре");
+                    }
+                }
+
+                // Fuzzy matches directly under Software (unchecked by default).
+                foreach (var subName in sw.GetSubKeyNames())
+                {
+                    if (exactNames.Contains(subName)) continue;
+                    if (IsProtectedVendorRoot(subName) || GenericNames.Contains(subName)) continue;
+                    if (!LooksFuzzyMatch(subName, cleanApp, cleanPub)) continue;
+                    string full = swRoot + "\\" + subName;
+                    TryAddRegKey(hive, full, ForcedMatchKind.Ambiguous, "Похожее имя ключа");
+                }
+            }
+            catch { }
+        }
+
+        // 3. App Paths entries pointing inside installLocation.
+        string? installPrefix = null;
+        if (!string.IsNullOrWhiteSpace(installLocation))
+        {
+            try
+            {
+                string full = Path.GetFullPath(installLocation.Trim().Trim('"')).TrimEnd('\\');
+                if (full.Length > 3 && !SafeFs.IsProtectedSystemPath(full))
+                    installPrefix = full + "\\";
+            }
+            catch { }
+        }
+
+        if (installPrefix != null)
+        {
+            foreach (var (hive, root) in new[] { ("HKCU", AppPathsRoot), ("HKLM", AppPathsRoot), ("HKLM", @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths") })
+            {
+                try
+                {
+                    using var baseKey = Reg.Root(hive);
+                    using var ap = baseKey.OpenSubKey(root);
+                    if (ap == null) continue;
+                    foreach (var exeKey in ap.GetSubKeyNames())
+                    {
+                        using var k = ap.OpenSubKey(exeKey);
+                        if (k == null) continue;
+                        string? def = k.GetValue("") as string;
+                        string? p = k.GetValue("Path") as string;
+                        bool matches = (!string.IsNullOrWhiteSpace(def) && def.Trim().Trim('"').StartsWith(installPrefix, StringComparison.OrdinalIgnoreCase)) ||
+                                       (!string.IsNullOrWhiteSpace(p) && p.Trim().Trim('"').StartsWith(installPrefix.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+                        if (!matches) continue;
+                        TryAddRegKey(hive, root + "\\" + exeKey, ForcedMatchKind.Exact, "App Paths");
+                    }
+                }
+                catch { }
+            }
+
+            // 4. HKCU MuiCache values pointing inside installLocation.
+            try
+            {
+                using var mui = Registry.CurrentUser.OpenSubKey(MuiCacheRoot);
+                if (mui != null)
+                {
+                    foreach (var valName in mui.GetValueNames())
+                    {
+                        if (string.IsNullOrWhiteSpace(valName)) continue;
+                        if (!valName.StartsWith(installPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!IsSafeDeepLeftoverRegistryPath("HKCU", MuiCacheRoot, valName)) continue;
+                        string id = $"HKCU\\{MuiCacheRoot} -> {valName}";
+                        if (!seenReg.Add(id)) continue;
+                        items.Add(new ForcedUninstallItem
+                        {
+                            Kind = ForcedItemKind.LeftoverRegistry,
+                            Target = id,
+                            DisplayName = valName,
+                            Hive = "HKCU",
+                            RegistryPath = MuiCacheRoot,
+                            RegistryValueName = valName,
+                            Detail = "MUICache",
+                            MatchKind = ForcedMatchKind.Exact,
+                            RequiresElevation = false
+                        });
+                    }
+                }
+            }
+            catch { }
+        }
+
+        return items;
     }
 }
