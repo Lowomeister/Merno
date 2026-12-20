@@ -1557,7 +1557,7 @@ public partial class MainWindow
         try
         {
             string json = Apps.SerializeAppBundle(ids);
-            int exportedCount = Apps.ParseAppBundle(json).Ids.Count;
+            int exportedCount = Apps.ParseAppBundle(json).ValidIds.Count;
             File.WriteAllText(dlg.FileName, json, System.Text.Encoding.UTF8);
             string origin = fromSelection ? "отмеченных" : "установленных";
             SetStatus($"Пакет программ сохранён ({exportedCount} из {origin}).");

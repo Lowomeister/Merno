@@ -734,6 +734,18 @@ public static class Drivers
         return list;
     }
 
+    /// <summary>Returns ALL active third-party oemNN.inf names across every device class, or null if WMI fails.</summary>
+    public static HashSet<string>? ActiveOemInfsOrNull()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool ok = Wmi.TryQuery("SELECT InfName FROM Win32_PnPSignedDriver WHERE InfName IS NOT NULL", row =>
+        {
+            string inf = Wmi.Str(row, "InfName");
+            if (IsOemInf(inf)) set.Add(inf.Trim().ToLowerInvariant());
+        });
+        return ok ? set : null;
+    }
+
     /// <summary>Lists all third-party oemNN.inf packages staged in DriverStore via pnputil.exe /enum-drivers.</summary>
     public static List<DriverInfo>? DriverStorePackagesOrNull()
     {

@@ -700,11 +700,21 @@ public static class Leftovers
 
         if (dirs != null)
         {
-            var allowedRoots = AllowedLeftoverRoots();
+            var allowedRoots = AllowedLeftoverRoots()
+                .Select(CleanupPaths.Normalize)
+                .Where(r => !string.IsNullOrEmpty(r))
+                .Select(r => r!.TrimEnd('\\') + "\\")
+                .ToArray();
             foreach (var d in dirs)
             {
                 progress?.Invoke($"Удаляю остатки: {Path.GetFileName(d)}…");
-                string? root = CleanupPaths.ApprovedRoot(d, allowedRoots);
+                string? normD = CleanupPaths.Normalize(d);
+                if (normD == null || !allowedRoots.Any(b => normD.StartsWith(b, StringComparison.OrdinalIgnoreCase)))
+                {
+                    Log.Skip($"  {d}: пропущено (вне разрешённых папок)");
+                    continue;
+                }
+                string? root = CleanupPaths.ApprovedRoot(d, new[] { d });
                 if (root == null)
                 {
                     Log.Skip($"  {d}: пропущено (ссылка или нет доступа)");
