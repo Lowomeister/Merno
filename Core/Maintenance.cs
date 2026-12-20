@@ -51,21 +51,8 @@ public static class Cleaner
             new() { Id="recycle", Name="Корзина (удаляется навсегда)", Default=false, Recycle=true,
                     Hint="Файлы, которые вы уже удалили. Восстановить после очистки нельзя." },
             new() { Id="browser_cache", Name="Кэш браузеров", Default=false, SkipBusy=true,
-                    Paths=new[]{
-                        E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\Cache\Cache_Data"),
-                        E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\Code Cache"),
-                        E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\GPUCache"),
-                        E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\GrShaderCache"),
-                        E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Cache\Cache_Data"),
-                        E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Code Cache"),
-                        E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\GPUCache"),
-                        E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Cache\Cache_Data"),
-                        E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Code Cache"),
-                        E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\GPUCache"),
-                        E(@"%LOCALAPPDATA%\Opera Software\Opera Stable\Cache\Cache_Data"),
-                        E(@"%LOCALAPPDATA%\Opera Software\Opera GX Stable\Cache\Cache_Data")
-                    },
-                    Hint="Только кэш картинок и скриптов Chrome, Edge, Brave и Opera. Вкладки, пароли и входы на сайты не трогаются." },
+                    Paths=CleanupPaths.BrowserCachePaths(profile, windows, programData),
+                    Hint="Только кэш картинок и скриптов Chrome, Edge, Brave, Opera и Vivaldi (включая каналы Beta, Dev, Canary и Nightly). Вкладки, пароли и входы на сайты не трогаются." },
             new() { Id="app_cache", Name="Кэш Discord и Steam", Default=false, SkipBusy=true,
                     Paths=new[]{
                         E(@"%APPDATA%\discord\Cache\Cache_Data"),

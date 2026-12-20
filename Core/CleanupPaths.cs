@@ -45,6 +45,67 @@ internal static class CleanupPaths
         return result;
     }
 
+    /// <summary>Returns exact catalog root paths for supported browser caches across stable and preview channels.</summary>
+    internal static string[] BrowserCachePaths(string profile, string windows, string programData)
+    {
+        string E(string template) => Expand(template, profile, windows, programData);
+        return new[]
+        {
+            // Google Chrome (Stable, Beta, Dev, Canary/SxS)
+            E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome\User Data\Default\GrShaderCache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome Beta\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Google\Chrome Beta\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome Beta\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome Beta\User Data\Default\GrShaderCache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome Dev\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Google\Chrome Dev\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome Dev\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome Dev\User Data\Default\GrShaderCache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome SxS\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Google\Chrome SxS\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome SxS\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\Google\Chrome SxS\User Data\Default\GrShaderCache"),
+            // Microsoft Edge (Stable, Beta, Dev, Canary/SxS)
+            E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge Beta\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge Beta\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge Beta\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge Dev\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge Dev\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge Dev\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge SxS\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge SxS\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\Microsoft\Edge SxS\User Data\Default\GPUCache"),
+            // Brave (Stable, Beta, Nightly)
+            E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser-Beta\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser-Beta\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser-Beta\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser-Nightly\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser-Nightly\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser-Nightly\User Data\Default\GPUCache"),
+            // Opera (Stable, GX, Beta/Next, Developer)
+            E(@"%LOCALAPPDATA%\Opera Software\Opera Stable\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Opera Software\Opera GX Stable\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Opera Software\Opera Next\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Opera Software\Opera Developer\Cache\Cache_Data"),
+            // Vivaldi (Stable, Snapshot)
+            E(@"%LOCALAPPDATA%\Vivaldi\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Vivaldi\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\Vivaldi\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\Vivaldi Snapshot\User Data\Default\Cache\Cache_Data"),
+            E(@"%LOCALAPPDATA%\Vivaldi Snapshot\User Data\Default\Code Cache"),
+            E(@"%LOCALAPPDATA%\Vivaldi Snapshot\User Data\Default\GPUCache")
+        };
+    }
+
     internal static string? Normalize(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return null;
