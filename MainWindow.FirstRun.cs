@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -858,14 +858,14 @@ public partial class MainWindow
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             });
             sp.Children.Add(new TextBlock
             {
                 Text = isSkipped ? "Пропущен" : hasItems ? $"В плане: {stepCount}" : "Не выбрано",
                 FontSize = 11,
                 Foreground = hasItems ? B("Ok") : B("Sub"),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             });
             dp.Children.Add(sp);
             cell.Child = dp;
@@ -1388,7 +1388,7 @@ public partial class MainWindow
         rtTop.Children.Add(rtCb);
 
         var rtText = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var rtTitle = new TextBlock { Text = "Базовые компоненты (Visual C++, DirectX, .NET, WebView2)", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
+        var rtTitle = new TextBlock { Text = "Базовые компоненты (Visual C++, DirectX, .NET, WebView2)", FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
         rtText.Children.Add(rtMissing == 0
             ? new TitleLine(rtTitle, Chip("Уже стоят", "Ok"))
             : new TitleLine(rtTitle, Chip("Рекомендуем", "Accent")));
@@ -1478,7 +1478,8 @@ public partial class MainWindow
         {
             Style = (Style)FindResource("SearchBox"),
             Text = _frSearchQuery,
-            Padding = new Thickness(36, 0, 34, 0)
+            Padding = new Thickness(36, 0, 34, 0),
+            ToolTip = "Например: PotPlayer, Brave, OBS"
         };
 
         var searchIco = new TextBlock
@@ -1494,13 +1495,12 @@ public partial class MainWindow
 
         var searchHint = new TextBlock
         {
-            Text = "Найти программу в каталоге Merno или winget (PotPlayer, Brave, OBS…)",
+            Text = "Поиск программы или winget",
             Foreground = B("Sub"),
             Opacity = 0.7,
             FontSize = 14,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(40, 0, 36, 0),
-            TextTrimming = TextTrimming.CharacterEllipsis,
             IsHitTestVisible = false,
             Visibility = string.IsNullOrEmpty(_frSearchQuery) ? Visibility.Visible : Visibility.Collapsed
         };
@@ -1860,12 +1860,12 @@ public partial class MainWindow
             DockPanel.SetDock(catTb, Dock.Right);
             top.Children.Add(catTb);
         }
-        top.Children.Add(new TextBlock { Text = a.name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
+        top.Children.Add(new TextBlock { Text = a.name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
         sp.Children.Add(top);
 
         string sub = !string.IsNullOrWhiteSpace(a.desc) ? FirstPhrase(a.desc) : (a.winget ?? "");
         if (sub.Length > 0)
-            sp.Children.Add(new TextBlock { Text = Typo.Nbsp(sub), Style = (Style)FindResource("SubText"), FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Margin = new Thickness(0, 1, 0, 0) });
+            sp.Children.Add(new TextBlock { Text = Typo.Nbsp(sub), Style = (Style)FindResource("SubText"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) });
         dp.Children.Add(sp);
         row.Child = dp;
         return row;
@@ -2804,7 +2804,7 @@ public partial class MainWindow
         }
         if (lookTweaks.Count + debTweaks.Count > 0) _frRunStages.Add(new FrRunStage { Id = "look", Title = "Внешний вид и очистка" });
         if (runtimes.Count > 0) _frRunStages.Add(new FrRunStage { Id = "rt", Title = $"Базовые компоненты ({runtimes.Count})" });
-        if (apps.Count > 0) _frRunStages.Add(new FrRunStage { Id = "apps", Title = $"Программы ({apps.Count}): " + string.Join(", ", apps.Take(4).Select(a => a.name)) + (apps.Count > 4 ? "…" : "") });
+        if (apps.Count > 0) _frRunStages.Add(new FrRunStage { Id = "apps", Title = $"Программы ({apps.Count}): " + string.Join(", ", apps.Take(4).Select(a => a.name)) + (apps.Count > 4 ? $" и ещё {apps.Count - 4}" : "") });
         if (drivers) _frRunStages.Add(new FrRunStage { Id = "drv", Title = "Драйверы из Windows Update" });
         if (muteGpu) _frRunStages.Add(new FrRunStage { Id = "snd", Title = "Звук видеокарты" });
         if (winUpdates) _frRunStages.Add(new FrRunStage { Id = "wu", Title = "Обновления Windows" });

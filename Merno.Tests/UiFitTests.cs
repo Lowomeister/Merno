@@ -84,4 +84,34 @@ public class UiFitTests
     [InlineData(1920, 3)]
     public void FlowColumnsFitRequestedModesWithoutNarrowColumns(double width, int expected)
         => Assert.Equal(expected, FlowColumns.FitColumns(width, 500, 10, 3));
+
+    [Fact]
+    public void VisibleUiSourcesDoNotUseCharacterEllipsis()
+    {
+        string root = SourceRoot();
+        var files = new List<string>
+        {
+            Path.Combine(root, "MainWindow.xaml"),
+            Path.Combine(root, "Themes", "Dark.xaml")
+        };
+        files.AddRange(Directory.GetFiles(root, "MainWindow*.cs", SearchOption.TopDirectoryOnly));
+
+        var offenders = files
+            .Where(file => File.ReadAllText(file).Contains("TextTrimming", StringComparison.Ordinal))
+            .Select(file => Path.GetFileName(file))
+            .ToList();
+
+        Assert.Empty(offenders);
+    }
+
+    [Fact]
+    public void ReleaseHighlightWrapsLongNotableLineInsteadOfCuttingIt()
+    {
+        string line = "Added support for a very long release-note line that must remain completely readable in the updates list " + new string('x', 80);
+
+        string highlight = Merno.Core.Apps.FilterReleaseHighlight(line);
+
+        Assert.Equal("Новое: " + line, highlight);
+        Assert.DoesNotContain("…", highlight);
+    }
 }

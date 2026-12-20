@@ -59,7 +59,6 @@ public partial class MainWindow
             if (!PageStartup.IsVisible)
                 _startupWasVisible = false;
         };
-        NarrowToolbar(StartFilter, searchMin: 210);
         SetOwn(BtnStartApply, false);
     }
 
@@ -335,7 +334,7 @@ public partial class MainWindow
         var title = new TextBlock
         {
             FontSize = 14,
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
         title.Inlines.Add(new Run(name) { FontWeight = FontWeights.Medium, Foreground = B("Text") });

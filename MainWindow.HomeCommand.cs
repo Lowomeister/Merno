@@ -395,7 +395,7 @@ public partial class MainWindow
                 FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center
             };
             leftSp.Children.Add(nameTb);
@@ -405,7 +405,7 @@ public partial class MainWindow
                 Foreground = B("Accent"),
                 Opacity = 0.9,
                 Margin = new Thickness(0, 2, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 Visibility = Visibility.Collapsed
             };
             leftSp.Children.Add(noteTb);
@@ -424,7 +424,7 @@ public partial class MainWindow
                 FontFamily = MonoFont,
                 FontSize = 12,
                 MaxWidth = 210,
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center
             };
             verTb.Inlines.Add(new Run($"{u.From} → ") { Foreground = B("Sub") });
@@ -768,13 +768,9 @@ public partial class MainWindow
             var d = shown[idx];
             bool isSys = string.Equals(d.Name, sysRoot, StringComparison.OrdinalIgnoreCase);
             string letter = d.Name.TrimEnd('\\');
-            string fullLabel = isSys
+            string label = isSys
                 ? $"Диск {letter} (Система)"
                 : string.IsNullOrWhiteSpace(d.VolumeLabel) ? $"Диск {letter}" : $"Диск {letter} ({d.VolumeLabel})";
-            string shortVol = !isSys && !string.IsNullOrWhiteSpace(d.VolumeLabel) && d.VolumeLabel.Length > 14
-                ? d.VolumeLabel[..13] + "…"
-                : d.VolumeLabel;
-            string label = isSys ? $"Диск {letter} (Система)" : string.IsNullOrWhiteSpace(shortVol) ? $"Диск {letter}" : $"Диск {letter} ({shortVol})";
             string freeText = $"{Sh.Size(d.AvailableFreeSpace)} свободно";
             double usedRatio = Math.Clamp(1.0 - (d.AvailableFreeSpace / (double)d.TotalSize), 0.02, 1.0);
 
@@ -782,7 +778,7 @@ public partial class MainWindow
             {
                 Margin = new Thickness(0, 0, 0, idx == shown.Count - 1 ? 0 : 14),
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = $"{fullLabel} — {freeText} из {Sh.Size(d.TotalSize)}\nНажмите, чтобы открыть анализ тяжёлых папок"
+                ToolTip = $"{label} — {freeText} из {Sh.Size(d.TotalSize)}\nНажмите, чтобы открыть анализ тяжёлых папок"
             };
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var freeTb = new TextBlock
@@ -802,8 +798,8 @@ public partial class MainWindow
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                ToolTip = fullLabel
+                TextWrapping = TextWrapping.Wrap,
+                ToolTip = label
             };
             head.Children.Add(freeTb);
             head.Children.Add(titleTb);
@@ -829,7 +825,7 @@ public partial class MainWindow
                     FontSize = 12,
                     FontFamily = MonoFont,
                     Foreground = B("Sub"),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
                     ToolTip = modelName
                 });
 
@@ -860,7 +856,7 @@ public partial class MainWindow
                     FontSize = 12,
                     FontFamily = MonoFont,
                     Foreground = B("Sub"),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
                     ToolTip = totalText
                 });
             }
@@ -944,7 +940,7 @@ public partial class MainWindow
                 Text = value,
                 FontSize = 12,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 ToolTip = value
             });
             Grid.SetColumn(right, 1);

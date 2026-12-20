@@ -182,7 +182,7 @@ public partial class MainWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         });
         return dp;
     }
@@ -395,8 +395,7 @@ public partial class MainWindow
                     FontSize = 14,
                     Foreground = a.System ? B("Sub") : B("Text"),
                     VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap
+                    TextWrapping = TextWrapping.Wrap
                 };
                 nameTb.Inlines.Add(new System.Windows.Documents.Run(aName));
                 var inlineMeta = string.Join(" · ", new[]

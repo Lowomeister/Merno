@@ -121,7 +121,7 @@ public partial class MainWindow : Window
         sp.Children.Add(new TextBlock
         {
             Text = d.Name, FontWeight = FontWeights.SemiBold, FontSize = 14,
-            Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis
+            Foreground = B("Text"), TextWrapping = TextWrapping.Wrap
         });
         var sub = new TextBlock
         {
@@ -234,7 +234,7 @@ public partial class MainWindow : Window
         titleBox.Children.Add(new TextBlock
         {
             Text = d.Name, FontWeight = FontWeights.SemiBold, FontSize = 14,
-            Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis
+            Foreground = B("Text"), TextWrapping = TextWrapping.Wrap
         });
         titleBox.Children.Add(new TextBlock
         {
@@ -264,7 +264,7 @@ public partial class MainWindow : Window
         var name = new TextBlock
         {
             Text = Sound.PartName(e) + (e.Capture ? " · запись" : " · звук"), FontSize = 13, Foreground = B("Text"),
-            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
+            VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
         };
         Grid.SetColumn(name, 1);
         var state = new TextBlock { FontSize = 13, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };

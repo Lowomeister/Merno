@@ -491,7 +491,7 @@ public partial class MainWindow
         {
             FontSize = 11,
             Foreground = B("Sub"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
         var footerDp = new DockPanel();
@@ -568,8 +568,10 @@ public partial class MainWindow
         DockPanel.SetDock(chrome, Dock.Right);
         headerDp.Children.Add(chrome);
 
-        var leftHead = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        leftHead.Children.Add(new TextBlock
+        var leftHead = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        leftHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        leftHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var headGlyph = new TextBlock
         {
             Text = glyph,
             FontFamily = (FontFamily)FindResource("Icons"),
@@ -577,16 +579,20 @@ public partial class MainWindow
             Foreground = titleFg ?? B("Accent"),
             Margin = new Thickness(0, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center
-        });
-        leftHead.Children.Add(new TextBlock
+        };
+        Grid.SetColumn(headGlyph, 0);
+        leftHead.Children.Add(headGlyph);
+        var headTitle = new TextBlock
         {
             Text = title,
             FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = fg,
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        Grid.SetColumn(headTitle, 1);
+        leftHead.Children.Add(headTitle);
         headerDp.Children.Add(leftHead);
 
         var header = new Border
@@ -1213,6 +1219,16 @@ public partial class MainWindow
         Grid.SetColumn(fill, 0);
         barGrid.Children.Add(fill);
 
+        var headLine = new Grid();
+        headLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var driveGlyph = SceneGlyph("\uEDA2", 11, B(brushKey));
+        Grid.SetColumn(driveGlyph, 0);
+        headLine.Children.Add(driveGlyph);
+        var driveName = new TextBlock { Text = name, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), Margin = new Thickness(5, 0, 0, 0), TextWrapping = TextWrapping.Wrap };
+        Grid.SetColumn(driveName, 1);
+        headLine.Children.Add(driveName);
+
         return new Border
         {
             Background = B("Surface2"),
@@ -1225,15 +1241,7 @@ public partial class MainWindow
             {
                 Children =
                 {
-                    new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        Children =
-                        {
-                            SceneGlyph("\uEDA2", 11, B(brushKey)),
-                            new TextBlock { Text = name, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), Margin = new Thickness(5, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis }
-                        }
-                    },
+                    headLine,
                     barGrid,
                     new TextBlock { Text = free, FontSize = 9.5, Foreground = B("Sub"), Margin = new Thickness(0, 4, 0, 0) }
                 }
@@ -1597,7 +1605,7 @@ public partial class MainWindow
                             Children =
                             {
                                 new TextBlock { Text = "Рекомендации и советы", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text") },
-                                new TextBlock { Text = "Попробуйте приложение…", FontSize = 9.5, Foreground = B("Sub") }
+                                new TextBlock { Text = "Попробуйте приложение", FontSize = 9.5, Foreground = B("Sub") }
                             }
                         }
                     }
@@ -1652,7 +1660,7 @@ public partial class MainWindow
                     Children =
                     {
                         new TextBlock { Text = "Веб · Bing", FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = B("Warn"), Margin = new Thickness(0, 0, 0, 3) },
-                        new TextBlock { Text = "Поиск в сети…", FontSize = 10, Foreground = B("Sub") },
+                        new TextBlock { Text = "Поиск в сети", FontSize = 10, Foreground = B("Sub") },
                         new TextBlock { Text = "Новости и ссылки", FontSize = 9.5, Foreground = B("Sub"), Opacity = 0.75, Margin = new Thickness(0, 2, 0, 0) }
                     }
                 }
@@ -1919,7 +1927,7 @@ public partial class MainWindow
                 FontWeight = kept ? FontWeights.SemiBold : FontWeights.Normal,
                 Foreground = kept ? B("Text") : B("Sub"),
                 TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             }
         };
 
@@ -2620,7 +2628,7 @@ public partial class MainWindow
                 Children =
                 {
                     SceneGlyph(glyph, 16, B(brushKey)),
-                    new TextBlock { Text = label, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis }
+                    new TextBlock { Text = label, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap }
                 }
             }
         };

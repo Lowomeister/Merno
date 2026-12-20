@@ -26,6 +26,7 @@ public partial class MainWindow
         UnSortName.IsChecked = unSort == 0;
         UnSortSize.IsChecked = unSort == 1;
         UnSortDate.IsChecked = unSort == 2;
+        NarrowToolbar(UnToolbarSide, searchMin: 240);
         BuildUnSelBar();
         UnViewAll.Checked += (_, _) => RenderUninstall();
         UnViewBuiltin.Checked += (_, _) => RenderUninstall();
@@ -340,7 +341,7 @@ public partial class MainWindow
                 dp.Children.Add(ico);
 
                 var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                var nameTb = new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
+                var nameTb = new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
                 if (item.Danger != null)
                     sp.Children.Add(new TitleLine(nameTb, Chip("Для опытных", "Bad"), !item.Installed ? Chip("Удалено", "Sub") : null));
                 else if (!item.Installed)
@@ -349,7 +350,7 @@ public partial class MainWindow
                     sp.Children.Add(new TitleLine(nameTb));
 
                 if (!string.IsNullOrWhiteSpace(item.Desc))
-                    sp.Children.Add(new ExpandText(Typo.Nbsp(item.Desc) ?? "") { Margin = new Thickness(0, 3, 0, 0) });
+                    sp.Children.Add(new TextBlock { Text = Typo.Nbsp(item.Desc) ?? "", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = B("Sub"), Margin = new Thickness(0, 3, 0, 0), ToolTip = item.Desc });
                 if (item.Danger != null)
                     sp.Children.Add(new TextBlock { Text = Typo.Nbsp(item.Danger), Foreground = B("Bad"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
 

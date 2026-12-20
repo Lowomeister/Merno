@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -417,7 +417,7 @@ public partial class MainWindow
             FontWeight = entry.IsDefaultAction ? FontWeights.SemiBold : FontWeights.Normal,
             Foreground = entry.IsDefaultAction ? B("Text") : B("Sub"),
             Opacity = entry.IsDefaultAction ? 0.96 : 0.86,
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         });
         return new Border
@@ -488,7 +488,7 @@ public partial class MainWindow
         {
             Text = entry.Label,
             FontSize = 12,
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
         switch (entry.State)
@@ -643,7 +643,7 @@ public partial class MainWindow
             FontSize = 14,
             FontWeight = FontWeights.Medium,
             Foreground = B("Text"),
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         };
         UIElement left = it.Junk && !it.Hidden
             ? new TitleLine(title, TagChip("Отмечено", "Warn", "Отмечено как часто не используемое"))

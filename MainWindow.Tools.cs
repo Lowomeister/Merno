@@ -181,7 +181,7 @@ public partial class MainWindow
             FontSize = 13.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text"),
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         });
         textStack.Children.Add(new TextBlock
         {
@@ -189,7 +189,7 @@ public partial class MainWindow
             FontSize = 12,
             Foreground = B("Sub"),
             Margin = new Thickness(0, 1, 0, 0),
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         });
         Grid.SetColumn(textStack, 1);
         g.Children.Add(textStack);

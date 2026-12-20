@@ -1040,7 +1040,6 @@ public static class Apps
             if (startsWithFix && trivialOnlyKeywords.Any(k => low.Contains(k, StringComparison.Ordinal)))
                 continue;
 
-            if (line.Length > 105) line = line[..102].TrimEnd() + "…";
             return "Новое: " + line;
         }
         return null;

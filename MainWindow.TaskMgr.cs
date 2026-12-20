@@ -96,6 +96,7 @@ public partial class MainWindow
             rb.Checked += (_, _) => FilterServices();
         foreach (var rb in new[] { TaskMgrSvcFilterAll, TaskMgrSvcFilterJunk, TaskMgrSvcFilterOptional, TaskMgrSvcFilterRunning, TaskMgrSvcFilterDisabled })
             rb.Checked += (_, _) => FilterServices();
+        NarrowToolbar(TaskMgrSvcOriginBox, searchMin: 300);
 
         TaskMgrSvcList.SelectionChanged += (_, _) =>
         {
@@ -122,6 +123,7 @@ public partial class MainWindow
             rb.Checked += (_, _) => FilterProcesses();
         foreach (var rb in new[] { TaskMgrProcOriginAll, TaskMgrProcOriginApps, TaskMgrProcOriginThird, TaskMgrProcOriginWin })
             rb.Checked += (_, _) => FilterProcesses();
+        NarrowToolbar(TaskMgrProcOriginBox, searchMin: 300);
 
         TaskMgrProcList.SelectionChanged += (_, _) =>
         {
@@ -1109,7 +1111,7 @@ public partial class MainWindow
         nameTb.SetValue(TextBlock.ForegroundProperty, B("Text"));
         nameTb.SetValue(TextBlock.FontSizeProperty, 13.0);
         nameTb.SetValue(TextBlock.FontWeightProperty, FontWeights.Medium);
-        nameTb.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        nameTb.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
         left.AppendChild(nameTb);
 
         var idTb = new FrameworkElementFactory(typeof(TextBlock));
@@ -1118,7 +1120,7 @@ public partial class MainWindow
         idTb.SetValue(TextBlock.ForegroundProperty, B("Sub"));
         idTb.SetValue(TextBlock.FontSizeProperty, 11.0);
         idTb.SetValue(UIElement.OpacityProperty, 0.8);
-        idTb.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        idTb.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
         idTb.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 1, 0, 0));
         left.AppendChild(idTb);
 
@@ -1202,7 +1204,7 @@ public partial class MainWindow
         titleTb.SetValue(TextBlock.ForegroundProperty, B("Text"));
         titleTb.SetValue(TextBlock.FontSizeProperty, 13.0);
         titleTb.SetValue(TextBlock.FontWeightProperty, FontWeights.Medium);
-        titleTb.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        titleTb.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
         topLine.AppendChild(titleTb);
         left.AppendChild(topLine);
 
@@ -1211,7 +1213,7 @@ public partial class MainWindow
         subTb.SetValue(TextBlock.ForegroundProperty, B("Sub"));
         subTb.SetValue(TextBlock.FontSizeProperty, 11.0);
         subTb.SetValue(UIElement.OpacityProperty, 0.82);
-        subTb.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        subTb.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
         subTb.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 1, 0, 0));
         left.AppendChild(subTb);
 

@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Text.Json;
@@ -105,7 +105,7 @@ public partial class MainWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         });
         sp.Children.Add(dp);
         return (sp, cnt);
@@ -214,7 +214,7 @@ public partial class MainWindow
         var n = new TextBlock { Foreground = B("Sub"), Opacity = 0.85, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
         DockPanel.SetDock(n, Dock.Right);
         dp.Children.Add(n);
-        var label = new TextBlock { Text = title, FontSize = 13, Foreground = B("Text"), Opacity = 0.9, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = title, FontSize = 13, Foreground = B("Text"), Opacity = 0.9, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         dp.Children.Add(label);
         var b = new Border { Child = dp, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(-10, 0, -10, 1), CornerRadius = new CornerRadius(6),
                              Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
@@ -411,7 +411,7 @@ public partial class MainWindow
             FontSize = 14,
             FontWeight = FontWeights.Medium,
             Foreground = B("Text"),
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         };
         UIElement left;
         if (!ok)
@@ -583,7 +583,7 @@ public partial class MainWindow
             }
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text") });
-            sp.Children.Add(new TextBlock { Text = allOn ? "Уже всё включено" : add == 0 ? "Уже отмечено" : desc, FontSize = 12, Foreground = B("Sub"), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 1, 0, 0) });
+            sp.Children.Add(new TextBlock { Text = allOn ? "Уже всё включено" : add == 0 ? "Уже отмечено" : desc, FontSize = 12, Foreground = B("Sub"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 0) });
             dp.Children.Add(sp);
             b.Content = dp;
             b.IsEnabled = add != 0;

@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Text.RegularExpressions;
@@ -182,7 +182,7 @@ public partial class MainWindow
                     FontSize = 11,
                     Foreground = B("Sub"),
                     Margin = new Thickness(0, 3, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis
+                    TextWrapping = TextWrapping.Wrap
                 });
             }
             dp.Children.Add(sp);
@@ -433,8 +433,10 @@ public partial class MainWindow
             dp.Children.Add(right);
 
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var head = new StackPanel { Orientation = Orientation.Horizontal };
-            head.Children.Add(new TextBlock
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var verTb = new TextBlock
             {
                 Text = d.Version,
                 FontFamily = MonoFont,
@@ -443,16 +445,20 @@ public partial class MainWindow
                 Foreground = isInstalled ? B("Text") : B("Sub"),
                 Margin = new Thickness(0, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center
-            });
-            head.Children.Add(new TextBlock
+            };
+            Grid.SetColumn(verTb, 0);
+            head.Children.Add(verTb);
+            var titleTb = new TextBlock
             {
                 Text = d.Title,
                 FontSize = 12,
                 FontWeight = FontWeights.Medium,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            Grid.SetColumn(titleTb, 1);
+            head.Children.Add(titleTb);
             sp.Children.Add(head);
             if (!string.IsNullOrWhiteSpace(d.Text))
             {
@@ -628,7 +634,7 @@ public partial class MainWindow
         dp.Children.Add(ic);
 
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        sp.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
+        sp.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
         sp.Children.Add(new TextBlock { Text = Typo.Nbsp(sub), FontSize = 12, Foreground = B("Sub"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
         dp.Children.Add(sp);
         card.Child = dp;
@@ -705,14 +711,13 @@ public partial class MainWindow
         };
         var searchHint = new TextBlock
         {
-            Text = "Поиск по устройству или имени пакета…",
+            Text = "Поиск по устройству",
             FontSize = 13,
             Foreground = B("Sub"),
             Opacity = 0.7,
             IsHitTestVisible = false,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(40, 0, 36, 0),
-            TextTrimming = TextTrimming.CharacterEllipsis,
             Visibility = string.IsNullOrEmpty(_drvOemQuery) ? Visibility.Visible : Visibility.Collapsed
         };
         var clearBtn = new Button
@@ -873,19 +878,20 @@ public partial class MainWindow
             DockPanel.SetDock(right, Dock.Right);
             dp.Children.Add(right);
 
-            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            left.Children.Add(new TextBlock
+            var deviceTb = new TextBlock
             {
                 Text = drv.Device,
                 FontSize = 13,
                 FontWeight = FontWeights.Medium,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
+                ToolTip = drv.Device,
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            UIElement left = deviceTb;
             if (!string.IsNullOrWhiteSpace(drv.Class))
             {
-                left.Children.Add(new Border
+                var classChip = new Border
                 {
                     Background = B("Surface2"),
                     BorderBrush = B("Line"),
@@ -895,7 +901,8 @@ public partial class MainWindow
                     Margin = new Thickness(8, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock { Text = drv.Class, FontSize = 11, Foreground = B("Sub") }
-                });
+                };
+                left = new TitleLine(deviceTb, classChip) { VerticalAlignment = VerticalAlignment.Center };
             }
             dp.Children.Add(left);
             row.Child = dp;

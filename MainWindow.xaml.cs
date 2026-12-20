@@ -612,7 +612,9 @@ public partial class MainWindow : Window
 
     internal static string FormatLogUiLine(string line, DateTime time)
     {
-        string body = line.Length > 600 ? line[..600] + " …" : line;
+        // Очень длинные строки не отдаём в TextBox целиком: иначе окно «Журнал» может не открыться.
+        // Пометка объясняет, где искать продолжение, и не выглядит как обрезанное многоточие.
+        string body = line.Length > 600 ? line[..600] + " [сокращено; полностью — в файле журнала]" : line;
         if (body.StartsWith("[+] ", StringComparison.Ordinal)) body = "+ " + body[4..];
         else if (body.StartsWith("[!] ", StringComparison.Ordinal)) body = "! " + body[4..];
         else if (body.StartsWith("[-] ", StringComparison.Ordinal)) body = "- " + body[4..];
@@ -826,8 +828,9 @@ public partial class MainWindow : Window
 
     private static string FirstSentence(string t)
     {
-        t = (t ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
-        return t.Length > 160 ? t[..157] + "…" : t;
+        // Для строки состояния берём первую строку сообщения целиком. Она переносится,
+        // поэтому обрезать текст многоточием не нужно.
+        return (t ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
     }
 
     /// <summary>Выполняет работу в фоне, пока окно «занято». false — не запущено: уже идёт другая операция.</summary>
@@ -1508,11 +1511,11 @@ public partial class MainWindow : Window
         {
             Text = $"Продолжить знакомство с Merno ({stepNum}/{TourSteps.Length})",
             FontSize = 13,
-            FontWeight = FontWeights.Medium,
-            Foreground = B("Text"),
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
+                FontWeight = FontWeights.Medium,
+                Foreground = B("Text"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            });
 
         host.Background = B("AccentSoft");
         host.BorderBrush = B("Accent");
@@ -1633,8 +1636,7 @@ public partial class MainWindow : Window
                 FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.NoWrap
+                TextWrapping = TextWrapping.Wrap
             });
             if (!string.IsNullOrEmpty(sub))
             {
@@ -1644,8 +1646,7 @@ public partial class MainWindow : Window
                     FontSize = 12,
                     Foreground = B("Sub"),
                     Margin = new Thickness(0, 3, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap
+                    TextWrapping = TextWrapping.Wrap
                 });
             }
             cell.Child = st;
@@ -1997,8 +1998,7 @@ public partial class MainWindow : Window
             string sum = d.Title != null ? d.Title : what.Count > 0
                 ? $"{what.Count} {Plural(what.Count, "настройка", "настройки", "настроек")}: " + string.Join(", ", what.Take(4)) + (what.Count > 4 ? " и др." : "")
                 : d.Reg.Any(r => r.Path?.Contains("StartupApproved") == true) ? "Изменения автозагрузки" : $"Изменений: {d.Reg.Count}";
-            var sumTb = new ExpandText(sum) { Margin = new Thickness(0, 3, 0, 0) };
-            sumTb.Inner.FontSize = 13;
+            var sumTb = new TextBlock { Text = sum, TextWrapping = TextWrapping.Wrap, FontSize = 13, Foreground = B("Sub"), Margin = new Thickness(0, 3, 0, 0), ToolTip = sum };
             sp.Children.Add(sumTb);
             BakList.Items.Add(new ListBoxItem { Content = sp, Tag = file });
         }

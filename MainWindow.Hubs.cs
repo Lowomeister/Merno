@@ -250,7 +250,7 @@ public partial class MainWindow
             {
                 Text = label,
                 VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             });
             rb.Content = dp;
             _hubUpdatesBadge = badge;
@@ -263,7 +263,7 @@ public partial class MainWindow
             {
                 Text = label,
                 VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             };
         }
 

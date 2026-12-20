@@ -214,7 +214,7 @@ public partial class MainWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         });
         return dp;
     }
@@ -226,7 +226,7 @@ public partial class MainWindow
         var n = new TextBlock { Text = count.ToString(), Foreground = B("Sub"), Opacity = 0.85, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(n, Dock.Right);
         dp.Children.Add(n);
-        var label = new TextBlock { Text = title, FontSize = 13, Foreground = B("Text"), Opacity = 0.9, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = title, FontSize = 13, Foreground = B("Text"), Opacity = 0.9, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         dp.Children.Add(label);
         var b = new Border { Child = dp, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(-10, 0, -10, 1), CornerRadius = new CornerRadius(6),
                              Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
@@ -655,7 +655,7 @@ public partial class MainWindow
                     FontSize = 14,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = B("Text"),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
                     ToolTip = u.Name
                 });
                 var noteTb = new TextBlock
@@ -664,7 +664,7 @@ public partial class MainWindow
                     Foreground = B("Accent"),
                     Opacity = 0.9,
                     Margin = new Thickness(0, 2, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
                     Visibility = Visibility.Collapsed
                 };
                 sp.Children.Add(noteTb);
@@ -679,7 +679,7 @@ public partial class MainWindow
                         Foreground = B("Sub"),
                         Opacity = 0.78,
                         Margin = new Thickness(0, 1, 0, 0),
-                        TextTrimming = TextTrimming.CharacterEllipsis
+                        TextWrapping = TextWrapping.Wrap
                     });
                 }
                 dp.Children.Add(sp);
@@ -761,7 +761,7 @@ public partial class MainWindow
             DockPanel.SetDock(ico, Dock.Left);
             dp.Children.Add(ico);
 
-            dp.Children.Add(new TextBlock { Text = u.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = u.Name });
+            dp.Children.Add(new TextBlock { Text = u.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, ToolTip = u.Name });
             row.Child = dp;
             stack.Children.Add(row);
         }
@@ -1124,8 +1124,7 @@ public partial class MainWindow
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(14, 0, 0, 0),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.NoWrap,
+            TextWrapping = TextWrapping.Wrap,
             Visibility = isInst ? Visibility.Visible : Visibility.Collapsed
         };
         const double actionBtnMinWidth = 92;
@@ -1285,8 +1284,7 @@ public partial class MainWindow
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 14,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.NoWrap
+                TextWrapping = TextWrapping.Wrap
             };
             titleBlock.Inlines.Add(new System.Windows.Documents.Run(a.name ?? ""));
             info.Children.Add(new TitleLine(titleBlock, state));
@@ -1300,8 +1298,7 @@ public partial class MainWindow
                     Foreground = B("Sub"),
                     Opacity = 0.82,
                     Margin = new Thickness(0, 1, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap
+                    TextWrapping = TextWrapping.Wrap
                 });
             }
             row.ToolTip = BuildAppInfoTip(a, isInst);
@@ -1331,7 +1328,7 @@ public partial class MainWindow
         var icon = AppIcon(a);
         DockPanel.SetDock(icon, Dock.Left);
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
-        var title = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        var title = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
         title.Inlines.Add(new System.Windows.Documents.Run(a.name ?? ""));
         if (!string.IsNullOrEmpty(a.author))
             title.Inlines.Add(new System.Windows.Documents.Run("   автор: " + a.author) { FontWeight = FontWeights.Normal, FontSize = 12, Foreground = B("Accent") });
@@ -1363,15 +1360,13 @@ public partial class MainWindow
                     Foreground = B("Sub"),
                     Opacity = 0.82,
                     Margin = new Thickness(0, 1, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap
+                    TextWrapping = TextWrapping.Wrap
                 });
                 row.ToolTip = BuildAppInfoTip(a, isInst);
             }
             else
             {
-                // описание в одну строку; не поместилось — «…» раскрывает его целиком
-                sp.Children.Add(new ExpandText(Typo.Nbsp(sub) ?? "") { Margin = new Thickness(0, 3, 0, 0) });
+                sp.Children.Add(new TextBlock { Text = Typo.Nbsp(sub) ?? "", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = B("Sub"), Margin = new Thickness(0, 3, 0, 0), ToolTip = sub });
             }
         }
         dp.Children.Add(btns); dp.Children.Add(icon); dp.Children.Add(sp);

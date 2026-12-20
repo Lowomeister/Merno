@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -473,11 +473,10 @@ public partial class MainWindow
             DockPanel.SetDock(ic, Dock.Left);
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = name, FontSize = 12, Foreground = B("Sub") });
-            // длинное значение — «…», нажатие раскрывает его целиком (без всплывающей подсказки)
-            var val = new ExpandText(value);
-            val.Inner.FontSize = 14; val.Inner.Foreground = B("Text");
+            var val = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, FontSize = 14, Foreground = B("Text"), ToolTip = value };
             sp.Children.Add(val);
-            if (!string.IsNullOrWhiteSpace(sub)) { var st = new ExpandText(sub); st.Inner.FontSize = 12; sp.Children.Add(st); }
+            if (!string.IsNullOrWhiteSpace(sub))
+                sp.Children.Add(new TextBlock { Text = sub, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = B("Sub"), ToolTip = sub });
             dp.Children.Add(ic); dp.Children.Add(sp);
             HwTags.Children.Add(dp);
         }
@@ -554,8 +553,7 @@ public partial class MainWindow
             var t = new TextBlock { Text = when, FontSize = 12, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
             DockPanel.SetDock(t, Dock.Right);
             dp.Children.Add(ok); dp.Children.Add(t);
-            var whatTb = new ExpandText(what) { VerticalAlignment = VerticalAlignment.Center };
-            whatTb.Inner.FontSize = 14; whatTb.Inner.Foreground = B("Text");
+            var whatTb = new TextBlock { Text = what, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, FontSize = 14, Foreground = B("Text"), ToolTip = what };
             dp.Children.Add(whatTb);
             HomeRecent.Children.Add(dp);
         }

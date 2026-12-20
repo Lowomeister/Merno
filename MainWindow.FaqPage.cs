@@ -160,18 +160,6 @@ public partial class MainWindow
         timer.Start();
     }
 
-    /// <summary>Начало ответа для свёрнутой плашки: первое предложение, не длиннее ~110 знаков (по границе слова).
-    /// Заголовок Expander меряется без ограничения ширины, поэтому обрезку «…» делаем сами.</summary>
-    private static string FaqPreview(string a)
-    {
-        var s = (a ?? "").Replace('\n', ' ').Trim();
-        int dot = s.IndexOfAny(new[] { '.', '!', '?' });
-        if (dot > 20 && dot < 110) return s[..(dot + 1)];
-        if (s.Length <= 110) return s;
-        int cut = s.LastIndexOf(' ', 105);
-        return s[..(cut > 40 ? cut : 105)].TrimEnd(',', ';', ':', '—', ' ') + "…";
-    }
-
     /// <summary>Частые вопросы — страница «Частые вопросы» (PageHelp), над подробной инструкцией.</summary>
     private bool _faqWired;
     private StackPanel? _faqStack;

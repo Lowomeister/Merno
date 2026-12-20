@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Collections.Concurrent;
@@ -1224,7 +1224,8 @@ public partial class MainWindow
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
+            ToolTip = displayPath,
             VerticalAlignment = VerticalAlignment.Center
         };
 
@@ -1285,7 +1286,7 @@ public partial class MainWindow
             FontSize = 13,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
 
@@ -1696,7 +1697,7 @@ public partial class MainWindow
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
         var titleWrap = ui.Chip != null && ui.ChipBrush != null

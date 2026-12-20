@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -85,15 +85,14 @@ public partial class MainWindow : Window
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 14,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             });
             var sub = new TextBlock
             {
                 Text = Sub(t),
                 Style = (Style)FindResource("SubText"),
                 FontSize = 12,
-                TextWrapping = TextWrapping.NoWrap,
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 2, 0, 0)
             };
             sub.Visibility = sub.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

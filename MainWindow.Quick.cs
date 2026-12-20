@@ -367,8 +367,7 @@ public partial class MainWindow
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.NoWrap
+            TextWrapping = TextWrapping.Wrap
         });
         if (!string.IsNullOrWhiteSpace(it.Info))
         {
@@ -379,8 +378,7 @@ public partial class MainWindow
                 Foreground = B("Sub"),
                 Opacity = 0.82,
                 Margin = new Thickness(0, 1, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.NoWrap
+                TextWrapping = TextWrapping.Wrap
             });
         }
 
@@ -718,7 +716,7 @@ public partial class MainWindow
             if (!QuickAddValidate() || t.Length == 0) return;
             var n = QuickAddName.Text.Trim();
             if (n.Length == 0) n = QuickAutoName(t);
-            (_settings.QuickCustom ??= new()).Add(new QuickCustom { Name = n.Length > 40 ? n[..40] : n, Target = t });
+            (_settings.QuickCustom ??= new()).Add(new QuickCustom { Name = n, Target = t });
             QuickKindCache.TryRemove(t, out _);
             _settings.Save();
             _quickNameAuto = true; QuickAddTarget.Text = ""; QuickAddName.Text = "";
@@ -799,7 +797,7 @@ public partial class MainWindow
             foreach (var p in grp)
             {
                 var cb = new CheckBox { Style = checkStyle, IsChecked = chosen.Contains(p.Id), Width = 270, Margin = new Thickness(0, 4, 8, 4),
-                                        Content = new TextBlock { Text = p.Name, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis },
+                                        Content = new TextBlock { Text = p.Name, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap },
                                         ToolTip = QuickTip.GetValueOrDefault(p.Id) ?? QuickInfo.GetValueOrDefault(p.Id) };
                 checks.Add((cb, p)); wrap.Children.Add(cb);
             }
