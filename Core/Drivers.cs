@@ -438,7 +438,9 @@ public static class Drivers
 
     /// <summary>True only for valid third-party DriverStore INF names like oem12.inf.</summary>
     public static bool IsOemInf(string? inf) =>
-        !string.IsNullOrWhiteSpace(inf) && OemInfRx.IsMatch(inf.Trim());
+        !string.IsNullOrWhiteSpace(inf)
+        && !inf.Any(char.IsControl)
+        && OemInfRx.IsMatch(inf.Trim());
 
     /// <summary>Parses a 1..4 component numeric driver version (optional leading 'v') into a normalized 4-part Version.</summary>
     internal static bool TryParseDriverVersion(string? raw, out Version version)
@@ -611,20 +613,21 @@ public static class Drivers
     {
         if (string.IsNullOrWhiteSpace(folder))
             return (false, null, "Не указана папка для резервной копии.");
-        string raw = folder.Trim();
-        if (raw.IndexOfAny(new[] { '\0', '\r', '\n', '"' }) >= 0 || raw.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+        if (folder.Any(char.IsControl) || folder.IndexOf('"') >= 0 || folder.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
             return (false, null, "Путь к папке содержит недопустимые символы.");
-        if (!Path.IsPathFullyQualified(raw))
-            return (false, null, "Нужен полный путь к локальной папке.");
-
-        // Reject explicit traversal segments, ADS colons, and trailing dots/spaces before normalization.
-        if (raw.IndexOf(':', 2) >= 0)
-            return (false, null, "Путь к папке содержит недопустимые символы.");
-        foreach (var seg in raw.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
+        // Reject trailing spaces/dots on raw segments BEFORE trimming.
+        foreach (var seg in folder.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
         {
             if (seg == ".." || seg.EndsWith('.') || seg.EndsWith(' '))
                 return (false, null, "Недопустимый сегмент в пути резервной копии.");
         }
+        string raw = folder.Trim();
+        if (!Path.IsPathFullyQualified(raw))
+            return (false, null, "Нужен полный путь к локальной папке.");
+
+        // Reject ADS colons beyond the drive prefix before normalization.
+        if (raw.IndexOf(':', 2) >= 0)
+            return (false, null, "Путь к папке содержит недопустимые символы.");
 
         string full;
         try { full = Path.GetFullPath(raw).TrimEnd('\\'); }
