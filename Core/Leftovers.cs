@@ -995,7 +995,7 @@ public static class Leftovers
         return string.IsNullOrEmpty(valueName);
     }
 
-    static bool IsAllowedDeepLeftoverDir(string path)
+    internal static bool IsAllowedDeepLeftoverDir(string path)
     {
         if (!SafeFs.IsValidPendingDeletePath(path)) return false;
         string? norm = CleanupPaths.Normalize(path);

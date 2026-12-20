@@ -325,27 +325,74 @@ public static class SafeFs
             normalized.StartsWith(winDir + "\\", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        // Also block standard Windows folder on non-system drives (e.g. D:\Windows, D:\Windows\System32).
+        // Protect user profile root folders (Desktop, Documents, Downloads, etc.).
+        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\');
+        if (!string.IsNullOrEmpty(userProfile))
+        {
+            foreach (var sub in new[]
+            {
+                "Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos",
+                "Contacts", "Favorites", "Links", "Saved Games", "Searches", "OneDrive",
+                "AppData"
+            })
+            {
+                string profSub = Path.Combine(userProfile, sub);
+                if (string.Equals(normalized, profSub, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+        }
+
+        // Also block protected system/shared subtrees on any drive.
         string driveRoot = Path.GetPathRoot(normalized) ?? "";
         if (driveRoot.Length == 3)
         {
-            string driveWin = Path.Combine(driveRoot, "Windows");
-            if (string.Equals(normalized, driveWin, StringComparison.OrdinalIgnoreCase) ||
-                normalized.StartsWith(driveWin + "\\", StringComparison.OrdinalIgnoreCase))
-                return true;
+            static bool IsSameOrUnder(string path, string root) =>
+                string.Equals(path, root, StringComparison.OrdinalIgnoreCase) ||
+                path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase);
+
+            string[] protectedSubtrees =
+            {
+                Path.Combine(driveRoot, "Windows"),
+                Path.Combine(driveRoot, "System Volume Information"),
+                Path.Combine(driveRoot, "$Recycle.Bin"),
+                Path.Combine(driveRoot, "Program Files", "WindowsApps"),
+                Path.Combine(driveRoot, "Program Files", "Windows Defender"),
+                Path.Combine(driveRoot, "Program Files", "Windows NT"),
+                Path.Combine(driveRoot, "Program Files", "Windows Mail"),
+                Path.Combine(driveRoot, "Program Files", "Windows Media Player"),
+                Path.Combine(driveRoot, "Program Files", "Windows PowerShell"),
+                Path.Combine(driveRoot, "Program Files", "Common Files", "Microsoft Shared"),
+                Path.Combine(driveRoot, "Program Files (x86)", "WindowsApps"),
+                Path.Combine(driveRoot, "Program Files (x86)", "Windows Defender"),
+                Path.Combine(driveRoot, "Program Files (x86)", "Windows NT"),
+                Path.Combine(driveRoot, "Program Files (x86)", "Windows Mail"),
+                Path.Combine(driveRoot, "Program Files (x86)", "Windows Media Player"),
+                Path.Combine(driveRoot, "Program Files (x86)", "Windows PowerShell"),
+                Path.Combine(driveRoot, "Program Files (x86)", "Common Files", "Microsoft Shared"),
+                Path.Combine(driveRoot, "ProgramData", "Microsoft")
+            };
+
+            foreach (var sub in protectedSubtrees)
+                if (IsSameOrUnder(normalized, sub)) return true;
+
             string users = Path.Combine(driveRoot, "Users");
             if (string.Equals(normalized, users, StringComparison.OrdinalIgnoreCase))
                 return true;
-            string sysVol = Path.Combine(driveRoot, "System Volume Information");
-            if (string.Equals(normalized, sysVol, StringComparison.OrdinalIgnoreCase) ||
-                normalized.StartsWith(sysVol + "\\", StringComparison.OrdinalIgnoreCase))
-                return true;
+
+            // Block other users' profiles under Users\<other> (allow only current user's profile subtree).
+            if (normalized.StartsWith(users + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                bool insideCurrentProfile = !string.IsNullOrEmpty(userProfile) &&
+                    normalized.StartsWith(userProfile + "\\", StringComparison.OrdinalIgnoreCase);
+                if (!insideCurrentProfile)
+                    return true;
+            }
         }
 
         return false;
     }
 
-    /// <summary>Checks whether any existing component of path is a symlink, junction, or other reparse point.</summary>
+    /// <summary>Checks whether any existing component of path (including dangling links) is a symlink, junction, or other reparse point.</summary>
     internal static bool HasAnyReparsePoint(string path)
     {
         try
@@ -358,10 +405,18 @@ public static class SafeFs
             foreach (var part in full[root.Length..].Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 cur = Path.Combine(cur, part);
-                if (!File.Exists(cur) && !Directory.Exists(cur)) continue;
-                var attrs = File.GetAttributes(cur);
-                if ((attrs & FileAttributes.ReparsePoint) != 0)
-                    return true;
+                if (GetFileAttributesExW(cur, GetFileExInfoStandard, out var attrData))
+                {
+                    if ((attrData.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+                        return true;
+                    continue;
+                }
+                if (Path.Exists(cur))
+                {
+                    var attrs = File.GetAttributes(cur);
+                    if ((attrs & FileAttributes.ReparsePoint) != 0)
+                        return true;
+                }
             }
             return false;
         }

@@ -1514,7 +1514,7 @@ public static class Uninstall
         {
             try
             {
-                foreach (var svc in ServiceManager.List())
+                foreach (var svc in ServiceManager.Scan())
                 {
                     if (svc.Origin != ServiceOrigin.ThirdParty || svc.Advice == ServiceAdviceKind.Critical || !svc.CanControl)
                         continue;
@@ -1689,10 +1689,40 @@ public static class Uninstall
             try
             {
                 string d = Path.GetFullPath(cmd.InstallDir.Trim().Trim('"')).TrimEnd('\\');
-                if (SafeFs.IsValidPendingDeletePath(d))
+                string leaf = Path.GetFileName(d);
+                if (SafeFs.IsValidPendingDeletePath(d) && !Leftovers.IsProtectedVendorRoot(leaf))
                 {
-                    installDir = d;
-                    installPrefix = d + "\\";
+                    bool verifiedAgainstLive = true;
+                    if (!string.IsNullOrWhiteSpace(cmd.UninstallPath) || !string.IsNullOrWhiteSpace(cmd.AppName))
+                    {
+                        var liveApps = List();
+                        var match = liveApps.FirstOrDefault(a =>
+                            (!string.IsNullOrWhiteSpace(cmd.UninstallPath) &&
+                             string.Equals(a.RegistryPath, cmd.UninstallPath, StringComparison.OrdinalIgnoreCase)) ||
+                            (!string.IsNullOrWhiteSpace(cmd.AppName) &&
+                             string.Equals(a.Name, cmd.AppName, StringComparison.OrdinalIgnoreCase)));
+                        if (match != null && !string.IsNullOrWhiteSpace(match.Dir))
+                        {
+                            string liveDir = Path.GetFullPath(match.Dir.Trim().Trim('"')).TrimEnd('\\');
+                            if (!string.Equals(liveDir, d, StringComparison.OrdinalIgnoreCase))
+                                verifiedAgainstLive = false;
+                        }
+                        else if (match == null && !string.IsNullOrWhiteSpace(cmd.UninstallPath))
+                        {
+                            // Uninstall entry no longer exists; still require non-system, non-vendor path.
+                            verifiedAgainstLive = !SafeFs.IsProtectedSystemPath(d);
+                        }
+                    }
+
+                    if (verifiedAgainstLive)
+                    {
+                        installDir = d;
+                        installPrefix = d + "\\";
+                    }
+                    else
+                    {
+                        result.Errors.Add($"Папка программы не совпадает с записью установки: {d}");
+                    }
                 }
             }
             catch { }
@@ -1701,7 +1731,7 @@ public static class Uninstall
         // 1. Stop validated non-system services whose executable is inside installDir.
         if (installPrefix != null && cmd.ServiceNames.Count > 0)
         {
-            var services = ServiceManager.List();
+            var services = ServiceManager.Scan();
             foreach (var name in cmd.ServiceNames.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 var svc = services.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -1820,15 +1850,20 @@ public static class Uninstall
             }
         }
 
-        // 4. Remove matching Startup entries via Startup.Remove (re-verified against fresh Startup.List()).
+        // 4. Remove matching Startup entries via Startup.Remove (re-verified against fresh Startup.List()) with Rollback backup.
         if (cmd.StartupEntries.Count > 0)
         {
             try
             {
                 var fresh = Startup.List();
+                using var session = Backup.Session();
+                Backup.Current!.Title = "Автозагрузка (принудительное удаление): " + (string.IsNullOrWhiteSpace(cmd.AppName) ? "программа" : cmd.AppName);
                 foreach (var sc in cmd.StartupEntries)
                 {
-                    if (foreignSid && string.Equals(sc.Hive, "HKCU", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (foreignSid && (string.Equals(sc.Hive, "HKCU", StringComparison.OrdinalIgnoreCase) ||
+                                       string.Equals(sc.Kind, "Folder", StringComparison.OrdinalIgnoreCase) ||
+                                       string.Equals(sc.Kind, "Store", StringComparison.OrdinalIgnoreCase)))
+                        continue;
                     var it = fresh.FirstOrDefault(x =>
                         string.Equals(x.Kind.ToString(), sc.Kind, StringComparison.OrdinalIgnoreCase) &&
                         string.Equals(x.Name, sc.Name, StringComparison.Ordinal) &&
@@ -1837,6 +1872,7 @@ public static class Uninstall
                     if (it != null && it.Removable && Startup.Remove(it))
                         result.RemovedItems++;
                 }
+                Backup.Save();
             }
             catch (Exception ex) { result.Errors.Add("Автозагрузка: " + ex.Message); }
         }
@@ -1857,39 +1893,63 @@ public static class Uninstall
             }
         }
 
-        // 6. Delete shortcuts (.lnk) validated with SafeFs.IsValidPendingDeletePath.
-        foreach (var lnk in cmd.ShortcutPaths.Distinct(StringComparer.OrdinalIgnoreCase))
+        // 6. Delete shortcuts (.lnk) re-verified against Desktop/Start Menu and installPrefix.
+        if (installPrefix != null && cmd.ShortcutPaths.Count > 0)
         {
-            if (!lnk.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
-            if (!SafeFs.IsValidPendingDeletePath(lnk)) continue;
-            if (!File.Exists(lnk)) continue;
-            try
+            var validShortcuts = FindShortcutsPointingToDir(installPrefix)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            string userProfilePrefix = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\') + "\\";
+            foreach (var lnk in cmd.ShortcutPaths.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                string? dir = Path.GetDirectoryName(lnk);
-                string? root = dir != null ? SafeFs.RootFinal(dir) : null;
-                if (root != null && SafeFs.DeleteUnder(lnk, root))
-                    result.RemovedItems++;
-                else if (SafeFs.ScheduleDeleteOnReboot(lnk))
+                if (!lnk.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!SafeFs.IsValidPendingDeletePath(lnk)) continue;
+                if (!validShortcuts.Contains(lnk)) continue;
+                if (foreignSid && userProfilePrefix.Length > 3 &&
+                    Path.GetFullPath(lnk).StartsWith(userProfilePrefix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!File.Exists(lnk)) continue;
+                try
                 {
-                    result.ScheduledForReboot++;
-                    result.RebootRequired = true;
+                    string? dir = Path.GetDirectoryName(lnk);
+                    string? root = dir != null ? SafeFs.RootFinal(dir) : null;
+                    if (root != null && SafeFs.DeleteUnder(lnk, root))
+                        result.RemovedItems++;
+                    else if (SafeFs.ScheduleDeleteOnReboot(lnk))
+                    {
+                        result.ScheduledForReboot++;
+                        result.RebootRequired = true;
+                    }
                 }
+                catch (Exception ex) { result.Errors.Add($"{Path.GetFileName(lnk)}: {ex.Message}"); }
             }
-            catch (Exception ex) { result.Errors.Add($"{Path.GetFileName(lnk)}: {ex.Message}"); }
         }
 
         // 7. Delete install folder and leftover folders; schedule locked remainders via MoveFileEx.
-        var dirsToDelete = new List<string>();
-        if (cmd.DeleteInstallDir && installDir != null) dirsToDelete.Add(installDir);
+        var dirsToDelete = new List<(string Dir, bool IsLeftover)>();
+        if (cmd.DeleteInstallDir && installDir != null)
+            dirsToDelete.Add((installDir, false));
         foreach (var ld in cmd.LeftoverDirs.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (!string.IsNullOrWhiteSpace(ld) && !dirsToDelete.Contains(ld, StringComparer.OrdinalIgnoreCase))
-                dirsToDelete.Add(ld);
+            if (string.IsNullOrWhiteSpace(ld)) continue;
+            if (dirsToDelete.Any(x => string.Equals(x.Dir, ld, StringComparison.OrdinalIgnoreCase))) continue;
+            dirsToDelete.Add((ld, true));
         }
 
-        foreach (var dir in dirsToDelete)
+        string userProfileRoot = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\') + "\\";
+        foreach (var (dir, isLeftover) in dirsToDelete)
         {
-            if (!SafeFs.IsValidPendingDeletePath(dir))
+            if (isLeftover)
+            {
+                if (!Leftovers.IsAllowedDeepLeftoverDir(dir))
+                {
+                    result.Errors.Add($"Остаток отклонён проверкой безопасности: {dir}");
+                    continue;
+                }
+                if (foreignSid && userProfileRoot.Length > 3 &&
+                    Path.GetFullPath(dir).StartsWith(userProfileRoot, StringComparison.OrdinalIgnoreCase))
+                    continue;
+            }
+            else if (!SafeFs.IsValidPendingDeletePath(dir) || Leftovers.IsProtectedVendorRoot(Path.GetFileName(dir.TrimEnd('\\'))))
             {
                 result.Errors.Add($"Папка отклонена проверкой безопасности: {dir}");
                 continue;
