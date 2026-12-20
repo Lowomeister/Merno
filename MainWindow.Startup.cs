@@ -16,9 +16,26 @@ namespace Merno;
 public partial class MainWindow
 {
     private bool _startLoading, _startupLoaded, _startupDirty, _startupWasVisible;
+    private int _startSigGen;
     private readonly HashSet<StartupItem> _startSel = new();
     private readonly List<(StartupItem It, CheckBox Cb)> _startChecks = new();
+    private readonly Dictionary<StartupItem, bool> _startMissing = new();
+    private readonly Dictionary<StartupItem, StartupSignatureInfo> _startSigs = new();
+    private readonly Dictionary<StartupItem, StartRowUi> _startRowUis = new();
     private System.Windows.Threading.DispatcherTimer? _startSearchDebounce;
+
+    private sealed class StartRowUi
+    {
+        public required Border Row { get; init; }
+        public required TextBlock Title { get; init; }
+        public required TextBlock SigBadge { get; init; }
+        public required StackPanel Chips { get; init; }
+        public required string Name { get; init; }
+        public required bool IsMissing { get; init; }
+        public required bool IsIgnored { get; init; }
+    }
+
+    private bool IsStartMissing(StartupItem it) => _startMissing.TryGetValue(it, out var m) && m;
 
     private void MarkStartupDirty() => _startupDirty = true;
 
@@ -54,6 +71,8 @@ public partial class MainWindow
         };
         foreach (var rb in new[] { StartFilterAll, StartFilterOn, StartFilterOff })
             rb.Checked += (_, _) => RenderStartup();
+        StartFilterThirdParty.Checked += (_, _) => RenderStartup();
+        StartFilterThirdParty.Unchecked += (_, _) => RenderStartup();
         PageStartup.IsVisibleChanged += (_, _) =>
         {
             if (!PageStartup.IsVisible)
@@ -80,13 +99,28 @@ public partial class MainWindow
             return;
         }
         _startLoading = true;
+        _startSigGen++;
+        int sigGen = _startSigGen;
         _startupWasVisible = PageStartup.IsVisible;
         _startSel.Clear();
+        _startMissing.Clear();
+        _startSigs.Clear();
+        _startRowUis.Clear();
         StartList.Children.Clear();
         StartList.Children.Add(new TextBlock { Text = "Ищу всё, что запускается вместе с Windows…", Foreground = B("Sub") });
         UpdateStartSummary();
         List<StartupItem> list = new();
-        try { await Task.Run(() => list = Startup.List() ?? new()); }
+        var missingMap = new Dictionary<StartupItem, bool>();
+        try
+        {
+            if (force) StartupInspector.ClearCache();
+            await Task.Run(() =>
+            {
+                list = Startup.List() ?? new();
+                foreach (var it in list)
+                    missingMap[it] = StartupInspector.IsMissingTarget(it);
+            });
+        }
         catch (Exception ex)
         {
             Log.Warn("Автозагрузка: " + ex.Message); _startLoading = false;
@@ -94,10 +128,13 @@ public partial class MainWindow
             UpdateStartSummary();
             return;
         }
-        _startup = list; _startLoading = false; _startupLoaded = true; _startupDirty = false;
+        _startup = list;
+        foreach (var kv in missingMap) _startMissing[kv.Key] = kv.Value;
+        _startLoading = false; _startupLoaded = true; _startupDirty = false;
         _adviceStartup = list;
         RenderCheckAdvice();
         RenderStartup();
+        _ = InspectStartupSignaturesAsync(list, sigGen);
     }
 
     /// <summary>Короткая метка источника автозагрузки.</summary>
@@ -131,20 +168,128 @@ public partial class MainWindow
     {
         if (StartFilterOn.IsChecked == true && !it.Enabled) return false;
         if (StartFilterOff.IsChecked == true && it.Enabled) return false;
+        var sig = _startSigs.TryGetValue(it, out var s) ? s : null;
+        if (!StartupInspector.MatchesThirdPartyFilter(it, StartFilterThirdParty.IsChecked == true, sig)) return false;
         if (query.Length == 0) return true;
         return (it.Title != null && it.Title.Contains(query, StringComparison.OrdinalIgnoreCase))
             || (it.Name != null && it.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
             || (it.Company != null && it.Company.Contains(query, StringComparison.OrdinalIgnoreCase))
+            || (sig?.Publisher != null && sig.Publisher.Contains(query, StringComparison.OrdinalIgnoreCase))
+            || (sig?.SignerName != null && sig.SignerName.Contains(query, StringComparison.OrdinalIgnoreCase))
             || (it.FilePath != null && it.FilePath.Contains(query, StringComparison.OrdinalIgnoreCase))
             || (it.Command != null && it.Command.Contains(query, StringComparison.OrdinalIgnoreCase))
+            || (IsStartMissing(it) && "файл не найден".Contains(query, StringComparison.OrdinalIgnoreCase))
             || StartKindLabel(it.Kind).Contains(query, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task InspectStartupSignaturesAsync(List<StartupItem> items, int gen)
+    {
+        var results = await Task.Run(() =>
+        {
+            var list = new List<(StartupItem Item, StartupSignatureInfo Info)>(items.Count);
+            foreach (var it in items)
+            {
+                if (Volatile.Read(ref _startSigGen) != gen) break;
+                bool missing = _startMissing.TryGetValue(it, out var m) && m;
+                var info = StartupInspector.InspectSignature(it, missing);
+                list.Add((it, info));
+            }
+            return list;
+        });
+
+        if (gen != _startSigGen) return;
+
+        bool filterThirdParty = StartFilterThirdParty.IsChecked == true;
+        bool visibilityChanged = false;
+        foreach (var (it, info) in results)
+        {
+            bool wasMs = StartupInspector.IsMicrosoftEntry(it, _startSigs.TryGetValue(it, out var prev) ? prev : null);
+            _startSigs[it] = info;
+            if (filterThirdParty && wasMs != StartupInspector.IsMicrosoftEntry(it, info))
+                visibilityChanged = true;
+            ApplyStartSignatureToUi(it, info);
+        }
+
+        if (visibilityChanged)
+            RenderStartup();
+        else
+            UpdateStartSummary();
+    }
+
+    private void ApplyStartSignatureToUi(StartupItem it, StartupSignatureInfo info)
+    {
+        if (!_startRowUis.TryGetValue(it, out var ui)) return;
+        string? meta = StartInlineMeta(it, info);
+        ui.Title.Inlines.Clear();
+        ui.Title.Inlines.Add(new Run(ui.Name) { FontWeight = FontWeights.Medium, Foreground = B("Text") });
+        if (!string.IsNullOrWhiteSpace(meta) && !string.Equals(meta, ui.Name, StringComparison.OrdinalIgnoreCase))
+            ui.Title.Inlines.Add(new Run("  ·  " + meta) { FontSize = 12, Foreground = B("Sub") });
+
+        PopulateStartSigBadge(ui.SigBadge, info);
+
+        ui.Chips.Children.Clear();
+        if (ui.IsMissing)
+            ui.Chips.Children.Add(TagChip("Файл не найден", "Bad", "Целевой файл не найден. Запись можно безопасно убрать."));
+        else if (info.Status == StartupSignatureStatus.Invalid)
+            ui.Chips.Children.Add(TagChip("Подпись недействительна", "Bad", "Цифровая подпись файла не прошла проверку."));
+        if (ui.IsIgnored)
+            ui.Chips.Children.Add(TagChip("Нужна", "Sub"));
+
+        ui.Row.ToolTip = BuildStartTooltip(it, ui.IsMissing, info);
+    }
+
+    private void PopulateStartSigBadge(TextBlock tb, StartupSignatureInfo? info)
+    {
+        tb.Inlines.Clear();
+        if (info == null)
+        {
+            tb.Visibility = Visibility.Collapsed;
+            return;
+        }
+        switch (info.Status)
+        {
+            case StartupSignatureStatus.Valid:
+                tb.Inlines.Add(new Run("●") { FontSize = 10, Foreground = B("Ok") });
+                tb.ToolTip = StartupInspector.SignatureStatusText(info);
+                tb.Visibility = Visibility.Visible;
+                break;
+            case StartupSignatureStatus.Invalid:
+                tb.Inlines.Add(new Run("●") { FontSize = 10, Foreground = B("Bad") });
+                tb.ToolTip = StartupInspector.SignatureStatusText(info);
+                tb.Visibility = Visibility.Visible;
+                break;
+            case StartupSignatureStatus.Unsigned:
+                tb.Inlines.Add(new Run("Без подписи") { FontSize = 11, Foreground = B("Sub") });
+                tb.ToolTip = "Файл не содержит цифровой подписи";
+                tb.Visibility = Visibility.Visible;
+                break;
+            default:
+                tb.Visibility = Visibility.Collapsed;
+                break;
+        }
+    }
+
+    private string BuildStartTooltip(StartupItem it, bool isMissing, StartupSignatureInfo? sig)
+    {
+        string name = it.Title ?? it.Name;
+        var tipParts = new List<string> { it.Title != null && it.Title != it.Name ? $"{it.Title} ({it.Name})" : name };
+        tipParts.Add($"Источник: {StartKindLabel(it.Kind)}");
+        string? meta = StartInlineMeta(it, sig);
+        if (!string.IsNullOrWhiteSpace(meta)) tipParts.Add($"Издатель / файл: {meta}");
+        if (sig != null) tipParts.Add($"Подпись: {StartupInspector.SignatureStatusText(sig)}");
+        else if (!isMissing && it.Kind != StartKind.Store) tipParts.Add("Подпись: Проверка подписи…");
+        if (!string.IsNullOrWhiteSpace(it.Command)) tipParts.Add(it.Command);
+        else if (!string.IsNullOrWhiteSpace(it.FilePath)) tipParts.Add(it.FilePath);
+        if (isMissing) tipParts.Add("Файл не найден. Эту нерабочую запись можно безопасно убрать.");
+        if (it.Protected) tipParts.Add("Системный компонент или защита: лучше не выключать.");
+        return string.Join("\n", tipParts);
     }
 
     /// <summary>Рисует уже прочитанный список автозагрузки: по группам, внутри — в выбранном порядке, с учётом поиска и фильтра.</summary>
     private void RenderStartup()
     {
         if (_startLoading) return;
-        StartList.Children.Clear(); _startChecks.Clear();
+        StartList.Children.Clear(); _startChecks.Clear(); _startRowUis.Clear();
         UpdateStartSummary();
         if (_startup.Count == 0) { StartList.Children.Add(new TextBlock { Text = "В автозагрузке ничего нет.", Foreground = B("Sub") }); return; }
         string query = (StartSearch.Text ?? "").Trim();
@@ -219,6 +364,7 @@ public partial class MainWindow
             {
                 StartSearch.Text = "";
                 StartFilterAll.IsChecked = true;
+                StartFilterThirdParty.IsChecked = false;
                 RenderStartup();
             };
             empty.Children.Add(reset);
@@ -263,6 +409,9 @@ public partial class MainWindow
             .Where(x => x.Count > 0)
             .Select(x => $"{x.Label}\u00A0·\u00A0{x.Count}")
             .ToList();
+        int missingCount = _startup.Count(IsStartMissing);
+        if (missingCount > 0)
+            kinds.Add($"Файл не найден\u00A0·\u00A0{missingCount}");
         if (kinds.Count > 0)
         {
             StartBreakdownText.Text = string.Join("   ", kinds);
@@ -280,9 +429,11 @@ public partial class MainWindow
     }
 
     /// <summary>Короткий издатель или имя файла для тихого инлайн-текста рядом с названием.</summary>
-    private static string? StartInlineMeta(StartupItem it)
+    private static string? StartInlineMeta(StartupItem it, StartupSignatureInfo? sig = null)
     {
-        string? who = it.Company;
+        string? who = !string.IsNullOrWhiteSpace(sig?.SignerName) ? sig!.SignerName
+            : !string.IsNullOrWhiteSpace(sig?.Publisher) ? sig!.Publisher
+            : it.Company;
         if (string.IsNullOrWhiteSpace(who) && it.FilePath != null && !it.FilePath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
             who = Path.GetFileName(it.FilePath);
         if (string.IsNullOrWhiteSpace(who)) return null;
@@ -326,12 +477,15 @@ public partial class MainWindow
         return box;
     }
 
-    /// <summary>Компактная 1-строчная строка автозагрузки: [CheckBox] [22×22] Название · издатель | [Источник] [⋯].</summary>
+    /// <summary>Компактная 1-строчная строка автозагрузки: [CheckBox] [22×22] Название · издатель | [Подпись] [Источник] [⋯].</summary>
     private Border StartRow(StartupItem it)
     {
         string name = it.Title ?? it.Name;
+        bool isMissing = IsStartMissing(it);
+        bool isIgnored = AdvicePolicy.StartupIgnored(_settings, it);
+        var sig = _startSigs.TryGetValue(it, out var s) ? s : null;
         var ico = CompactStartIcon(name, it.IconPath ?? "");
-        var meta = StartInlineMeta(it);
+        var meta = StartInlineMeta(it, sig);
         var title = new TextBlock
         {
             FontSize = 14,
@@ -342,9 +496,15 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(meta) && !string.Equals(meta, name, StringComparison.OrdinalIgnoreCase))
             title.Inlines.Add(new Run("  ·  " + meta) { FontSize = 12, Foreground = B("Sub") });
 
-        UIElement left = AdvicePolicy.StartupIgnored(_settings, it)
-            ? new TitleLine(title, TagChip("Нужна", "Sub"))
-            : title;
+        var chips = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (isMissing)
+            chips.Children.Add(TagChip("Файл не найден", "Bad", "Целевой файл не найден. Запись можно безопасно убрать."));
+        else if (sig?.Status == StartupSignatureStatus.Invalid)
+            chips.Children.Add(TagChip("Подпись недействительна", "Bad", "Цифровая подпись файла не прошла проверку."));
+        if (isIgnored)
+            chips.Children.Add(TagChip("Нужна", "Sub"));
+
+        UIElement left = new TitleLine(title, chips);
 
         // галочка = запускается с Windows; изменение — кнопкой «Применить»
         var cb = new CheckBox { IsChecked = _startSel.Contains(it) ? !it.Enabled : it.Enabled };
@@ -354,7 +514,7 @@ public partial class MainWindow
         _startChecks.Add((it, cb));
 
         var menu = new ContextMenu();
-        var ignore = new MenuItem { Header = "Не предлагать отключать", IsCheckable = true, IsChecked = AdvicePolicy.StartupIgnored(_settings, it) };
+        var ignore = new MenuItem { Header = "Не предлагать отключать", IsCheckable = true, IsChecked = isIgnored };
         ignore.Click += (_, _) =>
         {
             string key = AdvicePolicy.StartupKey(it);
@@ -367,30 +527,66 @@ public partial class MainWindow
         };
         menu.Items.Add(ignore);
         string? file = it.FilePath;
-        if (file != null)
+        if (file != null && !isMissing)
         {
             var mi = new MenuItem { Header = "Показать в Проводнике" };
             mi.Click += (_, _) => ShowStartFile(file);
             menu.Items.Add(mi);
         }
         // убрать совсем — только записи реестра и папки автозагрузки; задачи и приложения Store можно лишь выключить
-        if (it.Removable && it.Kind != StartKind.Task)
+        bool canRemove = it.Removable && it.Kind != StartKind.Task;
+        if (canRemove)
         {
-            var mi = new MenuItem { Header = "Убрать из автозагрузки" };
-            mi.Click += (_, _) => Fire(() => RemoveStartAsync(it), "Автозагрузка");
+            var mi = new MenuItem { Header = isMissing ? "Убрать нерабочую запись" : "Убрать из автозагрузки" };
+            mi.Click += (_, _) => Fire(() => RemoveStartAsync(it, isBroken: isMissing), "Автозагрузка");
             menu.Items.Add(mi);
         }
         var more = MoreButton(menu);
         if (menu.Items.Count == 0) more.Visibility = Visibility.Hidden;   // место остаётся — строки стоят ровно
 
-        var tipParts = new List<string> { it.Title != null && it.Title != it.Name ? $"{it.Title} ({it.Name})" : name };
-        tipParts.Add($"Источник: {StartKindLabel(it.Kind)}");
-        if (!string.IsNullOrWhiteSpace(meta)) tipParts.Add($"Издатель / файл: {meta}");
-        if (!string.IsNullOrWhiteSpace(it.Command)) tipParts.Add(it.Command);
-        else if (!string.IsNullOrWhiteSpace(it.FilePath)) tipParts.Add(it.FilePath);
-        if (it.Protected) tipParts.Add("Системный компонент или защита — лучше не выключать.");
+        var rightMeta = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var sigBadge = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        PopulateStartSigBadge(sigBadge, sig);
+        rightMeta.Children.Add(sigBadge);
+        rightMeta.Children.Add(StartSourcePill(it.Kind));
+        if (isMissing && canRemove)
+        {
+            var removeBtn = new Button
+            {
+                Content = "Убрать",
+                Style = (Style)FindResource("Ghost"),
+                FontSize = 11.5,
+                Foreground = B("Bad"),
+                Padding = new Thickness(8, 2, 8, 2),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Безопасно убрать нерабочую запись с подтверждением"
+            };
+            removeBtn.Click += (_, e) =>
+            {
+                e.Handled = true;
+                Fire(() => RemoveStartAsync(it, isBroken: true), "Автозагрузка");
+            };
+            rightMeta.Children.Add(removeBtn);
+        }
 
-        return CompactSelRow(cb, left, ico, StartSourcePill(it.Kind), more, minHeight: 44, rowTip: string.Join("\n", tipParts));
+        var row = CompactSelRow(cb, left, ico, rightMeta, more, minHeight: 44, rowTip: BuildStartTooltip(it, isMissing, sig));
+        if (isMissing)
+        {
+            row.BorderBrush = B("Bad");
+            row.BorderThickness = new Thickness(2, 0, 0, 0);
+        }
+        _startRowUis[it] = new StartRowUi
+        {
+            Row = row,
+            Title = title,
+            SigBadge = sigBadge,
+            Chips = chips,
+            Name = name,
+            IsMissing = isMissing,
+            IsIgnored = isIgnored
+        };
+        return row;
     }
 
     /// <summary>«Применить»: включить отмеченные, выключить снятые.</summary>
@@ -483,15 +679,18 @@ public partial class MainWindow
     }
 
     /// <summary>«Убрать из автозагрузки»: запись удаляется совсем, сама программа остаётся.</summary>
-    private async Task RemoveStartAsync(StartupItem it)
+    private async Task RemoveStartAsync(StartupItem it, bool isBroken = false)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление из автозагрузки: {it.Title ?? it.Name}", () => RemoveStartAsync(it), $"startup:remove:{it.Name}"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление из автозагрузки: {it.Title ?? it.Name}", () => RemoveStartAsync(it, isBroken), $"startup:remove:{it.Name}"); return; }
         string name = it.Title ?? it.Name;
         string undo = it.Kind == StartKind.Folder
             ? "\n\nЯрлык из папки автозагрузки в «Откате изменений» не сохраняется: программу можно добавить заново."
             : "\n\nЗапись сохранится в «Откате изменений».";
-        if (!Ask($"Убрать «{name}» из автозагрузки?\n\nСама программа останется на компьютере." + undo,
-                 "Убрать из автозагрузки", MessageBoxImage.Question, "Убрать")) return;
+        string body = isBroken
+            ? $"Убрать нерабочую запись «{name}» из автозагрузки?\n\nЦелевой файл не найден." + undo
+            : $"Убрать «{name}» из автозагрузки?\n\nСама программа останется на компьютере." + undo;
+        string title = isBroken ? "Убрать нерабочую запись" : "Убрать из автозагрузки";
+        if (!Ask(body, title, MessageBoxImage.Question, "Убрать")) return;
         if (!App.IsAdmin)
         {
             var job = new ElevatedJob
@@ -512,7 +711,7 @@ public partial class MainWindow
                 if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
                 return;
             }
-            _startup.Remove(it); _startSel.Remove(it);
+            _startup.Remove(it); _startSel.Remove(it); _startMissing.Remove(it); _startSigs.Remove(it); _startRowUis.Remove(it);
             _adviceStartup = _startup;
             RenderCheckAdvice();
             RenderStartup();
@@ -532,7 +731,7 @@ public partial class MainWindow
             try { Backup.Save(); } catch (Exception ex) { Log.Warn("Автозагрузка, копия: " + ex.Message); }
         }
         catch (Exception ex) { Log.Warn($"Автозагрузка, удаление {it.Name}: {ex.Message}"); Warn("Не получилось убрать программу из автозагрузки."); return; }
-        _startup.Remove(it); _startSel.Remove(it);
+        _startup.Remove(it); _startSel.Remove(it); _startMissing.Remove(it); _startSigs.Remove(it); _startRowUis.Remove(it);
         _adviceStartup = _startup;
         RenderCheckAdvice();
         RenderStartup();
