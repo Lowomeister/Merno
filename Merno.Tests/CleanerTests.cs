@@ -40,7 +40,16 @@ public class CleanerTests
     [InlineData(@"c:\windows\TEMP\")]
     [InlineData(@"C:\Windows\SoftwareDistribution\Download")]
     [InlineData(@"C:\Users\Example\AppData\Local\Temp")]
+    [InlineData(@"C:\Users\Example\AppData\Local\Microsoft\EdgeUpdate\Download")]
     public void CatalogRootsAreAllowed(string path) => Assert.True(CleanupPaths.Allowed(path, Allowed()));
+
+    [Fact]
+    public void BrowserCacheIncludesEdgeUpdateDownloadOnly()
+    {
+        var browserCache = Catalog().Single(t => t.Id == "browser_cache");
+        Assert.Contains(Profile + @"\AppData\Local\Microsoft\EdgeUpdate\Download", browserCache.Paths);
+        Assert.False(CleanupPaths.Allowed(Profile + @"\AppData\Local\Microsoft\EdgeUpdate", Allowed()));
+    }
 
     [Fact]
     public void TempAndAppDataAreDerivedFromProfileInsteadOfEnvironment()

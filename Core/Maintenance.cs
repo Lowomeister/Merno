@@ -59,13 +59,14 @@ public static class Cleaner
                         E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Cache\Cache_Data"),
                         E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Code Cache"),
                         E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\GPUCache"),
+                        E(@"%LOCALAPPDATA%\Microsoft\EdgeUpdate\Download"),
                         E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Cache\Cache_Data"),
                         E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\Code Cache"),
                         E(@"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\Default\GPUCache"),
                         E(@"%LOCALAPPDATA%\Opera Software\Opera Stable\Cache\Cache_Data"),
                         E(@"%LOCALAPPDATA%\Opera Software\Opera GX Stable\Cache\Cache_Data")
                     },
-                    Hint="Только кэш картинок и скриптов Chrome, Edge, Brave и Opera. Вкладки, пароли и входы на сайты не трогаются." },
+                    Hint="Кэш картинок и скриптов Chrome, Edge, Brave и Opera, а также скачанные установщики обновлений EdgeUpdate. Вкладки, пароли и входы на сайты не трогаются." },
             new() { Id="app_cache", Name="Кэш Discord и Steam", Default=false, SkipBusy=true,
                     Paths=new[]{
                         E(@"%APPDATA%\discord\Cache\Cache_Data"),
