@@ -12,6 +12,7 @@ namespace Merno;
 public partial class MainWindow
 {
     private List<InstalledApp> _unApps = new();
+    private List<LeftoverEntry> _unOrphans = new();
     private bool _unLoaded;
     private bool _unNavHooked, _unNavigatingIn;
     private long _unSeenMutation = -1;
@@ -58,11 +59,14 @@ public partial class MainWindow
             _unSourceGroups.Clear();
             UnList.Children.Add(new TextBlock { Text = "Собираю список установленного…", Foreground = B("Sub") });
             List<InstalledApp> apps = new();
+            List<LeftoverEntry> orphans = new();
             HashSet<string>? appxNames = null;
             if (explicitRefresh) Uninstall.ClearSizeCache();   // кэш размеров на 10 минут сбрасываем только по «Обновить» / после удаления
             await Task.Run(() =>
             {
                 apps = Uninstall.List(force: explicitRefresh || _unSeenMutation != Uninstall.MutationVersion) ?? new();
+                try { orphans = Leftovers.ScanOrphanEntries(); }
+                catch (Exception ex) { Log.Warn("Поиск осиротевших записей: " + ex.Message); }
                 // Полный список нужен для честного статуса приложений Windows: Uninstall.List отбрасывает
                 // неудаляемые и защищённые пакеты, а они всё равно установлены.
                 var names = Apps.GetUserAppxPackages(explicitRefresh, out bool appxOk);
@@ -70,6 +74,7 @@ public partial class MainWindow
             });
             if (gen != _genUn) return;
             _unApps = apps;
+            _unOrphans = orphans;
             _installedAppxNames = appxNames;
             _unLoaded = true;
             _unSeenMutation = Uninstall.MutationVersion;
@@ -368,6 +373,8 @@ public partial class MainWindow
                             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
                             else Apps.InvalidateAppxCache();
                             await BuildUninstallAsync(force: true);
+                            if (item.AppxName == null && jr.Removed > 0)
+                                await OfferLeftoverScanAsync(aName, item.Publisher, item.Dir);
                             return;
                         }
                         (bool Ok, string? Error) r = (false, null);
@@ -379,6 +386,8 @@ public partial class MainWindow
                             Warn(string.IsNullOrWhiteSpace(r.Error) ? "Не получилось удалить программу. Попробуйте ещё раз." : r.Error!);
                         }
                         await BuildUninstallAsync(force: true);
+                        if (r.Ok && item.AppxName == null)
+                            await OfferLeftoverScanAsync(aName, item.Publisher, item.Dir);
                     }, "Удаление программы");
                     right.Children.Add(del);
                 }
@@ -432,8 +441,275 @@ public partial class MainWindow
             UpdateGroupDividers(stack);
             UnList.Children.Add(surface);
         }
+        RenderOrphanEntriesSection(firstGroup);
         UpdateUnSelBar();
         FilterUninstall();   // повторно применить фильтр к новому списку
+    }
+
+    private void RenderOrphanEntriesSection(bool firstGroup)
+    {
+        if (_unOrphans.Count == 0) return;
+        var head = UninstallGroupHeader("Осиротевшие записи", _unOrphans.Count, firstGroup);
+        var surface = MakeGroupedFlowSurface(out var stack, _unViewColumns);
+        _unGroups.Add((head, surface, stack));
+        UnList.Children.Add(head);
+        foreach (var entry in _unOrphans)
+        {
+            string entryName = string.IsNullOrWhiteSpace(entry.Name) ? (entry.Path ?? "Без названия") : entry.Name!;
+            string hive = string.IsNullOrWhiteSpace(entry.Hive) ? "HKLM" : entry.Hive!.ToUpperInvariant();
+            var row = new Border
+            {
+                Style = (Style)FindResource("Row"),
+                Padding = new Thickness(14, 8, 14, 8),
+                MinHeight = 44,
+                Tag = entryName + " " + (entry.Publisher ?? "") + " " + hive + " осиротевшая"
+            };
+            var dp = new DockPanel();
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+            DockPanel.SetDock(right, Dock.Right);
+            var rmBtn = new Button
+            {
+                Content = "Убрать",
+                Style = (Style)FindResource("ActionRemove"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var captured = entry;
+            rmBtn.Click += (_, _) => EnqueueOrRun($"Удаление записи {entryName}", () => RemoveOrphanEntryWithPreviewAsync(captured), "Удаление осиротевшей записи");
+            right.Children.Add(rmBtn);
+
+            var nameTb = new TextBlock
+            {
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 14,
+                Foreground = B("Text"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.NoWrap,
+                Text = entryName
+            };
+            var titleBlock = new TitleLine(nameTb, Chip(hive, "Warn")) { VerticalAlignment = VerticalAlignment.Center };
+
+            var tipLines = new List<string>
+            {
+                entryName,
+                "Раздел реестра: " + hive + "\\" + entry.Path,
+                "Файл удаления не найден. Запись можно убрать (резервная копия сохранится)."
+            };
+            if (!string.IsNullOrWhiteSpace(entry.UninstallString))
+                tipLines.Add("Команда: " + entry.UninstallString);
+            row.ToolTip = string.Join("\n", tipLines);
+
+            var ico = CompactFileIcon(entryName, "");
+            DockPanel.SetDock(ico, Dock.Left);
+            dp.Children.Add(right);
+            dp.Children.Add(ico);
+            dp.Children.Add(titleBlock);
+            row.Child = dp;
+            stack.Children.Add(row);
+        }
+        UpdateGroupDividers(stack);
+        UnList.Children.Add(surface);
+    }
+
+    private async Task RemoveOrphanEntryWithPreviewAsync(LeftoverEntry entry)
+    {
+        if (entry == null || !Leftovers.IsAllowedUninstallKey(entry.Hive, entry.Path))
+        {
+            Warn("Недопустимый путь записи в реестре.");
+            return;
+        }
+        string name = string.IsNullOrWhiteSpace(entry.Name) ? (entry.Path ?? "Запись") : entry.Name!;
+        string hive = (entry.Hive ?? "HKLM").ToUpperInvariant();
+        var details = new List<string>
+        {
+            $"Программа: {name}",
+            $"Раздел: {hive}\\{entry.Path}"
+        };
+        if (!string.IsNullOrWhiteSpace(entry.UninstallString))
+            details.Add($"Ненайденный файл: {entry.UninstallString}");
+        details.Add("");
+        details.Add("Перед удалением Merno сохранит резервную копию записи в «Откате». Убрать эту запись?");
+
+        if (!Ask(string.Join("\n", details), "Осиротевшая запись", MessageBoxImage.Warning, "Убрать", "Отмена"))
+            return;
+
+        if (!entry.IsPerUser && !App.IsAdmin)
+        {
+            var job = new ElevatedJob
+            {
+                RemoveOrphanUninstall = new List<OrphanUninstallCommand>
+                {
+                    new() { Hive = hive, Path = entry.Path, Name = name }
+                }
+            };
+            var jr = await RunElevatedJobAsync(job, $"Убираю запись {name} с правами администратора…", returnOnPartialFailure: true);
+            if (jr == null) return;
+            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
+            else SetStatus($"Осиротевшая запись «{name}» убрана");
+            await BuildUninstallAsync(force: true);
+            return;
+        }
+
+        (bool Ok, string? Error) res = (false, null);
+        if (!await Busy($"Убираю запись {name}…", () => res = Leftovers.RemoveOrphanEntry(entry), adminRequired: false))
+            return;
+        if (!res.Ok)
+            Warn(res.Error ?? "Не удалось убрать запись.");
+        else
+            SetStatus($"Осиротевшая запись «{name}» убрана");
+        await BuildUninstallAsync(force: true);
+    }
+
+    private async Task OfferLeftoverScanAsync(string appName, string? publisher, string? installDir)
+    {
+        if (string.IsNullOrWhiteSpace(appName)) return;
+        if (!Ask($"«{appName}» удалена.\n\nПроверить оставшиеся папки в AppData / ProgramData и безопасные ключи реестра? Ничего не удалится без вашего подтверждения.",
+                 "Проверка остатков", MessageBoxImage.Question, "Проверить", "Не сейчас"))
+            return;
+
+        AppLeftoverScanResult? scan = null;
+        if (!await Busy($"Ищу остатки {appName}…", () => scan = Leftovers.ScanForApp(appName, publisher, installDir), adminRequired: false))
+            return;
+        if (scan == null || !scan.HasAnything)
+        {
+            SetStatus($"Остатков для «{appName}» не найдено");
+            return;
+        }
+
+        var (confirmed, selectedDirs, selectedReg) = ShowLeftoversPreviewDialog(scan);
+        if (!confirmed || (selectedDirs.Count == 0 && selectedReg.Count == 0)) return;
+
+        int delDirs = 0, delReg = 0;
+        List<string> errors = new();
+        if (!await Busy($"Удаляю выбранные остатки {appName}…", () =>
+        {
+            (delDirs, delReg, errors) = Leftovers.CleanForApp(selectedDirs, selectedReg);
+        }, adminRequired: false))
+            return;
+
+        if (errors.Count > 0)
+            Warn("Часть остатков не удалось удалить:\n" + string.Join("\n", errors.Take(5)));
+        else
+            SetStatus($"Удалено папок: {delDirs}, ключей реестра: {delReg}");
+    }
+
+    private (bool Confirmed, List<string> Dirs, List<LeftoverEntry> RegEntries) ShowLeftoversPreviewDialog(AppLeftoverScanResult scan)
+    {
+        var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
+        root.Children.Add(new TextBlock
+        {
+            Text = $"Остатки: {scan.AppName}",
+            Style = (Style)FindResource("H2"),
+            FontSize = 18,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 6)
+        });
+        string summary = scan.TotalBytes > 0
+            ? $"Найдено папок: {scan.Dirs.Count} ({Uninstall.Size(scan.TotalBytes)}), ключей реестра: {scan.RegEntries.Count}. Снимите галочки с того, что нужно оставить."
+            : $"Найдено папок: {scan.Dirs.Count}, ключей реестра: {scan.RegEntries.Count}. Снимите галочки с того, что нужно оставить.";
+        root.Children.Add(new TextBlock
+        {
+            Text = summary,
+            Foreground = B("Sub"),
+            TextWrapping = TextWrapping.Wrap,
+            LineHeight = 20,
+            Margin = new Thickness(0, 0, 0, 12)
+        });
+
+        var listPanel = new StackPanel();
+        var dirChecks = new List<(string Path, CheckBox Check)>();
+        var regChecks = new List<(LeftoverEntry Entry, CheckBox Check)>();
+
+        if (scan.Dirs.Count > 0)
+        {
+            listPanel.Children.Add(new TextBlock
+            {
+                Text = "ПАПКИ",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Sub"),
+                Margin = new Thickness(0, 2, 0, 6)
+            });
+            foreach (var d in scan.Dirs)
+            {
+                var cb = new CheckBox
+                {
+                    Style = (Style)FindResource("Check"),
+                    IsChecked = true,
+                    Margin = new Thickness(0, 3, 0, 3),
+                    Content = new TextBlock { Text = d, TextWrapping = TextWrapping.Wrap, Foreground = B("Text"), FontSize = 13 }
+                };
+                dirChecks.Add((d, cb));
+                listPanel.Children.Add(cb);
+            }
+        }
+
+        if (scan.RegEntries.Count > 0)
+        {
+            listPanel.Children.Add(new TextBlock
+            {
+                Text = "РЕЕСТР (резервная копия сохранится)",
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Sub"),
+                Margin = new Thickness(0, scan.Dirs.Count > 0 ? 12 : 2, 0, 6)
+            });
+            foreach (var re in scan.RegEntries)
+            {
+                var cb = new CheckBox
+                {
+                    Style = (Style)FindResource("Check"),
+                    IsChecked = true,
+                    Margin = new Thickness(0, 3, 0, 3),
+                    Content = new TextBlock { Text = $"{re.Hive}\\{re.Path}", TextWrapping = TextWrapping.Wrap, Foreground = B("Text"), FontSize = 13 }
+                };
+                regChecks.Add((re, cb));
+                listPanel.Children.Add(cb);
+            }
+        }
+
+        root.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 360,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = listPanel
+        });
+
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 18, 0, 0) };
+        var cancelBtn = new Button { Content = "Отмена", Style = (Style)FindResource("Outline"), MinWidth = 96, IsCancel = true };
+        var okBtn = new Button { Content = "Удалить выбранное", Style = (Style)FindResource("Primary"), MinWidth = 140, Margin = new Thickness(8, 0, 0, 0) };
+        btns.Children.Add(cancelBtn);
+        btns.Children.Add(okBtn);
+        root.Children.Add(btns);
+
+        var win = new Window
+        {
+            Title = "Проверка остатков",
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 560,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            ShowInTaskbar = false,
+            Background = B("Bg"),
+            Foreground = B("Text"),
+            FontFamily = FontFamily,
+            FontSize = 14,
+            Content = root
+        };
+        if (IsLoaded && IsVisible) win.Owner = this; else win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        win.SourceInitialized += (_, _) => DarkTitleBar(win);
+        okBtn.Click += (_, _) => win.DialogResult = true;
+        win.Loaded += (_, _) => cancelBtn.Focus();
+
+        bool ok = false;
+        try { ok = win.ShowDialog() == true; }
+        catch (Exception ex) { Log.Warn("Диалог остатков: " + ex.Message); return (false, new(), new()); }
+        if (!ok) return (false, new(), new());
+
+        return (true,
+            dirChecks.Where(x => x.Check.IsChecked == true).Select(x => x.Path).ToList(),
+            regChecks.Where(x => x.Check.IsChecked == true).Select(x => x.Entry).ToList());
     }
 
 }

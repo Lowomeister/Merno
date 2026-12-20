@@ -82,6 +82,15 @@ public sealed class ElevatedJob
     public string? InitiatorProfile { get; set; }
     /// <summary>Winget packages to upgrade in elevated mode.</summary>
     public List<WingetUpgradeCommand> UpgradeApps { get; set; } = new();
+    /// <summary>Validated orphan uninstall registry entries to remove (HKLM/HKCU standard Uninstall roots only).</summary>
+    public List<OrphanUninstallCommand> RemoveOrphanUninstall { get; set; } = new();
+}
+
+public sealed class OrphanUninstallCommand
+{
+    public string? Hive { get; set; }
+    public string? Path { get; set; }
+    public string? Name { get; set; }
 }
 
 public sealed class WingetUpgradeCommand
@@ -256,7 +265,7 @@ internal static class ElevatedJobRunner
     internal static ElevatedJob DeserializeJob(string json)
     {
         var job = JsonSerializer.Deserialize<ElevatedJob>(json) ?? throw new InvalidDataException("Пустое задание.");
-        job.Apply ??= new(); job.Revert ??= new(); job.Clean ??= new(); job.InstallApps ??= new(); job.InstallWingetIds ??= new(); job.UpgradeApps ??= new(); job.UninstallApps ??= new(); job.UninstallAppxPackages ??= new(); job.InstallDrivers ??= new(); job.RemoveDrivers ??= new(); job.ExportDrivers ??= new(); job.HideMenu ??= new(); job.SoundDevices ??= new(); job.SoundParts ??= new(); job.HideMenuItems ??= new(); job.ShowMenuItems ??= new(); job.RemoveStartup ??= new(); job.ToggleStartup ??= new();
+        job.Apply ??= new(); job.Revert ??= new(); job.Clean ??= new(); job.InstallApps ??= new(); job.InstallWingetIds ??= new(); job.UpgradeApps ??= new(); job.UninstallApps ??= new(); job.UninstallAppxPackages ??= new(); job.RemoveOrphanUninstall ??= new(); job.InstallDrivers ??= new(); job.RemoveDrivers ??= new(); job.ExportDrivers ??= new(); job.HideMenu ??= new(); job.SoundDevices ??= new(); job.SoundParts ??= new(); job.HideMenuItems ??= new(); job.ShowMenuItems ??= new(); job.RemoveStartup ??= new(); job.ToggleStartup ??= new();
         // Keep job.WindowsUpdateIds as null when omitted (null = all pending updates; empty/invalid list = error).
         return job;
     }
@@ -419,6 +428,7 @@ internal static class ElevatedJobRunner
         if (job.UpgradeApps.Count > 0) return "Обновление программ";
         if (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0) return "Установка программ";
         if (job.UninstallApps.Count > 0 || job.UninstallAppxPackages.Count > 0) return "Удаление программ";
+        if (job.RemoveOrphanUninstall.Count > 0) return "Удаление осиротевших записей";
         if (job.Clean.Count > 0) return "Очистка диска";
         if (job.Apply.Count > 0 || job.Revert.Count > 0) return "Настройки Windows";
         if (job.ExportDrivers.Count > 0 && job.RemoveDrivers.Count == 0 && job.InstallDrivers.Count == 0) return "Резервная копия драйверов";
@@ -457,6 +467,14 @@ internal static class ElevatedJobRunner
                 .Distinct(StringComparer.OrdinalIgnoreCase));
         }
 
+        if (job.RemoveOrphanUninstall.Count > 0)
+        {
+            names.AddRange(job.RemoveOrphanUninstall
+                .Select(o => string.IsNullOrWhiteSpace(o.Name) ? (o.Path ?? "").Trim() : o.Name.Trim())
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Distinct(StringComparer.OrdinalIgnoreCase));
+        }
+
         if (job.Apply.Count > 0 || job.Revert.Count > 0)
             names.AddRange(job.Apply.Distinct().Concat(job.Revert.Distinct()).Where(n => !string.IsNullOrWhiteSpace(n)));
 
@@ -486,7 +504,7 @@ internal static class ElevatedJobRunner
         int total = (job.RestorePoint && !job.SkipRestorePoint ? 1 : 0)
             + job.Apply.Count + job.Revert.Count + job.Clean.Count
             + job.InstallApps.Count + job.InstallWingetIds.Count + job.UpgradeApps.Count
-            + job.UninstallApps.Count + job.UninstallAppxPackages.Count
+            + job.UninstallApps.Count + job.UninstallAppxPackages.Count + job.RemoveOrphanUninstall.Count
             + job.InstallDrivers.Count + job.RemoveDrivers.Count + job.ExportDrivers.Count
             + job.RemoveStartup.Count + job.ToggleStartup.Count
             + (job.WindowsUpdates ? 1 : 0)
@@ -1027,8 +1045,47 @@ internal static class ElevatedJobRunner
                     catch (Exception ex) { errors.Add(pkg + ": " + ex.Message); }
                 }
             }
+<<<<<<< HEAD
             bool skipDriverRemovalAfterExportError = false;
             if (job.ExportDrivers.Count > 0)
+=======
+            if (job.RemoveOrphanUninstall.Count > 0)
+            {
+                foreach (var cmd in job.RemoveOrphanUninstall)
+                {
+                    string label = string.IsNullOrWhiteSpace(cmd.Name) ? (cmd.Path ?? "Запись реестра") : cmd.Name.Trim();
+                    if (!Leftovers.IsAllowedUninstallKey(cmd.Hive, cmd.Path))
+                    {
+                        errors.Add($"{label}: недопустимый путь записи в реестре");
+                        RecordItem(label, "Failed", "Недопустимый путь записи в реестре");
+                        continue;
+                    }
+                    if (foreignSid && string.Equals(cmd.Hive, "HKCU", StringComparison.OrdinalIgnoreCase))
+                    {
+                        errors.Add($"{label}: пропущено (UAC под другой учётной записью)");
+                        RecordItem(label, "Skipped", "Другая учётная запись администратора");
+                        continue;
+                    }
+                    SetItemNow(label);
+                    ReportProgress($"Убираю запись: {label}…");
+                    try
+                    {
+                        var verified = Leftovers.TryReadOrphanEntry(cmd.Hive!, cmd.Path!);
+                        if (verified == null)
+                        {
+                            errors.Add($"{label}: запись уже удалена или не является осиротевшей");
+                            RecordItem(label, "Skipped", "Не является осиротевшей");
+                            continue;
+                        }
+                        var (ok, err) = Leftovers.RemoveOrphanEntry(verified);
+                        if (ok) { result.Removed++; RecordItem(label, "Done"); }
+                        else { errors.Add($"{label}: {err}"); RecordItem(label, "Failed", err); }
+                    }
+                    catch (Exception ex) { errors.Add($"{label}: {ex.Message}"); RecordItem(label, "Failed", ex.Message); }
+                }
+            }
+            foreach (var inf in job.RemoveDrivers.Distinct(StringComparer.OrdinalIgnoreCase))
+>>>>>>> 679b841 (Add post-uninstall leftover scan and safe orphan uninstall detection)
             {
                 try
                 {
