@@ -55,6 +55,7 @@ public partial class MainWindow
     {
         if (_qWired) return;
         _qWired = true;
+        InitRequestQueue();
         // 4 раза в секунду: короткая анимация каждого шага перетекает в следующий, полоса едет непрерывно.
         _progressClock = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
         _progressClock.Tick += (_, _) => OnProgressClockTick();
@@ -73,7 +74,8 @@ public partial class MainWindow
         InstBar.MouseLeftButtonUp += (_, e) =>
         {
             e.Handled = true;
-            if (!_progressShowsQueue || CardShown) return;   // в «Программах» список программ уже в карточке справа
+            bool canOpen = (_progressShowsQueue && !CardShown) || _requestQueue.Count > 0;
+            if (!canOpen) return;   // в «Программах» список программ уже в карточке справа
             if ((DateTime.Now - closedAt).TotalMilliseconds < 300) return;
             InstPop.IsOpen = !InstPop.IsOpen;
             if (InstPop.IsOpen) RenderInstPop();
@@ -253,7 +255,6 @@ public partial class MainWindow
             _externalJob = info;
             if (!wasActive)
             {
-                foreach (var b in _actionButtons) b.IsEnabled = false;
                 UpdateAdminLoginEnabled();
                 if (!_qRunning)
                 {
@@ -276,11 +277,11 @@ public partial class MainWindow
             _externalJobActive = false;
             _externalJob = null;
             _externalJobTimer?.Stop();
-            foreach (var b in _actionButtons) b.IsEnabled = !_busy && (!_own.TryGetValue(b, out var own) || own);
             UpdateAdminLoginEnabled();
             SetStatus("Фоновая задача завершена");
             RenderStatusProgress();
-            RefreshActivePageAfterExternalJob();
+            if (_requestQueue.Count > 0) ScheduleQueueDrain();
+            else RefreshActivePageAfterExternalJob();
         }
     }
 
@@ -329,7 +330,7 @@ public partial class MainWindow
         bool queueDone = !queueActive && !externalActive && !activityActive && _q != null && _q.Count > 0 && !_qBarHidden;
 
         if (queueActive) { _progressShowsQueue = true; RenderQueueBar(); }
-        else if (externalActive) { _progressShowsQueue = false; RenderExternalBar(_externalJob!); }
+        else if (externalActive) { _progressShowsQueue = _externalJob!.Items.Count > 0; RenderExternalBar(_externalJob!); }
         else if (activityActive) { _progressShowsQueue = false; RenderActivityBar(); }
         else if (queueDone) { _progressShowsQueue = true; RenderQueueBar(); }
         else
@@ -345,8 +346,8 @@ public partial class MainWindow
 
         InstBar.Visibility = Visibility.Visible;
         InstProgressBar.Visibility = Visibility.Visible;
-        if (!_progressShowsQueue && InstPop.IsOpen) InstPop.IsOpen = false;
-        bool canList = _progressShowsQueue && !CardShown;
+        if (!_progressShowsQueue && _requestQueue.Count == 0 && InstPop.IsOpen) InstPop.IsOpen = false;
+        bool canList = (_progressShowsQueue && !CardShown) || _requestQueue.Count > 0;
         InstToggle.Visibility = canList ? Visibility.Visible : Visibility.Collapsed;
         InstBar.Cursor = canList ? System.Windows.Input.Cursors.Hand : null;
         InstBar.ToolTip = canList ? "Нажмите, чтобы открыть список" : null;
@@ -459,12 +460,50 @@ public partial class MainWindow
         : view.Failed > 0 ? "есть ошибки"
         : "завершено";
 
-    private void RenderExternalBar(ActiveJobInfo info)
+    private static (int Done, int Total, int CurrentIndex, double? Percent, bool Indeterminate, string CountText, string EtaText) BuildExternalProgressView(ActiveJobInfo info, DateTime now)
     {
-        DateTime now = DateTime.UtcNow;
         DateTime started = info.StartedUtc == default ? now : info.StartedUtc;
         if (started > now) started = now;
         TimeSpan elapsed = now - started;
+
+        bool hasItems = info.Items.Count > 0;
+        int total = hasItems ? info.Items.Count : Math.Max(0, info.Total);
+        int done = hasItems
+            ? info.Items.Count(x => ActiveJobInfo.IsTerminalState(x.State))
+            : (total > 0 ? Math.Clamp(info.Done, 0, total) : 0);
+        int currentIndex = hasItems
+            ? info.Items.FindIndex(x => string.Equals(x.State, "Now", StringComparison.OrdinalIgnoreCase))
+            : -1;
+
+        if (total <= 0)
+            return (0, 0, -1, null, true, "", $"идёт {StatusProgressMath.FormatElapsed(elapsed)}");
+
+        // An older helper build could inflate Done up to Total from winget log lines before finishing.
+        // Without a real item list, avoid freezing at "28 из 28 · почти готово" while steps still change.
+        if (!hasItems && done >= total)
+            return (done, total, -1, null, true, "", $"идёт {StatusProgressMath.FormatElapsed(elapsed)}");
+
+        int displayCurrent = currentIndex >= 0 ? currentIndex + 1 : Math.Min(total, done);
+        string countText = $"{displayCurrent} из {total}";
+
+        if (done <= 0)
+        {
+            string eta = elapsed.TotalSeconds < 8 ? "Оцениваю время…" : $"идёт {StatusProgressMath.FormatElapsed(elapsed)}";
+            return (0, total, currentIndex, null, true, countText, eta);
+        }
+
+        double rawUnits = done + (currentIndex >= 0 ? 0.35 : 0);
+        double rawPercent = Math.Min(99, rawUnits * 100.0 / total);
+        string etaText = done < total
+            ? StatusProgressMath.FormatEta(StatusProgressMath.RemainingByRate(done, total, elapsed))
+            : $"идёт {StatusProgressMath.FormatElapsed(elapsed)}";
+        return (done, total, currentIndex, rawPercent, false, countText, etaText);
+    }
+
+    private void RenderExternalBar(ActiveJobInfo info)
+    {
+        DateTime now = DateTime.UtcNow;
+        var view = BuildExternalProgressView(info, now);
 
         string step = string.IsNullOrWhiteSpace(info.CurrentStep) ? info.Title : info.CurrentStep;
         if (string.IsNullOrWhiteSpace(step)) step = "Выполняется фоновая задача";
@@ -472,30 +511,36 @@ public partial class MainWindow
 
         InstProgressBar.ClearValue(Control.ForegroundProperty);
         InstTitle.Text = string.IsNullOrWhiteSpace(info.Title) ? "Фоновая задача" : info.Title;
-        int total = Math.Max(0, info.Total);
-        int done = total > 0 ? Math.Clamp(info.Done, 0, total) : 0;
-        if (total > 0)
+        if (view.CountText.Length > 0)
         {
-            double rawPercent = done * 100.0 / total;
-            double percent = Math.Min(99, rawPercent);
             InstCount.Visibility = Visibility.Visible;
-            InstCount.Text = $"{done} из {total}";
-            InstPercent.Visibility = Visibility.Visible;
-            InstPercent.Text = StatusProgressMath.FormatPercent(rawPercent, running: true);
-            InstProgressBar.IsIndeterminate = false;
-            InstProgressBar.IsActive = true;
-            InstProgressBar.GoTo(percent, animate: true);
-            InstEta.Text = "· " + StatusProgressMath.FormatEta(StatusProgressMath.RemainingByRate(done, total, elapsed));
+            InstCount.Text = view.CountText;
         }
         else
         {
             InstCount.Visibility = Visibility.Collapsed;
             InstCount.Text = "";
+        }
+
+        if (view.Indeterminate || view.Percent == null)
+        {
             InstPercent.Visibility = Visibility.Collapsed;
             InstProgressBar.IsIndeterminate = true;
             InstProgressBar.IsActive = false;
-            InstEta.Text = $"идёт {StatusProgressMath.FormatElapsed(elapsed)}";
+            InstProgressBar.GoTo(0, animate: false);
         }
+        else
+        {
+            InstPercent.Visibility = Visibility.Visible;
+            InstPercent.Text = StatusProgressMath.FormatPercent(view.Percent.Value, running: true);
+            InstProgressBar.IsIndeterminate = false;
+            InstProgressBar.IsActive = true;
+            InstProgressBar.GoTo(view.Percent.Value, animate: true);
+        }
+        InstEta.Text = "· " + view.EtaText;
+
+        if (InstPop.IsOpen && info.Items.Count > 0)
+            RenderInstPop();
     }
 
     // ---------- Обычные действия без счётчика (Busy) ----------
@@ -613,7 +658,28 @@ public partial class MainWindow
 
     private void RenderInstPop()
     {
-        if (_q == null || _q.Count == 0) return;
+        if (!_qRunning && _externalJobActive && _externalJob != null && _externalJob.Items.Count > 0)
+        {
+            RenderExternalPop(_externalJob);
+            RenderPendingQueuePopup();
+            return;
+        }
+        if (_q == null || _q.Count == 0)
+        {
+            if (_requestQueue.Count > 0)
+            {
+                InstPopTitle.Text = string.IsNullOrWhiteSpace(_busyText) ? "Выполняется" : _busyText;
+                if (InstBar.ActualWidth > 0) InstPop.HorizontalOffset = InstBar.ActualWidth - InstPopCard.Width;
+                InstPopMeta.Text = "сейчас";
+                InstPopBar.ClearValue(Control.ForegroundProperty);
+                InstPopBar.IsIndeterminate = true;
+                InstPopBar.IsActive = false;
+                InstPopBar.GoTo(0, animate: false);
+                InstPopList.Children.Clear();
+                RenderPendingQueuePopup();
+            }
+            return;
+        }
         var view = BuildQueueProgress();
         InstPopTitle.Text = _qTitle;
         // Popup с выравниванием по левому краю цели; сдвигаем его так, чтобы правый край
@@ -638,6 +704,35 @@ public partial class MainWindow
 
         InstPopList.Children.Clear();
         foreach (var it in _q) InstPopList.Children.Add(QRow(it));
+        RenderPendingQueuePopup();
+    }
+
+    private void RenderExternalPop(ActiveJobInfo info)
+    {
+        var view = BuildExternalProgressView(info, DateTime.UtcNow);
+        InstPopTitle.Text = string.IsNullOrWhiteSpace(info.Title) ? "Фоновая задача" : info.Title;
+        if (InstBar.ActualWidth > 0) InstPop.HorizontalOffset = InstBar.ActualWidth - InstPopCard.Width;
+        InstPopMeta.Text = view.CountText.Length > 0 ? $"{view.CountText} · {view.EtaText}" : view.EtaText;
+
+        InstPopBar.ClearValue(Control.ForegroundProperty);
+        InstPopBar.IsIndeterminate = view.Indeterminate || view.Percent == null;
+        InstPopBar.IsActive = !InstPopBar.IsIndeterminate;
+        InstPopBar.GoTo(view.Percent ?? 0, animate: !InstPopBar.IsIndeterminate);
+
+        InstPopList.Children.Clear();
+        foreach (var it in info.Items)
+        {
+            var st = it.State switch
+            {
+                var s when string.Equals(s, "Done", StringComparison.OrdinalIgnoreCase) => QState.Done,
+                var s when string.Equals(s, "Failed", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(s, "Fail", StringComparison.OrdinalIgnoreCase) ||
+                           string.Equals(s, "Skipped", StringComparison.OrdinalIgnoreCase) => QState.Fail,
+                var s when string.Equals(s, "Now", StringComparison.OrdinalIgnoreCase) => QState.Now,
+                _ => QState.Wait
+            };
+            InstPopList.Children.Add(QRow(new QItem { Name = it.Name, State = st, Note = it.Note }));
+        }
     }
 
     // ---------- А: карточка в «Программах» ----------

@@ -396,7 +396,7 @@ public partial class MainWindow
     /// <summary>«Применить»: включить отмеченные, выключить снятые.</summary>
     private async Task ApplyStartAsync()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun("Применение автозагрузки", ApplyStartAsync, "startup:apply"); return; }
         var todo = _startSel.ToList();
         if (todo.Count == 0) return;
         var prot = todo.Where(x => x.Enabled && x.Protected).ToList();
@@ -485,7 +485,7 @@ public partial class MainWindow
     /// <summary>«Убрать из автозагрузки»: запись удаляется совсем, сама программа остаётся.</summary>
     private async Task RemoveStartAsync(StartupItem it)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление из автозагрузки: {it.Title ?? it.Name}", () => RemoveStartAsync(it), $"startup:remove:{it.Name}"); return; }
         string name = it.Title ?? it.Name;
         string undo = it.Kind == StartKind.Folder
             ? "\n\nЯрлык из папки автозагрузки в «Откате изменений» не сохраняется: программу можно добавить заново."

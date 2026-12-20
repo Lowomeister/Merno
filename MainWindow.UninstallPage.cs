@@ -352,9 +352,8 @@ public partial class MainWindow
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     var item = a;
-                    del.Click += (_, _) => Fire(async () =>
+                    del.Click += (_, _) => EnqueueOrRun($"Удаление {aName}", async () =>
                     {
-                        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
                         if (BlockedByWinInstall("Удалите программу")) return;
                         // Edge, OneDrive и приложения Windows — своим способом, с тем же предупреждением, что в «Приложениях Windows»
                         if (BuiltinFor(item) is BuiltinApp bi) { await RemoveBuiltinAsync(new List<BuiltinApp> { bi }); return; }

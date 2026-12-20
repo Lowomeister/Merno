@@ -42,6 +42,8 @@ public class AppSettings
     public int CloseAction { get; set; }
     /// <summary>Размер интерфейса в процентах; 0 — «Авто» (по ширине монитора).</summary>
     public int UiScale { get; set; }
+    /// <summary>Повышенная (плавная) анимация интерфейса внутри Merno, независимо от настроек Windows.</summary>
+    public bool SmoothAnimations { get; set; } = true;
     /// <summary>Подсказку «Merno работает в трее» уже показывали.</summary>
     public bool TrayHintShown { get; set; }
     /// <summary>Запуск вместе с Windows (задание «Merno» в Планировщике).</summary>
@@ -108,6 +110,7 @@ public class AppSettings
         public string? LastUpdateResult { get; set; }
         public int CloseAction { get; set; }
         public int UiScale { get; set; }
+        public bool SmoothAnimations { get; set; } = true;
         public bool TrayHintShown { get; set; }
         public List<string>? QuickPanels { get; set; }
         public List<QuickCustom> QuickCustom { get; set; } = new();
@@ -143,6 +146,7 @@ public class AppSettings
             LastUpdateResult = s.LastUpdateResult,
             CloseAction = s.CloseAction,
             UiScale = s.UiScale,
+            SmoothAnimations = s.SmoothAnimations,
             TrayHintShown = s.TrayHintShown,
             QuickPanels = s.QuickPanels,
             QuickCustom = s.QuickCustom ?? new(),
@@ -179,6 +183,7 @@ public class AppSettings
             target.LastUpdateResult = LastUpdateResult;
             target.CloseAction = CloseAction;
             target.UiScale = UiScale;
+            target.SmoothAnimations = SmoothAnimations;
             target.TrayHintShown = TrayHintShown;
             target.QuickPanels = QuickPanels;
             if (includeCustomPaths) target.QuickCustom = QuickCustom ?? new();

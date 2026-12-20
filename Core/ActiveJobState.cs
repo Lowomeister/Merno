@@ -9,6 +9,13 @@ using System.Text.Json;
 
 namespace Merno.Core;
 
+public sealed class ActiveJobItem
+{
+    public string Name { get; set; } = "";
+    public string State { get; set; } = "Wait"; // Wait | Now | Done | Failed | Skipped
+    public string? Note { get; set; }
+}
+
 public sealed class ActiveJobInfo
 {
     public string JobId { get; set; } = "";
@@ -19,6 +26,69 @@ public sealed class ActiveJobInfo
     public int Total { get; set; }
     public DateTime StartedUtc { get; set; }
     public DateTime UpdatedUtc { get; set; }
+    public List<ActiveJobItem> Items { get; set; } = new();
+
+    public void UpdateStep(string message)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+        CurrentStep = message;
+        UpdatedUtc = DateTime.UtcNow;
+    }
+
+    public void MarkItemNow(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || Items.Count == 0) return;
+        foreach (var it in Items)
+        {
+            if (string.Equals(it.State, "Now", StringComparison.OrdinalIgnoreCase))
+                it.State = "Wait";
+        }
+        var target = Items.FirstOrDefault(x =>
+            !IsTerminalState(x.State) &&
+            string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (target != null)
+            target.State = "Now";
+        UpdatedUtc = DateTime.UtcNow;
+    }
+
+    public void MarkItemResult(string name, string status, string? note = null)
+    {
+        string normalized = NormalizeTerminalState(status);
+        if (Items.Count > 0)
+        {
+            var target = Items.FirstOrDefault(x =>
+                !IsTerminalState(x.State) &&
+                string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase))
+                ?? Items.FirstOrDefault(x =>
+                string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (target != null)
+            {
+                target.State = normalized;
+                target.Note = note;
+            }
+            Done = Items.Count(x => IsTerminalState(x.State));
+            Total = Items.Count;
+        }
+        else if (Done < Total)
+        {
+            Done++;
+        }
+        UpdatedUtc = DateTime.UtcNow;
+    }
+
+    public static bool IsTerminalState(string? state) =>
+        string.Equals(state, "Done", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(state, "Failed", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(state, "Fail", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(state, "Skipped", StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeTerminalState(string? state) => state switch
+    {
+        var s when string.Equals(s, "Failed", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(s, "Fail", StringComparison.OrdinalIgnoreCase) => "Failed",
+        var s when string.Equals(s, "Skipped", StringComparison.OrdinalIgnoreCase) => "Skipped",
+        _ => "Done"
+    };
 }
 
 /// <summary>

@@ -319,4 +319,56 @@ public class MenuPreviewTests
         Assert.Equal(ShellMenu.UnknownExtensionFallback, entry.Label);
         Assert.DoesNotContain("{", entry.Label);
     }
+
+    [Fact]
+    public void IsItemVisibleInPhase_HandlesBeforeAfterDemoAndPendingToggles()
+    {
+        var normal = new MenuItemInfo { Name = "7-Zip", Where = "Файлы", Junk = false, Hidden = false };
+        var junk = new MenuItemInfo { Name = "Поделиться", Where = "Файлы", Junk = true, Hidden = false };
+        var hidden = new MenuItemInfo { Name = "Изменить в Clipchamp", Where = "Файлы", Junk = true, Hidden = true };
+
+        // Обычный режим «После» без правок: normal и junk видны, hidden скрыт
+        Assert.True(MenuPreviewBuilder.IsItemVisibleInPhase(normal, MenuPreviewItemState.Visible, showAfter: true, simulateCleanJunk: false, hasPendingInScope: false, showAlreadyHidden: false));
+        Assert.True(MenuPreviewBuilder.IsItemVisibleInPhase(junk, MenuPreviewItemState.Visible, showAfter: true, simulateCleanJunk: false, hasPendingInScope: false, showAlreadyHidden: false));
+        Assert.False(MenuPreviewBuilder.IsItemVisibleInPhase(hidden, MenuPreviewItemState.Hidden, showAfter: true, simulateCleanJunk: false, hasPendingInScope: false, showAlreadyHidden: false));
+
+        // Сняли галочку с junk (PendingHide) -> в «После» схлопывается, в «До» виден
+        Assert.False(MenuPreviewBuilder.IsItemVisibleInPhase(junk, MenuPreviewItemState.PendingHide, showAfter: true, simulateCleanJunk: false, hasPendingInScope: true, showAlreadyHidden: false));
+        Assert.True(MenuPreviewBuilder.IsItemVisibleInPhase(junk, MenuPreviewItemState.PendingHide, showAfter: false, simulateCleanJunk: false, hasPendingInScope: true, showAlreadyHidden: false));
+
+        // Отметили к возврату hidden (PendingShow) -> в «После» виден, в «До» (до изменений) скрыт
+        Assert.True(MenuPreviewBuilder.IsItemVisibleInPhase(hidden, MenuPreviewItemState.PendingShow, showAfter: true, simulateCleanJunk: false, hasPendingInScope: true, showAlreadyHidden: false));
+        Assert.False(MenuPreviewBuilder.IsItemVisibleInPhase(hidden, MenuPreviewItemState.PendingShow, showAfter: false, simulateCleanJunk: false, hasPendingInScope: true, showAlreadyHidden: false));
+
+        // Режим «Демо» (simulateCleanJunk = true, без pending): в «До» видны все (включая junk и hidden), в «После» — только normal
+        Assert.True(MenuPreviewBuilder.IsItemVisibleInPhase(normal, MenuPreviewItemState.Visible, showAfter: false, simulateCleanJunk: true, hasPendingInScope: false, showAlreadyHidden: false));
+        Assert.True(MenuPreviewBuilder.IsItemVisibleInPhase(junk, MenuPreviewItemState.Visible, showAfter: false, simulateCleanJunk: true, hasPendingInScope: false, showAlreadyHidden: false));
+        Assert.True(MenuPreviewBuilder.IsItemVisibleInPhase(hidden, MenuPreviewItemState.Hidden, showAfter: false, simulateCleanJunk: true, hasPendingInScope: false, showAlreadyHidden: false));
+
+        Assert.True(MenuPreviewBuilder.IsItemVisibleInPhase(normal, MenuPreviewItemState.Visible, showAfter: true, simulateCleanJunk: true, hasPendingInScope: false, showAlreadyHidden: false));
+        Assert.False(MenuPreviewBuilder.IsItemVisibleInPhase(junk, MenuPreviewItemState.Visible, showAfter: true, simulateCleanJunk: true, hasPendingInScope: false, showAlreadyHidden: false));
+        Assert.False(MenuPreviewBuilder.IsItemVisibleInPhase(hidden, MenuPreviewItemState.Hidden, showAfter: true, simulateCleanJunk: true, hasPendingInScope: false, showAlreadyHidden: false));
+
+        // При showAlreadyHidden = true в обычном режиме все строки показаны
+        Assert.True(MenuPreviewBuilder.IsItemVisibleInPhase(hidden, MenuPreviewItemState.Hidden, showAfter: true, simulateCleanJunk: false, hasPendingInScope: false, showAlreadyHidden: true));
+    }
+
+    [Fact]
+    public void FormatPhaseCaption_ProducesTruthfulSummaries()
+    {
+        var items = SampleItems();
+        var model = MenuPreviewBuilder.Build(items, MenuScope.Files);
+
+        string demoBefore = MenuPreviewBuilder.FormatPhaseCaption(model, showAfter: false, simulateCleanJunk: true, visibleCount: 5);
+        Assert.Contains("Исходное меню", demoBefore);
+        Assert.Contains("5 пунктов", demoBefore);
+
+        string demoAfter = MenuPreviewBuilder.FormatPhaseCaption(model, showAfter: true, simulateCleanJunk: true, visibleCount: 3);
+        Assert.Contains("Чистое меню без лишнего", demoAfter);
+        Assert.Contains("осталось 3", demoAfter);
+        Assert.Contains("скрыто 2", demoAfter);
+
+        var empty = MenuPreviewBuilder.Build(Array.Empty<MenuItemInfo>(), MenuScope.Drives);
+        Assert.Contains("Дополнительных пунктов", MenuPreviewBuilder.FormatPhaseCaption(empty, showAfter: true, simulateCleanJunk: false, visibleCount: 0));
+    }
 }

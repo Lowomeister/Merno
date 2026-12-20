@@ -227,7 +227,7 @@ public partial class MainWindow : Window
         TourResumeBtn.Click += (_, _) => HideTourSkipConfirm();
         TourConfirmSkipBtn.Click += (_, _) => EndTour(skipped: true);
         AboutText.Text = $"Merno {App.Version}";
-        Elevation.IsBusyCheck = () => HasActiveTasks;
+        Elevation.IsBusyCheck = () => HasPendingOrActiveTasks;
         System.Windows.Controls.ToolTipService.SetShowOnDisabled(AdminBadge, true);
         System.Windows.Controls.ToolTipService.SetShowOnDisabled(BtnSettingsAdminToggle, true);
         AdminBadge.Click += (_, _) => ToggleAdminMode();
@@ -245,6 +245,23 @@ public partial class MainWindow : Window
         InitBanner();   // живой баннер Главной (луна и вода) — MainWindow.Banner.cs
         SetAdvancedMode(_settings.Advanced, save: false);
         SetAdvanced.IsChecked = _settings.Advanced; SetSideOpen.IsChecked = _settings.SideOpen;
+        SetSmoothAnimations.IsChecked = _settings.SmoothAnimations;
+        SetSmoothAnimations.Checked += (_, _) =>
+        {
+            _settings.SmoothAnimations = true;
+            _settings.Save();
+            if (_homeScanning) StartHomeScanBeam();
+        };
+        SetSmoothAnimations.Unchecked += (_, _) =>
+        {
+            _settings.SmoothAnimations = false;
+            _settings.Save();
+            StopHomeScanBeam(keepFlag: true);
+            CancelHomeAdviceAnimations();
+            StopCleanAnimations();
+            CancelAllMenuPreviewRowTimers();
+            UpdateHubIndicator(animate: false);
+        };
         SetAdvanced.Checked += (_, _) =>
         {
             if (_settings.Advanced) return;
@@ -259,7 +276,7 @@ public partial class MainWindow : Window
         else
             SetSideOpen.Visibility = Visibility.Collapsed;
         // в «Настройках» галочка слева, а щёлкнуть можно по всей строке
-        foreach (var c in new[] { SetAdvanced, SetAutostart, SetAutoUpdate })
+        foreach (var c in new[] { SetAdvanced, SetAutostart, SetAutoUpdate, SetSmoothAnimations })
         {
             var cb = c;
             if (cb.Parent is FrameworkElement dp && dp.Parent is Border row)
@@ -552,14 +569,6 @@ public partial class MainWindow : Window
         bool keepPending = _pendingReminder;   // напоминание «осталось доделать» переживает переход в другой раздел
         ClearHint();   // подсказка «где исправить» живёт до перехода в другой раздел
         if (keepPending && page != PageHome) ShowPendingHint(_pendingLead);
-        // плавная смена: раздел проявляется и чуть выезжает — справа, если идём вниз по меню, слева — если вверх
-        if (from >= 0 && from != to)
-        {
-            if (page.RenderTransform is not TranslateTransform tt) page.RenderTransform = tt = new TranslateTransform();
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(to > from ? 20 : -20, 0, TimeSpan.FromMilliseconds(250)) { EasingFunction = ease }, HandoffBehavior.SnapshotAndReplace);
-            page.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease }, HandoffBehavior.SnapshotAndReplace);
-        }
         // «Откат» и «Журнал» — часть «Настроек»: подсвечиваем их в меню
         if ((page == PageRollback || page == PageLog) && NavSettings.IsChecked != true)
         { _navSync = true; try { NavSettings.IsChecked = true; } finally { _navSync = false; } }
@@ -592,6 +601,8 @@ public partial class MainWindow : Window
         if (page == PageHome) Fire(RefreshPendingAsync, "Что осталось сделать");
         if (page == PageStartup && (_ready || !_startupBuilt)) { _startupBuilt = true; BuildStartup(); }
         SyncHubState(page);
+        if (from >= 0 && from != to)
+            PlayPageTransition(page, pages[from]);
     }
 
     private const int LogKeep = 1500;
@@ -672,9 +683,9 @@ public partial class MainWindow : Window
 
     private void ToggleAdminMode()
     {
-        if (HasActiveTasks)
+        if (HasPendingOrActiveTasks)
         {
-            SetStatus("Сначала дождитесь завершения текущих задач");
+            SetStatus("Сначала дождитесь завершения текущих и отложенных задач");
             return;
         }
         if (App.IsAdmin)
@@ -693,8 +704,8 @@ public partial class MainWindow : Window
 
     private void UpdateAdminLoginEnabled()
     {
-        bool blocked = HasActiveTasks;
-        string? blockedTip = blocked ? "Сначала дождитесь завершения текущих задач" : null;
+        bool blocked = HasPendingOrActiveTasks;
+        string? blockedTip = blocked ? "Сначала дождитесь завершения текущих и отложенных задач" : null;
         if (AdminBadge != null)
         {
             AdminBadge.IsEnabled = !blocked;
@@ -712,7 +723,8 @@ public partial class MainWindow : Window
         _busy = busy;
         _busyText = busy ? (status ?? "") : "";
         bool locked = busy || _externalJobActive;
-        foreach (var b in _actionButtons) b.IsEnabled = !locked && (!_own.TryGetValue(b, out var own) || own);
+        // Keep action buttons clickable so new requests can be queued instead of blocked.
+        foreach (var b in _actionButtons) b.IsEnabled = !_own.TryGetValue(b, out var own) || own;
         UpdateAdminLoginEnabled();
         BusyIcon.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
         StatusDot.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;   // пока работаем — крутится значок, кружок прячем
@@ -749,6 +761,7 @@ public partial class MainWindow : Window
             _pulse?.Stop();
             OnBusyEnded();
             SetStatus(status ?? "Готово");
+            ScheduleQueueDrain();
         }
         Cursor = busy ? System.Windows.Input.Cursors.AppStarting : null;
     }
@@ -1899,7 +1912,7 @@ public partial class MainWindow : Window
             };
             tile.Click += (_, _) =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+                if (_busy || _externalJobActive) { EnqueueOrRun(title, act, $"tool:{title}"); return; }
                 if (confirm != null && !MernoDialog(Typo.Nbsp(confirm) ?? confirm, title, btn, "Отмена", safe: warn)) return;
                 Fire(act, title);
             };

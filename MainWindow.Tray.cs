@@ -266,7 +266,7 @@ public partial class MainWindow
     {
         try
         {
-            if (_busy) { Balloon("Merno занят. Подождите немного.", title); return; }
+            if (_busy || _externalJobActive) { EnqueueOrRunSync(title, () => TrayRun(title, status, work, adminRequired), $"tray:{title}", showBalloon: true); return; }
             if (adminRequired && !App.IsAdmin) { Elevation.Ensure(status.TrimEnd('…', ':')); return; }
             Log.Head("Трей: " + title);
             string? msg = null;
@@ -294,7 +294,7 @@ public partial class MainWindow
 
     private void TrayRecycle()
     {
-        if (_busy) { Balloon("Merno занят. Подождите немного.", "Корзина"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRunSync("Очистка корзины", TrayRecycle, "tray:recycle", showBalloon: true); return; }
         bool confirmed = IsVisible
             ? Ask("Удалённое из корзины не вернуть. Очистить?", "Корзина", MessageBoxImage.Warning, "Очистить")
             : MessageBox.Show("Удалённое из корзины не вернуть. Очистить корзину на всех дисках?", "Корзина — Merno",
@@ -341,7 +341,7 @@ public partial class MainWindow
 
     private async void TrayQuickClean()
     {
-        if (_busy) { Balloon("Merno занят. Подождите немного.", "Быстрая очистка"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRunSync("Быстрая очистка", TrayQuickClean, "tray:quickclean", showBalloon: true); return; }
         if (App.IsAdmin) { TrayRun("Быстрая очистка", "Очищаю мусор…", QuickClean, adminRequired: true); return; }
         try
         {
@@ -358,7 +358,7 @@ public partial class MainWindow
 
     private async void TrayCleanRam()
     {
-        if (_busy) { Balloon("Merno занят. Подождите немного.", "Очистка ОЗУ"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRunSync("Очистка ОЗУ", TrayCleanRam, "tray:cleanram", showBalloon: true); return; }
         var areas = MemoryCleaner.SanitizeAreas(_settings.RamCleanMask);
         if (App.IsAdmin)
         {

@@ -426,6 +426,54 @@ internal static class ElevatedJobRunner
         return "Выполнение задачи";
     }
 
+    internal static List<ActiveJobItem> BuildJobItems(ElevatedJob job)
+    {
+        var names = new List<string>();
+        if (job.RestorePoint && !job.SkipRestorePoint)
+            names.Add("Точка восстановления");
+
+        if (job.UpgradeApps.Count > 0)
+            names.AddRange(job.UpgradeApps.Select(u => string.IsNullOrWhiteSpace(u.Name) ? (u.Id ?? "").Trim() : u.Name.Trim())
+                .Where(n => !string.IsNullOrWhiteSpace(n)));
+
+        if (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0)
+        {
+            names.AddRange(job.InstallApps.Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !string.IsNullOrWhiteSpace(n)));
+            names.AddRange(job.InstallWingetIds.Select(id => (id ?? "").Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !string.IsNullOrWhiteSpace(n)));
+        }
+
+        if (job.UninstallApps.Count > 0 || job.UninstallAppxPackages.Count > 0)
+        {
+            names.AddRange(job.UninstallApps.Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !string.IsNullOrWhiteSpace(n)));
+            names.AddRange(job.UninstallAppxPackages
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Select(Uninstall.NiceAppxName)
+                .Distinct(StringComparer.OrdinalIgnoreCase));
+        }
+
+        if (job.Apply.Count > 0 || job.Revert.Count > 0)
+            names.AddRange(job.Apply.Distinct().Concat(job.Revert.Distinct()).Where(n => !string.IsNullOrWhiteSpace(n)));
+
+        if (job.Clean.Count > 0)
+            names.AddRange(job.Clean.Distinct().Where(n => !string.IsNullOrWhiteSpace(n)));
+
+        if (job.InstallDrivers.Count > 0 || job.RemoveDrivers.Count > 0)
+            names.AddRange(job.InstallDrivers.Distinct(StringComparer.OrdinalIgnoreCase)
+                .Concat(job.RemoveDrivers.Distinct(StringComparer.OrdinalIgnoreCase))
+                .Where(n => !string.IsNullOrWhiteSpace(n)));
+
+        if (job.WindowsUpdates)
+            names.Add("Обновления Windows");
+
+        if (job.InstallWinget)
+            names.Add("Установка winget");
+
+        if (job.InstallStore)
+            names.Add("Microsoft Store");
+
+        return names.Select(n => new ActiveJobItem { Name = n, State = "Wait" }).ToList();
+    }
+
     private static int EstimateTotalSteps(ElevatedJob job)
     {
         int total = (job.RestorePoint && !job.SkipRestorePoint ? 1 : 0)
@@ -461,11 +509,8 @@ internal static class ElevatedJobRunner
         string? currentSid = null;
         try { currentSid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value; } catch { }
         bool foreignSid = IsForeignInitiatorSid(job.InitiatorSid, currentSid);
-        void RecordItem(string id, string status, string? message = null) =>
-            result.Items.Add(new ElevatedItemResult { Id = id, Status = status, Message = message });
-        void ReportStage(string stageId, string state, int current = 0, int total = 0, string? detail = null) =>
-            onStage?.Invoke(new ElevatedStageEvent { StageId = stageId, State = state, Current = current, Total = total, Detail = detail });
         string jobId = Guid.NewGuid().ToString("N");
+        var jobItems = BuildJobItems(job);
         var jobState = new ActiveJobInfo
         {
             JobId = jobId,
@@ -473,17 +518,30 @@ internal static class ElevatedJobRunner
             Title = DescribeJobTitle(job),
             CurrentStep = "Запуск…",
             Done = 0,
-            Total = EstimateTotalSteps(job),
+            Total = jobItems.Count > 0 ? jobItems.Count : EstimateTotalSteps(job),
             StartedUtc = DateTime.UtcNow,
-            UpdatedUtc = DateTime.UtcNow
+            UpdatedUtc = DateTime.UtcNow,
+            Items = jobItems
         };
         ActiveJobState.Write(jobState);
+        void SetItemNow(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return;
+            jobState.MarkItemNow(name);
+            ActiveJobState.Write(jobState);
+        }
+        void RecordItem(string id, string status, string? message = null)
+        {
+            result.Items.Add(new ElevatedItemResult { Id = id, Status = status, Message = message });
+            jobState.MarkItemResult(id, status, message);
+            ActiveJobState.Write(jobState);
+        }
+        void ReportStage(string stageId, string state, int current = 0, int total = 0, string? detail = null) =>
+            onStage?.Invoke(new ElevatedStageEvent { StageId = stageId, State = state, Current = current, Total = total, Detail = detail });
         void ReportProgress(string message)
         {
             if (string.IsNullOrWhiteSpace(message)) return;
-            jobState.CurrentStep = message;
-            if (jobState.Done < jobState.Total) jobState.Done++;
-            jobState.UpdatedUtc = DateTime.UtcNow;
+            jobState.UpdateStep(message);
             ActiveJobState.Write(jobState);
             onProgress?.Invoke(message);
         }
@@ -508,6 +566,7 @@ internal static class ElevatedJobRunner
             }
             if (job.RestorePoint && !job.SkipRestorePoint)
             {
+                SetItemNow("Точка восстановления");
                 ReportStage("rp", "Now", 0, 1, RestorePointPolicy.ProgressStepText);
                 ReportProgress(RestorePointPolicy.ProgressStepText);
                 if (!Backup.CreateRestorePoint())
@@ -762,6 +821,7 @@ internal static class ElevatedJobRunner
                         RecordItem(name, "Failed", "Недопустимый пакет winget");
                         continue;
                     }
+                    SetItemNow(name);
                     ReportProgress($"Обновляю {name}…");
                     try
                     {
@@ -792,6 +852,7 @@ internal static class ElevatedJobRunner
                     var app = catalog.FirstOrDefault(a => string.Equals(a.name, name, StringComparison.OrdinalIgnoreCase) ||
                                                           string.Equals(a.winget, name, StringComparison.OrdinalIgnoreCase));
                     if (app == null) { failedInst++; errors.Add(name + ": нет в каталоге"); RecordItem(name, "Failed", "Нет в каталоге"); continue; }
+                    SetItemNow(name);
                     ReportStage("apps", "Now", doneInst, totalInst, app.name);
                     ReportProgress("Устанавливаю " + app.name + "…");
                     try
@@ -816,6 +877,7 @@ internal static class ElevatedJobRunner
                     }
                     var app = catalog.FirstOrDefault(a => string.Equals(a.winget, id, StringComparison.OrdinalIgnoreCase))
                               ?? new AppItem { name = id, winget = id };
+                    SetItemNow(id);
                     ReportStage("apps", "Now", doneInst, totalInst, app.name);
                     ReportProgress("Устанавливаю " + app.name + "…");
                     try
@@ -876,6 +938,7 @@ internal static class ElevatedJobRunner
                                 continue;
                             }
                             if (!TryCloseInstalled(item)) continue;
+                            SetItemNow(item.Name);
                             ReportProgress("Удаляю " + item.Name + "…");
                             var (rok, rmessage) = Uninstall.Remove(item);
                             if (rok) { result.Removed++; RecordItem(item.Name, "Done"); }
@@ -886,6 +949,7 @@ internal static class ElevatedJobRunner
                         if (app != null)
                         {
                             if (!TryCloseCatalog(app)) continue;
+                            SetItemNow(app.name);
                             ReportProgress("Удаляю " + app.name + "…");
                             var (ok, message) = Apps.Uninstall(app);
                             if (ok) { result.Removed++; RecordItem(app.name, "Done"); }
@@ -992,6 +1056,7 @@ internal static class ElevatedJobRunner
                     else
                     {
                         ReportProgress("Устанавливаю обновления Windows…");
+                    SetItemNow("Обновления Windows");
                         var (count, reboot, error) = WinUpdate.InstallAll(p =>
                         {
                             string stage = p.Stage switch
@@ -1145,6 +1210,7 @@ internal static class ElevatedJobRunner
                     var t = all.FirstOrDefault(x => x.Id == id);
                     if (t == null) { failedTweaks++; errors.Add(id + ": неизвестная настройка"); RecordItem(id, "Failed", "Неизвестная настройка"); continue; }
                     ReportStage("opt", "Now", doneTweaks, totalTweaks, t.Name);
+                    SetItemNow(id);
                     ReportProgress("Применяю: " + t.Name + "…");
                     try
                     {
@@ -1159,6 +1225,7 @@ internal static class ElevatedJobRunner
                     if (ct.IsCancellationRequested) { RecordItem(id, "Skipped", "Остановлено пользователем"); continue; }
                     var t = all.FirstOrDefault(x => x.Id == id);
                     if (t == null) { failedTweaks++; errors.Add(id + ": неизвестная настройка"); RecordItem(id, "Failed", "Неизвестная настройка"); continue; }
+                    SetItemNow(id);
                     ReportProgress("Отменяю: " + t.Name + "…");
                     var (ok, message) = Backup.RevertTweak(t, c!);
                     if (ok) RecordItem(id, "Done");
@@ -1182,6 +1249,7 @@ internal static class ElevatedJobRunner
                     RecordItem(target.Name, "Skipped", msg);
                     continue;
                 }
+                SetItemNow(id);
                 ReportProgress("Очищаю: " + target.Name + "…");
                 try
                 {

@@ -128,13 +128,13 @@ public partial class MainWindow
         var info = _update;
         if (info == null || _updInstalling) return;
         if (!Updater.CanSelfUpdate(Environment.ProcessPath)) { Warn(Updater.ManualUpdateMessage); return; }
-        if (_busy) { SetStatus("Merno ещё занят. Подождите и нажмите «Обновить» снова"); return; }
+        if (HasPendingOrActiveTasks) { SetStatus("Сначала дождитесь завершения текущих и отложенных задач"); return; }
         if (BlockedByWinInstall("Обновите Merno")) return;   // установка Merno закрывает программу без вопроса
         if (!Elevation.Ensure("Обновить Merno")) return;
         string mb = (info.Size / 1048576.0).ToString("0.#");
         if (!Ask($"Скачать версию {info.Version} ({mb} МБ) и перезапустить Merno?",
                  "Обновление Merno", MessageBoxImage.Question, "Обновить", "Не сейчас")) return;
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (HasPendingOrActiveTasks) { SetStatus("Сначала дождитесь завершения текущих и отложенных задач"); return; }
         if (BlockedByWinInstall("Обновите Merno")) return;   // пока висел вопрос, могли начать установку
 
         _updInstalling = true;

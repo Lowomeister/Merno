@@ -1312,7 +1312,6 @@
                         <Border x:Name="bg" CornerRadius="6" Margin="0,8" Background="Transparent" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                             <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
                         </Border>
-                        <Border x:Name="bar" Height="2" VerticalAlignment="Bottom" Margin="6,0" CornerRadius="1" Background="Transparent" SnapsToDevicePixels="True"/>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -1322,7 +1321,6 @@
                         <Trigger Property="IsChecked" Value="True">
                             <Setter Property="Foreground" Value="{StaticResource Text}"/>
                             <Setter Property="FontWeight" Value="SemiBold"/>
-                            <Setter TargetName="bar" Property="Background" Value="{StaticResource Accent}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

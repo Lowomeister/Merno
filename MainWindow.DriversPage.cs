@@ -830,9 +830,8 @@ public partial class MainWindow
                 VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = $"Удалить пакет {drv.Inf}"
             };
-            del.Click += (_, _) => Fire(async () =>
+            del.Click += (_, _) => EnqueueOrRun($"Удаление драйвера {drv.Device}", async () =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
                 if (BlockedByWinInstall("Удалите драйвер")) return;
                 bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverRemove);
                 if (!MernoDialog($"Удалить драйвер «{drv.Device}» ({drv.Provider} {drv.Version})?\n\n" +

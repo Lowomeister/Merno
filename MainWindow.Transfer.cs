@@ -58,7 +58,7 @@ public partial class MainWindow
 
     private async Task ExportTransferAsync()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun("Сохранение настроек в файл", ExportTransferAsync, "transfer:export"); return; }
         var dlg = new Microsoft.Win32.SaveFileDialog { Filter = Transfer.Filter, FileName = $"Перенос настроек Merno {DateTime.Now:dd.MM.yyyy}.merno" };
         if (dlg.ShowDialog(this) != true) return;
         TransferData? d = null; string? err = null;
@@ -77,7 +77,7 @@ public partial class MainWindow
 
     private async Task ImportTransferAsync()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun("Загрузка настроек из файла", ImportTransferAsync, "transfer:import"); return; }
         if (_ctx.S == null) { SetStatus("Подождите пару секунд, Merno ещё загружается"); return; }
         var dlg = new Microsoft.Win32.OpenFileDialog { Filter = Transfer.Filter };
         if (dlg.ShowDialog(this) != true) return;

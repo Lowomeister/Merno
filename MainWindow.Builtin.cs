@@ -182,9 +182,8 @@ public partial class MainWindow
             var wdp = new DockPanel();
             var restoreBtn = new Button { Content = "Восстановить Microsoft Store", Style = (Style)FindResource("Primary"), VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(restoreBtn, Dock.Right);
-            restoreBtn.Click += (_, _) => Fire(async () =>
+            restoreBtn.Click += (_, _) => EnqueueOrRun("Восстановление Microsoft Store", async () =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
                 if (BlockedByWinInstall("Восстановите Microsoft Store")) return;
                 restoreBtn.IsEnabled = false; restoreBtn.Content = "Восстанавливаю…";
                 bool ok = false;
@@ -298,9 +297,8 @@ public partial class MainWindow
                 else if (item.StoreApp != null && !string.IsNullOrWhiteSpace(item.StoreApp.winget))
                 {
                     var ret = new Button { Content = "Вернуть", Style = (Style)FindResource("Outline"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-                    ret.Click += (_, _) => Fire(async () =>
+                    ret.Click += (_, _) => EnqueueOrRun($"Возврат «{item.Name}»", async () =>
                     {
-                        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
                         if (BlockedByWinInstall("Установите приложение")) return;
                         ret.IsEnabled = false; ret.Content = "Возвращаю…";
                         bool ok = false; string? msg = null;
@@ -435,7 +433,7 @@ public partial class MainWindow
 
     private async Task RemoveBuiltinAsync(List<BuiltinApp> items)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление встроенных ({items.Count})", () => RemoveBuiltinAsync(items), "builtin:remove:" + string.Join(",", items.Select(x => x.Name))); return; }
         if (BlockedByWinInstall("Удалите приложение")) return;
         if (items == null || items.Count == 0) return;
         var danger = items.Where(b => b.Danger != null).ToList();
@@ -494,7 +492,7 @@ public partial class MainWindow
     /// Штатный путь Apps.Uninstall умеет и обычные, и защищённые пакеты (например, Калькулятор), не подменяя их встроенными.</summary>
     private async Task RemoveStoreAppAsync(AppItem app, string name)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление «{name}»", () => RemoveStoreAppAsync(app, name), $"store:remove:{app.name}"); return; }
         if (BlockedByWinInstall("Удалите приложение")) return;
         if (!Ask($"Удалить «{name}»?\n\nВернуть приложение можно в «Программы» → «Приложения Windows».", "Удаление приложения", MessageBoxImage.Warning, "Удалить")) return;
         if (!App.IsAdmin)
@@ -524,7 +522,7 @@ public partial class MainWindow
     /// что приложение действительно появилось. Раньше такие строки показывали «Удалено» без единой кнопки.</summary>
     private async Task RestoreBuiltinAsync(BuiltinApp builtin, Button ret)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun($"Возврат «{builtin.Name}»", () => RestoreBuiltinAsync(builtin, ret), $"builtin:restore:{builtin.Name}"); return; }
         string? id = builtin.RestoreWingetId;
         if (string.IsNullOrWhiteSpace(id)) return;
         if (BlockedByWinInstall("Установите приложение")) return;

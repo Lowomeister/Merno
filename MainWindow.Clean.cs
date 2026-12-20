@@ -66,6 +66,7 @@ public partial class MainWindow
     private bool _diskAnalyzeIncludeTiny;
     private DiskAnalyzeLimitMode _diskAnalyzeLimit = DiskAnalyzeLimitMode.Top10;
     private long _cleanFoundTotalBytes;
+    private long _cleanSelectedTotalBytes;
     private bool _cleanAnyMeasured;
     private long _windowsFolderBytes;
     private bool _windowsMeasureStarted;
@@ -76,6 +77,26 @@ public partial class MainWindow
     private CancellationTokenSource? _driveBreakdownCts;
     private CancellationTokenSource? _windowsMeasureCts;
     private System.Windows.Threading.DispatcherTimer? _cleanRecheckTimer;
+    // Animation state for PageClean (stacked bar, clean button counter, post-clean card highlight).
+    private bool _cleanAnimHooked;
+    private bool _barInitialized;
+    private bool _barAnimActive;
+    private double _barCurWin, _barCurApps, _barCurData, _barCurClean, _barCurFree = 1.0;
+    private double _barStartWin, _barStartApps, _barStartData, _barStartClean, _barStartFree = 1.0;
+    private double _barTargetWin, _barTargetApps, _barTargetData, _barTargetClean, _barTargetFree = 1.0;
+    private long _barAnimStartTicks;
+    private double _barAnimDurationMs = 220.0;
+    private long _postCleanBarBoostFreeBytes;
+    private bool _cleanBtnBytesInitialized;
+    private bool _cleanBtnAnimActive;
+    private long _cleanBtnDisplayBytes;
+    private long _cleanBtnStartBytes;
+    private long _cleanBtnTargetBytes;
+    private long _cleanBtnAnimStartTicks;
+    private const double CleanBtnAnimDurationMs = 220.0;
+    private const double DiskBarAnimDurationMs = 220.0;
+    private const double DiskBarPostCleanDurationMs = 380.0;
+    private int _cardPulseGen;
     private StackPanel? _diskAnalyzeLimitBox;
     private Button? _btnDiskLimit10, _btnDiskLimit30, _btnDiskLimitAll;
     private Border? _diskBreadcrumbBar;
@@ -98,7 +119,18 @@ public partial class MainWindow
         BtnPresetNone.Click += (_, _) => ApplyCleanPreset(_ => false);
         BtnDiskOptimize.Click += (_, _) =>
         {
-            if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+            if (_busy || _externalJobActive)
+            {
+                EnqueueOrRun("Оптимизация дисков", () => RunToolAsync("disks", "Оптимизирую диски…", async () =>
+                {
+                    (bool Ok, string Message) res = (false, "");
+                    bool ran = await Busy("Оптимизирую диски…", () => res = Tools.OptimizeDisks());
+                    if (!ran) return;
+                    if (!res.Ok) { Warn(res.Message); SetStatus(res.Message); }
+                    else SetStatus(res.Message);
+                }), "clean:disks");
+                return;
+            }
             if (!MernoDialog(
                 "Windows выберет подходящий способ для каждого встроенного диска: на SSD выполнит TRIM, на HDD упорядочит файлы.\n\n" +
                 "Флешки и внешние диски не трогаются. Файлы не удаляются.\nЗаймёт от пары минут (SSD) до часа (большой HDD).",
@@ -114,7 +146,11 @@ public partial class MainWindow
         };
         BtnDiskWinSxS.Click += (_, _) =>
         {
-            if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+            if (_busy || _externalJobActive)
+            {
+                EnqueueOrRun("Очистка WinSxS (DISM)", () => RunToolAsync("winsxs", "Глубокая очистка WinSxS (DISM)… 5–30 минут", () => Busy("Глубокая очистка WinSxS (DISM)…", () => Cleaner.CleanWinSxS())), "clean:winsxs");
+                return;
+            }
             if (BlockedByWinInstall("Очистите WinSxS")) return;
             if (!MernoDialog(
                 "Глубокая очистка хранилища компонентов Windows (DISM /StartComponentCleanup) удалит старые копии файлов после обновлений Windows.\n\n" +
@@ -143,10 +179,208 @@ public partial class MainWindow
 
     private void CancelCleanBackgroundScans()
     {
+        StopCleanAnimations();
         try { _diskAnalyzeCts?.Cancel(); } catch (ObjectDisposedException) { }
         CancelDiskDrillScan();
         try { _driveBreakdownCts?.Cancel(); } catch (ObjectDisposedException) { }
         try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    private bool ShouldAnimateCleanUi() =>
+        _settings.SmoothAnimations &&
+        PageClean.IsVisible &&
+        string.IsNullOrEmpty(ShotDir);
+
+    private static double EaseOutCubic(double t)
+    {
+        double inv = 1.0 - Math.Clamp(t, 0.0, 1.0);
+        return 1.0 - inv * inv * inv;
+    }
+
+    private void EnsureCleanAnimHook()
+    {
+        if (_cleanAnimHooked) return;
+        _cleanAnimHooked = true;
+        CompositionTarget.Rendering += OnCleanAnimRendering;
+    }
+
+    private void DetachCleanAnimHookIfIdle()
+    {
+        if (!_cleanAnimHooked || _barAnimActive || _cleanBtnAnimActive) return;
+        _cleanAnimHooked = false;
+        CompositionTarget.Rendering -= OnCleanAnimRendering;
+    }
+
+    private void StopCleanBtnAnimation()
+    {
+        _cleanBtnAnimActive = false;
+        DetachCleanAnimHookIfIdle();
+    }
+
+    private void StopCleanAnimations()
+    {
+        _barAnimActive = false;
+        _cleanBtnAnimActive = false;
+        _postCleanBarBoostFreeBytes = 0;
+        if (_cleanAnimHooked)
+        {
+            _cleanAnimHooked = false;
+            CompositionTarget.Rendering -= OnCleanAnimRendering;
+        }
+        _cardPulseGen++;
+        DiskStorageCard.BorderBrush = B("Line");
+    }
+
+    private void OnCleanAnimRendering(object? sender, EventArgs e)
+    {
+        if (!ShouldAnimateCleanUi())
+        {
+            if (_barAnimActive)
+            {
+                _barAnimActive = false;
+                _barCurWin = _barTargetWin;
+                _barCurApps = _barTargetApps;
+                _barCurData = _barTargetData;
+                _barCurClean = _barTargetClean;
+                _barCurFree = _barTargetFree;
+                ApplyBarShares(_barCurWin, _barCurApps, _barCurData, _barCurClean, _barCurFree, keepVisibleForTransition: false);
+            }
+            if (_cleanBtnAnimActive)
+            {
+                _cleanBtnAnimActive = false;
+                _cleanBtnDisplayBytes = _cleanBtnTargetBytes;
+                if (!_cleaning)
+                    BtnClean.Content = _cleanBtnTargetBytes > 0 ? $"Очистить {Sh.Size(_cleanBtnTargetBytes)}" : "Очистить";
+            }
+            DetachCleanAnimHookIfIdle();
+            return;
+        }
+
+        long nowTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        double ticksToMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+
+        if (_barAnimActive)
+        {
+            double t = (nowTicks - _barAnimStartTicks) * ticksToMs / Math.Max(1.0, _barAnimDurationMs);
+            if (t >= 1.0)
+            {
+                _barAnimActive = false;
+                _barCurWin = _barTargetWin;
+                _barCurApps = _barTargetApps;
+                _barCurData = _barTargetData;
+                _barCurClean = _barTargetClean;
+                _barCurFree = _barTargetFree;
+                ApplyBarShares(_barCurWin, _barCurApps, _barCurData, _barCurClean, _barCurFree, keepVisibleForTransition: false);
+            }
+            else
+            {
+                double k = EaseOutCubic(t);
+                _barCurWin = _barStartWin + (_barTargetWin - _barStartWin) * k;
+                _barCurApps = _barStartApps + (_barTargetApps - _barStartApps) * k;
+                _barCurData = _barStartData + (_barTargetData - _barStartData) * k;
+                _barCurClean = _barStartClean + (_barTargetClean - _barStartClean) * k;
+                _barCurFree = _barStartFree + (_barTargetFree - _barStartFree) * k;
+                ApplyBarShares(_barCurWin, _barCurApps, _barCurData, _barCurClean, _barCurFree, keepVisibleForTransition: true);
+            }
+        }
+
+        if (_cleanBtnAnimActive)
+        {
+            if (_cleaning)
+            {
+                _cleanBtnAnimActive = false;
+            }
+            else
+            {
+                double t = (nowTicks - _cleanBtnAnimStartTicks) * ticksToMs / CleanBtnAnimDurationMs;
+                if (t >= 1.0)
+                {
+                    _cleanBtnAnimActive = false;
+                    _cleanBtnDisplayBytes = _cleanBtnTargetBytes;
+                    BtnClean.Content = _cleanBtnTargetBytes > 0 ? $"Очистить {Sh.Size(_cleanBtnTargetBytes)}" : "Очистить";
+                }
+                else
+                {
+                    double k = EaseOutCubic(t);
+                    long v = (long)Math.Round(_cleanBtnStartBytes + (_cleanBtnTargetBytes - _cleanBtnStartBytes) * k);
+                    _cleanBtnDisplayBytes = Math.Max(0, v);
+                    BtnClean.Content = _cleanBtnDisplayBytes > 0 ? $"Очистить {Sh.Size(_cleanBtnDisplayBytes)}" : "Очистить";
+                }
+            }
+        }
+
+        DetachCleanAnimHookIfIdle();
+    }
+
+    private void ApplyBarShares(double winShare, double appsShare, double dataShare, double cleanShare, double freeShare, bool keepVisibleForTransition)
+    {
+        DiskSegWinCol.Width = new GridLength(Math.Max(0, winShare), GridUnitType.Star);
+        DiskSegAppsCol.Width = new GridLength(Math.Max(0, appsShare), GridUnitType.Star);
+        DiskSegDataCol.Width = new GridLength(Math.Max(0, dataShare), GridUnitType.Star);
+        DiskSegCleanCol.Width = new GridLength(Math.Max(0, cleanShare), GridUnitType.Star);
+        DiskSegFreeCol.Width = new GridLength(Math.Max(0.0001, freeShare), GridUnitType.Star);
+
+        const double visThreshold = 0.0005;
+        bool firstSeg = true;
+        foreach (var (seg, visible) in new[]
+        {
+            (DiskSegWin, winShare > visThreshold || (keepVisibleForTransition && _barTargetWin > 0)),
+            (DiskSegApps, appsShare > visThreshold || (keepVisibleForTransition && _barTargetApps > 0)),
+            (DiskSegData, dataShare > visThreshold || (keepVisibleForTransition && _barTargetData > 0)),
+            (DiskSegClean, cleanShare > visThreshold || (keepVisibleForTransition && _barTargetClean > 0))
+        })
+        {
+            seg.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (visible)
+            {
+                seg.CornerRadius = firstSeg ? new CornerRadius(4, 0, 0, 4) : new CornerRadius(0);
+                firstSeg = false;
+            }
+        }
+    }
+
+    private void UpdateCleanButtonContent(long targetBytes, bool animate)
+    {
+        targetBytes = Math.Max(0, targetBytes);
+        if (!animate || !ShouldAnimateCleanUi() || !_cleanBtnBytesInitialized || _cleanBtnDisplayBytes == targetBytes)
+        {
+            _cleanBtnAnimActive = false;
+            _cleanBtnBytesInitialized = true;
+            _cleanBtnDisplayBytes = targetBytes;
+            _cleanBtnTargetBytes = targetBytes;
+            BtnClean.Content = targetBytes > 0 ? $"Очистить {Sh.Size(targetBytes)}" : "Очистить";
+            DetachCleanAnimHookIfIdle();
+            return;
+        }
+
+        _cleanBtnStartBytes = _cleanBtnDisplayBytes;
+        _cleanBtnTargetBytes = targetBytes;
+        _cleanBtnAnimStartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+        _cleanBtnAnimActive = true;
+        EnsureCleanAnimHook();
+    }
+
+    private void PulseDiskStorageCardAccent()
+    {
+        if (!ShouldAnimateCleanUi()) return;
+        if (B("Line") is not SolidColorBrush lineBrush || B("Accent") is not SolidColorBrush accentBrush) return;
+
+        int gen = ++_cardPulseGen;
+        Color baseColor = lineBrush.Color;
+        Color accentColor = accentBrush.Color;
+        var brush = new SolidColorBrush(baseColor);
+        DiskStorageCard.BorderBrush = brush;
+
+        var anim = new ColorAnimationUsingKeyFrames { Duration = TimeSpan.FromMilliseconds(720) };
+        anim.KeyFrames.Add(new EasingColorKeyFrame(baseColor, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        anim.KeyFrames.Add(new EasingColorKeyFrame(accentColor, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(130)), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        anim.KeyFrames.Add(new EasingColorKeyFrame(baseColor, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(720)), new CubicEase { EasingMode = EasingMode.EaseInOut }));
+        anim.Completed += (_, _) =>
+        {
+            if (gen == _cardPulseGen)
+                DiskStorageCard.BorderBrush = B("Line");
+        };
+        brush.BeginAnimation(SolidColorBrush.ColorProperty, anim);
     }
 
     private void ApplyDiskWorkbenchLayout(double width)
@@ -1498,7 +1732,7 @@ public partial class MainWindow
             {
                 foreach (var c in _clean) SetCleanSize(c);
                 HighlightBiggestClean();
-                UpdateCleanSummary();
+                UpdateCleanSummary(allowAnimation: false);
             }
         }
         Fire(UpdateCleanDiskAsync, "Диск");
@@ -1531,7 +1765,7 @@ public partial class MainWindow
         var cts = new CancellationTokenSource();
         _driveBreakdownCts = cts;
         _driveBreakdownMeasuring.Add(root);
-        UpdateStorageBar();
+        UpdateStorageBar(animate: false);
 
         try
         {
@@ -1654,7 +1888,7 @@ public partial class MainWindow
             }
         }
         HighlightBiggestClean();
-        UpdateCleanSummary();
+        UpdateCleanSummary(allowAnimation: false);
     }
 
     private static string CleanName(CleanTarget c) => CleanUi.TryGetValue(c.Id, out var ui) && ui.Name != null ? ui.Name : c.Name;
@@ -1778,7 +2012,7 @@ public partial class MainWindow
     }
 
     /// <summary>Живая сводка: футер левой панели, подсветка активного пресета и сегмент «Можно очистить» в верхней шкале.</summary>
-    private void UpdateCleanSummary()
+    private void UpdateCleanSummary(bool allowAnimation = true, double barDurationMs = DiskBarAnimDurationMs)
     {
         int sel = 0;
         long sum = 0, foundSum = 0;
@@ -1800,6 +2034,7 @@ public partial class MainWindow
         }
 
         _cleanFoundTotalBytes = foundSum;
+        _cleanSelectedTotalBytes = anySel && sum > 0 ? sum : 0;
         _cleanAnyMeasured = anyFound;
 
         string selText = sel == 0
@@ -1822,10 +2057,13 @@ public partial class MainWindow
             CleanLogLink.Visibility = Visibility.Collapsed;
         }
         CleanCount.Text = sel == 0 ? "НИЧЕГО НЕ ВЫБРАНО" : $"ВЫБРАНО {sel} ИЗ {_cleanChecks.Count}";
-        if (!_cleaning) BtnClean.Content = anySel && sum > 0 ? $"Очистить {Sh.Size(sum)}" : "Очистить";
+        if (_cleaning)
+            StopCleanBtnAnimation();
+        else
+            UpdateCleanButtonContent(_cleanSelectedTotalBytes, allowAnimation);
         SetOwn(BtnClean, sel > 0);
 
-        UpdateStorageBar();
+        UpdateStorageBar(animate: allowAnimation, durationMs: barDurationMs);
     }
 
     /// <summary>Асинхронно обновить список локальных дисков (вне UI-потока), вкладки в верхней карточке и шкалу.</summary>
@@ -1841,9 +2079,10 @@ public partial class MainWindow
             if (gen != _cleanDiskGen) return;
 
             _fixedDrives = drives;
+            _postCleanBarBoostFreeBytes = 0;
             RebuildDiskDriveTabs(_fixedDrives, sysRoot);
             UpdateDiskAnalyzeHeader();
-            UpdateStorageBar();
+            UpdateStorageBar(animate: true);
         }
         catch (Exception ex) { Log.Skip("Диск: " + ex.Message); }
     }
@@ -1907,7 +2146,7 @@ public partial class MainWindow
         }
     }
 
-    private void UpdateStorageBar()
+    private void UpdateStorageBar(bool animate = true, double durationMs = DiskBarAnimDurationMs)
     {
         if (_fixedDrives.Count == 0) return;
         string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
@@ -1916,7 +2155,10 @@ public partial class MainWindow
             ?? _fixedDrives[0];
 
         long total = Math.Max(1, drive.TotalSize);
-        long free = Math.Clamp(drive.AvailableFreeSpace, 0, total);
+        long freeRaw = Math.Clamp(drive.AvailableFreeSpace, 0, total);
+        long free = _postCleanBarBoostFreeBytes > 0
+            ? Math.Clamp(freeRaw + _postCleanBarBoostFreeBytes, 0, total)
+            : freeRaw;
         long used = Math.Max(0, total - free);
         bool isSys = string.Equals(NormalizeDriveRoot(drive.Name), sysRoot, StringComparison.OrdinalIgnoreCase);
         bool low = free < total / 10;
@@ -1933,7 +2175,7 @@ public partial class MainWindow
 
         if (isSys)
         {
-            cleanable = Math.Min(used, _cleanFoundTotalBytes);
+            cleanable = Math.Min(used, _cleanSelectedTotalBytes);
             winBytes = _windowsFolderBytes > 0
                 ? Math.Min(_windowsFolderBytes, Math.Max(0, used - cleanable))
                 : 0;
@@ -1969,28 +2211,48 @@ public partial class MainWindow
             else if (freeShare > boost + 0.01) freeShare -= boost;
         }
 
-        DiskSegWinCol.Width = new GridLength(Math.Max(0, winShare), GridUnitType.Star);
-        DiskSegAppsCol.Width = new GridLength(Math.Max(0, appsShare), GridUnitType.Star);
-        DiskSegDataCol.Width = new GridLength(Math.Max(0, dataShare), GridUnitType.Star);
-        DiskSegCleanCol.Width = new GridLength(Math.Max(0, cleanShare), GridUnitType.Star);
-        DiskSegFreeCol.Width = new GridLength(Math.Max(0.0001, freeShare), GridUnitType.Star);
+        double targetWin = Math.Max(0, winShare);
+        double targetApps = Math.Max(0, appsShare);
+        double targetData = Math.Max(0, dataShare);
+        double targetClean = Math.Max(0, cleanShare);
+        double targetFree = Math.Max(0.0001, freeShare);
 
-        // Аккуратные скругления крайних видимых сегментов
-        bool firstSeg = true;
-        foreach (var (seg, visible) in new[]
+        bool changed =
+            Math.Abs(_barCurWin - targetWin) > 0.0002 ||
+            Math.Abs(_barCurApps - targetApps) > 0.0002 ||
+            Math.Abs(_barCurData - targetData) > 0.0002 ||
+            Math.Abs(_barCurClean - targetClean) > 0.0002 ||
+            Math.Abs(_barCurFree - targetFree) > 0.0002;
+
+        if (!_barInitialized || !animate || !ShouldAnimateCleanUi() || !changed)
         {
-            (DiskSegWin, winShare > 0),
-            (DiskSegApps, appsShare > 0),
-            (DiskSegData, dataShare > 0),
-            (DiskSegClean, cleanShare > 0)
-        })
+            _barInitialized = true;
+            _barAnimActive = false;
+            _barCurWin = _barTargetWin = targetWin;
+            _barCurApps = _barTargetApps = targetApps;
+            _barCurData = _barTargetData = targetData;
+            _barCurClean = _barTargetClean = targetClean;
+            _barCurFree = _barTargetFree = targetFree;
+            ApplyBarShares(targetWin, targetApps, targetData, targetClean, targetFree, keepVisibleForTransition: false);
+            DetachCleanAnimHookIfIdle();
+        }
+        else
         {
-            seg.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-            if (visible)
-            {
-                seg.CornerRadius = firstSeg ? new CornerRadius(4, 0, 0, 4) : new CornerRadius(0);
-                firstSeg = false;
-            }
+            _barStartWin = _barCurWin;
+            _barStartApps = _barCurApps;
+            _barStartData = _barCurData;
+            _barStartClean = _barCurClean;
+            _barStartFree = _barCurFree;
+            _barTargetWin = targetWin;
+            _barTargetApps = targetApps;
+            _barTargetData = targetData;
+            _barTargetClean = targetClean;
+            _barTargetFree = targetFree;
+            _barAnimDurationMs = Math.Max(60.0, durationMs);
+            _barAnimStartTicks = System.Diagnostics.Stopwatch.GetTimestamp();
+            _barAnimActive = true;
+            ApplyBarShares(_barCurWin, _barCurApps, _barCurData, _barCurClean, _barCurFree, keepVisibleForTransition: true);
+            EnsureCleanAnimHook();
         }
 
         DiskBarLegend.Children.Clear();
@@ -2007,7 +2269,7 @@ public partial class MainWindow
             }
 
             string cleanText = _cleanAnyMeasured && (_cleanFoundTotalBytes > 0 || !_cleanMeasuring)
-                ? Sh.Size(_cleanFoundTotalBytes)
+                ? Sh.Size(cleanable)
                 : (_cleanMeasuring ? "считаю…" : "0 КБ");
             DiskBarLegend.Children.Add(LegendItem(B("Warn"), 1.0, false, $"Можно очистить · {cleanText}"));
         }
@@ -2072,7 +2334,7 @@ public partial class MainWindow
         _cleanMeasuring = true;
         if (force) foreach (var c in todo) c.Size = -2;
         foreach (var c in todo) if (c.Size == -2) SetCleanSize(c);
-        UpdateCleanSummary();
+        UpdateCleanSummary(allowAnimation: false);
         try
         {
             using var sem = new SemaphoreSlim(Math.Min(4, Math.Max(1, Environment.ProcessorCount)));
@@ -2087,7 +2349,7 @@ public partial class MainWindow
                     cc.Size = size; _cleanMeasuredAt[cc.Id] = DateTime.Now;
                     SetCleanSize(cc);
                     HighlightBiggestClean();
-                    UpdateCleanSummary();
+                    UpdateCleanSummary(allowAnimation: false);
                 }
                 finally
                 {
@@ -2225,7 +2487,7 @@ public partial class MainWindow
         int failedCount = 0, skippedCount = 0;
         var summary = new List<(string Name, long Freed)>();
         _cleaning = true;
-        UpdateCleanSummary();
+        UpdateCleanSummary(allowAnimation: false);
         bool started;
         QueueStart("Очистка", sel.Select(c => c.Name));
         try
@@ -2274,7 +2536,7 @@ public partial class MainWindow
             }, adminRequired: needsAdmin);
         }
         finally { _cleaning = false; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
-        if (!started) { foreach (var c in _clean) SetCleanSize(c); HighlightBiggestClean(); UpdateCleanSummary(); return; }
+        if (!started) { foreach (var c in _clean) SetCleanSize(c); HighlightBiggestClean(); UpdateCleanSummary(allowAnimation: false); return; }
         var top = summary.Where(x => x.Freed > 0).OrderByDescending(x => x.Freed).Select(x => $"{x.Name}: {Sh.Size(x.Freed)}").ToList();
         string prefix = failedCount > 0
             ? $"Очистка завершена с ошибками ({failedCount})."
@@ -2319,7 +2581,11 @@ public partial class MainWindow
         string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
         if (!onlyRecycle)
             _driveBreakdownCache.Remove(sysRoot);
-        UpdateCleanSummary();
+        if (freed > 0)
+            _postCleanBarBoostFreeBytes = freed;
+        UpdateCleanSummary(allowAnimation: true, barDurationMs: DiskBarPostCleanDurationMs);
+        if (freed > 0)
+            PulseDiskStorageCardAccent();
         Fire(UpdateCleanDiskAsync, "Диск");
         if (!onlyRecycle && string.Equals(NormalizeDriveRoot(_selectedAnalyzeDrive), sysRoot, StringComparison.OrdinalIgnoreCase))
             EnsureDriveBreakdownMeasured(_selectedAnalyzeDrive);

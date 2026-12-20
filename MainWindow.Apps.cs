@@ -271,7 +271,7 @@ public partial class MainWindow
         if (_searchBox == null) { SetStatus("Подождите, список ещё загружается"); return; }
         if (q.Length == 0) { _searchBox.Children.Clear(); return; }   // пустой запрос + «Найти» = скрыть результаты
         if (q.Length < 2) { SetStatus("Введите хотя бы две буквы"); return; }
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun($"Поиск: {q}", () => SearchAppsAsync(CancellationToken.None), $"apps:search:{q}"); return; }
         int sgen = ++_appsSearchGen;
         _searchBox.Children.Clear();
         var head = new DockPanel { Margin = new Thickness(0, 22, 0, 2) };
@@ -387,9 +387,8 @@ public partial class MainWindow
             var btn = new Button { Content = state == WingetSetup.State.Old ? "Обновить установщик программ" : "Включить установку программ", Style = (Style)FindResource("Primary"),
                                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
             DockPanel.SetDock(btn, Dock.Right);
-            btn.Click += (_, _) => Fire(async () =>
+            btn.Click += (_, _) => EnqueueOrRun("Включение установки программ", async () =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
                 if (!App.IsAdmin)
                 {
                     var jr = await RunElevatedJobAsync(new ElevatedJob { InstallWinget = true }, "Готовлю установку программ…");
@@ -779,7 +778,7 @@ public partial class MainWindow
 
     private async Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun($"Обновление программ ({list.Count})", () => RunUpgradesAsync(list), "apps:upgrades"); return; }
         if (BlockedByWinInstall("Обновите программы")) return;
         if (list.Count == 0) return;
         if (list.Count > 1 && !Ask($"Обновить программы ({list.Count})?\n\nЗапущенные программы лучше закрыть. Займёт несколько минут.", "Merno", MessageBoxImage.Question, "Обновить")) return;
@@ -1132,9 +1131,8 @@ public partial class MainWindow
         if (showUninstall && isInst)
         {   // «Программы»: установлена — «Удалить», нет — «Установить» (после действия строка перерисовывается)
             var del = new Button { Content = "Удалить", Style = (Style)FindResource("ActionRemove"), MinWidth = actionBtnMinWidth, VerticalAlignment = VerticalAlignment.Center };
-            del.Click += async (_, _) =>
+            del.Click += (_, _) => EnqueueOrRun($"Удаление {a.name}", async () =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
                 if (BlockedByWinInstall("Удалите программу")) return;
                 if (!Ask($"Удалить «{a.name}» с компьютера?\n\nMerno попробует сделать это без окон и подтверждений. Если программа требует подтверждения, откроется её окно.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
                 if (!await ConfirmCloseRunningAsync(a)) return;
@@ -1173,7 +1171,7 @@ public partial class MainWindow
                 var swapped = AppRow(a, failed, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
                 if (!card) swapped.BorderThickness = row.BorderThickness;
                 SwapRow(row, swapped);
-            };
+            }, $"apps:uninstall:{a.name}");
             btns.Children.Add(del);
         }
         bool hasMore = false;
@@ -1345,7 +1343,11 @@ public partial class MainWindow
 
     private async Task<bool> RunSingleAppInstallAsync(AppItem a, Button? triggerBtn, string restoreLabel, HashSet<string>? selectableSet = null, bool canAuto = true)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return false; }
+        if (_busy || _externalJobActive)
+        {
+            EnqueueOrRun($"Установка {a.name}", () => RunSingleAppInstallAsync(a, triggerBtn, restoreLabel, selectableSet, canAuto), $"apps:install:{a.winget ?? a.name}");
+            return false;
+        }
         if (BlockedByWinInstall("Установите программу")) return false;
         if (!App.IsAdmin)
         {

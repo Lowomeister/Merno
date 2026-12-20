@@ -440,17 +440,30 @@ public partial class MainWindow
                                             Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0) });
             dp.Children.Add(sw); dp.Children.Add(sp); row.Child = dp;
             bool guard = false;
-            async void Apply(bool on)
+            void RevertSwitch(bool on) { guard = true; sw.IsChecked = !on; guard = false; }
+            async Task ApplyAsync(bool on)
             {
-                if (guard) return;
-                if (_busy) { guard = true; sw.IsChecked = !on; guard = false; SetStatus("Подождите, Merno ещё занят"); return; }
                 try
                 {
                     if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }, adminRequired: false))
-                    { guard = true; sw.IsChecked = !on; guard = false; return; }
+                    { RevertSwitch(on); return; }
                     SetStatus(on ? "Меню правой кнопки как в Windows 10 включено" : "Меню Windows 11 включено");
                 }
                 catch (Exception ex) { Log.Warn("Вид меню: " + ex.Message); }
+            }
+            void Apply(bool on)
+            {
+                if (guard) return;
+                if (_busy || _externalJobActive)
+                {
+                    EnqueueOrRun(
+                        on ? "Классическое меню (Windows 10)" : "Меню Windows 11",
+                        () => ApplyAsync(on),
+                        "menu:classic",
+                        onCancel: () => RevertSwitch(on));
+                    return;
+                }
+                Fire(() => ApplyAsync(on), "Вид меню");
             }
             sw.Checked += (_, _) => Apply(true); sw.Unchecked += (_, _) => Apply(false);
             QuickAdvList.Children.Add(row);

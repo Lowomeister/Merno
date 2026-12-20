@@ -84,9 +84,8 @@ public partial class MainWindow
             var dp = new DockPanel();
             var btn = new Button { Content = "Установить Microsoft Store", Style = (Style)FindResource(wg ? "Primary" : "Outline"), VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(btn, Dock.Right);
-            btn.Click += (_, _) => Fire(async () =>
+            btn.Click += (_, _) => EnqueueOrRun("Установка Microsoft Store", async () =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
                 if (BlockedByWinInstall("Установите Microsoft Store")) return;
                 if (!App.IsAdmin)
                 {

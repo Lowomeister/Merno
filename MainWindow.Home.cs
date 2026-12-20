@@ -4,6 +4,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Merno.Core;
 
 namespace Merno;
@@ -11,10 +12,152 @@ namespace Merno;
 // Главная: проверка, оптимизация, советы, «О компьютере», последние действия
 public partial class MainWindow
 {
-    private void AddResult(string glyph, Brush color, string title, string text, string? page = null, string? target = null, Button? action = null, Action? go = null)
+    private bool _homeScanning;
+    private bool _homeAnimHooked;
+    private int _homeAdviceAnimGen;
+    private readonly List<(string Key, DockPanel Row, Border? Divider)> _adviceRows = new();
+
+    private bool HomeAnimationsEnabled => _settings.SmoothAnimations;
+
+    private void EnsureHomeAnimHooks()
     {
+        if (_homeAnimHooked || PageHome == null) return;
+        _homeAnimHooked = true;
+        PageHome.IsVisibleChanged += (_, _) =>
+        {
+            if (!PageHome.IsVisible)
+            {
+                StopHomeScanBeam(keepFlag: true);
+                CancelHomeAdviceAnimations();
+            }
+            else if (_homeScanning)
+            {
+                StartHomeScanBeam();
+            }
+        };
+    }
+
+    private void StartHomeScanBeam()
+    {
+        EnsureHomeAnimHooks();
+        StopHomeScanBeam(keepFlag: false);
+        _homeScanning = true;
+        if (!HomeAnimationsEnabled || HomeStatusHeader == null || HomeScanBeam == null || HomeScanLine == null || !PageHome.IsVisible)
+            return;
+
+        Color accent = B("Accent") is SolidColorBrush sb ? sb.Color : Color.FromRgb(0x4F, 0x8C, 0xF7);
+        Color transparent = Color.FromArgb(0, accent.R, accent.G, accent.B);
+        HomeScanBeam.Background = new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(transparent, 0.0),
+                new(Color.FromArgb(34, accent.R, accent.G, accent.B), 0.5),
+                new(transparent, 1.0)
+            },
+            new Point(0, 0.5), new Point(1, 0.5));
+        HomeScanLine.Background = new LinearGradientBrush(
+            new GradientStopCollection
+            {
+                new(transparent, 0.0),
+                new(Color.FromArgb(165, accent.R, accent.G, accent.B), 0.5),
+                new(transparent, 1.0)
+            },
+            new Point(0, 0.5), new Point(1, 0.5));
+
+        const double beamW = 160;
+        double width = HomeStatusHeader.ActualWidth > 0 ? HomeStatusHeader.ActualWidth : 600;
+        HomeScanBeam.Width = beamW;
+        HomeScanLine.Width = beamW;
+        HomeScanBeam.Visibility = Visibility.Visible;
+        HomeScanLine.Visibility = Visibility.Visible;
+
+        var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var sweep = new DoubleAnimation(-beamW, width + 20, TimeSpan.FromMilliseconds(1200))
+        {
+            RepeatBehavior = RepeatBehavior.Forever,
+            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+        };
+
+        HomeScanBeam.BeginAnimation(OpacityProperty, fadeIn, HandoffBehavior.SnapshotAndReplace);
+        HomeScanLine.BeginAnimation(OpacityProperty, fadeIn, HandoffBehavior.SnapshotAndReplace);
+        HomeScanBeamTx.BeginAnimation(TranslateTransform.XProperty, sweep, HandoffBehavior.SnapshotAndReplace);
+        HomeScanLineTx.BeginAnimation(TranslateTransform.XProperty, sweep, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    private void StopHomeScanBeam(bool keepFlag = false)
+    {
+        if (!keepFlag) _homeScanning = false;
+        if (HomeScanBeam != null)
+        {
+            HomeScanBeam.BeginAnimation(OpacityProperty, null);
+            HomeScanBeam.Opacity = 0;
+            HomeScanBeam.Visibility = Visibility.Collapsed;
+        }
+        if (HomeScanLine != null)
+        {
+            HomeScanLine.BeginAnimation(OpacityProperty, null);
+            HomeScanLine.Opacity = 0;
+            HomeScanLine.Visibility = Visibility.Collapsed;
+        }
+        if (HomeScanBeamTx != null)
+        {
+            HomeScanBeamTx.BeginAnimation(TranslateTransform.XProperty, null);
+            HomeScanBeamTx.X = -180;
+        }
+        if (HomeScanLineTx != null)
+        {
+            HomeScanLineTx.BeginAnimation(TranslateTransform.XProperty, null);
+            HomeScanLineTx.X = -180;
+        }
+    }
+
+    private void CancelHomeAdviceAnimations()
+    {
+        ++_homeAdviceAnimGen;
+        if (CheckResults == null) return;
+        CheckResults.BeginAnimation(OpacityProperty, null);
+        CheckResults.Opacity = 1;
+        CheckResults.IsHitTestVisible = true;
+        if (CheckResults.LayoutTransform is ScaleTransform st)
+            st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        CheckResults.LayoutTransform = Transform.Identity;
+
+        foreach (var (_, row, divider) in _adviceRows)
+        {
+            row.BeginAnimation(OpacityProperty, null);
+            row.Opacity = 1;
+            row.IsHitTestVisible = true;
+            if (row.RenderTransform is TranslateTransform tt)
+            {
+                tt.BeginAnimation(TranslateTransform.YProperty, null);
+                tt.Y = 0;
+            }
+            if (row.LayoutTransform is ScaleTransform rst)
+                rst.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            row.LayoutTransform = Transform.Identity;
+
+            if (divider != null)
+            {
+                divider.BeginAnimation(OpacityProperty, null);
+                divider.Opacity = 1;
+                if (divider.LayoutTransform is ScaleTransform dst)
+                    dst.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                divider.LayoutTransform = Transform.Identity;
+            }
+        }
+    }
+
+    private (DockPanel Row, Border? Divider) AddResult(string glyph, Brush color, string title, string text, string? page = null, string? target = null, Button? action = null, Action? go = null, string? key = null)
+    {
+        Border? divider = null;
         if (CheckResults.Children.Count > 0)
-            CheckResults.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 10) });
+        {
+            divider = new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 10) };
+            CheckResults.Children.Add(divider);
+        }
 
         var dp = new DockPanel();
         var ic = new TextBlock
@@ -58,6 +201,8 @@ public partial class MainWindow
             sp.Children.Add(new TextBlock { Text = text, Style = (Style)FindResource("SubText"), FontSize = 12, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap });
         dp.Children.Add(sp);
         CheckResults.Children.Add(dp);
+        if (key != null) _adviceRows.Add((key, dp, divider));
+        return (dp, divider);
     }
 
     private long _adviceJunk, _adviceRecycle;
@@ -65,33 +210,152 @@ public partial class MainWindow
     private List<string> _adviceTodo = new(), _adviceGameTodo = new();
     private List<StartupItem> _adviceStartup = new();
     private int _adviceCleanGeneration;
-    private void RenderCheckAdvice()
+    private HashSet<string> BuildAdviceKeySet()
     {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        if (_adviceTodo.Count > 0) keys.Add("tweaks");
+        if (_adviceGameTodo.Count > 0) keys.Add("gaming");
+        if (AdvicePolicy.SuggestCleanup(_adviceJunk)) keys.Add("cleanup");
+        if (_clean.Any(c => c.Recycle) && AdvicePolicy.SuggestRecycle(_adviceRecycle)) keys.Add("recycle");
+        if (AdvicePolicy.StartupCandidates(_settings, _adviceStartup) > 6) keys.Add("startup");
+        int issueIdx = 0;
+        foreach (var i in AdvicePolicy.VisibleIssues(_settings, _ctx.S?.Issues ?? new()))
+            keys.Add($"issue:{issueIdx++}:{i.Text}");
+        return keys;
+    }
+
+    private void RenderCheckAdvice(bool animate = false)
+    {
+        EnsureHomeAnimHooks();
         RefreshHomeStatusFromCache();
         if (!_homeChecked || _settings.CheckDismissed) return;
+
+        if (!animate && HomeAnimationsEnabled && CheckResults.Visibility == Visibility.Visible && _adviceRows.Count > 0 && PageHome.IsVisible)
+        {
+            var nextKeys = BuildAdviceKeySet();
+            var removed = _adviceRows.Where(r => r.Key != "dismiss" && !nextKeys.Contains(r.Key)).ToList();
+            if (removed.Count > 0)
+            {
+                CollapseAdviceRowsAndRefresh(removed);
+                return;
+            }
+        }
+
+        PopulateCheckAdvice(animate);
+    }
+
+    private void CollapseAdviceRowsAndRefresh(List<(string Key, DockPanel Row, Border? Divider)> removed)
+    {
+        int gen = ++_homeAdviceAnimGen;
+        int remaining = removed.Count;
+        var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(180);
+
+        void AnimateElementCollapse(FrameworkElement el, bool isRow)
+        {
+            el.IsHitTestVisible = false;
+            var st = new ScaleTransform(1, 1);
+            el.LayoutTransform = st;
+            var scaleAnim = new DoubleAnimation(1, 0, dur) { EasingFunction = easeOut };
+            var opAnim = new DoubleAnimation(el.Opacity, 0, dur) { EasingFunction = easeOut };
+            if (isRow)
+            {
+                opAnim.Completed += (_, _) =>
+                {
+                    if (gen != _homeAdviceAnimGen) return;
+                    if (--remaining <= 0)
+                        PopulateCheckAdvice(animate: false);
+                };
+            }
+            st.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim, HandoffBehavior.SnapshotAndReplace);
+            el.BeginAnimation(OpacityProperty, opAnim, HandoffBehavior.SnapshotAndReplace);
+        }
+
+        foreach (var (_, row, divider) in removed)
+        {
+            if (divider != null) AnimateElementCollapse(divider, isRow: false);
+            AnimateElementCollapse(row, isRow: true);
+        }
+    }
+
+    private void PopulateCheckAdvice(bool animate)
+    {
+        int gen = ++_homeAdviceAnimGen;
+        CheckResults.BeginAnimation(OpacityProperty, null);
+        CheckResults.Opacity = 1;
+        CheckResults.IsHitTestVisible = true;
+        CheckResults.LayoutTransform = Transform.Identity;
+
         CheckResults.Children.Clear();
+        _adviceRows.Clear();
         CheckResults.Visibility = Visibility.Visible;
         HomeTipsEmpty.Visibility = Visibility.Collapsed;
         UpdateHomeTipsVisibility();
+
         var todoIds = _adviceTodo; var gameIds = _adviceGameTodo;
         int todo = todoIds.Count, gameTodo = gameIds.Count;
         int startupOn = AdvicePolicy.StartupCandidates(_settings, _adviceStartup);
         if (todo > 0) AddResult("", B("Warn"), $"Можно применить ещё {todo} {Plural(todo, "рекомендуемую настройку", "рекомендуемые настройки", "рекомендуемых настроек")}",
-                                TweakExamples(todoIds) + "«Где исправить» отметит их в «Настройках Windows».", go: () => OpenTweakAdvice(todoIds));
-        if (gameTodo > 0) AddResult("", B("Warn"), $"Для игр можно включить ещё {gameTodo} {Plural(gameTodo, "настройку", "настройки", "настроек")}", "Они делают игры плавнее. " + TweakExamples(gameIds) + "«Где исправить» отметит их в «Настройках Windows».", go: () => OpenTweakAdvice(gameIds));
+                                TweakExamples(todoIds) + "«Где исправить» отметит их в «Настройках Windows».", go: () => OpenTweakAdvice(todoIds), key: "tweaks");
+        if (gameTodo > 0) AddResult("", B("Warn"), $"Для игр можно включить ещё {gameTodo} {Plural(gameTodo, "настройку", "настройки", "настроек")}", "Они делают игры плавнее. " + TweakExamples(gameIds) + "«Где исправить» отметит их в «Настройках Windows».", go: () => OpenTweakAdvice(gameIds), key: "gaming");
         if (AdvicePolicy.SuggestCleanup(_adviceJunk)) AddResult("", B("Warn"), $"Можно очистить: {Sh.Size(_adviceJunk)}",
-            "Оценка объёма временных файлов. Проверьте выбранные категории перед удалением.", "PageClean", "CleanList");
+            "Оценка объёма временных файлов. Проверьте выбранные категории перед удалением.", "PageClean", "CleanList", key: "cleanup");
         var bin = _clean.FirstOrDefault(c => c.Recycle);
         if (bin != null && AdvicePolicy.SuggestRecycle(_adviceRecycle))
         {
             var empty = new Button { Content = "Очистить корзину", Style = (Style)FindResource("Outline") };
             empty.Click += (_, _) => Fire(() => CleanSelectedAsync(bin), "Корзина");
-            AddResult("", B("Warn"), $"В корзине: {Sh.Size(_adviceRecycle)}", "Перед очисткой проверьте, нет ли там нужных файлов.", action: empty);
+            AddResult("", B("Warn"), $"В корзине: {Sh.Size(_adviceRecycle)}", "Перед очисткой проверьте, нет ли там нужных файлов.", action: empty, key: "recycle");
         }
-        if (startupOn > 6) AddResult("", B("Warn"), $"Можно проверить {startupOn} {Plural(startupOn, "программу", "программы", "программ")} в автозагрузке", "Некоторые программы могут замедлять запуск. Нужные отметьте «Не предлагать отключать» в «Автозагрузке».", "PageStartup", "StartList");
+        if (startupOn > 6) AddResult("", B("Warn"), $"Можно проверить {startupOn} {Plural(startupOn, "программу", "программы", "программ")} в автозагрузке", "Некоторые программы могут замедлять запуск. Нужные отметьте «Не предлагать отключать» в «Автозагрузке».", "PageStartup", "StartList", key: "startup");
+        int issueIdx = 0;
         foreach (var i in AdvicePolicy.VisibleIssues(_settings, _ctx.S?.Issues ?? new()))
-            AddResult(i.Severity == 0 ? "" : "", i.Severity == 2 ? B("Bad") : i.Severity == 1 ? B("Warn") : B("Ok"), i.Text, i.Advice, i.Page, i.Target);
+            AddResult(i.Severity == 0 ? "" : "", i.Severity == 2 ? B("Bad") : i.Severity == 1 ? B("Warn") : B("Ok"), i.Text, i.Advice, i.Page, i.Target, key: $"issue:{issueIdx++}:{i.Text}");
         AddDismiss();
+
+        if (animate && HomeAnimationsEnabled && PageHome.IsVisible)
+            AnimateAdviceCascade(gen);
+    }
+
+    private void AnimateAdviceCascade(int gen)
+    {
+        var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = TimeSpan.FromMilliseconds(180);
+        for (int idx = 0; idx < _adviceRows.Count; idx++)
+        {
+            var (_, row, divider) = _adviceRows[idx];
+            var begin = TimeSpan.FromMilliseconds(idx * 50);
+
+            var tt = new TranslateTransform(0, 8);
+            row.RenderTransform = tt;
+            row.Opacity = 0;
+
+            var slide = new DoubleAnimation(8, 0, dur) { BeginTime = begin, EasingFunction = easeOut };
+            var fade = new DoubleAnimation(0, 1, dur) { BeginTime = begin, EasingFunction = easeOut };
+            fade.Completed += (_, _) =>
+            {
+                if (gen != _homeAdviceAnimGen) return;
+                row.BeginAnimation(OpacityProperty, null);
+                row.Opacity = 1;
+                tt.BeginAnimation(TranslateTransform.YProperty, null);
+                tt.Y = 0;
+            };
+            tt.BeginAnimation(TranslateTransform.YProperty, slide, HandoffBehavior.SnapshotAndReplace);
+            row.BeginAnimation(OpacityProperty, fade, HandoffBehavior.SnapshotAndReplace);
+
+            if (divider != null)
+            {
+                divider.Opacity = 0;
+                var dFade = new DoubleAnimation(0, 1, dur) { BeginTime = begin, EasingFunction = easeOut };
+                dFade.Completed += (_, _) =>
+                {
+                    if (gen != _homeAdviceAnimGen) return;
+                    divider.BeginAnimation(OpacityProperty, null);
+                    divider.Opacity = 1;
+                };
+                divider.BeginAnimation(OpacityProperty, dFade, HandoffBehavior.SnapshotAndReplace);
+            }
+        }
     }
     private void RefreshAdviceChoices()
     {
@@ -136,69 +400,77 @@ public partial class MainWindow
         List<StartupItem> startup = new();
         Dictionary<string, (bool ok, bool applied)>? checkedState = null;
         SysInfo? s = null;
-        if (!await Busy("Проверяю компьютер…", () =>
+        StartHomeScanBeam();
+        try
         {
-            var totalSw = System.Diagnostics.Stopwatch.StartNew();
-            long sysMs = 0, appxMs = 0, cleanMs = 0, startMs = 0;
-            var cleanTargets = _clean.Where(c => c.Default && !c.Dism).ToList();
-            var bin = _clean.FirstOrDefault(c => c.Recycle);
-
-            // Независимые этапы проверки идут параллельно — заметно быстрее, чем подряд.
-            Parallel.Invoke(
-                () =>
-                {
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    s = SysInfo.Collect();
-                    sysMs = sw.ElapsedMilliseconds;
-                },
-                () =>
-                {
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    _ctx.RefreshAppx();
-                    appxMs = sw.ElapsedMilliseconds;
-                },
-                () =>
-                {
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    long localJunk = 0;
-                    Parallel.ForEach(cleanTargets, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) }, t =>
-                    {
-                        long sz = Cleaner.Measure(t);
-                        t.Size = sz;
-                        _cleanMeasuredAt[t.Id] = DateTime.Now;
-                        if (sz > 0) Interlocked.Add(ref localJunk, sz);
-                    });
-                    junk = localJunk;
-                    if (bin != null) recycle = Cleaner.Measure(bin);
-                    cleanMs = sw.ElapsedMilliseconds;
-                },
-                () =>
-                {
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    try { startup = Startup.List(); } catch (Exception ex) { Log.Warn("Автозагрузка: " + ex.Message); }
-                    startMs = sw.ElapsedMilliseconds;
-                });
-
-            if (s != null)
+            if (!await Busy("Проверяю компьютер…", () =>
             {
-                _ctx.S = s;
-                checkedState = _tweaks.ToDictionary(t => t.Id, t =>
+                var totalSw = System.Diagnostics.Stopwatch.StartNew();
+                long sysMs = 0, appxMs = 0, cleanMs = 0, startMs = 0;
+                var cleanTargets = _clean.Where(c => c.Default && !c.Dism).ToList();
+                var bin = _clean.FirstOrDefault(c => c.Recycle);
+
+                // Независимые этапы проверки идут параллельно — заметно быстрее, чем подряд.
+                Parallel.Invoke(
+                    () =>
+                    {
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        s = SysInfo.Collect();
+                        sysMs = sw.ElapsedMilliseconds;
+                    },
+                    () =>
+                    {
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        _ctx.RefreshAppx();
+                        appxMs = sw.ElapsedMilliseconds;
+                    },
+                    () =>
+                    {
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        long localJunk = 0;
+                        Parallel.ForEach(cleanTargets, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) }, t =>
+                        {
+                            long sz = Cleaner.Measure(t);
+                            t.Size = sz;
+                            _cleanMeasuredAt[t.Id] = DateTime.Now;
+                            if (sz > 0) Interlocked.Add(ref localJunk, sz);
+                        });
+                        junk = localJunk;
+                        if (bin != null) recycle = Cleaner.Measure(bin);
+                        cleanMs = sw.ElapsedMilliseconds;
+                    },
+                    () =>
+                    {
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        try { startup = Startup.List(); } catch (Exception ex) { Log.Warn("Автозагрузка: " + ex.Message); }
+                        startMs = sw.ElapsedMilliseconds;
+                    });
+
+                if (s != null)
                 {
-                    bool ok = false, applied = false;
-                    try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); } catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
-                    return (ok, applied);
-                });
-                recTotal = _tweaks.Count(t => t.Rec && checkedState[t.Id].ok);
-                todo = _tweaks.Where(t => t.Rec && checkedState[t.Id].ok && !checkedState[t.Id].applied).Select(t => t.Id).ToList();
-                chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data));
-                // только то, что действительно включит режим «Игровой» (рискованное — лишь в «Настройках Windows» для опытных),
-                // иначе совет обещает больше, чем сделает кнопка «Оптимизировать»
-                var gameIds = Catalog.Preset("gaming", _tweaks).ToHashSet();
-                gameTodo = _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && checkedState[t.Id].ok && !checkedState[t.Id].applied).Select(t => t.Id).ToList();
-                if (chosen) { todo.Clear(); gameTodo.Clear(); }   // уже выбирал сам — остальное не навязываем
-            }
-            Log.Skip($"Профиль проверки: {totalSw.ElapsedMilliseconds} мс (система {sysMs}, Appx {appxMs}, очистка {cleanMs}, автозагрузка {startMs})");
-        }, adminRequired: false)) return;
+                    _ctx.S = s;
+                    checkedState = _tweaks.ToDictionary(t => t.Id, t =>
+                    {
+                        bool ok = false, applied = false;
+                        try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); } catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
+                        return (ok, applied);
+                    });
+                    recTotal = _tweaks.Count(t => t.Rec && checkedState[t.Id].ok);
+                    todo = _tweaks.Where(t => t.Rec && checkedState[t.Id].ok && !checkedState[t.Id].applied).Select(t => t.Id).ToList();
+                    chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data));
+                    // только то, что действительно включит режим «Игровой» (рискованное — лишь в «Настройках Windows» для опытных),
+                    // иначе совет обещает больше, чем сделает кнопка «Оптимизировать»
+                    var gameIds = Catalog.Preset("gaming", _tweaks).ToHashSet();
+                    gameTodo = _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && checkedState[t.Id].ok && !checkedState[t.Id].applied).Select(t => t.Id).ToList();
+                    if (chosen) { todo.Clear(); gameTodo.Clear(); }   // уже выбирал сам — остальное не навязываем
+                }
+                Log.Skip($"Профиль проверки: {totalSw.ElapsedMilliseconds} мс (система {sysMs}, Appx {appxMs}, очистка {cleanMs}, автозагрузка {startMs})");
+            }, adminRequired: false)) return;
+        }
+        finally
+        {
+            StopHomeScanBeam();
+        }
         if (s == null) { Warn("Не получилось проверить компьютер. Попробуйте ещё раз."); return; }
         _ctx.S = s;
         HomeSys.Text = s.OneLine() + "  •  " + s.OS;
@@ -208,7 +480,7 @@ public partial class MainWindow
         _adviceJunk = junk; _adviceRecycle = recycle; _adviceStartup = startup;
         _startup = startup; _startupLoaded = true; _startupDirty = false;
         _settings.CheckDismissed = false;
-        RenderCheckAdvice();
+        RenderCheckAdvice(animate: true);
         BuildSystem();
         BuildCleanList();
         _settings.CheckDismissed = false; _settings.Save();   // новая проверка — советы снова актуальны
@@ -231,23 +503,58 @@ public partial class MainWindow
     /// <summary>Кнопка «Понятно» под итогами проверки: советы скрываются до следующей проверки, кружок внизу — обычный.</summary>
     private void AddDismiss()
     {
+        Border? divider = null;
         if (CheckResults.Children.Count > 0)
-            CheckResults.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 12, 0, 10) });
+        {
+            divider = new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 12, 0, 10) };
+            CheckResults.Children.Add(divider);
+        }
         var row = new DockPanel();
         var ok = new Button { Content = "Понятно", Style = (Style)FindResource("Ghost"), VerticalAlignment = VerticalAlignment.Center };
         ok.Click += (_, _) =>
         {
             _settings.CheckDismissed = true; _settings.Save();
-            CheckResults.Visibility = Visibility.Collapsed;
-            HomeTipsEmpty.Text = "Советы скрыты до следующей проверки.";
-            HomeTipsEmpty.Visibility = Visibility.Visible;
-            UpdateHomeTipsVisibility();
             SetHealth("issues", 0, ""); SetHealth("tweaks", 0, "");
+
+            void FinishDismiss()
+            {
+                CheckResults.BeginAnimation(OpacityProperty, null);
+                CheckResults.Opacity = 1;
+                CheckResults.LayoutTransform = Transform.Identity;
+                CheckResults.Visibility = Visibility.Collapsed;
+                HomeTipsEmpty.Text = "Советы скрыты до следующей проверки.";
+                HomeTipsEmpty.Visibility = Visibility.Visible;
+                UpdateHomeTipsVisibility();
+            }
+
+            if (!HomeAnimationsEnabled || CheckResults.Visibility != Visibility.Visible || !PageHome.IsVisible)
+            {
+                FinishDismiss();
+                return;
+            }
+
+            int gen = ++_homeAdviceAnimGen;
+            var easeOut = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var dur = TimeSpan.FromMilliseconds(180);
+            var st = new ScaleTransform(1, 1);
+            CheckResults.LayoutTransform = st;
+            CheckResults.IsHitTestVisible = false;
+            var scaleAnim = new DoubleAnimation(1, 0, dur) { EasingFunction = easeOut };
+            var opAnim = new DoubleAnimation(CheckResults.Opacity, 0, dur) { EasingFunction = easeOut };
+            opAnim.Completed += (_, _) =>
+            {
+                CheckResults.IsHitTestVisible = true;
+                if (gen != _homeAdviceAnimGen) return;
+                FinishDismiss();
+            };
+            st.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim, HandoffBehavior.SnapshotAndReplace);
+            CheckResults.BeginAnimation(OpacityProperty, opAnim, HandoffBehavior.SnapshotAndReplace);
         };
         DockPanel.SetDock(ok, Dock.Right);
         row.Children.Add(ok);
         row.Children.Add(new TextBlock { Text = "Скрыть до следующей проверки", Style = (Style)FindResource("SubText"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
         CheckResults.Children.Add(row);
+        _adviceRows.Add(("dismiss", row, divider));
     }
 
     /// <summary>Кружок внизу по найденным проблемам: красный — есть важные, жёлтый — есть советы.</summary>
@@ -272,6 +579,7 @@ public partial class MainWindow
         {
             var startupIssues = iss.Where(i => i.Severity >= 1).ToList();
             CheckResults.Children.Clear();
+            _adviceRows.Clear();
             if (startupIssues.Count > 0)
             {
                 foreach (var i in startupIssues)

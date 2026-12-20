@@ -55,8 +55,18 @@ public partial class MainWindow
         };
 
         // Keep HubSubNav active item synced when switching internal Drivers / Windows Update tabs
-        DrvTabDrv.Checked += (_, _) => { if (PageDrivers.Visibility == Visibility.Visible) SyncHubState(PageDrivers); };
-        DrvTabWin.Checked += (_, _) => { if (PageDrivers.Visibility == Visibility.Visible) SyncHubState(PageDrivers); };
+        DrvTabDrv.Checked += (_, _) =>
+        {
+            if (PageDrivers.Visibility != Visibility.Visible) return;
+            SyncHubState(PageDrivers);
+            PlayPageTransition(PageDrivers);
+        };
+        DrvTabWin.Checked += (_, _) =>
+        {
+            if (PageDrivers.Visibility != Visibility.Visible) return;
+            SyncHubState(PageDrivers);
+            PlayPageTransition(PageDrivers);
+        };
 
         SyncHubState(PageHome);
     }
@@ -132,6 +142,7 @@ public partial class MainWindow
             HubTools.IsChecked = isTools;
         }
         finally { _hubSync = false; }
+        QueueHubIndicatorUpdate(animate: _hubIndicatorPlaced && (isOverview || isApps || isDisk || isSystem || isTools));
 
         _navSync = true;
         try

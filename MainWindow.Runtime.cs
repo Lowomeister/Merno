@@ -265,7 +265,7 @@ public partial class MainWindow
     /// <summary>Удаление установленного компонента (после предупреждения) и обновление его строки.</summary>
     private async Task RemoveRuntimeAsync(AppItem a, Border row)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление компонента {a.name}", () => RemoveRuntimeAsync(a, row), $"runtime:remove:{a.name}"); return; }
         if (BlockedByWinInstall("Удалите компонент")) return;
         if (!MernoDialog("Без этого компонента игры и программы могут перестать запускаться. Удалить?", $"Удалить {a.name}?", "Удалить", "Отмена", true, B("Warn"))) return;
         if (!await ConfirmCloseRunningAsync(a)) return;
@@ -302,7 +302,7 @@ public partial class MainWindow
 
     private async Task InstallRuntimeAllAsync()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun("Установка компонентов", InstallRuntimeAllAsync, "runtime:install-all"); return; }
         if (BlockedByWinInstall("Установите компоненты")) return;
         var todo = _runtimeRows.Where(r => r.App.rec && r.MarkDone != null).ToList();
         if (todo.Count == 0) { UpdateRuntimeAll(); return; }

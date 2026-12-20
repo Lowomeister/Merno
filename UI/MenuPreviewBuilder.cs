@@ -328,6 +328,86 @@ internal static class MenuPreviewBuilder
             BuiltInCount: builtInCount);
     }
 
+    /// <summary>Вычисляет, видна ли строка в предпросмотре для выбранной фазы «До / После» и режима «Демо».</summary>
+    public static bool IsItemVisibleInPhase(
+        MenuItemInfo item,
+        MenuPreviewItemState state,
+        bool showAfter,
+        bool simulateCleanJunk,
+        bool hasPendingInScope,
+        bool showAlreadyHidden)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        if (!showAfter)
+        {
+            // Фаза «До»: при наличии неприменённых правок показываем исходное состояние до них (!Hidden);
+            // в режиме сравнения/демо без правок показываем «захламлённое» меню целиком (включая уже скрытые и лишние).
+            return hasPendingInScope && !simulateCleanJunk ? !item.Hidden : true;
+        }
+
+        // Фаза «После»
+        if (simulateCleanJunk && !hasPendingInScope)
+        {
+            return !item.Hidden && !item.Junk;
+        }
+
+        if (showAlreadyHidden)
+            return true;
+
+        return state is MenuPreviewItemState.Visible or MenuPreviewItemState.PendingShow;
+    }
+
+    /// <summary>Формирует честную подпись для нижней полоски сцены предпросмотра («До» / «После»).</summary>
+    public static string FormatPhaseCaption(
+        MenuPreviewModel model,
+        bool showAfter,
+        bool simulateCleanJunk,
+        int visibleCount)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        if (model.TotalMatchingCount == 0)
+            return "Дополнительных пунктов в этой области нет";
+
+        bool hasPending = model.PendingHideCount > 0 || model.PendingShowCount > 0;
+        int collapsed = Math.Max(0, model.TotalMatchingCount - visibleCount);
+
+        if (!showAfter)
+        {
+            if (hasPending && !simulateCleanJunk)
+                return $"До ваших изменений · показано {visibleCount} из {model.TotalMatchingCount}";
+            return model.ActiveJunkCount > 0 || model.AlreadyHiddenCount > 0
+                ? $"Исходное меню · {visibleCount} {PluralPoints(visibleCount)}"
+                : $"Текущее меню · {visibleCount} {PluralPoints(visibleCount)}";
+        }
+
+        if (simulateCleanJunk && !hasPending)
+        {
+            return collapsed > 0
+                ? $"Чистое меню без лишнего · осталось {visibleCount} (скрыто {collapsed})"
+                : $"Лишних пунктов в этой области нет · {visibleCount} {PluralPoints(visibleCount)}";
+        }
+
+        if (hasPending)
+            return $"После применения · останется {visibleCount} из {model.TotalMatchingCount}";
+
+        return collapsed > 0
+            ? $"Текущее меню · показано {visibleCount} из {model.TotalMatchingCount} (скрыто {collapsed})"
+            : $"Текущее меню · показано {visibleCount} из {model.TotalMatchingCount}";
+    }
+
+    private static string PluralPoints(int n)
+    {
+        int mod100 = n % 100;
+        if (mod100 is >= 11 and <= 14) return "пунктов";
+        return (n % 10) switch
+        {
+            1 => "пункт",
+            2 or 3 or 4 => "пункта",
+            _ => "пунктов"
+        };
+    }
+
     /// <summary>Краткая правдивая подпись под заголовком предпросмотра (без выдуманных метрик).</summary>
     public static string FormatSummary(MenuPreviewModel model)
     {

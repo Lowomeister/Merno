@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright © 2026 Merno contributors
+
+using Merno.Core;
+using Xunit;
+
+namespace Merno.Tests;
+
+public class TaskQueueTests
+{
+    [Fact]
+    public void EnqueueDequeue_PreservesFifoOrder()
+    {
+        var q = new TaskQueue();
+        var order = new List<string>();
+
+        var r1 = q.Enqueue("First", () => { order.Add("First"); return Task.CompletedTask; }, "k1");
+        var r2 = q.Enqueue("Second", () => { order.Add("Second"); return Task.CompletedTask; }, "k2");
+
+        Assert.True(r1.Added);
+        Assert.Equal(1, r1.Position);
+        Assert.True(r2.Added);
+        Assert.Equal(2, r2.Position);
+        Assert.Equal(2, q.Count);
+
+        Assert.True(q.TryDequeue(out var t1, out _, out var w1, out _));
+        Assert.Equal("First", t1);
+        w1!().GetAwaiter().GetResult();
+
+        Assert.True(q.TryDequeue(out var t2, out _, out var w2, out _));
+        Assert.Equal("Second", t2);
+        w2!().GetAwaiter().GetResult();
+
+        Assert.False(q.TryDequeue(out _, out _, out _, out _));
+        Assert.Equal(new[] { "First", "Second" }, order);
+    }
+
+    [Fact]
+    public void Enqueue_DeduplicatesByKeyCaseInsensitive()
+    {
+        var q = new TaskQueue();
+
+        var first = q.Enqueue("Очистка", () => Task.CompletedTask, "clean:run");
+        var dup = q.Enqueue("Очистка (повтор)", () => Task.CompletedTask, "CLEAN:RUN");
+
+        Assert.True(first.Added);
+        Assert.False(first.Duplicate);
+        Assert.False(dup.Added);
+        Assert.True(dup.Duplicate);
+        Assert.Equal(1, dup.Position);
+        Assert.Equal(first.Id, dup.Id);
+        Assert.Equal(1, q.Count);
+
+        Assert.True(q.TryDequeue(out _, out _, out _, out _));
+        var again = q.Enqueue("Очистка", () => Task.CompletedTask, "clean:run");
+        Assert.True(again.Added);
+        Assert.Equal(1, q.Count);
+    }
+
+    [Fact]
+    public void Remove_DeletesSpecificEntryAndInvokesOnCancel()
+    {
+        var q = new TaskQueue();
+        bool cancelledA = false;
+        bool cancelledB = false;
+
+        var a = q.Enqueue("A", () => Task.CompletedTask, "a", () => cancelledA = true);
+        var b = q.Enqueue("B", () => Task.CompletedTask, "b", () => cancelledB = true);
+
+        Assert.True(q.Remove(a.Id, out var removedTitle));
+        Assert.Equal("A", removedTitle);
+        Assert.True(cancelledA);
+        Assert.False(cancelledB);
+        Assert.Equal(1, q.Count);
+
+        Assert.False(q.Remove(a.Id, out _));
+        Assert.True(q.ContainsKey("b"));
+        Assert.Equal(b.Id, q.Snapshot()[0].Id);
+    }
+
+    [Fact]
+    public void Clear_RemovesAllEntriesAndInvokesCallbacks()
+    {
+        var q = new TaskQueue();
+        int cancels = 0;
+
+        q.Enqueue("One", () => Task.CompletedTask, "1", () => cancels++);
+        q.Enqueue("Two", () => Task.CompletedTask, "2", () => cancels++);
+
+        int cleared = q.Clear();
+        Assert.Equal(2, cleared);
+        Assert.Equal(2, cancels);
+        Assert.Equal(0, q.Count);
+        Assert.Empty(q.Snapshot());
+    }
+}

@@ -277,15 +277,13 @@ public partial class MainWindow : Window
         Show(e);
 
         bool guard = false;
-        async void Apply()
+        void RevertCheck(bool want) { guard = true; cb.IsChecked = !want; guard = false; }
+        async Task ApplyCoreAsync(bool want)
         {
-            if (guard) return;
-            bool want = cb.IsChecked == true;
-            if (_busy) { guard = true; cb.IsChecked = !want; guard = false; return; }
             // нельзя оставить компьютер совсем без звука: вернуть его будет нечем
             if (!want && !e.Capture && Sound.IsActiveEndpoint(e) && Sound.OutputsOn(_sound) <= 1)
             {
-                guard = true; cb.IsChecked = true; guard = false;
+                RevertCheck(want);
                 Warn("Это последний выход звука.\n\nЕсли его отключить, звука не будет ни в играх, ни в браузере.");
                 return;
             }
@@ -312,11 +310,25 @@ public partial class MainWindow : Window
             if (!r.Ok) { SetStatus(r.Error ?? "Не получилось. Попробуйте ещё раз."); return; }
             SetStatus($"{Sound.PartName(fresh)}: {(want ? "включено" : "отключено")}");
         }
+        void Apply()
+        {
+            if (guard) return;
+            bool want = cb.IsChecked == true;
+            if (_busy || _externalJobActive)
+            {
+                EnqueueOrRun(
+                    $"{(want ? "Включить" : "Отключить")} {Sound.PartName(e)}",
+                    () => ApplyCoreAsync(want),
+                    $"sound:{d.Instance}:{e.Id}:{want}",
+                    onCancel: () => RevertCheck(want));
+                return;
+            }
+            Fire(() => ApplyCoreAsync(want), "Звук");
+        }
         cb.Checked += (_, _) => Apply();
         cb.Unchecked += (_, _) => Apply();
         g.MouseLeftButtonUp += (_, ev) =>
         {
-            if (_busy) return;
             if (ev.OriginalSource is FrameworkElement fe && IsInside(fe, cb)) return;
             cb.IsChecked = !cb.IsChecked;
         };

@@ -544,7 +544,7 @@ public partial class MainWindow
 
     private async Task ChangeSelectedServiceStartupAsync(ServiceStartupType target)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun("Изменение типа запуска службы", () => ChangeSelectedServiceStartupAsync(target), $"svc:startup:{target}"); return; }
         var svc = FindSelectedService();
         if (svc == null) return;
         if (!App.IsAdmin) { SetStatus("Для изменения служб нужен режим администратора"); return; }
@@ -576,7 +576,7 @@ public partial class MainWindow
 
     private async Task ControlSelectedServiceAsync(string action)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun($"Служба: {action}", () => ControlSelectedServiceAsync(action), $"svc:ctrl:{action}"); return; }
         var svc = FindSelectedService();
         if (svc == null) return;
         if (!App.IsAdmin) { SetStatus("Для управления службами нужен режим администратора"); return; }
@@ -620,7 +620,7 @@ public partial class MainWindow
 
     private async Task DisableSafeJunkServicesAsync()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun("Отключение лишних служб", DisableSafeJunkServicesAsync, "svc:disable-junk"); return; }
         if (!App.IsAdmin)
         {
             ElevateFromTaskMgr();
