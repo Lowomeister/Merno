@@ -91,6 +91,10 @@ public class AppSettings
     public long RamLastCleanFreedBytes { get; set; }
     /// <summary>Whether the last successful RAM cleanup was triggered automatically.</summary>
     public bool RamLastCleanAuto { get; set; }
+    /// <summary>Tweak IDs explicitly applied by the user (used for drift detection after Windows updates).</summary>
+    public List<string> AppliedTweakIds { get; set; } = new();
+    /// <summary>Last Windows build snapshot (Build.UBR) recorded when tweaks were applied or verified.</summary>
+    public string? LastOsBuild { get; set; }
     /// <summary>Время последнего сохранения настроек интерфейса (UTC) — для выбора свежего слоя между system и user.</summary>
     public DateTime UiUpdatedUtc { get; set; }
 
@@ -134,6 +138,8 @@ public class AppSettings
         public DateTime RamLastCleanUtc { get; set; }
         public long RamLastCleanFreedBytes { get; set; }
         public bool RamLastCleanAuto { get; set; }
+        public List<string> AppliedTweakIds { get; set; } = new();
+        public string? LastOsBuild { get; set; }
 
         public static UserUiSettings From(AppSettings s) => new()
         {
@@ -171,7 +177,9 @@ public class AppSettings
             RamAutoCleanThresholdPercent = s.RamAutoCleanThresholdPercent,
             RamLastCleanUtc = s.RamLastCleanUtc,
             RamLastCleanFreedBytes = s.RamLastCleanFreedBytes,
-            RamLastCleanAuto = s.RamLastCleanAuto
+            RamLastCleanAuto = s.RamLastCleanAuto,
+            AppliedTweakIds = s.AppliedTweakIds ?? new(),
+            LastOsBuild = s.LastOsBuild
         };
 
         public void ApplyTo(AppSettings target, bool includeCustomPaths)
@@ -211,6 +219,8 @@ public class AppSettings
             target.RamLastCleanUtc = RamLastCleanUtc;
             target.RamLastCleanFreedBytes = RamLastCleanFreedBytes < 0 ? 0 : RamLastCleanFreedBytes;
             target.RamLastCleanAuto = RamLastCleanAuto;
+            target.AppliedTweakIds = AppliedTweakIds ?? new();
+            target.LastOsBuild = LastOsBuild;
         }
     }
 
