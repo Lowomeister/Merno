@@ -51,6 +51,10 @@ public sealed class ElevatedJob
     public bool WindowsUpdates { get; set; }
     /// <summary>Selected update GUIDs; null means install all pending updates, non-null empty/invalid is an error.</summary>
     public List<string>? WindowsUpdateIds { get; set; }
+    /// <summary>Validated Windows Update GUID to hide or unhide via WUA COM IUpdate.IsHidden.</summary>
+    public WinUpdateHiddenCommand? SetWinUpdateHidden { get; set; }
+    /// <summary>Validated KB identifier (e.g. KB5048667) to uninstall via wusa.exe /uninstall /kb:&lt;digits&gt; /quiet /norestart.</summary>
+    public string? UninstallKb { get; set; }
     /// <summary>Найти и установить обновления драйверов из Windows Update (первый запуск).</summary>
     public bool InstallDriverUpdates { get; set; }
     /// <summary>Выключить звуковые устройства видеокарты, если остался другой звук.</summary>
@@ -91,6 +95,12 @@ public sealed class OrphanUninstallCommand
     public string? Hive { get; set; }
     public string? Path { get; set; }
     public string? Name { get; set; }
+}
+
+public sealed class WinUpdateHiddenCommand
+{
+    public string? UpdateId { get; set; }
+    public bool Hidden { get; set; }
 }
 
 public sealed class WingetUpgradeCommand
@@ -434,6 +444,8 @@ internal static class ElevatedJobRunner
         if (job.ExportDrivers.Count > 0 && job.RemoveDrivers.Count == 0 && job.InstallDrivers.Count == 0) return "Резервная копия драйверов";
         if (job.InstallDrivers.Count > 0 || job.RemoveDrivers.Count > 0 || job.ExportDrivers.Count > 0 || job.InstallDriverUpdates) return "Драйверы";
         if (job.WindowsUpdates) return "Обновления Windows";
+        if (job.SetWinUpdateHidden != null) return job.SetWinUpdateHidden.Hidden ? "Скрытие обновления Windows" : "Возврат обновления Windows";
+        if (!string.IsNullOrWhiteSpace(job.UninstallKb)) return "Удаление обновления Windows";
         if (job.InstallWinget) return "Установка winget";
         if (job.InstallStore) return "Установка Microsoft Store";
         if (!string.IsNullOrWhiteSpace(job.RollbackFile)) return "Откат изменений";
@@ -490,6 +502,12 @@ internal static class ElevatedJobRunner
         if (job.WindowsUpdates)
             names.Add("Обновления Windows");
 
+        if (job.SetWinUpdateHidden != null)
+            names.Add(job.SetWinUpdateHidden.Hidden ? "Скрытие обновления" : "Возврат обновления");
+
+        if (!string.IsNullOrWhiteSpace(job.UninstallKb))
+            names.Add(WinUpdate.NormalizeKbId(job.UninstallKb) ?? "Удаление обновления");
+
         if (job.InstallWinget)
             names.Add("Установка winget");
 
@@ -508,6 +526,8 @@ internal static class ElevatedJobRunner
             + job.InstallDrivers.Count + job.RemoveDrivers.Count + job.ExportDrivers.Count
             + job.RemoveStartup.Count + job.ToggleStartup.Count
             + (job.WindowsUpdates ? 1 : 0)
+            + (job.SetWinUpdateHidden != null ? 1 : 0)
+            + (!string.IsNullOrWhiteSpace(job.UninstallKb) ? 1 : 0)
             + (job.InstallDriverUpdates ? 1 : 0)
             + (job.InstallWinget ? 1 : 0)
             + (job.InstallStore ? 1 : 0)
@@ -1181,6 +1201,71 @@ internal static class ElevatedJobRunner
                     errors.Add("Обновления Windows: " + ex.Message);
                     RecordItem("Обновления Windows", "Failed", ex.Message);
                     ReportStage("wu", "Fail", 1, 1, ex.Message);
+                }
+            }
+            if (job.SetWinUpdateHidden is { } hideCmd && !ct.IsCancellationRequested)
+            {
+                string stepName = hideCmd.Hidden ? "Скрытие обновления" : "Возврат обновления";
+                SetItemNow(stepName);
+                try
+                {
+                    string? validId = WinUpdate.NormalizeUpdateId(hideCmd.UpdateId);
+                    if (validId == null)
+                    {
+                        const string msg = "Некорректный идентификатор обновления Windows.";
+                        errors.Add(msg);
+                        RecordItem(stepName, "Failed", msg);
+                    }
+                    else
+                    {
+                        ReportProgress(hideCmd.Hidden ? "Скрываю обновление Windows…" : "Возвращаю обновление Windows…");
+                        var (ok, err) = WinUpdate.SetUpdateHidden(validId, hideCmd.Hidden);
+                        if (ok) RecordItem(stepName, "Done");
+                        else
+                        {
+                            string msg = err ?? "Не удалось изменить состояние обновления Windows.";
+                            errors.Add(msg);
+                            RecordItem(stepName, "Failed", msg);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(stepName + ": " + ex.Message);
+                    RecordItem(stepName, "Failed", ex.Message);
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(job.UninstallKb) && !ct.IsCancellationRequested)
+            {
+                string? validKb = WinUpdate.NormalizeKbId(job.UninstallKb);
+                string stepName = validKb ?? "Удаление обновления";
+                SetItemNow(stepName);
+                try
+                {
+                    if (validKb == null)
+                    {
+                        const string msg = "Некорректный идентификатор KB.";
+                        errors.Add(msg);
+                        RecordItem(stepName, "Failed", msg);
+                    }
+                    else
+                    {
+                        ReportProgress($"Удаляю обновление {validKb}…");
+                        var (ok, reboot, err) = WinUpdate.UninstallKb(validKb);
+                        result.Reboot |= reboot;
+                        if (ok) RecordItem(stepName, "Done");
+                        else
+                        {
+                            string msg = err ?? $"Не удалось удалить обновление {validKb}.";
+                            errors.Add(msg);
+                            RecordItem(stepName, "Failed", msg);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(stepName + ": " + ex.Message);
+                    RecordItem(stepName, "Failed", ex.Message);
                 }
             }
             if (job.InstallDriverUpdates && !ct.IsCancellationRequested)

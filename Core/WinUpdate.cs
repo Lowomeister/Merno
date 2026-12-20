@@ -12,7 +12,7 @@ using System.Text.RegularExpressions;
 
 namespace Merno.Core;
 
-public class WinPending { public string? Title, Size, Id; }
+public class WinPending { public string? Title, Size, Id; public bool IsHidden; }
 
 /// <summary>Установленное обновление Windows из журнала обновлений (WUA COM / Win32_QuickFixEngineering).</summary>
 public sealed record InstalledWinUpdate(
@@ -109,11 +109,15 @@ public static class WinUpdate
     }
 
     /// <summary>Поиск ожидающих обновлений Windows и драйверов за один проход Windows Update Agent (вместо двух параллельных сессий PowerShell/WUA).</summary>
-    public static (List<WinPending> Software, List<DriverUpdate> Drivers, string? Error) FindAllPending()
+    public static (List<WinPending> Software, List<DriverUpdate> Drivers, string? Error) FindAllPending() => FindAllPending(false);
+
+    /// <summary>Поиск ожидающих обновлений Windows и драйверов. При includeHidden=true включает скрытые обновления.</summary>
+    public static (List<WinPending> Software, List<DriverUpdate> Drivers, string? Error) FindAllPending(bool includeHidden)
     {
+        string query = includeHidden ? "IsInstalled=0" : "IsInstalled=0 and IsHidden=0";
         var (code, o) = Sh.PS(@"try {
   $s = New-Object -ComObject Microsoft.Update.Session
-  $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and IsHidden=0"")
+  $r = $s.CreateUpdateSearcher().Search(""" + query + @""")
   @($r.Updates | ForEach-Object {
     $isDrv = ([int]$_.Type -eq 2)
     [pscustomobject]@{
@@ -123,6 +127,7 @@ public static class WinUpdate
       Class = $(if ($isDrv) { [string]$_.DriverClass } else { '' })
       Date = $(if ($isDrv -and $_.DriverVerDate) { ([datetime]$_.DriverVerDate).ToString('dd.MM.yyyy') } else { '' })
       Size = [math]::Round($_.MaxDownloadSize / 1MB, 1)
+      Hidden = [bool]$_.IsHidden
     }
   }) | ConvertTo-Json -Compress
 } catch { 'ERR:' + $_.Exception.Message }", 300_000);
@@ -159,10 +164,11 @@ public static class WinUpdate
                     else double.TryParse(sz.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out mb);
                 }
                 string sizeText = mb > 0 ? $"{mb:0.#} МБ" : "";
+                bool isHidden = e.TryGetProperty("Hidden", out var h) && h.ValueKind == JsonValueKind.True;
 
                 if (string.Equals(kind, "D", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (!string.IsNullOrEmpty(id))
+                    if (!isHidden && !string.IsNullOrEmpty(id))
                     {
                         string cls = Str(e, "Class");
                         drivers.Add(new DriverUpdate
@@ -182,7 +188,8 @@ public static class WinUpdate
                     {
                         Title = Drivers.CleanWinTitle(title),
                         Size = sizeText,
-                        Id = id.Length > 0 ? id : null
+                        Id = id.Length > 0 ? id : null,
+                        IsHidden = isHidden
                     });
                 }
             }
@@ -218,9 +225,152 @@ public static class WinUpdate
         _ => "обновление не установилось"
     };
 
+    private static readonly Regex StrictKbExactRegex = new(@"^KB(\d{5,9})\z", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex StrictKbDigitsRegex = new(@"^(\d{5,9})\z", RegexOptions.Compiled);
+
+    /// <summary>Strictly validates a Windows Update ID as a 36-character D-format GUID (8-4-4-4-12).</summary>
+    public static string? NormalizeUpdateId(string? updateId)
+    {
+        if (string.IsNullOrWhiteSpace(updateId)) return null;
+        string trimmed = updateId.Trim();
+        if (trimmed.Length != 36) return null;
+        return Guid.TryParseExact(trimmed, "D", out var guid) ? guid.ToString("D") : null;
+    }
+
     /// <summary>Checks whether the update ID is a valid D-format GUID (8-4-4-4-12).</summary>
-    private static bool IsValidGuid(string? id) =>
-        !string.IsNullOrWhiteSpace(id) && Guid.TryParseExact(id.Trim(), "D", out _);
+    public static bool IsValidUpdateId(string? id) => NormalizeUpdateId(id) != null;
+
+    /// <summary>Checks whether the update ID is a valid D-format GUID (8-4-4-4-12).</summary>
+    private static bool IsValidGuid(string? id) => IsValidUpdateId(id);
+
+    /// <summary>Strictly validates a KB identifier ("KB1234567" or "1234567", 5 to 9 digits) and returns digits only, or null.</summary>
+    public static string? NormalizeKbDigits(string? kb)
+    {
+        if (string.IsNullOrWhiteSpace(kb)) return null;
+        string trimmed = kb.Trim();
+        if (trimmed.Length > 16) return null;
+        var m = StrictKbExactRegex.Match(trimmed);
+        if (m.Success) return m.Groups[1].Value;
+        m = StrictKbDigitsRegex.Match(trimmed);
+        if (m.Success) return m.Groups[1].Value;
+        return null;
+    }
+
+    /// <summary>Strictly validates a KB identifier and returns normalized uppercase "KB&lt;digits&gt;", or null.</summary>
+    public static string? NormalizeKbId(string? kb)
+    {
+        string? digits = NormalizeKbDigits(kb);
+        return digits != null ? "KB" + digits : null;
+    }
+
+    /// <summary>Builds safe wusa.exe arguments for uninstalling a validated KB without reboot, or null if invalid.</summary>
+    public static string? BuildWusaUninstallArgs(string? kb)
+    {
+        string? digits = NormalizeKbDigits(kb);
+        return digits != null ? $"/uninstall /kb:{digits} /quiet /norestart" : null;
+    }
+
+    /// <summary>Builds the PowerShell script that toggles IUpdate.IsHidden for a single strictly validated UpdateID.</summary>
+    internal static string BuildSetHiddenScript(string? updateId, bool hidden)
+    {
+        string validId = NormalizeUpdateId(updateId)
+            ?? throw new ArgumentException("Invalid Windows Update ID.", nameof(updateId));
+        string boolLiteral = hidden ? "$true" : "$false";
+        return "$targetId = '" + validId + "'\n" + @"try {
+  $s = New-Object -ComObject Microsoft.Update.Session
+  $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and Type='Software'"")
+  $u = $r.Updates | Where-Object { [string]$_.Identity.UpdateID -ieq $targetId } | Select-Object -First 1
+  if (-not $u) { 'ERR:NOT_FOUND'; return }
+  $u.IsHidden = " + boolLiteral + @"
+  'OK:' + [int]$u.IsHidden
+} catch { 'ERR:' + $_.Exception.Message }";
+    }
+
+    /// <summary>Parses the output of BuildSetHiddenScript into a user-friendly result.</summary>
+    internal static (bool Ok, string? Error) ParseSetHiddenOutput(int code, string? rawOutput, bool hidden)
+    {
+        string o = (rawOutput ?? "").Trim();
+        string expected = hidden ? "OK:1" : "OK:0";
+        if (o.Contains(expected, StringComparison.Ordinal))
+            return (true, null);
+        if (o.Contains("ERR:NOT_FOUND", StringComparison.Ordinal))
+            return (false, "Обновление не найдено среди доступных.");
+        if (o == Sh.TimedOut)
+            return (false, "Windows долго не отвечает. Попробуйте позже.");
+        if (o.StartsWith("ERR:", StringComparison.Ordinal))
+        {
+            Log.Warn("Скрытие обновления Windows: " + o[4..].Trim());
+            return (false, hidden ? "Не удалось скрыть обновление." : "Не удалось вернуть обновление в список.");
+        }
+        Log.Warn($"Скрытие обновления Windows (код {code}): {o}");
+        return (false, hidden ? "Не удалось скрыть обновление." : "Не удалось вернуть обновление в список.");
+    }
+
+    /// <summary>Hides or unhides a specific Windows update via WUA COM IUpdate.IsHidden without disabling the Windows Update service.</summary>
+    public static (bool Ok, string? Error) SetUpdateHidden(string? updateId, bool hidden)
+    {
+        string? validId = NormalizeUpdateId(updateId);
+        if (validId == null)
+            return (false, "Некорректный идентификатор обновления.");
+
+        using var operation = SystemOperation.TryEnter();
+        if (operation == null)
+            return (false, "Очистка или другая установка ещё выполняется. Повторите позже.");
+
+        Log.Write((hidden ? "Скрываю" : "Возвращаю") + " обновление Windows " + validId + "…");
+        var (code, output) = Sh.PS(BuildSetHiddenScript(validId, hidden), 180_000);
+        var res = ParseSetHiddenOutput(code, output, hidden);
+        if (res.Ok)
+            Log.Ok((hidden ? "Обновление скрыто: " : "Обновление возвращено: ") + validId);
+        return res;
+    }
+
+    /// <summary>Interprets wusa.exe exit code after KB uninstallation.</summary>
+    internal static (bool Ok, bool Reboot, string? Error) ParseWusaExitCode(int code, string? rawOutput = null)
+    {
+        switch (code)
+        {
+            case 0:
+                return (true, false, null);
+            case 3010: // ERROR_SUCCESS_REBOOT_REQUIRED
+            case 1641: // ERROR_SUCCESS_REBOOT_INITIATED
+                return (true, true, null);
+            case 2359303: // 0x00240007 WU_E_NOT_APPLICABLE / not installed
+            case -2145124329: // 0x80240017 WU_E_NOT_APPLICABLE
+                return (false, false, "Это обновление не установлено или не может быть удалено через wusa.");
+            case 1602: // ERROR_INSTALL_USEREXIT
+            case 1223: // ERROR_CANCELLED
+                return (false, false, "Удаление обновления отменено.");
+            case 87: // ERROR_INVALID_PARAMETER
+                return (false, false, "Windows не приняла параметры удаления обновления.");
+            default:
+                string detail = string.IsNullOrWhiteSpace(rawOutput) ? "" : " " + rawOutput.Trim();
+                Log.Warn($"Удаление KB (wusa код {code}):{detail}");
+                return (false, false, $"Не удалось удалить обновление (код {code}). Некоторые накопительные или системные обновления Windows нельзя удалить.");
+        }
+    }
+
+    /// <summary>Uninstalls an installed Windows update by strictly validated KB ID using wusa.exe /uninstall /kb:&lt;digits&gt; /quiet /norestart.</summary>
+    public static (bool Ok, bool Reboot, string? Error) UninstallKb(string? kb)
+    {
+        string? normalizedKb = NormalizeKbId(kb);
+        string? args = BuildWusaUninstallArgs(kb);
+        if (normalizedKb == null || args == null)
+            return (false, false, "Некорректный идентификатор KB.");
+
+        using var operation = SystemOperation.TryEnter();
+        if (operation == null)
+            return (false, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
+
+        Log.Write($"Удаляю обновление Windows {normalizedKb}…");
+        var (code, output) = Sh.Run("wusa.exe", args, 900_000);
+        if (code == -1 && output == Sh.TimedOut)
+            return (false, false, "Windows долго не отвечает при удалении обновления. Попробуйте позже.");
+        var res = ParseWusaExitCode(code, output);
+        if (res.Ok)
+            Log.Ok($"Удалено обновление Windows {normalizedKb}" + (res.Reboot ? ", требуется перезагрузка" : ""));
+        return res;
+    }
 
     /// <summary>
     /// Validates update selection: null means install all pending updates; non-null means install only those GUIDs.

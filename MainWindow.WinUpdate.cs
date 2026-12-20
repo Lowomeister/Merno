@@ -15,7 +15,7 @@ namespace Merno;
 /// </summary>
 public partial class MainWindow
 {
-    private bool _winBuilt, _winSearching, _winInstalling;
+    private bool _winBuilt, _winSearching, _winInstalling, _winShowHidden;
 
     /// <summary>
     /// Идёт фоновая установка обновлений Windows или драйверов: Merno нельзя закрывать, перезапускать и пересоздавать окно,
@@ -279,6 +279,7 @@ public partial class MainWindow
                 Padding = new Thickness(16, 9, 16, 9),
                 Cursor = url != null ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow
             };
+            Button? uninstallBtn = null;
             if (url != null)
             {
                 row.ToolTip = url.Contains("catalog.update.microsoft.com/Search.aspx", StringComparison.OrdinalIgnoreCase)
@@ -286,7 +287,12 @@ public partial class MainWindow
                     : url.Contains("support.microsoft.com/search", StringComparison.OrdinalIgnoreCase)
                         ? $"Найти {item.Kb} на сайте Microsoft"
                         : $"Открыть статью {item.Kb} на сайте Microsoft";
-                row.MouseLeftButtonUp += (_, _) => Sh.Open(url);
+                row.MouseLeftButtonUp += (_, e) =>
+                {
+                    if (uninstallBtn != null && e.OriginalSource is FrameworkElement fe && IsInside(fe, uninstallBtn))
+                        return;
+                    Sh.Open(url);
+                };
             }
 
             var dp = new DockPanel();
@@ -314,7 +320,8 @@ public partial class MainWindow
             DockPanel.SetDock(kbPill, Dock.Left);
             dp.Children.Add(kbPill);
 
-            if (!string.IsNullOrEmpty(item.DateText) || url != null)
+            bool canUninstall = WinUpdate.NormalizeKbDigits(item.Kb) != null;
+            if (!string.IsNullOrEmpty(item.DateText) || url != null || canUninstall)
             {
                 var right = new StackPanel
                 {
@@ -344,6 +351,23 @@ public partial class MainWindow
                         VerticalAlignment = VerticalAlignment.Center,
                         Margin = new Thickness(string.IsNullOrEmpty(item.DateText) ? 0 : 10, 1, 0, 0)
                     });
+                }
+                if (canUninstall)
+                {
+                    uninstallBtn = new Button
+                    {
+                        Content = "Удалить",
+                        Style = (Style)FindResource("ActionRemove"),
+                        FontSize = 12,
+                        Padding = new Thickness(10, 4, 10, 4),
+                        Margin = new Thickness((!string.IsNullOrEmpty(item.DateText) || url != null) ? 12 : 0, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        ToolTip = $"Удалить обновление {item.Kb}",
+                        IsEnabled = !_winInstalling
+                    };
+                    var captured = item;
+                    uninstallBtn.Click += (_, e) => { e.Handled = true; UninstallKbAsync(captured); };
+                    right.Children.Add(uninstallBtn);
                 }
                 DockPanel.SetDock(right, Dock.Right);
                 dp.Children.Add(right);
@@ -477,7 +501,7 @@ public partial class MainWindow
                 List<WinPending>? gotSoft = null;
                 List<DriverUpdate>? gotDrv = null;
                 string? err = null;
-                try { (gotSoft, gotDrv, err) = await Task.Run(() => WinUpdate.FindAllPending()); }
+                try { (gotSoft, gotDrv, err) = await Task.Run(() => WinUpdate.FindAllPending(_winShowHidden)); }
                 catch (Exception ex) { err = ex.Message; }
                 pending = gotSoft ?? new();
                 drvUps = gotDrv ?? new();
@@ -496,7 +520,8 @@ public partial class MainWindow
             sysBody.Children.Clear();
             FillWinSystem(sysBody, rebootPending);
 
-            int problems = pending.Count + drvUps.Count;
+            int visibleCount = pending.Count(u => !u.IsHidden);
+            int problems = visibleCount + drvUps.Count;
             string checkedPrefix = $"Последняя проверка: {_winLastChecked:HH:mm} · {WinBuildSummary()}";
             if (updErr != null || drvErr != null)
             {
@@ -577,47 +602,108 @@ public partial class MainWindow
         }
         if (list.Count == 0)
         {
-            body.Children.Add(DrvRow("Обновлений нет", "Новых обновлений системы не найдено.", null, B("Ok"), Glyph.Check));
+            var toggleEmpty = CreateShowHiddenToggle();
+            var emptyBar = new WrapPanel { Margin = new Thickness(16, 10, 16, 2) };
+            emptyBar.Children.Add(toggleEmpty);
+            body.Children.Add(emptyBar);
+            body.Children.Add(DrvRow(
+                _winShowHidden ? "Обновлений нет" : "Новых обновлений нет",
+                _winShowHidden ? "Доступных или скрытых обновлений системы не найдено." : "Включите «Показать скрытые», чтобы увидеть ранее скрытые обновления.",
+                null, B("Ok"), Glyph.Check));
             TrimLastDivider(body);
             return;
         }
 
-        // список с галочками: по умолчанию отмечены все; можно снять лишнее и поставить только отмеченные
+        // список с галочками: по умолчанию отмечены все видимые; скрытые можно вернуть кнопкой «Показать»
         _winSel.Clear();
-        foreach (var u in list) if (!string.IsNullOrEmpty(u.Id)) _winSel.Add(u.Id);
+        foreach (var u in list) if (!u.IsHidden && !string.IsNullOrEmpty(u.Id)) _winSel.Add(u.Id);
+        int visibleTotal = list.Count(u => !u.IsHidden);
         var install = new Button { Content = "Установить отмеченные", Style = (Style)FindResource("ActionInstall"), FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 6, 14, 6) };
-        var installAll = new Button { Content = "Установить все", Style = (Style)FindResource("ActionNeutral"), FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 6, 14, 6) };
+        var installAll = new Button { Content = "Установить все", Style = (Style)FindResource("ActionNeutral"), FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 6, 14, 6), IsEnabled = visibleTotal > 0 && !_winInstalling };
         var count = new TextBlock { Foreground = B("Accent"), FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 8) };
+        var showHiddenToggle = CreateShowHiddenToggle();
         void Upd()
         {
-            count.Text = $"Отмечено: {_winSel.Count} из {list.Count}";
+            count.Text = visibleTotal > 0 ? $"Отмечено: {_winSel.Count} из {visibleTotal}" : "Все обновления скрыты";
             install.IsEnabled = _winSel.Count > 0 && !_winInstalling;
             install.Content = _winSel.Count > 0 ? $"Установить отмеченные ({_winSel.Count})" : "Установить отмеченные";
         }
         install.Click += (_, _) => StartWinUpdateInstall(install, _winSel.ToList());
         installAll.Click += (_, _) => StartWinUpdateInstall(installAll, null);
         var bar = new WrapPanel { Margin = new Thickness(16, 12, 16, 4) };
-        bar.Children.Add(count); bar.Children.Add(install); bar.Children.Add(installAll);
+        bar.Children.Add(count); bar.Children.Add(install); bar.Children.Add(installAll); bar.Children.Add(showHiddenToggle);
         body.Children.Add(bar);
         foreach (var u in list)
         {
-            var row = new Border { Style = (Style)FindResource("Row"), Padding = new Thickness(16, 10, 16, 10), Cursor = System.Windows.Input.Cursors.Hand };
+            var row = new Border { Style = (Style)FindResource("Row"), Padding = new Thickness(16, 10, 16, 10), Cursor = u.IsHidden ? System.Windows.Input.Cursors.Arrow : System.Windows.Input.Cursors.Hand };
             var dp = new DockPanel();
-            var cb = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = u.Id == null || _winSel.Contains(u.Id), IsEnabled = u.Id != null,
+            bool validId = WinUpdate.IsValidUpdateId(u.Id);
+            var cb = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = !u.IsHidden && (u.Id == null || _winSel.Contains(u.Id)), IsEnabled = !u.IsHidden && u.Id != null,
                                     VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
             var id = u.Id;
-            cb.Checked += (_, _) => { if (id != null) _winSel.Add(id); Upd(); };
+            cb.Checked += (_, _) => { if (id != null && !u.IsHidden) _winSel.Add(id); Upd(); };
             cb.Unchecked += (_, _) => { if (id != null) _winSel.Remove(id); Upd(); };
-            row.MouseLeftButtonUp += (_, e) => { if (!(e.OriginalSource is FrameworkElement fe && IsInside(fe, cb)) && cb.IsEnabled) cb.IsChecked = cb.IsChecked != true; };
             DockPanel.SetDock(cb, Dock.Left);
             dp.Children.Add(cb);
+
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
             if (!string.IsNullOrEmpty(u.Size))
             {
-                var size = new TextBlock { Text = u.Size, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-                DockPanel.SetDock(size, Dock.Right);
-                dp.Children.Add(size);
+                right.Children.Add(new TextBlock { Text = u.Size, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, validId ? 10 : 0, 0) });
             }
-            dp.Children.Add(new TextBlock { Text = u.Title ?? "Обновление", FontSize = 14, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            Button? hideBtn = null;
+            if (validId)
+            {
+                bool targetHidden = !u.IsHidden;
+                hideBtn = new Button
+                {
+                    Content = u.IsHidden ? "Показать" : "Скрыть",
+                    Style = (Style)FindResource("ActionNeutral"),
+                    FontSize = 12,
+                    Padding = new Thickness(10, 4, 10, 4),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsEnabled = !_winInstalling,
+                    ToolTip = u.IsHidden
+                        ? "Вернуть обновление в список доступных"
+                        : "Скрыть это обновление, чтобы Windows Update его не предлагал"
+                };
+                var captured = u;
+                hideBtn.Click += (_, e) => { e.Handled = true; SetUpdateHiddenAsync(captured, targetHidden); };
+                right.Children.Add(hideBtn);
+            }
+            if (right.Children.Count > 0)
+            {
+                DockPanel.SetDock(right, Dock.Right);
+                dp.Children.Add(right);
+            }
+
+            row.MouseLeftButtonUp += (_, e) =>
+            {
+                if (e.OriginalSource is FrameworkElement fe && (IsInside(fe, cb) || (hideBtn != null && IsInside(fe, hideBtn)))) return;
+                if (cb.IsEnabled) cb.IsChecked = cb.IsChecked != true;
+            };
+
+            var titlePanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            titlePanel.Children.Add(new TextBlock
+            {
+                Text = u.Title ?? "Обновление",
+                FontSize = 14,
+                Foreground = B(u.IsHidden ? "Sub" : "Text"),
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            if (u.IsHidden)
+            {
+                titlePanel.Children.Add(new TextBlock
+                {
+                    Text = "Скрыто (не будет установлено)",
+                    Style = (Style)FindResource("SubText"),
+                    FontSize = 11,
+                    Foreground = B("Warn"),
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+            }
+            dp.Children.Add(titlePanel);
             row.Child = dp;
             body.Children.Add(row);
         }
@@ -734,6 +820,117 @@ public partial class MainWindow
         if (_drvUpdCount != null) _drvUpdCount.Text = _drvUpdSel.Count == 0 ? "" : $"Отмечено: {_drvUpdSel.Count}";
         if (_drvUpdBtn != null) _drvUpdBtn.IsEnabled = _drvUpdSel.Count > 0 && !_winInstalling;
         if (_drvUpdAllBtn != null) _drvUpdAllBtn.IsEnabled = _drvUpdatesWin.Count > 0 && !_winInstalling;
+    }
+
+    // ---------- скрытие/возврат обновлений и удаление KB ----------
+    private CheckBox CreateShowHiddenToggle()
+    {
+        var toggle = new CheckBox
+        {
+            Content = "Показать скрытые",
+            Style = (Style)FindResource("Check"),
+            IsChecked = _winShowHidden,
+            IsEnabled = !_winSearching && !_winInstalling,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 8),
+            ToolTip = "Показать обновления Windows, ранее скрытые пользователем"
+        };
+        toggle.Click += (_, _) =>
+        {
+            if (_winSearching || _winInstalling)
+            {
+                toggle.IsChecked = _winShowHidden;
+                SetStatus("Подождите: обновления уже проверяются или устанавливаются");
+                return;
+            }
+            _winShowHidden = toggle.IsChecked == true;
+            _winBuilt = false;
+            Fire(BuildWinTabAsync, "Windows");
+        };
+        return toggle;
+    }
+
+    private async void SetUpdateHiddenAsync(WinPending update, bool hidden)
+    {
+        if (_winInstalling || _winSearching) { SetStatus("Подождите: обновления уже проверяются или устанавливаются"); return; }
+        string? validId = WinUpdate.NormalizeUpdateId(update.Id);
+        if (validId == null) { Warn("Некорректный идентификатор обновления."); return; }
+
+        string title = string.IsNullOrWhiteSpace(update.Title) ? "обновление" : update.Title;
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(
+                new ElevatedJob { SetWinUpdateHidden = new WinUpdateHiddenCommand { UpdateId = validId, Hidden = hidden } },
+                hidden ? "Скрываю обновление Windows с правами администратора…" : "Возвращаю обновление Windows с правами администратора…");
+            if (jr == null) return;
+            if (!jr.Ok)
+            {
+                Warn(!string.IsNullOrEmpty(jr.Message) ? jr.Message : (hidden ? "Не удалось скрыть обновление." : "Не удалось вернуть обновление в список."));
+                return;
+            }
+        }
+        else
+        {
+            SetStatus(hidden ? $"Скрываю {title}…" : $"Возвращаю {title}…", detectError: false);
+            var (ok, err) = await Task.Run(() => WinUpdate.SetUpdateHidden(validId, hidden));
+            if (!ok)
+            {
+                Warn(err ?? (hidden ? "Не удалось скрыть обновление." : "Не удалось вернуть обновление в список."));
+                return;
+            }
+        }
+
+        SetStatus(hidden
+            ? "Обновление скрыто. Чтобы вернуть его, включите «Показать скрытые»"
+            : "Обновление снова доступно для установки");
+        _winBuilt = false;
+        await BuildWinTabAsync();
+    }
+
+    private async void UninstallKbAsync(InstalledWinUpdate item)
+    {
+        if (_winInstalling || _winSearching) { SetStatus("Подождите: обновления уже проверяются или устанавливаются"); return; }
+        string? validKb = WinUpdate.NormalizeKbId(item.Kb);
+        if (validKb == null) { Warn("Некорректный идентификатор KB."); return; }
+
+        string msg = $"Удалить обновление {validKb}?\n\n{item.Title}\n\n" +
+                     "Внимание: удаление системного обновления может потребовать перезагрузки компьютера. " +
+                     "Некоторые накопительные и защитные обновления Windows не позволяют себя удалить.";
+        if (!Ask(msg, "Удаление обновления", MessageBoxImage.Warning, "Удалить")) return;
+
+        bool ok;
+        bool reboot;
+        string? err;
+        if (!App.IsAdmin)
+        {
+            var jr = await RunElevatedJobAsync(
+                new ElevatedJob { UninstallKb = validKb },
+                $"Удаляю обновление {validKb} с правами администратора…");
+            if (jr == null) return;
+            ok = jr.Ok;
+            reboot = jr.Reboot;
+            err = jr.Message;
+        }
+        else
+        {
+            _winInstalling = true;
+            UpdateAdminLoginEnabled();
+            SetStatus($"Удаляю обновление {validKb}…", detectError: false);
+            try { (ok, reboot, err) = await Task.Run(() => WinUpdate.UninstallKb(validKb)); }
+            finally { _winInstalling = false; UpdateAdminLoginEnabled(); }
+        }
+
+        if (!ok)
+        {
+            Warn(!string.IsNullOrEmpty(err) ? err : $"Не удалось удалить обновление {validKb}.");
+            if (reboot) AskReboot();
+            return;
+        }
+
+        Info($"Обновление {validKb} удалено." + (reboot ? "\n\nПерезагрузите компьютер, чтобы завершить удаление." : ""));
+        if (reboot) AskReboot();
+        _winBuilt = false;
+        await BuildWinTabAsync();
     }
 
     // ---------- установка обновлений Windows (без блокировки программы) ----------
