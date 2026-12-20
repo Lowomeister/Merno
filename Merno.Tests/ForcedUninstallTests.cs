@@ -16,8 +16,17 @@ public class ForcedUninstallTests
     [InlineData(@"D:\Windows\System32\kernel32.dll", true)]
     [InlineData(@"C:\Program Files", true)]
     [InlineData(@"C:\Program Files (x86)", true)]
+    [InlineData(@"C:\Program Files\WindowsApps", true)]
+    [InlineData(@"C:\Program Files\WindowsApps\SomePkg", true)]
+    [InlineData(@"C:\Program Files\Windows Defender", true)]
+    [InlineData(@"C:\Program Files\Windows NT", true)]
+    [InlineData(@"C:\Program Files\Common Files\Microsoft Shared", true)]
+    [InlineData(@"C:\Program Files (x86)\Common Files\Microsoft Shared\DAO", true)]
     [InlineData(@"C:\ProgramData", true)]
+    [InlineData(@"C:\ProgramData\Microsoft", true)]
+    [InlineData(@"C:\ProgramData\Microsoft\Windows", true)]
     [InlineData(@"C:\Users", true)]
+    [InlineData(@"C:\Users\SomeOtherAccount_12345\Documents", true)]
     [InlineData(@"\\server\share\App", true)]
     [InlineData(@"relative\path\App", true)]
     [InlineData("", true)]
@@ -183,6 +192,25 @@ public class ForcedUninstallTests
         Assert.False(Uninstall.ShouldOfferForcedUninstall(true, "\"C:\\App\\unins.exe\"", null));
         Assert.True(Uninstall.ShouldOfferForcedUninstall(false, "", null));
         Assert.True(Uninstall.ShouldOfferForcedUninstall(false, "\"C:\\App\\missing.exe\"", "Не найден файл удаления"));
+    }
+
+    [Fact]
+    public void IsProtectedSystemPathBlocksUserProfileRootFolders()
+    {
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Assert.True(SafeFs.IsProtectedSystemPath(Path.Combine(profile, "Desktop")));
+        Assert.True(SafeFs.IsProtectedSystemPath(Path.Combine(profile, "Documents")));
+        Assert.True(SafeFs.IsProtectedSystemPath(Path.Combine(profile, "Downloads")));
+        Assert.True(SafeFs.IsProtectedSystemPath(Path.Combine(profile, "AppData")));
+    }
+
+    [Theory]
+    [InlineData(@"C:\ProgramData\Microsoft")]
+    [InlineData(@"C:\Program Files\AcmeDemoApp")]
+    [InlineData(@"C:\Windows\Temp\AcmeDemoApp")]
+    public void IsAllowedDeepLeftoverDirRejectsNonLeftoverAndVendorDirs(string path)
+    {
+        Assert.False(Leftovers.IsAllowedDeepLeftoverDir(path));
     }
 
     [Fact]
