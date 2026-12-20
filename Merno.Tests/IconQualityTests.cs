@@ -54,6 +54,28 @@ public class IconQualityTests
         Assert.True(img!.PixelWidth >= 48, $"Expected >= 48px icon, got {img.PixelWidth}x{img.PixelHeight}");
     }
 
+    [Theory]
+    [InlineData("explorer.exe,0")]
+    [InlineData("imageres.dll,-25")]
+    [InlineData("imageres.dll,-1022")]
+    [InlineData("ncpa.cpl,0")]
+    [InlineData("rstrui.exe,0")]
+    [InlineData("msconfig.exe,0")]
+    [InlineData("msinfo32.exe,0")]
+    [InlineData("taskmgr.exe")]
+    [InlineData("perfmon.exe")]
+    public void MaintenanceTileIconSpecsResolveAsSystemPathsAndLoadBitmap(string spec)
+    {
+        var (file, _) = FileIcons.Parse(spec);
+        Assert.False(string.IsNullOrEmpty(file), $"Spec '{spec}' did not resolve to a file.");
+        Assert.True(File.Exists(file), $"Resolved file '{file}' for '{spec}' does not exist.");
+        Assert.True(Helper.IsSystemPath(file), $"Resolved file '{file}' for '{spec}' must be a system path for admin mode.");
+
+        var img = FileIcons.Get(spec) as BitmapSource;
+        Assert.NotNull(img);
+        Assert.True(img!.PixelWidth >= 16 && img.PixelHeight >= 16, $"Icon '{spec}' has invalid size {img.PixelWidth}x{img.PixelHeight}.");
+    }
+
     [Fact]
     public void AppxLogoPrefers48To64UnplatedOverTiny16()
     {

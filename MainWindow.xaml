@@ -1052,7 +1052,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Style="{StaticResource IconTile}" Margin="0,0,10,0">
+                                    <Border x:Name="ToolsExplorerIcon" Style="{StaticResource IconTileNative}" Margin="0,0,10,0">
                                         <TextBlock Text="&#xE72C;" Style="{StaticResource IconGlyph}"/>
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -1067,7 +1067,7 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Style="{StaticResource IconTile}" Margin="0,0,10,0">
+                                    <Border x:Name="ToolsDnsIcon" Style="{StaticResource IconTileNative}" Margin="0,0,10,0">
                                         <TextBlock Text="&#xE774;" Style="{StaticResource IconGlyph}"/>
                                     </Border>
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">

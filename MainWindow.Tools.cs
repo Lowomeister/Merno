@@ -70,7 +70,9 @@ public partial class MainWindow
         BtnToolsTaskMgr.Click += (_, _) => Sh.Open(Sh.Sys32("taskmgr.exe"));
         BtnToolsResMon.Click += (_, _) => Sh.Open(Sh.Sys32("resmon.exe"));
 
-        // Native Windows icons for tiles that launch external Windows tools
+        // Native Windows icons for all Maintenance tiles
+        SetWinIcon(ToolsExplorerIcon, "explorer.exe,0");
+        SetWinIcon(ToolsDnsIcon, "imageres.dll,-25");
         SetWinIcon(ToolsTaskMgrIcon, "taskmgr.exe");
         SetWinIcon(ToolsResMonIcon, "perfmon.exe");
 
@@ -148,7 +150,7 @@ public partial class MainWindow
             ToolList.Columns = width < 700 ? 2 : 3;
     }
 
-    private Grid BuildCompactTileContent(string glyph, string title, string desc, bool showArrow = false)
+    private Grid BuildCompactTileContent(string glyph, string title, string desc, bool showArrow = false, string? iconSpec = null)
     {
         var g = new Grid { VerticalAlignment = VerticalAlignment.Center };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -156,12 +158,15 @@ public partial class MainWindow
         if (showArrow)
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+        bool hasWinIcon = !string.IsNullOrWhiteSpace(iconSpec);
         var iconBox = new Border
         {
-            Style = (Style)FindResource("IconTile"),
+            Style = (hasWinIcon ? NativeIconTileStyle() : null) ?? (Style)FindResource("IconTile"),
             Margin = new Thickness(0, 0, 10, 0),
             Child = new TextBlock { Text = glyph, Style = (Style)FindResource("IconGlyph") }
         };
+        if (hasWinIcon)
+            SetWinIcon(iconBox, iconSpec!);
         Grid.SetColumn(iconBox, 0);
         g.Children.Add(iconBox);
 
