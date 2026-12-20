@@ -81,7 +81,7 @@ public partial class MainWindow
     private static readonly Dictionary<string, string> QuickInfo = new()
     {
         ["devmgmt"] = "Видеокарта, звук, USB и драйверы",
-        ["diskmgmt"] = "Разделы и форматирование (стирает)",
+        ["diskmgmt"] = "Разделы дисков · форматирование опасно",
         ["services"] = "Фоновые службы Windows",
         ["taskmgr"] = "Нагрузка и зависшие программы",
         ["msconfig"] = "Параметры загрузки Windows",
@@ -93,7 +93,7 @@ public partial class MainWindow
         ["control"] = "Классическая Панель управления",
         ["envvars"] = "Переменные PATH, TEMP и другие",
         ["sysprops"] = "Быстродействие, подкачка, имя ПК",
-        ["regedit"] = "Настройки системы · осторожно",
+        ["regedit"] = "Реестр · высокий риск",
         ["taskschd"] = "Задачи по расписанию и событиям",
         ["gpedit"] = "Политики Windows (для опытных)",
         ["wf"] = "Правила сетевых подключений",
@@ -103,7 +103,7 @@ public partial class MainWindow
         ["netplwiz"] = "Учётные записи · риск автовхода",
         ["rstrui"] = "Возврат к точке восстановления",
         ["cleanmgr"] = "Встроенная очистка Windows",
-        ["cmdadmin"] = "Команды PowerShell или cmd",
+        ["cmdadmin"] = "Команды в окне терминала",
         ["display"] = "Разрешение, масштаб, мониторы",
         ["sound"] = "Устройства ввода, вывода и звук",
         ["power"] = "Гашение экрана и режим сна",
@@ -112,7 +112,7 @@ public partial class MainWindow
         ["mouse"] = "Скорость, кнопки и тачпад",
         ["defaultapps"] = "Программы для файлов и ссылок",
         ["windowsupdate"] = "Проверка и пауза обновлений",
-        ["privacy"] = "Доступ приложений к данным",
+        ["privacy"] = "Доступ к камере, микрофону и данным",
         ["gamemode"] = "Приоритет для запущенных игр",
         ["graphics"] = "Выбор видеокарты для программ",
         ["display-adv"] = "Частота обновления экрана (Гц)",
@@ -121,7 +121,7 @@ public partial class MainWindow
         ["defender"] = "Защита от угроз и брандмауэр",
         ["recovery"] = "Сброс и варианты загрузки",
         ["activation"] = "Состояние активации Windows",
-        ["about"] = "Версия Windows, CPU и память",
+        ["about"] = "Версия Windows, процессор и память",
         ["nightlight"] = "Тёплые тона экрана вечером",
         ["mic"] = "Разрешения на микрофон",
     };
@@ -495,7 +495,7 @@ public partial class MainWindow
             async void Apply(bool on)
             {
                 if (guard) return;
-                if (_busy) { guard = true; sw.IsChecked = !on; guard = false; SetStatus("Подождите, Merno ещё занят"); return; }
+                if (_busy) { guard = true; sw.IsChecked = !on; guard = false; SetStatus("Дождитесь завершения текущей операции"); return; }
                 try
                 {
                     if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }, adminRequired: false))
@@ -579,8 +579,21 @@ public partial class MainWindow
                 var item = c;
                 string cName = c.Name ?? "", cTarget = c.Target ?? "";
                 var kind = QuickKind(cTarget);
-                string kindLabel = kind switch { "web" => "Сайт", "dir" => "Папка", "uri" => "Системная ссылка", _ => "Программа" };
                 string path = TrustedPaths.ExpandUserText(cTarget.Trim().Trim('"'));
+                string ext = Path.GetExtension(path);
+                string kindLabel = kind switch
+                {
+                    "web" => "Сайт",
+                    "dir" => "Папка",
+                    "uri" => "Ссылка",
+                    _ => ext.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+                         || ext.Equals(".com", StringComparison.OrdinalIgnoreCase)
+                         || ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+                         || ext.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+                         || ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase)
+                        ? "Программа"
+                        : "Файл"
+                };
                 var glyph = kind switch { "web" => "\uE774", "dir" => "\uE8B7", "uri" => "\uE71B", _ => "\uE8E5" };
                 ImageSource? img = null;
                 var menu = new List<(string, Action, string?)>();

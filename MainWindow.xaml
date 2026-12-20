@@ -726,7 +726,7 @@
                                                             ToolTip="Удаляет старые копии системных компонентов Windows (WinSxS, DISM). Обычно занимает 5–30 минут.">
                                                         <StackPanel>
                                                             <TextBlock Text="Глубокая очистка обновлений Windows" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
-                                                            <TextBlock Text="Обычно 5–30 минут (DISM)" FontSize="11.5" Foreground="{StaticResource Sub}" Margin="0,2,0,0"/>
+                                                            <TextBlock Text="Обычно 5–30 минут" FontSize="11.5" Foreground="{StaticResource Sub}" Margin="0,2,0,0"/>
                                                         </StackPanel>
                                                     </Button>
                                                 </UniformGrid>

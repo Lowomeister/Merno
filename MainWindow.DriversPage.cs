@@ -833,7 +833,7 @@ public partial class MainWindow
             };
             del.Click += (_, _) => Fire(async () =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+                if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
                 if (BlockedByWinInstall("Удалите драйвер")) return;
                 bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverRemove);
                 if (!MernoDialog($"Удалить драйвер «{drv.Device}» ({drv.Provider} {drv.Version})?\n\n" +

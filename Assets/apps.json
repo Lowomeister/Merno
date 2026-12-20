@@ -12,7 +12,7 @@
         "category":  "Браузеры и общение",
         "winget":  "Mozilla.Firefox",
         "url":  "https://www.mozilla.org/firefox/new/",
-        "desc":  "Браузер с настройками приватности.",
+        "desc":  "Независимый браузер Mozilla.",
         "match":  "Mozilla Firefox"
     },
     {
@@ -99,7 +99,7 @@
         "category":  "Полезные утилиты",
         "winget":  "ONLYOFFICE.DesktopEditors",
         "url":  "https://www.onlyoffice.com/desktop.aspx",
-        "desc":  "Офисный пакет: тексты и таблицы.",
+        "desc":  "Документы, таблицы и презентации.",
         "match":  "ONLYOFFICE Desktop Editors"
     },
     {
@@ -172,7 +172,7 @@
         "winget":  "Spotify.Spotify",
         "loader":  "spotify",
         "url":  "https://www.spotify.com/download/windows/",
-        "desc":  "Музыка и подкасты (LoaderSpot).",
+        "desc":  "Музыка · сторонний установщик.",
         "match":  "Spotify"
     },
     {
@@ -418,7 +418,7 @@
         "winget":  "Microsoft.VCRedist.2008.x64;Microsoft.VCRedist.2008.x86",
         "match":  "Microsoft Visual C++ 2008",
         "url":  "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
-        "desc":  "Для старых игр и программ (2008)."
+        "desc":  "Библиотека для старых игр (2008)."
     },
     {
         "name":  "Visual C++ 2005",
@@ -428,7 +428,7 @@
         "winget":  "Microsoft.VCRedist.2005.x64;Microsoft.VCRedist.2005.x86",
         "match":  "Microsoft Visual C++ 2005",
         "url":  "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
-        "desc":  "Для старых игр и программ (2005)."
+        "desc":  "Библиотека для старых игр (2005)."
     },
     {
         "name":  ".NET Desktop Runtime 8",
@@ -438,7 +438,7 @@
         "winget":  "Microsoft.DotNet.DesktopRuntime.8",
         "match":  "Microsoft Windows Desktop Runtime - 8.",
         "url":  "https://dotnet.microsoft.com/download",
-        "desc":  "Библиотека для программ на .NET 8."
+        "desc":  "Компонент запуска программ .NET 8."
     },
     {
         "name":  ".NET Desktop Runtime 9",
@@ -448,7 +448,7 @@
         "winget":  "Microsoft.DotNet.DesktopRuntime.9",
         "match":  "Microsoft Windows Desktop Runtime - 9.",
         "url":  "https://dotnet.microsoft.com/download",
-        "desc":  "Библиотека для программ на .NET 9."
+        "desc":  "Компонент запуска программ .NET 9."
     },
     {
         "name":  ".NET Desktop Runtime 10",
@@ -458,7 +458,7 @@
         "winget":  "Microsoft.DotNet.DesktopRuntime.10",
         "match":  "Microsoft Windows Desktop Runtime - 10.",
         "url":  "https://dotnet.microsoft.com/download",
-        "desc":  "Библиотека для программ на .NET 10."
+        "desc":  "Компонент запуска программ .NET 10."
     },
     {
         "name":  "DirectX (старые компоненты)",
@@ -498,7 +498,7 @@
         "winget":  "EclipseAdoptium.Temurin.8.JRE",
         "match":  "with Hotspot 8.",
         "url":  "https://adoptium.net/temurin/releases/?version=8",
-        "desc":  "Java 8 (старый Minecraft 1.16.5)."
+        "desc":  "Для Minecraft 1.16.5 и более ранних."
     },
     {
         "name":  "Java 17",
@@ -648,7 +648,7 @@
         "source":  "msstore",
         "match":  "appx:Microsoft.WindowsTerminal",
         "url":  "ms-windows-store://pdp/?ProductId=9N0DX20HK701",
-        "desc":  "PowerShell и cmd во вкладках."
+        "desc":  "Окно для команд с вкладками."
     },
     {
         "name":  "Связь с телефоном",
@@ -688,7 +688,7 @@
         "source":  "msstore",
         "match":  "appx:MicrosoftCorporationII.QuickAssist",
         "url":  "ms-windows-store://pdp/?ProductId=9P7BP5VNWKX5",
-        "desc":  "Удалённая помощь по доступу."
+        "desc":  "Удалённая помощь через интернет."
     },
     {
         "name":  "Погода",
@@ -728,7 +728,7 @@
         "source":  "msstore",
         "match":  "appx:Microsoft.WindowsMaps",
         "url":  "ms-windows-store://pdp/?ProductId=9WZDNCRDTBVB",
-        "desc":  "Карты Microsoft без интернета."
+        "desc":  "Офлайн-карты Microsoft."
     },
     {
         "name":  "Кино и ТВ",
@@ -838,7 +838,7 @@
         "source":  "msstore",
         "match":  "appx:Microsoft.XboxGamingOverlay",
         "url":  "ms-windows-store://pdp/?ProductId=9NZKPSTSNW4P",
-        "desc":  "Запись экрана и счётчик FPS."
+        "desc":  "Запись экрана и кадры (Win+G)."
     },
     {
         "name":  "Виджеты",

@@ -95,7 +95,7 @@ public partial class MainWindow
 
     private async Task BatchUninstallAsync()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
         if (BlockedByWinInstall("Удалите программы")) return;
         var todo = _unApps.Where(a => !a.System && _unSel.Contains(UnKey(a))).ToList();
         // Edge, OneDrive и приложения Windows из списка — своим способом и с предупреждением; остальное — как обычно
@@ -266,7 +266,7 @@ public partial class MainWindow
 
     private async Task BatchAppsAsync(bool install)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
         if (BlockedByWinInstall(install ? "Установите программы" : "Удалите программы")) return;
         var picked = _appsAll.Where(a => _appSel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !_appsInstalled.Contains(a.name) && AutoInstallable(a)).ToList()
@@ -343,7 +343,7 @@ public partial class MainWindow
 
     private async Task BatchRuntimeAsync(bool install)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
         if (BlockedByWinInstall(install ? "Установите компоненты" : "Удалите компоненты")) return;
         var picked = _runtimeAll.Where(a => _runtimeSel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !_runtimeInstalled.Contains(a.name) && AutoInstallable(a)).ToList()
@@ -459,7 +459,7 @@ public partial class MainWindow
 
     private async Task BatchGroupAsync(AppSelGroup g, bool install)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
         if (BlockedByWinInstall(install ? "Установите отмеченное" : "Удалите отмеченное")) return;
         var picked = g.All.Where(a => g.Sel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !g.Installed.Contains(a.name) && AutoInstallable(a)).ToList()

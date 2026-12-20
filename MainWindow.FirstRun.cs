@@ -2767,7 +2767,7 @@ public partial class MainWindow
 
     private async Task FirstRunGoAsync()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
 
         var plan = BuildFirstRunPlan();
         var modeTweaks = plan.ModeTweaks;

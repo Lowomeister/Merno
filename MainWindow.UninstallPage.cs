@@ -354,7 +354,7 @@ public partial class MainWindow
                     var item = a;
                     del.Click += (_, _) => Fire(async () =>
                     {
-                        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+                        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
                         if (BlockedByWinInstall("Удалите программу")) return;
                         // Edge, OneDrive и приложения Windows — своим способом, с тем же предупреждением, что в «Приложениях Windows»
                         if (BuiltinFor(item) is BuiltinApp bi) { await RemoveBuiltinAsync(new List<BuiltinApp> { bi }); return; }

@@ -827,7 +827,7 @@ public partial class MainWindow
     private void ChooseTheme(string id)
     {
         if (id == ActiveTheme.Id) { SetStatus("Это текущая тема"); return; }
-        if (_busy) { SetStatus("Подождите, Merno ещё занят. Сменить тему можно после завершения текущего действия"); return; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции, потом можно сменить тему"); return; }
         // смена темы пересоздаёт окно: новое не знало бы о фоновой установке и не показало бы её ход
         if (BlockedByWinInstall("Смените тему")) return;
         _settings.Theme = id;
@@ -877,7 +877,7 @@ public partial class MainWindow
     /// <summary>Перезапуск Merno: новая копия дождётся, пока закроется эта (Program.cs, --restart &lt;pid&gt;).</summary>
     private void RestartMerno()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
         if (BlockedByWinInstall("Перезапустите Merno")) return;
         try
         {

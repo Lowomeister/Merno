@@ -86,7 +86,7 @@ public partial class MainWindow
             DockPanel.SetDock(btn, Dock.Right);
             btn.Click += (_, _) => Fire(async () =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+                if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
                 if (BlockedByWinInstall("Установите Microsoft Store")) return;
                 if (!App.IsAdmin)
                 {

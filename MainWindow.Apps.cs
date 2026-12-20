@@ -271,7 +271,7 @@ public partial class MainWindow
         if (_searchBox == null) { SetStatus("Подождите, список ещё загружается"); return; }
         if (q.Length == 0) { _searchBox.Children.Clear(); return; }   // пустой запрос + «Найти» = скрыть результаты
         if (q.Length < 2) { SetStatus("Введите хотя бы две буквы"); return; }
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
         int sgen = ++_appsSearchGen;
         _searchBox.Children.Clear();
         var head = new DockPanel { Margin = new Thickness(0, 22, 0, 2) };
@@ -389,7 +389,7 @@ public partial class MainWindow
             DockPanel.SetDock(btn, Dock.Right);
             btn.Click += (_, _) => Fire(async () =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+                if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
                 if (!App.IsAdmin)
                 {
                     var jr = await RunElevatedJobAsync(new ElevatedJob { InstallWinget = true }, "Готовлю установку программ…");
@@ -779,7 +779,7 @@ public partial class MainWindow
 
     private async Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
         if (BlockedByWinInstall("Обновите программы")) return;
         if (list.Count == 0) return;
         if (list.Count > 1 && !Ask($"Обновить программы ({list.Count})?\n\nЗапущенные программы лучше закрыть, чтобы не потерять несохранённые данные. Это может занять несколько минут.", "Merno", MessageBoxImage.Question, "Обновить")) return;
@@ -1029,9 +1029,30 @@ public partial class MainWindow
         return box;
     }
 
+    private static readonly Dictionary<string, string> AppDetailTip = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Быстрая помощь"] = "Удалённое подключение к экрану другого человека. Разрешайте доступ только тем, кому доверяете.",
+        ["Карты"] = "Работают без интернета после предварительной загрузки нужного региона в приложении.",
+        ["Терминал"] = "Окно со вкладками для PowerShell, командной строки и других оболочек.",
+        ["KeePassXC"] = "Локальный менеджер паролей. Файл базы при желании можно синхронизировать через облако.",
+        ["Java 8"] = "Обычно для Minecraft 1.16.5 и более ранних версий (зависит от сборки и лаунчера).",
+        ["Java 17"] = "Обычно для Minecraft 1.18–1.20.4 (зависит от сборки и лаунчера).",
+        ["Java 21"] = "Обычно для Minecraft 1.20.5–1.21.11 и программ (уточняйте требования сборки).",
+        ["Java 25"] = "Обычно для Minecraft 26.1 и новее (старым сборкам может не подойти).",
+        ["MSI Afterburner"] = "Мониторинг и разгон видеокарты (изменение частот и напряжений — для опытных).",
+        ["Display Driver Uninstaller (DDU)"] = "Удаление драйвера видеокарты и оставшихся файлов. Обычно нужно только при проблемах с драйвером.",
+        ["StartAllBack"] = "Меняет меню «Пуск» и панель задач. Совместимость зависит от версии Windows.",
+        ["ExplorerPatcher"] = "Меняет панель задач и «Пуск». Совместимость зависит от обновлений Windows.",
+        ["Hiddify"] = "Сетевой клиент с поддержкой современных протоколов (для опытных пользователей)."
+    };
+
     private static string? BuildAppInfoTip(AppItem a, bool isInst)
     {
-        var lines = new List<string>(4);
+        var lines = new List<string>(5);
+        if (!string.IsNullOrWhiteSpace(a.name) && AppDetailTip.TryGetValue(a.name, out var detail))
+            lines.Add(detail);
+        else if (!string.IsNullOrWhiteSpace(a.desc))
+            lines.Add(a.desc);
         if (!string.IsNullOrWhiteSpace(a.category))
             lines.Add("Раздел: " + a.category);
         if (string.Equals(a.loader, "spotify", StringComparison.OrdinalIgnoreCase))
@@ -1148,7 +1169,7 @@ public partial class MainWindow
             var del = new Button { Content = "Удалить", Style = (Style)FindResource("ActionRemove"), MinWidth = actionBtnMinWidth, VerticalAlignment = VerticalAlignment.Center };
             del.Click += async (_, _) =>
             {
-                if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+                if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return; }
                 if (BlockedByWinInstall("Удалите программу")) return;
                 if (!Ask($"Удалить «{a.name}» с компьютера?\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно.\n\nЗапущенные программы могут быть закрыты, а несохранённые данные — потеряны.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
                 if (!await ConfirmCloseRunningAsync(a)) return;
@@ -1359,7 +1380,7 @@ public partial class MainWindow
 
     private async Task<bool> RunSingleAppInstallAsync(AppItem a, Button? triggerBtn, string restoreLabel, HashSet<string>? selectableSet = null, bool canAuto = true)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return false; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return false; }
         if (BlockedByWinInstall("Установите программу")) return false;
         if (!App.IsAdmin)
         {

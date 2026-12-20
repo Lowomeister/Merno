@@ -1311,7 +1311,7 @@ public static class Apps
             new("Git", "Git.Git", "Система контроля версий для работы с кодом."),
             new("Windows Terminal", "Microsoft.WindowsTerminal", "Окно со вкладками для PowerShell, командной строки и других оболочек.") }),
         ("Java для Minecraft", new[] { "java", "джава", "minecraft", "майнкрафт", "майнкрафт" }, new Pick[] {
-            new("Java 8", "EclipseAdoptium.Temurin.8.JRE", "Среда Java 8 (обычно для Minecraft 1.16.5 и старше)."),
+            new("Java 8", "EclipseAdoptium.Temurin.8.JRE", "Среда Java 8 (обычно для Minecraft 1.16.5 и более ранних версий)."),
             new("Java 17", "EclipseAdoptium.Temurin.17.JRE", "Среда Java 17 (обычно для Minecraft 1.18–1.20.4)."),
             new("Java 21", "EclipseAdoptium.Temurin.21.JRE", "Среда Java 21 (для Minecraft 1.20.5–1.21.11 и программ; уточняйте требования сборки)."),
             new("Java 25", "EclipseAdoptium.Temurin.25.JRE", "Среда Java 25 (для Minecraft 26.1 и новее; старым сборкам может не подойти).") }),
