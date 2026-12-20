@@ -1440,4 +1440,638 @@ public static class Uninstall
         }
         return new(false, confirmed.Error, ShouldRetryInteractive(quiet, invocationChanged, confirmed.Ok));
     }
+
+    // ---------- Принудительное удаление (Revo-style) ----------
+
+    /// <summary>Returns true when standard uninstall failed or is missing/broken and Forced Uninstall should be offered.</summary>
+    internal static bool ShouldOfferForcedUninstall(bool removeOk, string? uninstallCmd, string? error)
+    {
+        if (removeOk) return false;
+        if (string.IsNullOrWhiteSpace(uninstallCmd)) return true;
+        if (string.IsNullOrWhiteSpace(error)) return true;
+        return true;
+    }
+
+    /// <summary>Strict Russian notice shown when locked files were queued for deletion on reboot via MoveFileEx.</summary>
+    public const string RebootRequiredNotice = "Требуется перезагрузка для завершения удаления";
+
+    /// <summary>Collects all safe forced-uninstall candidates for an installed Win32 app without modifying the system.</summary>
+    public static ForcedUninstallPlan BuildForcedUninstallPlan(InstalledApp app)
+    {
+        var items = new List<ForcedUninstallItem>();
+        if (app == null || app.System || app.AppxName != null)
+            return new ForcedUninstallPlan { AppName = app?.Name ?? "", Publisher = app?.Publisher, Items = items };
+
+        string? validDir = null;
+        string? dirPrefix = null;
+        if (!string.IsNullOrWhiteSpace(app.Dir))
+        {
+            try
+            {
+                string d = Path.GetFullPath(app.Dir.Trim().Trim('"')).TrimEnd('\\');
+                if (Directory.Exists(d) && SafeFs.IsValidPendingDeletePath(d))
+                {
+                    validDir = d;
+                    dirPrefix = d + "\\";
+                }
+            }
+            catch { }
+        }
+
+        // 1. Running processes whose executable resides inside the app's install folder.
+        if (dirPrefix != null)
+        {
+            var seenPids = new HashSet<int>();
+            foreach (var p in Process.GetProcesses())
+            {
+                try
+                {
+                    if (p.Id == Environment.ProcessId) continue;
+                    string? exe = p.MainModule?.FileName;
+                    if (string.IsNullOrWhiteSpace(exe) || !Path.IsPathFullyQualified(exe)) continue;
+                    string fullExe = Path.GetFullPath(exe);
+                    if (!fullExe.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (seenPids.Add(p.Id))
+                    {
+                        items.Add(new ForcedUninstallItem
+                        {
+                            Kind = ForcedItemKind.Process,
+                            Target = p.Id.ToString(),
+                            DisplayName = $"{p.ProcessName} (PID {p.Id})",
+                            Detail = fullExe,
+                            MatchKind = ForcedMatchKind.Exact,
+                            RequiresElevation = true
+                        });
+                    }
+                }
+                catch { }
+                finally { try { p.Dispose(); } catch { } }
+            }
+        }
+
+        // 2. Non-system services whose executable resides inside the app's install folder.
+        if (dirPrefix != null)
+        {
+            try
+            {
+                foreach (var svc in ServiceManager.List())
+                {
+                    if (svc.Origin != ServiceOrigin.ThirdParty || svc.Advice == ServiceAdviceKind.Critical || !svc.CanControl)
+                        continue;
+                    if (string.IsNullOrWhiteSpace(svc.ExecutablePath) || !Path.IsPathFullyQualified(svc.ExecutablePath))
+                        continue;
+                    string svcExe = Path.GetFullPath(svc.ExecutablePath);
+                    if (!svcExe.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    items.Add(new ForcedUninstallItem
+                    {
+                        Kind = ForcedItemKind.Service,
+                        Target = svc.Name,
+                        DisplayName = string.IsNullOrWhiteSpace(svc.DisplayName) ? svc.Name : $"{svc.DisplayName} ({svc.Name})",
+                        Detail = svcExe,
+                        MatchKind = ForcedMatchKind.Exact,
+                        RequiresElevation = true
+                    });
+                }
+            }
+            catch (Exception ex) { Log.Warn("Принудительное удаление (службы): " + ex.Message); }
+        }
+
+        // 3. App install folder.
+        if (validDir != null)
+        {
+            items.Add(new ForcedUninstallItem
+            {
+                Kind = ForcedItemKind.InstallDir,
+                Target = validDir,
+                DisplayName = validDir,
+                Detail = "Папка программы",
+                Bytes = DirBytes(validDir),
+                MatchKind = ForcedMatchKind.Exact,
+                RequiresElevation = true
+            });
+        }
+
+        // 4. Uninstall registry entry.
+        string? unHive = null;
+        string? unPath = null;
+        if (!string.IsNullOrWhiteSpace(app.RegistryPath))
+        {
+            string h = app.RegistryHive == RegistryHive.CurrentUser ? "HKCU" : "HKLM";
+            if (Leftovers.IsAllowedUninstallKey(h, app.RegistryPath))
+            {
+                unHive = h;
+                unPath = app.RegistryPath;
+                items.Add(new ForcedUninstallItem
+                {
+                    Kind = ForcedItemKind.UninstallRegistry,
+                    Target = $"{h}\\{app.RegistryPath}",
+                    DisplayName = $"{h}\\{app.RegistryPath}",
+                    Hive = h,
+                    RegistryPath = app.RegistryPath,
+                    Detail = "Запись в списке установленных программ",
+                    MatchKind = ForcedMatchKind.Exact,
+                    RequiresElevation = h == "HKLM"
+                });
+            }
+        }
+
+        // 5. Desktop and Start Menu shortcuts pointing inside the install folder.
+        if (dirPrefix != null)
+        {
+            foreach (var lnk in FindShortcutsPointingToDir(dirPrefix))
+            {
+                bool common = lnk.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), StringComparison.OrdinalIgnoreCase) ||
+                              lnk.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), StringComparison.OrdinalIgnoreCase);
+                items.Add(new ForcedUninstallItem
+                {
+                    Kind = ForcedItemKind.Shortcut,
+                    Target = lnk,
+                    DisplayName = Path.GetFileNameWithoutExtension(lnk),
+                    Detail = lnk,
+                    MatchKind = ForcedMatchKind.Exact,
+                    RequiresElevation = common
+                });
+            }
+        }
+
+        // 6. Startup entries and Scheduled Tasks referencing the install folder.
+        if (dirPrefix != null)
+        {
+            var seenTasks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (var st in Startup.List())
+                {
+                    bool hit = (!string.IsNullOrWhiteSpace(st.FilePath) && st.FilePath.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase)) ||
+                               (!string.IsNullOrWhiteSpace(st.Command) && st.Command.Contains(validDir!, StringComparison.OrdinalIgnoreCase));
+                    if (!hit) continue;
+                    if (st.Kind == StartKind.Task)
+                    {
+                        string tp = st.TaskPath ?? st.Name;
+                        if (tp.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!seenTasks.Add(tp)) continue;
+                        items.Add(new ForcedUninstallItem
+                        {
+                            Kind = ForcedItemKind.ScheduledTask,
+                            Target = tp,
+                            DisplayName = string.IsNullOrWhiteSpace(st.Title) ? st.Name : st.Title,
+                            Detail = tp,
+                            MatchKind = ForcedMatchKind.Exact,
+                            RequiresElevation = true
+                        });
+                    }
+                    else
+                    {
+                        items.Add(new ForcedUninstallItem
+                        {
+                            Kind = ForcedItemKind.StartupEntry,
+                            Target = $"{st.Kind}|{st.Hive}|{st.RunKey}|{st.Name}|{st.Command}",
+                            DisplayName = string.IsNullOrWhiteSpace(st.Title) ? st.Name : st.Title,
+                            Hive = st.Hive,
+                            RegistryPath = st.RunKey,
+                            RegistryValueName = st.Name,
+                            Detail = st.Command,
+                            MatchKind = ForcedMatchKind.Exact,
+                            RequiresElevation = string.Equals(st.Hive, "HKLM", StringComparison.OrdinalIgnoreCase)
+                        });
+                    }
+                }
+            }
+            catch (Exception ex) { Log.Warn("Принудительное удаление (автозагрузка): " + ex.Message); }
+
+            // Also scan Task Scheduler directly for non-Microsoft tasks pointing inside install folder.
+            foreach (var taskPath in FindScheduledTasksPointingToDir(dirPrefix))
+            {
+                if (!seenTasks.Add(taskPath)) continue;
+                items.Add(new ForcedUninstallItem
+                {
+                    Kind = ForcedItemKind.ScheduledTask,
+                    Target = taskPath,
+                    DisplayName = Path.GetFileName(taskPath),
+                    Detail = taskPath,
+                    MatchKind = ForcedMatchKind.Exact,
+                    RequiresElevation = true
+                });
+            }
+        }
+
+        // 7. Safe deep leftover scan (AppData, ProgramData, HKCU/HKLM Software, App Paths, MUICache).
+        items.AddRange(Leftovers.ScanDeepForApp(app.Name, app.Publisher, validDir));
+
+        return new ForcedUninstallPlan
+        {
+            AppName = app.Name,
+            Publisher = app.Publisher,
+            InstallDir = validDir,
+            UninstallRegistryHive = unHive,
+            UninstallRegistryPath = unPath,
+            Items = items
+        };
+    }
+
+    /// <summary>Executes a validated forced-uninstall command inside the elevated helper process.</summary>
+    public static ForcedUninstallResult ExecuteForcedUninstall(
+        ForcedUninstallCommand cmd,
+        Action<string>? progress = null,
+        bool foreignSid = false)
+    {
+        var result = new ForcedUninstallResult();
+        if (cmd == null)
+        {
+            result.Errors.Add("Пустое задание принудительного удаления.");
+            return result;
+        }
+
+        string? installDir = null;
+        string? installPrefix = null;
+        if (!string.IsNullOrWhiteSpace(cmd.InstallDir))
+        {
+            try
+            {
+                string d = Path.GetFullPath(cmd.InstallDir.Trim().Trim('"')).TrimEnd('\\');
+                if (SafeFs.IsValidPendingDeletePath(d))
+                {
+                    installDir = d;
+                    installPrefix = d + "\\";
+                }
+            }
+            catch { }
+        }
+
+        // 1. Stop validated non-system services whose executable is inside installDir.
+        if (installPrefix != null && cmd.ServiceNames.Count > 0)
+        {
+            var services = ServiceManager.List();
+            foreach (var name in cmd.ServiceNames.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var svc = services.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (svc == null) continue;
+                if (svc.Origin != ServiceOrigin.ThirdParty || svc.Advice == ServiceAdviceKind.Critical || !svc.CanControl)
+                {
+                    result.Errors.Add($"Служба «{name}»: защищена системой");
+                    continue;
+                }
+                if (string.IsNullOrWhiteSpace(svc.ExecutablePath) ||
+                    !Path.GetFullPath(svc.ExecutablePath).StartsWith(installPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Errors.Add($"Служба «{name}»: путь вне папки программы");
+                    continue;
+                }
+                progress?.Invoke($"Останавливаю службу {svc.Name}…");
+                var (ok, err) = ServiceManager.StopService(svc.Name);
+                if (ok) result.RemovedItems++;
+                else result.Errors.Add($"Служба «{svc.Name}»: {err ?? "не удалось остановить"}");
+            }
+        }
+
+        // 2. Terminate processes whose executable is strictly inside installDir.
+        if (installPrefix != null && cmd.ProcessIds.Count > 0)
+        {
+            foreach (int pid in cmd.ProcessIds.Distinct())
+            {
+                if (pid <= 4 || pid == Environment.ProcessId) continue;
+                try
+                {
+                    using var p = Process.GetProcessById(pid);
+                    string? exe = p.MainModule?.FileName;
+                    if (string.IsNullOrWhiteSpace(exe) || !Path.IsPathFullyQualified(exe)) continue;
+                    if (!Path.GetFullPath(exe).StartsWith(installPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    progress?.Invoke($"Завершаю процесс {p.ProcessName}…");
+                    if (!p.CloseMainWindow() || !p.WaitForExit(3000))
+                    {
+                        p.Kill();
+                        p.WaitForExit(5000);
+                    }
+                    result.RemovedItems++;
+                }
+                catch { }
+            }
+        }
+
+        // 3. Back up ALL target registry keys and values to Rollback ("Откат") before deleting anything.
+        var regTargets = new List<ForcedUninstallRegistryTarget>();
+        if (!string.IsNullOrWhiteSpace(cmd.UninstallHive) && !string.IsNullOrWhiteSpace(cmd.UninstallPath))
+        {
+            if (Leftovers.IsAllowedUninstallKey(cmd.UninstallHive, cmd.UninstallPath))
+            {
+                if (!(foreignSid && cmd.UninstallHive.Equals("HKCU", StringComparison.OrdinalIgnoreCase)))
+                    regTargets.Add(new ForcedUninstallRegistryTarget { Hive = cmd.UninstallHive.ToUpperInvariant(), Path = cmd.UninstallPath });
+            }
+        }
+        foreach (var rt in cmd.LeftoverRegistry)
+        {
+            if (rt == null || string.IsNullOrWhiteSpace(rt.Hive) || string.IsNullOrWhiteSpace(rt.Path)) continue;
+            string hive = rt.Hive.Trim().ToUpperInvariant();
+            if (foreignSid && hive == "HKCU") continue;
+            if (!Leftovers.IsSafeDeepLeftoverRegistryPath(hive, rt.Path, rt.ValueName))
+            {
+                result.Errors.Add($"Реестр: небезопасный путь «{hive}\\{rt.Path}» отклонён");
+                continue;
+            }
+            regTargets.Add(new ForcedUninstallRegistryTarget { Hive = hive, Path = rt.Path.Trim(), ValueName = rt.ValueName });
+        }
+
+        if (regTargets.Count > 0)
+        {
+            bool backupOk = false;
+            try
+            {
+                using var session = Backup.Session();
+                Backup.Current!.Title = "Принудительное удаление: " + (string.IsNullOrWhiteSpace(cmd.AppName) ? "программа" : cmd.AppName);
+                foreach (var rt in regTargets)
+                {
+                    using var baseKey = Reg.Root(rt.Hive);
+                    using var key = baseKey.OpenSubKey(rt.Path);
+                    if (key == null) continue;
+                    if (!string.IsNullOrEmpty(rt.ValueName))
+                        Backup.Record(rt.Hive, rt.Path, rt.ValueName, key);
+                    else
+                        Leftovers.RecordKeyTree(rt.Hive, rt.Path, key);
+                }
+                Backup.Save();
+                backupOk = true;
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add("Не удалось сохранить резервную копию реестра: " + ex.Message);
+            }
+
+            if (backupOk)
+            {
+                foreach (var rt in regTargets)
+                {
+                    progress?.Invoke($"Убираю ключ реестра: {rt.Path}…");
+                    try
+                    {
+                        using var baseKey = Reg.Root(rt.Hive);
+                        if (!string.IsNullOrEmpty(rt.ValueName))
+                        {
+                            using var key = baseKey.OpenSubKey(rt.Path, true);
+                            key?.DeleteValue(rt.ValueName, false);
+                        }
+                        else
+                        {
+                            baseKey.DeleteSubKeyTree(rt.Path, false);
+                        }
+                        result.RemovedItems++;
+                    }
+                    catch (Exception ex) { result.Errors.Add($"{rt.Hive}\\{rt.Path}: {ex.Message}"); }
+                }
+            }
+        }
+
+        // 4. Remove matching Startup entries via Startup.Remove (re-verified against fresh Startup.List()).
+        if (cmd.StartupEntries.Count > 0)
+        {
+            try
+            {
+                var fresh = Startup.List();
+                foreach (var sc in cmd.StartupEntries)
+                {
+                    if (foreignSid && string.Equals(sc.Hive, "HKCU", StringComparison.OrdinalIgnoreCase)) continue;
+                    var it = fresh.FirstOrDefault(x =>
+                        string.Equals(x.Kind.ToString(), sc.Kind, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(x.Name, sc.Name, StringComparison.Ordinal) &&
+                        string.Equals(x.Hive ?? "", sc.Hive ?? "", StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(x.RunKey ?? "", sc.RunKey ?? "", StringComparison.OrdinalIgnoreCase));
+                    if (it != null && it.Removable && Startup.Remove(it))
+                        result.RemovedItems++;
+                }
+            }
+            catch (Exception ex) { result.Errors.Add("Автозагрузка: " + ex.Message); }
+        }
+
+        // 5. Remove non-Microsoft scheduled tasks validated to reference installDir.
+        if (installPrefix != null && cmd.TaskPaths.Count > 0)
+        {
+            var validTasks = FindScheduledTasksPointingToDir(installPrefix)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var tp in cmd.TaskPaths.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                if (tp.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!validTasks.Contains(tp)) continue;
+                progress?.Invoke($"Удаляю задачу планировщика: {Path.GetFileName(tp)}…");
+                var (code, _) = Sh.Run("schtasks.exe", $"/Delete /TN \"{tp.Replace("\"", "")}\" /F", 15_000);
+                if (code == 0) result.RemovedItems++;
+                else result.Errors.Add($"Задача «{tp}»: не удалось удалить");
+            }
+        }
+
+        // 6. Delete shortcuts (.lnk) validated with SafeFs.IsValidPendingDeletePath.
+        foreach (var lnk in cmd.ShortcutPaths.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!lnk.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!SafeFs.IsValidPendingDeletePath(lnk)) continue;
+            if (!File.Exists(lnk)) continue;
+            try
+            {
+                string? dir = Path.GetDirectoryName(lnk);
+                string? root = dir != null ? SafeFs.RootFinal(dir) : null;
+                if (root != null && SafeFs.DeleteUnder(lnk, root))
+                    result.RemovedItems++;
+                else if (SafeFs.ScheduleDeleteOnReboot(lnk))
+                {
+                    result.ScheduledForReboot++;
+                    result.RebootRequired = true;
+                }
+            }
+            catch (Exception ex) { result.Errors.Add($"{Path.GetFileName(lnk)}: {ex.Message}"); }
+        }
+
+        // 7. Delete install folder and leftover folders; schedule locked remainders via MoveFileEx.
+        var dirsToDelete = new List<string>();
+        if (cmd.DeleteInstallDir && installDir != null) dirsToDelete.Add(installDir);
+        foreach (var ld in cmd.LeftoverDirs.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!string.IsNullOrWhiteSpace(ld) && !dirsToDelete.Contains(ld, StringComparer.OrdinalIgnoreCase))
+                dirsToDelete.Add(ld);
+        }
+
+        foreach (var dir in dirsToDelete)
+        {
+            if (!SafeFs.IsValidPendingDeletePath(dir))
+            {
+                result.Errors.Add($"Папка отклонена проверкой безопасности: {dir}");
+                continue;
+            }
+            if (!Directory.Exists(dir)) continue;
+            progress?.Invoke($"Удаляю папку: {Path.GetFileName(dir)}…");
+            try
+            {
+                string? root = SafeFs.RootFinal(dir);
+                if (root == null)
+                {
+                    result.Errors.Add($"Не удалось проверить папку: {dir}");
+                    continue;
+                }
+                SafeFs.DeleteTree(dir, root, false);
+                if (SafeFs.DeleteRoot(dir, root))
+                {
+                    result.RemovedItems++;
+                }
+                else
+                {
+                    int queued = SafeFs.ScheduleTreeDeleteOnReboot(dir, root);
+                    if (queued > 0)
+                    {
+                        result.ScheduledForReboot += queued;
+                        result.RebootRequired = true;
+                        Log.Ok($"Отложенное удаление после перезагрузки: {dir} (элементов: {queued})");
+                    }
+                    else
+                    {
+                        result.Errors.Add($"Часть файлов занята и не может быть удалена: {dir}");
+                    }
+                }
+            }
+            catch (Exception ex) { result.Errors.Add($"{dir}: {ex.Message}"); }
+        }
+
+        NotifyMutated();
+        return result;
+    }
+
+    static List<string> FindShortcutsPointingToDir(string dirPrefix)
+    {
+        var found = new List<string>();
+        var roots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory),
+            Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms)
+        }.Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r)).Distinct(StringComparer.OrdinalIgnoreCase);
+
+        object? shell = null;
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType == null) return found;
+            shell = Activator.CreateInstance(shellType);
+            if (shell == null) return found;
+
+            var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+            foreach (var root in roots)
+            {
+                foreach (var lnk in Directory.EnumerateFiles(root, "*.lnk", opts))
+                {
+                    try
+                    {
+                        dynamic shortcut = ((dynamic)shell).CreateShortcut(lnk);
+                        string? target = shortcut.TargetPath as string;
+                        if (!string.IsNullOrWhiteSpace(target) &&
+                            Path.IsPathFullyQualified(target) &&
+                            Path.GetFullPath(target).StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase))
+                        {
+                            found.Add(lnk);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch { }
+        finally
+        {
+            if (shell != null && Marshal.IsComObject(shell))
+                try { Marshal.FinalReleaseComObject(shell); } catch { }
+        }
+        return found.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    static List<string> FindScheduledTasksPointingToDir(string dirPrefix)
+    {
+        var found = new List<string>();
+        object? scheduler = null;
+        try
+        {
+            var type = Type.GetTypeFromProgID("Schedule.Service");
+            if (type == null) return found;
+            scheduler = Activator.CreateInstance(type);
+            if (scheduler == null) return found;
+            dynamic svc = scheduler;
+            svc.Connect();
+            var rootFolder = svc.GetFolder("\\");
+            EnumTasksRecursive(rootFolder, dirPrefix, found, 0);
+        }
+        catch { }
+        finally
+        {
+            if (scheduler != null && Marshal.IsComObject(scheduler))
+                try { Marshal.FinalReleaseComObject(scheduler); } catch { }
+        }
+        return found.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    static void EnumTasksRecursive(dynamic folder, string dirPrefix, List<string> found, int depth)
+    {
+        if (depth > 4) return;
+        try
+        {
+            string folderPath = folder.Path as string ?? "\\";
+            if (folderPath.StartsWith(@"\Microsoft", StringComparison.OrdinalIgnoreCase)) return;
+
+            foreach (dynamic task in folder.GetTasks(1))
+            {
+                try
+                {
+                    string taskPath = task.Path as string ?? "";
+                    if (taskPath.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase)) continue;
+                    dynamic def = task.Definition;
+                    foreach (dynamic action in def.Actions)
+                    {
+                        try
+                        {
+                            string? exec = action.Path as string;
+                            if (string.IsNullOrWhiteSpace(exec)) continue;
+                            string expanded = Environment.ExpandEnvironmentVariables(exec.Trim().Trim('"'));
+                            if (Path.IsPathFullyQualified(expanded) &&
+                                Path.GetFullPath(expanded).StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase))
+                            {
+                                found.Add(taskPath);
+                                break;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                catch { }
+            }
+
+            foreach (dynamic sub in folder.GetFolders(0))
+                EnumTasksRecursive(sub, dirPrefix, found, depth + 1);
+        }
+        catch { }
+    }
+}
+
+public sealed class ForcedUninstallRegistryTarget
+{
+    public string Hive { get; set; } = "";
+    public string Path { get; set; } = "";
+    public string? ValueName { get; set; }
+}
+
+public sealed class ForcedUninstallCommand
+{
+    public string AppName { get; set; } = "";
+    public string? InstallDir { get; set; }
+    public bool DeleteInstallDir { get; set; }
+    public string? UninstallHive { get; set; }
+    public string? UninstallPath { get; set; }
+    public List<int> ProcessIds { get; set; } = new();
+    public List<string> ServiceNames { get; set; } = new();
+    public List<string> ShortcutPaths { get; set; } = new();
+    public List<StartupRemoveCommand> StartupEntries { get; set; } = new();
+    public List<string> TaskPaths { get; set; } = new();
+    public List<string> LeftoverDirs { get; set; } = new();
+    public List<ForcedUninstallRegistryTarget> LeftoverRegistry { get; set; } = new();
+}
+
+public sealed class ForcedUninstallResult
+{
+    public int RemovedItems { get; set; }
+    public int ScheduledForReboot { get; set; }
+    public bool RebootRequired { get; set; }
+    public List<string> Errors { get; set; } = new();
 }

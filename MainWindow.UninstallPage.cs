@@ -375,6 +375,8 @@ public partial class MainWindow
                             await BuildUninstallAsync(force: true);
                             if (item.AppxName == null && jr.Removed > 0)
                                 await OfferLeftoverScanAsync(aName, item.Publisher, item.Dir);
+                            else if (item.AppxName == null && jr.Removed == 0 && !string.IsNullOrEmpty(jr.Message))
+                                await OfferForcedUninstallAfterFailureAsync(item, jr.Message);
                             return;
                         }
                         (bool Ok, string? Error) r = (false, null);
@@ -388,8 +390,18 @@ public partial class MainWindow
                         await BuildUninstallAsync(force: true);
                         if (r.Ok && item.AppxName == null)
                             await OfferLeftoverScanAsync(aName, item.Publisher, item.Dir);
+                        else if (!r.Ok && item.AppxName == null)
+                            await OfferForcedUninstallAfterFailureAsync(item, r.Error);
                     }, "Удаление программы");
                     right.Children.Add(del);
+                    if (item.AppxName == null)
+                    {
+                        var ctxMenu = row.ContextMenu ?? new ContextMenu();
+                        var forcedItem = new MenuItem { Header = "Принудительное удаление…" };
+                        forcedItem.Click += (_, _) => EnqueueOrRun($"Принудительное удаление {aName}", () => RunForcedUninstallAsync(item), "Принудительное удаление");
+                        ctxMenu.Items.Add(forcedItem);
+                        row.ContextMenu = ctxMenu;
+                    }
                 }
                 else
                 {

@@ -88,6 +88,8 @@ public sealed class ElevatedJob
     public List<WingetUpgradeCommand> UpgradeApps { get; set; } = new();
     /// <summary>Validated orphan uninstall registry entries to remove (HKLM/HKCU standard Uninstall roots only).</summary>
     public List<OrphanUninstallCommand> RemoveOrphanUninstall { get; set; } = new();
+    /// <summary>Validated forced-uninstall command executed inside the elevated helper process.</summary>
+    public ForcedUninstallCommand? ForcedUninstall { get; set; }
 }
 
 public sealed class OrphanUninstallCommand
@@ -182,6 +184,7 @@ public sealed class ElevatedResult
     public int DriversExported { get; set; }
     public int Upgraded { get; set; }
     public int Removed { get; set; }
+    public int PendingRebootDeletes { get; set; }
     public int StartupRemoved { get; set; }
     public int StartupChanged { get; set; }
     public int MenuChanged { get; set; }
@@ -439,6 +442,7 @@ internal static class ElevatedJobRunner
         if (job.InstallApps.Count > 0 || job.InstallWingetIds.Count > 0) return "Установка программ";
         if (job.UninstallApps.Count > 0 || job.UninstallAppxPackages.Count > 0) return "Удаление программ";
         if (job.RemoveOrphanUninstall.Count > 0) return "Удаление осиротевших записей";
+        if (job.ForcedUninstall != null) return "Принудительное удаление";
         if (job.Clean.Count > 0) return "Очистка диска";
         if (job.Apply.Count > 0 || job.Revert.Count > 0) return "Настройки Windows";
         if (job.ExportDrivers.Count > 0 && job.RemoveDrivers.Count == 0 && job.InstallDrivers.Count == 0) return "Резервная копия драйверов";
@@ -487,6 +491,13 @@ internal static class ElevatedJobRunner
                 .Distinct(StringComparer.OrdinalIgnoreCase));
         }
 
+        if (job.ForcedUninstall != null)
+        {
+            names.Add(string.IsNullOrWhiteSpace(job.ForcedUninstall.AppName)
+                ? "Принудительное удаление"
+                : job.ForcedUninstall.AppName.Trim());
+        }
+
         if (job.Apply.Count > 0 || job.Revert.Count > 0)
             names.AddRange(job.Apply.Distinct().Concat(job.Revert.Distinct()).Where(n => !string.IsNullOrWhiteSpace(n)));
 
@@ -523,6 +534,7 @@ internal static class ElevatedJobRunner
             + job.Apply.Count + job.Revert.Count + job.Clean.Count
             + job.InstallApps.Count + job.InstallWingetIds.Count + job.UpgradeApps.Count
             + job.UninstallApps.Count + job.UninstallAppxPackages.Count + job.RemoveOrphanUninstall.Count
+            + (job.ForcedUninstall != null ? 1 : 0)
             + job.InstallDrivers.Count + job.RemoveDrivers.Count + job.ExportDrivers.Count
             + job.RemoveStartup.Count + job.ToggleStartup.Count
             + (job.WindowsUpdates ? 1 : 0)
@@ -1098,6 +1110,35 @@ internal static class ElevatedJobRunner
                         else { errors.Add($"{label}: {err}"); RecordItem(label, "Failed", err); }
                     }
                     catch (Exception ex) { errors.Add($"{label}: {ex.Message}"); RecordItem(label, "Failed", ex.Message); }
+                }
+            }
+            if (job.ForcedUninstall != null)
+            {
+                string label = string.IsNullOrWhiteSpace(job.ForcedUninstall.AppName)
+                    ? "Принудительное удаление"
+                    : job.ForcedUninstall.AppName.Trim();
+                SetItemNow(label);
+                ReportProgress($"Принудительное удаление: {label}…");
+                try
+                {
+                    var forced = Uninstall.ExecuteForcedUninstall(job.ForcedUninstall, ReportProgress, foreignSid);
+                    result.Removed += forced.RemovedItems;
+                    result.PendingRebootDeletes += forced.ScheduledForReboot;
+                    result.Reboot |= forced.RebootRequired;
+                    if (forced.Errors.Count > 0)
+                    {
+                        foreach (var fe in forced.Errors) errors.Add($"{label}: {fe}");
+                        RecordItem(label, forced.RemovedItems > 0 || forced.ScheduledForReboot > 0 ? "Done" : "Failed", string.Join("; ", forced.Errors.Take(3)));
+                    }
+                    else
+                    {
+                        RecordItem(label, "Done", forced.RebootRequired ? Uninstall.RebootRequiredNotice : null);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{label}: {ex.Message}");
+                    RecordItem(label, "Failed", ex.Message);
                 }
             }
             bool skipDriverRemovalAfterExportError = false;

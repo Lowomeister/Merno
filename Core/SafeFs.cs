@@ -111,6 +111,7 @@ public static class SafeFs
     static extern bool FindClose(IntPtr h);
 
     const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
+    const uint MOVEFILE_DELAY_UNTIL_REBOOT = 0x00000004;
     const uint IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003;
     const uint IO_REPARSE_TAG_WOF = 0x80000017;
     const uint IO_REPARSE_TAG_APPEXECLINK = 0x8000001B;
@@ -135,6 +136,10 @@ public static class SafeFs
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern bool GetFileAttributesExW(string lpFileName, int fInfoLevelId, out WIN32_FILE_ATTRIBUTE_DATA lpFileInformation);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool MoveFileExW(string lpExistingFileName, string? lpNewFileName, uint dwFlags);
 
     internal static bool IsSafeReparseTag(uint tag) =>
         tag == IO_REPARSE_TAG_MOUNT_POINT ||
@@ -267,5 +272,202 @@ public static class SafeFs
             PruneEmpty(d, rootFinal);
             try { if (!Directory.EnumerateFileSystemEntries(d).Any()) DeleteUnder(d, rootFinal); } catch { }
         }
+    }
+
+    /// <summary>Returns true if path is a drive root, Windows directory (or inside it), Program Files root, Users/profile root, or AppData/ProgramData root.</summary>
+    internal static bool IsProtectedSystemPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return true;
+        if (path.IndexOf('\0') >= 0) return true;
+        string normalized;
+        try
+        {
+            string trimmed = path.Trim().Replace('/', '\\');
+            if (trimmed.Length < 3 || !char.IsAsciiLetter(trimmed[0]) || trimmed[1] != ':' || trimmed[2] != '\\') return true;
+            if (trimmed.StartsWith(@"\\", StringComparison.Ordinal)) return true;
+            normalized = Path.GetFullPath(trimmed).TrimEnd('\\');
+        }
+        catch { return true; }
+
+        if (normalized.Length <= 3) return true;
+
+        var protectedExact = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFilesX86),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.System),
+            Environment.GetFolderPath(Environment.SpecialFolder.SystemX86),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
+            Path.Combine(Path.GetPathRoot(normalized) ?? "C:\\", "Users"),
+            Path.Combine(Path.GetPathRoot(normalized) ?? "C:\\", "Program Files"),
+            Path.Combine(Path.GetPathRoot(normalized) ?? "C:\\", "Program Files (x86)"),
+            Path.Combine(Path.GetPathRoot(normalized) ?? "C:\\", "ProgramData"),
+            Path.Combine(Path.GetPathRoot(normalized) ?? "C:\\", "System Volume Information"),
+            Path.Combine(Path.GetPathRoot(normalized) ?? "C:\\", "$Recycle.Bin")
+        };
+
+        foreach (var exact in protectedExact)
+        {
+            if (string.IsNullOrWhiteSpace(exact)) continue;
+            string p = exact.TrimEnd('\\');
+            if (string.Equals(normalized, p, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+
+        string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\');
+        if (string.IsNullOrEmpty(winDir)) winDir = Path.Combine(Path.GetPathRoot(normalized) ?? "C:\\", "Windows");
+        if (string.Equals(normalized, winDir, StringComparison.OrdinalIgnoreCase) ||
+            normalized.StartsWith(winDir + "\\", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        // Also block standard Windows folder on non-system drives (e.g. D:\Windows, D:\Windows\System32).
+        string driveRoot = Path.GetPathRoot(normalized) ?? "";
+        if (driveRoot.Length == 3)
+        {
+            string driveWin = Path.Combine(driveRoot, "Windows");
+            if (string.Equals(normalized, driveWin, StringComparison.OrdinalIgnoreCase) ||
+                normalized.StartsWith(driveWin + "\\", StringComparison.OrdinalIgnoreCase))
+                return true;
+            string users = Path.Combine(driveRoot, "Users");
+            if (string.Equals(normalized, users, StringComparison.OrdinalIgnoreCase))
+                return true;
+            string sysVol = Path.Combine(driveRoot, "System Volume Information");
+            if (string.Equals(normalized, sysVol, StringComparison.OrdinalIgnoreCase) ||
+                normalized.StartsWith(sysVol + "\\", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Checks whether any existing component of path is a symlink, junction, or other reparse point.</summary>
+    internal static bool HasAnyReparsePoint(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)) return true;
+            string full = Path.GetFullPath(path);
+            string? root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root)) return true;
+            string cur = root.TrimEnd('\\') + "\\";
+            foreach (var part in full[root.Length..].Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                cur = Path.Combine(cur, part);
+                if (!File.Exists(cur) && !Directory.Exists(cur)) continue;
+                var attrs = File.GetAttributes(cur);
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                    return true;
+            }
+            return false;
+        }
+        catch { return true; }
+    }
+
+    /// <summary>
+    /// Strict path validation for pending delete on reboot via MoveFileEx(MOVEFILE_DELAY_UNTIL_REBOOT).
+    /// Allows only fixed local drives, non-system paths, and paths with no symlink/junction/reparse points.
+    /// </summary>
+    internal static bool IsValidPendingDeletePath(
+        string? path,
+        Func<char, DriveType>? driveType = null,
+        Func<string, bool>? isSystemPath = null,
+        Func<string, bool>? hasReparsePoint = null)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        if (path.IndexOf('\0') >= 0 || path.Any(char.IsControl)) return false;
+
+        string candidate = path.Trim().Replace('/', '\\');
+        if (candidate.Length < 4 || !char.IsAsciiLetter(candidate[0]) || candidate[1] != ':' || candidate[2] != '\\') return false;
+        if (candidate.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+        // Reject alternate data streams (colon after drive prefix).
+        if (candidate[3..].Contains(':')) return false;
+        // Reject trailing dot or space in path segments.
+        foreach (var seg in candidate[3..].Split('\\', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (seg is "." or "..") return false;
+            if (seg.EndsWith('.') || seg.EndsWith(' ')) return false;
+            if (seg.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
+        }
+
+        string full;
+        try { full = Path.GetFullPath(candidate).TrimEnd('\\'); }
+        catch { return false; }
+
+        if (full.Length <= 3) return false;
+
+        try
+        {
+            var dt = (driveType ?? CachedDriveType)(full[0]);
+            if (dt != DriveType.Fixed) return false;
+        }
+        catch { return false; }
+
+        if ((isSystemPath ?? IsProtectedSystemPath)(full)) return false;
+        if ((hasReparsePoint ?? HasAnyReparsePoint)(full)) return false;
+
+        return true;
+    }
+
+    /// <summary>
+    /// Schedules a locked file or empty directory for deletion on next Windows reboot using MoveFileExW.
+    /// Must run inside the elevated helper process. Strictly rejects system paths, non-fixed drives, and reparse points.
+    /// </summary>
+    internal static bool ScheduleDeleteOnReboot(string path)
+    {
+        if (!Environment.IsPrivilegedProcess) return false;
+        if (!IsValidPendingDeletePath(path)) return false;
+        try
+        {
+            string full = Path.GetFullPath(path).TrimEnd('\\');
+            if (!File.Exists(full) && !Directory.Exists(full)) return false;
+            if (HasAnyReparsePoint(full)) return false;
+            return MoveFileExW(full, null, MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Schedules remaining locked files and subdirectories inside a verified root directory for deletion on reboot (bottom-up).
+    /// Returns the number of entries successfully scheduled.
+    /// </summary>
+    internal static int ScheduleTreeDeleteOnReboot(string dir, string rootFinal)
+    {
+        if (!Environment.IsPrivilegedProcess) return 0;
+        if (string.IsNullOrEmpty(rootFinal) || !IsValidPendingDeletePath(dir)) return 0;
+        int scheduled = 0;
+        try
+        {
+            string full = Path.GetFullPath(dir).TrimEnd('\\');
+            string? actual = RootFinal(full);
+            if (actual == null) return 0;
+            bool isRoot = string.Equals(actual, rootFinal, StringComparison.OrdinalIgnoreCase);
+            bool isUnder = actual.StartsWith(rootFinal + "\\", StringComparison.OrdinalIgnoreCase);
+            if (!isRoot && !isUnder) return 0;
+
+            IEnumerable<string> entries;
+            try { entries = Directory.EnumerateFileSystemEntries(full).ToList(); }
+            catch { entries = Array.Empty<string>(); }
+
+            foreach (var entry in entries)
+            {
+                FileAttributes attrs;
+                try { attrs = File.GetAttributes(entry); } catch { continue; }
+                if ((attrs & FileAttributes.ReparsePoint) != 0) continue;
+                if ((attrs & FileAttributes.Directory) != 0)
+                    scheduled += ScheduleTreeDeleteOnReboot(entry, rootFinal);
+                else if (ScheduleDeleteOnReboot(entry))
+                    scheduled++;
+            }
+
+            if (ScheduleDeleteOnReboot(full))
+                scheduled++;
+        }
+        catch { }
+        return scheduled;
     }
 }
