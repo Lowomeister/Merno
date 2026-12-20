@@ -435,6 +435,7 @@ public partial class MainWindow
                 dp.Children.Add(ico);
                 dp.Children.Add(titleBlock);
                 row.Child = dp;
+                AttachInstalledAppContextMenu(row, a);
                 _unRowByApp[a] = row;
                 stack.Children.Add(row);
             }
