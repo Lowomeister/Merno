@@ -232,6 +232,7 @@ public static class WinUpdate
     public static string? NormalizeUpdateId(string? updateId)
     {
         if (string.IsNullOrWhiteSpace(updateId)) return null;
+        if (updateId.Any(char.IsControl)) return null;
         string trimmed = updateId.Trim();
         if (trimmed.Length != 36) return null;
         return Guid.TryParseExact(trimmed, "D", out var guid) ? guid.ToString("D") : null;
@@ -247,6 +248,7 @@ public static class WinUpdate
     public static string? NormalizeKbDigits(string? kb)
     {
         if (string.IsNullOrWhiteSpace(kb)) return null;
+        if (kb.Any(char.IsControl)) return null;
         string trimmed = kb.Trim();
         if (trimmed.Length > 16) return null;
         var m = StrictKbExactRegex.Match(trimmed);
