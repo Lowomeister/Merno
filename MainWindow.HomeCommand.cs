@@ -229,18 +229,9 @@ public partial class MainWindow
     private (List<Apps.WingetUpdate> Updatable, int StuckCount) GetHomeUpdatableApps()
     {
         if (_updLast == null) return (new List<Apps.WingetUpdate>(), 0);
-        var stuckMap = _settings.UpdStuck;
-        var updatable = new List<Apps.WingetUpdate>(_updLast.Count);
-        int stuck = 0;
-        foreach (var u in _updLast)
-        {
-            if (_homeHiddenUpdates.Contains(u.Id)) continue;
-            if (stuckMap != null && stuckMap.TryGetValue(u.Id, out var fromVer) && string.Equals(fromVer, u.From, StringComparison.Ordinal))
-                stuck++;
-            else
-                updatable.Add(u);
-        }
-        return (updatable, stuck);
+        var visible = _updLast.Where(u => !_homeHiddenUpdates.Contains(u.Id));
+        var filtered = Apps.FilterUpdates(visible, _settings.UpdStuck, _settings.UpdIgnored, _settings.UpdSkippedVersions);
+        return (filtered.Available, filtered.Stuck.Count);
     }
 
     private void RenderHomeUpdates()
