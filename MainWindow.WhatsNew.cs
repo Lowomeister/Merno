@@ -17,7 +17,8 @@ namespace Merno;
 public partial class MainWindow
 {
     /// Since — номер доработки (например, 1.0.0.1), с которой пункт появился: только такие пункты открывают окно после доработки.
-    private sealed class WnItem { public string Text = ""; public string? Page; public string? Target; public bool Removed; public string? Since; }
+    /// Stage — только для блока next: "wip" у незакоммиченного пункта; у закоммиченного поля нет.
+    private sealed class WnItem { public string Text = ""; public string? Page; public string? Target; public bool Removed; public string? Since; public string? Stage; }
     private sealed class WnVersion { public string Version = ""; public string Date = ""; public List<WnItem> Items = new(); }
 
     private static string WnSeenFile => System.IO.Path.Combine(Log.WritableDataDir, "whatsnew-seen.txt");
@@ -143,7 +144,8 @@ public partial class MainWindow
                             Page = it.TryGetProperty("page", out var p) ? p.GetString() : null,
                             Target = it.TryGetProperty("target", out var g) ? g.GetString() : null,
                             Removed = it.TryGetProperty("removed", out var r) && r.ValueKind == JsonValueKind.True,
-                            Since = it.TryGetProperty("since", out var sn) ? sn.GetString() : null
+                            Since = it.TryGetProperty("since", out var sn) ? sn.GetString() : null,
+                            Stage = it.TryGetProperty("stage", out var sg) ? sg.GetString() : null
                         });
                 res.Add(ver);
             }
@@ -178,13 +180,35 @@ public partial class MainWindow
         var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };
         root.Children.Add(new TextBlock { Text = "Что нового", Style = (Style)FindResource("H1"), Margin = new Thickness(0, 0, 0, 14) });
 
+        var lastRelease = versions.FirstOrDefault(x => !string.Equals(x.Version, "next", StringComparison.OrdinalIgnoreCase));
         bool first = true;
         foreach (var v in versions)
         {
+            bool isNext = string.Equals(v.Version, "next", StringComparison.OrdinalIgnoreCase);
             var list = new StackPanel { Margin = new Thickness(4, 6, 4, 6) };
-            foreach (var it in v.Items) list.Children.Add(WnRow(win, it));
+            if (isNext)
+            {
+                // split the draft into what is already committed after the last release and what is still in progress
+                string since = lastRelease == null ? "" : " после версии " + lastRelease.Version + (string.IsNullOrWhiteSpace(lastRelease.Date) ? "" : " от " + lastRelease.Date);
+                var done = v.Items.Where(i => !IsWip(i)).ToList();
+                var wip = v.Items.Where(IsWip).ToList();
+                if (done.Count > 0)
+                {
+                    list.Children.Add(WnStageHeader("Сделано" + since + ", войдёт в следующую версию", list.Children.Count == 0));
+                    foreach (var it in done) list.Children.Add(WnRow(win, it));
+                }
+                if (wip.Count > 0)
+                {
+                    list.Children.Add(WnStageHeader("В работе — ещё дорабатывается", list.Children.Count == 0));
+                    foreach (var it in wip) list.Children.Add(WnRow(win, it));
+                }
+            }
+            else
+            {
+                foreach (var it in v.Items) list.Children.Add(WnRow(win, it));
+            }
             // «next» — черновик до выпуска (номер ставится при выпуске)
-            string head = (v.Version == "next" ? "Готовится к выпуску" : "Версия " + v.Version).ToUpperInvariant();
+            string head = (isNext ? "Готовится к выпуску" : "Версия " + v.Version + " · выпущена").ToUpperInvariant();
             var headerDock = new DockPanel();
             if (!string.IsNullOrWhiteSpace(v.Date))
             {
@@ -237,12 +261,20 @@ public partial class MainWindow
     /// <summary>Предложение отчёта о сбое отложено до закрытия «Что нового».</summary>
     private bool _crashOfferDeferred;
 
+    private static bool IsWip(WnItem it) => string.Equals(it.Stage, "wip", StringComparison.OrdinalIgnoreCase);
+
+    private UIElement WnStageHeader(string text, bool isFirst) => new TextBlock
+    {
+        Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = B("Sub"),
+        TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, isFirst ? 0 : 12, 0, 4)
+    };
+
     private UIElement WnRow(Window win, WnItem it)
     {
         var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.Children.Add(new TextBlock { Text = "•", Foreground = it.Removed ? B("Sub") : B("Accent") });
+        row.Children.Add(new TextBlock { Text = IsWip(it) ? "◦" : "•", Foreground = it.Removed || IsWip(it) ? B("Sub") : B("Accent") });
 
         var tb = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 21 };
         Grid.SetColumn(tb, 1);
