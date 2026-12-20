@@ -15,7 +15,12 @@ public partial class MainWindow
     private void AttachInstalledAppContextMenu(Border row, InstalledApp app)
     {
         string? searchUrl = InstalledAppsExport.BuildSearchUrl(app.Name, app.Publisher);
-        var menu = new ContextMenu();
+        var menu = row.ContextMenu ?? new ContextMenu();
+        if (menu.Items.OfType<MenuItem>().Any(mi => string.Equals(mi.Header as string, "Найти в интернете", StringComparison.Ordinal)))
+        {
+            row.ContextMenu = menu;
+            return;
+        }
         var searchItem = new MenuItem
         {
             Header = "Найти в интернете",
@@ -34,7 +39,15 @@ public partial class MainWindow
                 Sh.Open(capturedUrl);
             };
         }
-        menu.Items.Add(searchItem);
+        if (menu.Items.Count > 0)
+        {
+            menu.Items.Insert(0, new Separator());
+            menu.Items.Insert(0, searchItem);
+        }
+        else
+        {
+            menu.Items.Add(searchItem);
+        }
         row.ContextMenu = menu;
     }
 
