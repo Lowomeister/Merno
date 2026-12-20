@@ -85,7 +85,7 @@ public partial class App : Application
     private void OnUiError(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         Log.Error(e.Exception);
-        MessageBox.Show("Что-то пошло не так, но Merno продолжает работать. Если ошибка повторяется, нажмите «Связаться с нами».\n\nТехнические сведения: " + e.Exception.Message + "\n\nПодробности записаны в журнал:\n" + Log.LogFile,
+        MessageBox.Show("Произошла непредвиденная ошибка, но Merno продолжает работать.\n\nЕсли ошибка повторяется, перезапустите программу или напишите через «Настройки» → «Связаться с нами». Подробности записаны в журнал («Инструменты» → «Журнал»).\n\nФайл журнала:\n" + Log.LogFile,
                         "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
         e.Handled = true;
     }

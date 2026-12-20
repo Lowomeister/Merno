@@ -145,7 +145,42 @@ public static class ServiceManager
         protected override bool ReleaseHandle() => CloseServiceHandle(handle);
     }
 
+    private static readonly HashSet<string> NotRecommendedExact = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "MicrosoftEdgeElevationService",
+        "AdobeUpdateService",
+        "MozillaMaintenance",
+        "BraveElevationService",
+        "ClickToRunSvc",
+        "NVDisplay.ContainerLocalSystem",
+        "WpcMonSvc",
+        "InstallService",
+        "DoSvc"
+    };
+
+    private static readonly string[] NotRecommendedPrefixes =
+    [
+        "edgeupdate",
+        "GoogleUpdater",
+        "gupdate",
+        "AdobeARM",
+        "AsusUpdate"
+    ];
+
     internal static int AdviceRuleCount => Catalog.Value.Exact.Count + Catalog.Value.Wildcards.Count;
+
+    /// <summary>Returns true for services that must not be mass-disabled and whose disabling is discouraged.</summary>
+    public static bool IsDisableNotRecommended(string? serviceName)
+    {
+        if (string.IsNullOrWhiteSpace(serviceName)) return false;
+        if (NotRecommendedExact.Contains(serviceName)) return true;
+        foreach (string prefix in NotRecommendedPrefixes)
+        {
+            if (serviceName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
 
     internal static (ServiceAdviceKind Advice, string Summary, string Impact, string Source) LookupAdvice(string serviceName)
     {
@@ -290,7 +325,7 @@ public static class ServiceManager
         catch (Exception ex)
         {
             Log.Warn($"Служба {serviceName}: {ex.Message}");
-            return (false, "Не удалось изменить службу: " + ex.Message);
+            return (false, "Не удалось изменить параметры службы. Подробности записаны в журнал.");
         }
     }
 
@@ -366,8 +401,8 @@ public static class ServiceManager
     }
 
     /// <summary>
-    /// Disables and stops multiple curated safe-to-disable services in a single Merno backup session.
-    /// Non-safe or critical services are refused as defense-in-depth.
+    /// Disables and stops multiple curated usually-unneeded services in a single Merno backup session.
+    /// Services outside SafeToDisable, discouraged services, and critical services are refused as defense-in-depth.
     /// </summary>
     public static (int Changed, int Failed, string? FirstError) DisableSafeJunk(IEnumerable<string> serviceNames)
     {
@@ -393,15 +428,15 @@ public static class ServiceManager
         try
         {
             using var session = Backup.Session();
-            Backup.Current!.Title = "Отключение лишних служб";
+            Backup.Current!.Title = "Отключение служб";
 
             foreach (string name in unique)
             {
                 var rule = adviceCatalog.Match(name);
-                if (rule == null || rule.Advice != ServiceAdviceKind.SafeToDisable)
+                if (rule == null || rule.Advice != ServiceAdviceKind.SafeToDisable || IsDisableNotRecommended(name))
                 {
                     failed++;
-                    firstError ??= $"Служба «{name}» не входит в список безопасных для массового отключения.";
+                    firstError ??= $"Служба «{name}» не входит в список служб для массового отключения.";
                     continue;
                 }
 
@@ -427,12 +462,12 @@ public static class ServiceManager
         }
         catch (Exception ex)
         {
-            Log.Warn("Отключение лишних служб: " + ex.Message);
-            return (changed, Math.Max(1, failed), firstError ?? ex.Message);
+            Log.Warn("Отключение служб: " + ex.Message);
+            return (changed, Math.Max(1, failed), firstError ?? "Не удалось отключить службы. Подробности записаны в журнал.");
         }
 
         if (changed > 0)
-            Log.Ok($"Отключено лишних служб: {changed}" + (failed > 0 ? $", ошибок: {failed}" : ""));
+            Log.Ok($"Отключено служб: {changed}" + (failed > 0 ? $", ошибок: {failed}" : ""));
 
         return (changed, failed, firstError);
     }
@@ -460,11 +495,18 @@ public static class ServiceManager
 
     public static string FormatAdvice(ServiceAdviceKind advice) => advice switch
     {
-        ServiceAdviceKind.SafeToDisable => "Можно отключить",
+        ServiceAdviceKind.SafeToDisable => "Обычно можно отключить",
         ServiceAdviceKind.Optional => "По ситуации",
         ServiceAdviceKind.Critical => "Защищена",
         _ => "Неизвестная"
     };
+
+    public static string FormatAdvice(ServiceEntry entry)
+    {
+        if (entry.Advice == ServiceAdviceKind.Optional && IsDisableNotRecommended(entry.Name))
+            return "Не рекомендуется";
+        return FormatAdvice(entry.Advice);
+    }
 
     private static (bool Ok, string? Error) ApplyStartupTypeInSession(string serviceName, ServiceStartupType target)
     {
@@ -842,7 +884,8 @@ public static class ServiceManager
         if (errorCode == ErrorAccessDenied)
             return $"{action}: нет доступа (служба может быть защищена Windows).";
         string detail = new Win32Exception(errorCode).Message;
-        return $"{action}: {detail}";
+        Log.Warn($"{action} (код {errorCode}): {detail}");
+        return $"{action}. Подробности записаны в журнал.";
     }
 
     private static AdviceCatalog LoadAdviceCatalog()

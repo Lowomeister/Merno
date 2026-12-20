@@ -90,7 +90,7 @@ public partial class MainWindow
 
         // Панель служб
         BtnTaskMgrSvcRefresh.Click += (_, _) => Fire(RefreshServicesAsync, "Обновление служб");
-        BtnTaskMgrDisableJunk.Click += (_, _) => Fire(DisableSafeJunkServicesAsync, "Отключение лишних служб");
+        BtnTaskMgrDisableJunk.Click += (_, _) => Fire(DisableSafeJunkServicesAsync, "Отключение служб");
         TaskMgrSvcSearch.TextChanged += (_, _) => FilterServices();
         foreach (var rb in new[] { TaskMgrSvcOriginAll, TaskMgrSvcOriginWin, TaskMgrSvcOriginThird })
             rb.Checked += (_, _) => FilterServices();
@@ -177,7 +177,7 @@ public partial class MainWindow
             return;
         }
         if (Ask("Перезапустить Merno с правами администратора?",
-                "Режим администратора", MessageBoxImage.Question, "Войти в режим админа", "Отмена"))
+                "Режим администратора", MessageBoxImage.Question, "Войти в режим администратора", "Отмена"))
             Elevation.RestartAsAdmin();
     }
 
@@ -266,7 +266,7 @@ public partial class MainWindow
         try
         {
             if (!_taskMgrSvcLoaded)
-                TaskMgrListSummary.Text = "Читаю список служб Windows…";
+                TaskMgrListSummary.Text = "Загрузка списка служб Windows…";
 
             var scanned = await Task.Run(ServiceManager.Scan);
             if (gen != _genTaskMgrSvc) return;
@@ -318,15 +318,15 @@ public partial class MainWindow
         int disCount = originList.Count(s => s.StartupType == ServiceStartupType.Disabled);
 
         TaskMgrSvcFilterAll.Content = $"Все · {originList.Count}";
-        TaskMgrSvcFilterJunk.Content = $"Можно отключить · {junkCount}";
+        TaskMgrSvcFilterJunk.Content = $"Обычно можно отключить · {junkCount}";
         TaskMgrSvcFilterOptional.Content = $"По ситуации · {optCount}";
         TaskMgrSvcFilterRunning.Content = $"Запущенные · {runCount}";
         TaskMgrSvcFilterDisabled.Content = $"Отключённые · {disCount}";
 
         int activeSafeJunk = _svcAll.Count(IsActiveSafeJunk);
         BtnTaskMgrDisableJunk.Content = activeSafeJunk > 0
-            ? $"Отключить лишнее ({activeSafeJunk})"
-            : "Лишних служб нет";
+            ? $"Отключить обычно не нужные ({activeSafeJunk})"
+            : "Подходящих служб нет";
         BtnTaskMgrDisableJunk.IsEnabled = activeSafeJunk > 0 && !_busy;
 
         // Применяем фильтр категории/состояния
@@ -399,15 +399,18 @@ public partial class MainWindow
 
     private static bool IsActiveSafeJunk(ServiceEntry s) =>
         s.Advice == ServiceAdviceKind.SafeToDisable &&
+        !ServiceManager.IsDisableNotRecommended(s.Name) &&
         s.CanControl &&
         (s.StartupType != ServiceStartupType.Disabled || s.State == ServiceRunState.Running);
 
     private TaskMgrSvcRowVm BuildServiceRowVm(ServiceEntry s)
     {
         bool isWin = s.Origin == ServiceOrigin.Windows;
+        bool notRec = s.Advice == ServiceAdviceKind.Optional && ServiceManager.IsDisableNotRecommended(s.Name);
         var (advText, advTone, showAdv) = s.Advice switch
         {
-            ServiceAdviceKind.SafeToDisable => ("Можно отключить", "Ok", true),
+            ServiceAdviceKind.SafeToDisable => ("Обычно можно отключить", "Ok", true),
+            ServiceAdviceKind.Optional when notRec => ("Не рекомендуется", "Warn", true),
             ServiceAdviceKind.Optional => ("По ситуации", "Warn", true),
             ServiceAdviceKind.Critical => ("Защищена", "Bad", true),
             _ => ("", "Sub", false)
@@ -469,7 +472,7 @@ public partial class MainWindow
             _ => "Sub"
         };
         if (svc.Advice != ServiceAdviceKind.Unknown)
-            TaskMgrSvcBadges.Children.Add(TaskMgrBadge(ServiceManager.FormatAdvice(svc.Advice), advTone));
+            TaskMgrSvcBadges.Children.Add(TaskMgrBadge(ServiceManager.FormatAdvice(svc), advTone));
 
         if (svc.State == ServiceRunState.Running && svc.ProcessId > 0)
             TaskMgrSvcBadges.Children.Add(TaskMgrBadge($"PID {svc.ProcessId}", "Sub", mono: true));
@@ -520,7 +523,7 @@ public partial class MainWindow
 
         if (!svc.CanControl)
         {
-            TaskMgrSvcLockNote.Text = "Критическая служба Windows — отключение заблокировано для безопасности системы.";
+            TaskMgrSvcLockNote.Text = "Системная служба защищена от изменений, чтобы не нарушить работу Windows.";
             TaskMgrSvcLockNote.Visibility = Visibility.Visible;
         }
         else if (!App.IsAdmin)
@@ -544,7 +547,7 @@ public partial class MainWindow
 
     private async Task ChangeSelectedServiceStartupAsync(ServiceStartupType target)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Подождите, Merno ещё выполняет другую задачу"); return; }
         var svc = FindSelectedService();
         if (svc == null) return;
         if (!App.IsAdmin) { SetStatus("Для изменения служб нужен режим администратора"); return; }
@@ -552,11 +555,14 @@ public partial class MainWindow
 
         if (target == ServiceStartupType.Disabled && svc.Advice != ServiceAdviceKind.SafeToDisable)
         {
+            bool notRec = ServiceManager.IsDisableNotRecommended(svc.Name);
             string impact = !string.IsNullOrWhiteSpace(svc.ImpactNote)
                 ? $"\n\nЧто может перестать работать:\n{svc.ImpactNote}"
                 : "\n\nЕсли служба используется вашими устройствами или программами, их работа может нарушиться.";
+            string title = notRec ? "Отключение не рекомендуется" : "Отключение службы";
+            string okLabel = notRec ? "Всё равно отключить" : "Отключить";
             if (!Ask($"Отключить службу «{svc.DisplayName}» ({svc.Name})?{impact}\n\nИсходный тип запуска сохранится в «Откате изменений».",
-                    "Отключение службы", MessageBoxImage.Warning, "Отключить", "Отмена"))
+                    title, MessageBoxImage.Warning, okLabel, "Отмена"))
                 return;
         }
 
@@ -576,7 +582,7 @@ public partial class MainWindow
 
     private async Task ControlSelectedServiceAsync(string action)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Подождите, Merno ещё выполняет другую задачу"); return; }
         var svc = FindSelectedService();
         if (svc == null) return;
         if (!App.IsAdmin) { SetStatus("Для управления службами нужен режим администратора"); return; }
@@ -620,7 +626,7 @@ public partial class MainWindow
 
     private async Task DisableSafeJunkServicesAsync()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Подождите, Merno ещё выполняет другую задачу"); return; }
         if (!App.IsAdmin)
         {
             ElevateFromTaskMgr();
@@ -632,7 +638,7 @@ public partial class MainWindow
             .ToList();
         if (targets.Count == 0)
         {
-            SetStatus("Лишних активных служб не найдено");
+            SetStatus("Активных служб из категории «Обычно можно отключить» не найдено");
             return;
         }
 
@@ -641,14 +647,14 @@ public partial class MainWindow
         if (targets.Count > maxListed)
             lines.Add($"… и ещё {targets.Count - maxListed}");
 
-        string prompt = $"Отключить безопасные лишние службы ({targets.Count})?\n\n" +
+        string prompt = $"Отключить службы из категории «Обычно можно отключить» ({targets.Count})?\n\n" +
                         string.Join("\n", lines) +
-                        "\n\nПрежние параметры запуска сохранятся в разделе «Откат изменений» — любую службу можно вернуть.";
-        if (!Ask(prompt, "Отключение лишних служб", MessageBoxImage.Question, "Отключить лишнее", "Отмена"))
+                        "\n\nСюда входят службы телеметрии и редкие компоненты, которыми обычно не пользуются на домашних ПК. Службы обновлений браузеров, родительского контроля и критичные компоненты программ сюда не включены.\n\nПрежние параметры запуска сохранятся в разделе «Откат изменений» — изменение можно вернуть.";
+        if (!Ask(prompt, "Отключение служб", MessageBoxImage.Question, "Отключить службы", "Отмена"))
             return;
 
         (int Changed, int Failed, string? FirstError) result = (0, 0, null);
-        bool ran = await Busy("Отключаю лишние службы…", () =>
+        bool ran = await Busy("Отключение служб…", () =>
         {
             result = ServiceManager.DisableSafeJunk(targets.Select(s => s.Name));
         });
@@ -662,7 +668,7 @@ public partial class MainWindow
         }
         else
         {
-            SetStatus($"Отключено лишних служб: {result.Changed}");
+            SetStatus($"Отключено служб: {result.Changed}");
         }
     }
 
@@ -700,7 +706,7 @@ public partial class MainWindow
         _procPaused = !_procPaused;
         BtnTaskMgrProcPause.Content = _procPaused ? "Продолжить" : "Пауза";
         UpdateProcessTimerState();
-        SetStatus(_procPaused ? "Обновление списка процессов на паузе" : "Живое обновление процессов возобновлено");
+        SetStatus(_procPaused ? "Обновление списка процессов на паузе" : "Автообновление списка процессов возобновлено");
     }
 
     private async Task RefreshProcessesAsync()
@@ -865,7 +871,7 @@ public partial class MainWindow
             _ => ("Windows", "Sub")
         };
         TaskMgrProcBadges.Children.Add(TaskMgrBadge(originLabel, originTone));
-        if (proc.IsElevated) TaskMgrProcBadges.Children.Add(TaskMgrBadge("Админ", "Warn"));
+        if (proc.IsElevated) TaskMgrProcBadges.Children.Add(TaskMgrBadge("Администратор", "Warn"));
         if (proc.IsSuspended) TaskMgrProcBadges.Children.Add(TaskMgrBadge("Приостановлен", "Warn"));
         if (proc.IsProtected) TaskMgrProcBadges.Children.Add(TaskMgrBadge("Защищён", "Bad"));
 
@@ -909,12 +915,12 @@ public partial class MainWindow
 
         if (proc.IsProtected)
         {
-            TaskMgrProcLockNote.Text = "Системный или защищённый процесс — действия заблокированы для стабильности Windows.";
+            TaskMgrProcLockNote.Text = "Системный или защищённый процесс — действия заблокированы, чтобы не нарушить работу Windows.";
             TaskMgrProcLockNote.Visibility = Visibility.Visible;
         }
         else if (needsAdmin)
         {
-            TaskMgrProcLockNote.Text = "Процесс запущен с правами администратора — войдите в режим админа для управления.";
+            TaskMgrProcLockNote.Text = "Процесс запущен от имени администратора. Для управления перезапустите Merno в режиме администратора.";
             TaskMgrProcLockNote.Visibility = Visibility.Visible;
         }
         else
@@ -1040,7 +1046,7 @@ public partial class MainWindow
         originBorder.AppendChild(originTb);
         right.AppendChild(originBorder);
 
-        // Пилюля вердикта (Можно отключить / По ситуации / Защищена)
+        // Пилюля статуса рекомендации (Обычно можно отключить / По ситуации / Не рекомендуется / Защищена)
         var advBorder = new FrameworkElementFactory(typeof(Border));
         advBorder.SetBinding(UIElement.VisibilityProperty, new Binding(nameof(TaskMgrSvcRowVm.AdviceVisibility)));
         advBorder.SetBinding(Border.BackgroundProperty, new Binding(nameof(TaskMgrSvcRowVm.AdviceBg)));

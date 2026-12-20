@@ -166,7 +166,7 @@ internal static class MenuPreviewBuilder
     {
         MenuScope.Folders => new(MenuScope.Folders, "Проводник · Папка", "\uE8B7", "Проекты", "Папка", "\uE8B7", IsDesktop: false),
         MenuScope.Desktop => new(MenuScope.Desktop, "Рабочий стол", "\uE7F4", "Рабочий стол", string.Empty, "\uE7F4", IsDesktop: true),
-        MenuScope.Drives => new(MenuScope.Drives, "Этот компьютер · Диск C:", "\uE7F4", "Диск C:", "NTFS", "\uEDA2", IsDesktop: false),
+        MenuScope.Drives => new(MenuScope.Drives, "Этот компьютер · Системный диск", "\uE7F4", "Системный диск", "NTFS", "\uEDA2", IsDesktop: false),
         _ => new(MenuScope.Files, "Проводник · Файл", "\uE8B7", "Документ.pdf", "248 КБ", "\uE8A5", IsDesktop: false)
     };
 

@@ -206,22 +206,24 @@ public static class MemoryCleaner
 
         if (!Environment.IsPrivilegedProcess)
             return new MemoryCleanResult(false, before, before, 0, MemoryCleanAreas.None, areas,
-                "Для очистки ОЗУ нужны права администратора.");
+                "Для очистки памяти нужны права администратора.");
 
         bool hasProfilePriv = EnablePrivilege(SeProfileSingleProcessName);
         bool hasQuotaPriv = EnablePrivilege(SeIncreaseQuotaName);
 
         var succeeded = MemoryCleanAreas.None;
         var failed = MemoryCleanAreas.None;
-        var errors = new List<string>();
+        var logErrors = new List<string>();
+        var userErrors = new List<string>();
 
-        void RunListCommand(MemoryCleanAreas area, int command, string label)
+        void RunListCommand(MemoryCleanAreas area, int command, string logLabel, string userLabel)
         {
             if ((areas & area) == 0) return;
             if (!hasProfilePriv)
             {
                 failed |= area;
-                errors.Add($"{label}: нет привилегии {SeProfileSingleProcessName}");
+                logErrors.Add($"{logLabel}: нет привилегии {SeProfileSingleProcessName}");
+                userErrors.Add(userLabel);
                 return;
             }
             int cmd = command;
@@ -233,13 +235,14 @@ public static class MemoryCleaner
             else
             {
                 failed |= area;
-                errors.Add($"{label} (0x{nt:X8})");
+                logErrors.Add($"{logLabel} (0x{nt:X8})");
+                userErrors.Add(userLabel);
             }
         }
 
         // Order matters for this clean-room Windows Native API pass:
         // 1. Trim working sets -> pages move to modified/standby lists
-        RunListCommand(MemoryCleanAreas.WorkingSets, MemoryEmptyWorkingSets, "Рабочие наборы");
+        RunListCommand(MemoryCleanAreas.WorkingSets, MemoryEmptyWorkingSets, "Рабочие наборы", "неиспользуемая память программ");
 
         // 2. Trim system file cache
         if ((areas & MemoryCleanAreas.SystemFileCache) != 0)
@@ -247,7 +250,8 @@ public static class MemoryCleaner
             if (!hasQuotaPriv)
             {
                 failed |= MemoryCleanAreas.SystemFileCache;
-                errors.Add($"Системный кэш: нет привилегии {SeIncreaseQuotaName}");
+                logErrors.Add($"Системный кэш: нет привилегии {SeIncreaseQuotaName}");
+                userErrors.Add("кэш файлов Windows");
             }
             else
             {
@@ -265,26 +269,27 @@ public static class MemoryCleaner
                 else
                 {
                     failed |= MemoryCleanAreas.SystemFileCache;
-                    errors.Add($"Системный кэш (0x{nt:X8})");
+                    logErrors.Add($"Системный кэш (0x{nt:X8})");
+                    userErrors.Add("кэш файлов Windows");
                 }
             }
         }
 
         // 3. Flush modified page list (if requested) -> pages move to standby list
-        RunListCommand(MemoryCleanAreas.ModifiedPageList, MemoryFlushModifiedList, "Изменённые страницы");
+        RunListCommand(MemoryCleanAreas.ModifiedPageList, MemoryFlushModifiedList, "Изменённые страницы", "изменённые страницы памяти");
 
         // 4. Purge standby lists (full standby covers priority-0 too, but priority-0 can be run on its own)
         if ((areas & MemoryCleanAreas.StandbyList) != 0)
         {
-            RunListCommand(MemoryCleanAreas.StandbyList, MemoryPurgeStandbyList, "Резервный список");
+            RunListCommand(MemoryCleanAreas.StandbyList, MemoryPurgeStandbyList, "Резервный список", "весь резервный кэш");
             if ((areas & MemoryCleanAreas.StandbyListLowPriority) != 0 && (succeeded & MemoryCleanAreas.StandbyList) != 0)
                 succeeded |= MemoryCleanAreas.StandbyListLowPriority;
             else if ((areas & MemoryCleanAreas.StandbyListLowPriority) != 0)
-                RunListCommand(MemoryCleanAreas.StandbyListLowPriority, MemoryPurgeLowPriorityStandbyList, "Резервный список (приоритет 0)");
+                RunListCommand(MemoryCleanAreas.StandbyListLowPriority, MemoryPurgeLowPriorityStandbyList, "Резервный список (приоритет 0)", "кэш низкого приоритета");
         }
         else if ((areas & MemoryCleanAreas.StandbyListLowPriority) != 0)
         {
-            RunListCommand(MemoryCleanAreas.StandbyListLowPriority, MemoryPurgeLowPriorityStandbyList, "Резервный список (приоритет 0)");
+            RunListCommand(MemoryCleanAreas.StandbyListLowPriority, MemoryPurgeLowPriorityStandbyList, "Резервный список (приоритет 0)", "кэш низкого приоритета");
         }
 
         // 5. Flush registry cache (Windows 8.1+, SystemRegistryReconciliationInformation)
@@ -296,7 +301,8 @@ public static class MemoryCleaner
             else if (nt != StatusNotImplemented && nt != StatusInvalidInfoClass)
             {
                 failed |= MemoryCleanAreas.RegistryCache;
-                errors.Add($"Кэш реестра (0x{nt:X8})");
+                logErrors.Add($"Кэш реестра (0x{nt:X8})");
+                userErrors.Add("кэш реестра");
             }
         }
 
@@ -306,7 +312,8 @@ public static class MemoryCleaner
             if (!hasProfilePriv)
             {
                 failed |= MemoryCleanAreas.CombineMemoryLists;
-                errors.Add($"Объединение страниц: нет привилегии {SeProfileSingleProcessName}");
+                logErrors.Add($"Объединение страниц: нет привилегии {SeProfileSingleProcessName}");
+                userErrors.Add("объединение одинаковых страниц");
             }
             else
             {
@@ -317,7 +324,8 @@ public static class MemoryCleaner
                 else if (nt != StatusNotImplemented && nt != StatusInvalidInfoClass)
                 {
                     failed |= MemoryCleanAreas.CombineMemoryLists;
-                    errors.Add($"Объединение страниц (0x{nt:X8})");
+                    logErrors.Add($"Объединение страниц (0x{nt:X8})");
+                    userErrors.Add("объединение одинаковых страниц");
                 }
             }
         }
@@ -325,14 +333,21 @@ public static class MemoryCleaner
         var after = GetSnapshot();
         long freed = ComputeFreedBytes(before, after);
         bool ok = succeeded != MemoryCleanAreas.None;
-        string? error = errors.Count > 0 ? string.Join("; ", errors) : null;
+        string? logError = logErrors.Count > 0 ? string.Join("; ", logErrors) : null;
+        string? userError = userErrors.Count > 0
+            ? $"Не удалось очистить: {string.Join(", ", userErrors.Distinct())}. Подробности записаны в журнал (Настройки → Журнал)."
+            : null;
 
         if (ok)
+        {
             Log.Ok($"Очистка ОЗУ: освобождено {Sh.Size(freed)} (было {Sh.Size(before.UsedPhysicalBytes)}, стало {Sh.Size(after.UsedPhysicalBytes)})");
+            if (logError != null)
+                Log.Warn("Очистка ОЗУ (часть областей не очищена): " + logError);
+        }
         else
-            Log.Warn("Очистка ОЗУ не выполнена: " + (error ?? "неизвестная ошибка"));
+            Log.Warn("Очистка ОЗУ не выполнена: " + (logError ?? "неизвестная ошибка"));
 
-        return new MemoryCleanResult(ok, before, after, freed, succeeded, failed, error);
+        return new MemoryCleanResult(ok, before, after, freed, succeeded, failed, userError);
     }
 
     internal static long ComputeFreedBytes(MemorySnapshot before, MemorySnapshot after)
@@ -345,8 +360,8 @@ public static class MemoryCleaner
     /// <summary>Formats a user-friendly status message after cleaning RAM.</summary>
     public static string FormatResultMessage(long freedBytes) =>
         freedBytes > 0
-            ? $"ОЗУ очищена: освобождено {Sh.Size(freedBytes)}"
-            : "ОЗУ очищена (свободная память уже была на максимуме)";
+            ? $"Освобождено {Sh.Size(freedBytes)} памяти, занятой кэшем. Позже Windows снова использует её под кэш."
+            : "Свободной памяти не прибавилось. Windows использует свободную память под кэш.";
 
     /// <summary>Formats the persisted last RAM cleanup status line and optional next auto-clean schedule.</summary>
     public static string FormatLastCleanStatus(
@@ -369,23 +384,24 @@ public static class MemoryCleaner
 
             string when;
             if (lastLocal.Date == nowLocal.Date)
-                when = lastLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
+                when = "сегодня в " + lastLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
             else if (lastLocal.Date == nowLocal.Date.AddDays(-1))
                 when = "вчера в " + lastLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
             else
                 when = lastLocal.ToString("dd.MM", CultureInfo.InvariantCulture) + " в " + lastLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
 
-            string src = wasAuto ? "авто" : "вручную";
-            string freed = freedBytes > 0 ? $"−{Sh.Size(freedBytes)}" : "без изменений";
-            prefix = $"Последняя очистка: {when} ({src} · {freed})";
+            string src = wasAuto ? " автоматически" : " вручную";
+            string freed = freedBytes > 0 ? $"освободилось {Sh.Size(freedBytes)}." : "свободной памяти не прибавилось.";
+            prefix = $"Последняя очистка прошла {when}{src}: {freed}";
         }
         else
         {
-            prefix = "Последняя очистка: ещё не выполнялась";
+            prefix = "Очистка памяти ещё не выполнялась.";
         }
 
         if (autoEnabled && isAdmin)
         {
+            string? nextSentence = null;
             if (intervalMinutes > 0)
             {
                 DateTime nowUtc = nowLocal.ToUniversalTime();
@@ -423,18 +439,21 @@ public static class MemoryCleaner
                     int minutes = (int)Math.Ceiling(remaining.TotalMinutes);
                     string minStr = minutes.ToString(CultureInfo.InvariantCulture);
                     timerPart = hasPreposition
-                        ? $"{nextWhen} (через ~{minStr} мин)"
-                        : $"в {nextWhen} (через ~{minStr} мин)";
+                        ? $"примерно {nextWhen} (через ~{minStr} мин)"
+                        : $"примерно в {nextWhen} (через ~{minStr} мин)";
                 }
 
-                if (thresholdPercent > 0)
-                    return $"{prefix} · следующая {timerPart} или при ≥ {thresholdPercent.ToString(CultureInfo.InvariantCulture)}%";
-
-                return $"{prefix} · следующая {timerPart}";
+                nextSentence = thresholdPercent > 0
+                    ? $"Следующая очистка — {timerPart} или раньше, если загрузка памяти достигнет {thresholdPercent.ToString(CultureInfo.InvariantCulture)}\u00A0%."
+                    : $"Следующая очистка — {timerPart}.";
+            }
+            else if (thresholdPercent > 0)
+            {
+                nextSentence = $"Следующая очистка — когда загрузка памяти достигнет {thresholdPercent.ToString(CultureInfo.InvariantCulture)}\u00A0%.";
             }
 
-            if (thresholdPercent > 0)
-                return $"{prefix} · следующая при загрузке ≥ {thresholdPercent.ToString(CultureInfo.InvariantCulture)}%";
+            if (nextSentence != null)
+                return $"{prefix} {nextSentence} Автоочистка работает, пока программа запущена от имени администратора.";
         }
 
         return prefix;

@@ -20,12 +20,12 @@ public partial class MainWindow
     private static readonly Dictionary<string, (string Name, string? Chip, string? ChipBrush, string? Hint)> CleanUi = new()
     {
         ["tmp"] = ("Временные файлы", null, null, "Временные файлы программ и Windows. Свежие и занятые файлы не трогаются."),
-        ["wu_cache"] = ("Кэш обновлений Windows", null, null, "Скачанные пакеты обновлений и кэш Оптимизации доставки."),
+        ["wu_cache"] = ("Кэш обновлений Windows", null, null, "Ранее скачанные файлы обновлений. При необходимости Windows загрузит их снова."),
         ["recycle"] = ("Корзина", "Навсегда", "Warn", "Файлы, которые вы уже удалили. Восстановить после очистки нельзя."),
         ["browser_cache"] = ("Кэш браузеров", null, null, "Только кэш Chrome, Edge, Brave и Opera. Пароли, вкладки и входы не трогаются."),
         ["app_cache"] = ("Кэш Discord и Steam", null, null, "Кэш картинок и страниц. Вход в аккаунты, игры и настройки сохраняются."),
         ["leftovers"] = ("Остатки удалённых программ", "Осторожно", "Warn", "Могут содержать настройки и сохранения. Удалённые папки нельзя вернуть через откат."),
-        ["dumps_logs"] = ("Дампы сбоев и старые логи", ">7 дней", "Sub", "Отчёты о сбоях и старые журналы Windows старше 7 дней."),
+        ["dumps_logs"] = ("Отчёты о сбоях и старые журналы", ">7 дней", "Sub", "Отчёты о сбоях и старые системные журналы Windows старше 7 дней. Могут понадобиться для диагностики."),
     };
 
     private static readonly HashSet<string> CachePresetExtraIds = new(StringComparer.OrdinalIgnoreCase)
@@ -98,11 +98,11 @@ public partial class MainWindow
         BtnPresetNone.Click += (_, _) => ApplyCleanPreset(_ => false);
         BtnDiskOptimize.Click += (_, _) =>
         {
-            if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+            if (_busy) { SetStatus("Подождите, предыдущая задача ещё выполняется"); return; }
             if (!MernoDialog(
-                "Windows выберет подходящий способ для каждого встроенного диска: на SSD выполнит TRIM, на HDD упорядочит файлы.\n\n" +
-                "Флешки и внешние диски не трогаются. Файлы не удаляются.\nЗаймёт от пары минут (SSD) до часа (большой HDD).",
-                "Оптимизировать диски", "Запустить", "Отмена", safe: false)) return;
+                "Для твердотельного накопителя (SSD) Windows сообщит ему, какие ячейки больше не используются; для жёсткого диска (HDD) упорядочит файлы.\n\n" +
+                "Личные файлы не удаляются. Флешки и внешние диски не затрагиваются.\nОбычно занимает от пары минут до часа — зависит от типа и объёма диска.",
+                "Оптимизировать диски", "Оптимизировать диски", "Отмена", safe: false)) return;
             Fire(() => RunToolAsync("disks", "Оптимизирую диски…", async () =>
             {
                 (bool Ok, string Message) res = (false, "");
@@ -114,13 +114,14 @@ public partial class MainWindow
         };
         BtnDiskWinSxS.Click += (_, _) =>
         {
-            if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
-            if (BlockedByWinInstall("Очистите WinSxS")) return;
+            if (_busy) { SetStatus("Подождите, предыдущая задача ещё выполняется"); return; }
+            if (BlockedByWinInstall("Очистите старые обновления Windows")) return;
             if (!MernoDialog(
-                "Глубокая очистка хранилища компонентов Windows (DISM /StartComponentCleanup) удалит старые копии файлов после обновлений Windows.\n\n" +
-                "Операция обычно занимает от 5 до 30 минут. Компьютером можно пользоваться, но не выключайте его до завершения.",
-                "Глубокая очистка WinSxS (DISM)", "Очистить WinSxS", "Отмена", safe: true)) return;
-            Fire(() => RunToolAsync("winsxs", "Глубокая очистка WinSxS (DISM)… 5–30 минут", () => Busy("Глубокая очистка WinSxS (DISM)…", () => Cleaner.CleanWinSxS())), "Очистка WinSxS");
+                "Удалит старые копии системных компонентов, оставшиеся после обновлений Windows. Личные файлы не затрагиваются.\n\n" +
+                "Операция обычно занимает 5–30 минут. Можно продолжать работу, но возможны замедления; не выключайте компьютер до завершения.\n\n" +
+                "Техническое описание: очистка хранилища компонентов WinSxS командой DISM /StartComponentCleanup.",
+                "Глубокая очистка обновлений Windows", "Запустить очистку", "Отмена", safe: true)) return;
+            Fire(() => RunToolAsync("winsxs", "Глубокая очистка обновлений Windows… Обычно 5–30 минут", () => Busy("Глубокая очистка обновлений Windows…", () => Cleaner.CleanWinSxS())), "Глубокая очистка обновлений");
         };
         _actionButtons.Add(BtnDiskOptimize);
         _actionButtons.Add(BtnDiskWinSxS);
@@ -313,7 +314,7 @@ public partial class MainWindow
             _diskAnalyzeFooterHint = footerDock.Children.OfType<TextBlock>()
                 .FirstOrDefault(tb => !ReferenceEquals(tb, DiskAnalyzeFooterRight));
             if (_diskAnalyzeFooterHint != null)
-                _diskAnalyzeFooterHint.Text = "Нажмите на папку для просмотра внутри · Иконка справа — Проводник";
+                _diskAnalyzeFooterHint.Text = "Нажмите на папку, чтобы посмотреть её содержимое. Кнопка справа откроет её в Проводнике";
         }
 
         BuildDiskBreadcrumbBar();
@@ -642,7 +643,9 @@ public partial class MainWindow
 
     private void UpdateDiskAnalyzeHeader()
     {
-        string letter = string.IsNullOrEmpty(_selectedAnalyzeDrive) ? "C:" : _selectedAnalyzeDrive.TrimEnd('\\');
+        string letter = string.IsNullOrEmpty(_selectedAnalyzeDrive)
+            ? (Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\").TrimEnd('\\')
+            : _selectedAnalyzeDrive.TrimEnd('\\');
         DiskAnalyzeTitle.Text = $"ТЯЖЁЛЫЕ ПАПКИ НА {letter}";
     }
 
@@ -1193,7 +1196,7 @@ public partial class MainWindow
             BorderThickness = new Thickness(0, 0, 0, isLast ? 0 : 1),
             Padding = new Thickness(16, 10, 14, 10),
             Cursor = System.Windows.Input.Cursors.Hand,
-            ToolTip = $"Нажмите на папку, чтобы открыть подпапки.\nКнопка справа открывает папку в Проводнике.\n{targetPath}",
+            ToolTip = $"Нажмите на папку, чтобы посмотреть её содержимое.\nКнопка справа откроет папку в Проводнике.\n{targetPath}",
             SnapsToDevicePixels = true
         };
         row.MouseEnter += (_, _) => row.Background = B("CardHover");
@@ -1606,7 +1609,7 @@ public partial class MainWindow
 
         CleanPaneTitle.Text = $"ОЧИСТКА · {_clean.Count} {Plural(_clean.Count, "КАТЕГОРИЯ", "КАТЕГОРИИ", "КАТЕГОРИЙ").ToUpperInvariant()}";
 
-        var groups = new[] { (true, "МОЖНО СМЕЛО УДАЛИТЬ"), (false, "ПО ЖЕЛАНИЮ") };
+        var groups = new[] { (true, "ОБЫЧНО БЕЗОПАСНО УДАЛИТЬ"), (false, "ПО ЖЕЛАНИЮ") };
         bool firstGroup = true;
         for (int gIdx = 0; gIdx < groups.Length; gIdx++)
         {
@@ -2170,8 +2173,8 @@ public partial class MainWindow
     {
         if (_busy) return;
         var sel = AdvicePolicy.CleanupSelection(_clean, only, c => _cleanChecks.TryGetValue(c.Id, out var cb) && cb.IsChecked == true).ToList();
-        if (sel.Count == 0) { SetStatus("Ничего не выбрано"); return; }
-        if (sel.Any(c => c.Recycle) && !Ask("Удалённое из корзины не вернуть. Очистить?", "Корзина", MessageBoxImage.Warning, "Очистить")) return;
+        if (sel.Count == 0) { SetStatus("Отметьте хотя бы один пункт для очистки"); return; }
+        if (sel.Any(c => c.Recycle) && !Ask("Удалённые из Корзины файлы вернуть нельзя. Очистить Корзину?", "Корзина", MessageBoxImage.Warning, "Очистить Корзину")) return;
         if (sel.Any(c => c.Leftovers) && !Ask("Папки остатков могут содержать настройки и сохранения, в том числе от переносных программ. Удалённые папки нельзя вернуть через откат. Продолжить?",
             "Остатки программ", MessageBoxImage.Warning, "Удалить остатки")) return;
         if (App.IsAdmin && sel.Any(c => !c.NeedsAdmin) && BlockIfForeignProfile("Очистка профиля")) return;
@@ -2242,7 +2245,7 @@ public partial class MainWindow
                     Dispatcher.BeginInvoke(() => { CleanRowBusy(c); BtnClean.Content = $"Чищу… {k + 1}/{sel.Count}"; });
                     string step = $" ({i + 1} из {sel.Count})";
                     void Progress(string msg) => Dispatcher.BeginInvoke(() => SetStatus(msg.EndsWith("…") ? msg[..^1] + step + "…" : msg + step));
-                    Progress(c.Recycle ? "Чищу корзину…" : c.Dism ? "Чищу старые файлы Windows (до 10 минут)…" : "Чищу: " + c.Name + "…");
+                    Progress(c.Recycle ? "Чищу Корзину…" : c.Dism ? "Удаляю старые копии обновлений Windows (обычно 5–30 минут)…" : "Чищу: " + CleanName(c) + "…");
                     Cleaner.CleanOutcome outcome;
                     try { outcome = Cleaner.CleanDetailed(c, Progress); }
                     catch (Exception ex)
@@ -2278,7 +2281,7 @@ public partial class MainWindow
         var top = summary.Where(x => x.Freed > 0).OrderByDescending(x => x.Freed).Select(x => $"{x.Name}: {Sh.Size(x.Freed)}").ToList();
         string prefix = failedCount > 0
             ? $"Очистка завершена с ошибками ({failedCount})."
-            : skippedCount > 0 ? $"Очистка завершена (пропущено: {skippedCount})." : "Готово.";
+            : skippedCount > 0 ? $"Очистка завершена (пропущено: {skippedCount})." : "Очистка завершена.";
         string status = top.Count == 0 ? $"{prefix} Освобождено {Sh.Size(freed)}." : $"{prefix} Освобождено {Sh.Size(freed)}: " + string.Join("; ", top);
         await FinishCleanAsync(sel, freed, rebuildList: false, status);
     }

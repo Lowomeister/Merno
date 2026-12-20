@@ -267,7 +267,7 @@ public partial class MainWindow
     {
         if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
         if (BlockedByWinInstall("Удалите компонент")) return;
-        if (!MernoDialog("Без этого компонента игры и программы могут перестать запускаться. Удалить?", $"Удалить {a.name}?", "Удалить", "Отмена", true, B("Warn"))) return;
+        if (!MernoDialog("Без этого компонента некоторые игры и программы могут перестать запускаться. Удалить?", $"Удалить {a.name}?", "Удалить", "Отмена", true, B("Warn"))) return;
         if (!await ConfirmCloseRunningAsync(a)) return;
         (bool Ok, string? Message) r = (false, null);
         bool still = true;
@@ -297,7 +297,7 @@ public partial class MainWindow
         UpdateRuntimeAll();
         UpdateRuntimeFilterCounts();
         FilterRuntime();
-        if (r.Ok) SetStatus(still ? $"{a.name} не удалён" : $"{a.name} удалён");
+        if (r.Ok) SetStatus(still ? $"{a.name}: не удалено" : $"{a.name}: удалено");
     }
 
     private async Task InstallRuntimeAllAsync()
@@ -338,8 +338,8 @@ public partial class MainWindow
             _runtimeBuilt = false;
             await BuildRuntimeAsync();
         }
-        RuntimeAllNote.Text = failed.Count == 0 ? "Готово: всё нужное установлено." : "Не установилось: " + string.Join(", ", failed) + ". Нажмите «Сайт» и скачайте вручную.";
-        SetStatus(failed.Count == 0 ? "Компоненты установлены" : "Часть компонентов не установилась");
+        RuntimeAllNote.Text = failed.Count == 0 ? "Готово: все рекомендованные компоненты установлены." : "Не установилось: " + string.Join(", ", failed) + ". Нажмите «Сайт» и скачайте вручную.";
+        SetStatus(failed.Count == 0 ? "Рекомендованные компоненты установлены" : "Часть компонентов не установилась");
     }
 
     private void UpdateRuntimeAll() => UpdateRuntimeAll(Apps.CountMissingRecommended(_runtimeAll, _runtimeInstalled));

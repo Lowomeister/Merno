@@ -46,7 +46,7 @@ public partial class MainWindow
         BtnMenuJunk.Click += (_, _) => Fire(MenuJunkAsync, "Контекстное меню");
         BtnMenuReset.Click += (_, _) => Fire(async () =>
         {
-            if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+            if (_busy) { SetStatus("Подождите, Merno ещё выполняет другую задачу"); return; }
             if (!Ask("Вернуть все скрытые пункты? Открытые папки закроются.", "Merno", MessageBoxImage.Question, "Вернуть все пункты")) return;
             if (!App.IsAdmin)
             {
@@ -61,12 +61,12 @@ public partial class MainWindow
             if (!await Busy("Возвращаю пункты меню…", () => { n = ShellMenu.RestoreAll(); ShellMenu.RestartExplorer(); })) return;
             _menuNeedsRestart = false;
             await BuildMenuAsync();
-            SetStatus(n == 0 ? "Меню и так в исходном виде" : $"Готово. Возвращено пунктов: {n}");
+            SetStatus(n == 0 ? "Скрытых Merno пунктов нет" : $"Готово. Возвращено пунктов: {n}");
         }, "Контекстное меню");
         BtnMenuExplorer.Click += (_, _) => Fire(async () =>
         {
-            if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
-            if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer, adminRequired: false)) { _menuNeedsRestart = false; UpdateMenuSummary(); SetStatus("Готово"); }
+            if (_busy) { SetStatus("Подождите, Merno ещё выполняет другую задачу"); return; }
+            if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer, adminRequired: false)) { _menuNeedsRestart = false; UpdateMenuSummary(); SetStatus("Проводник перезапущен"); }
         }, "Проводник");
         MenuSearch.TextChanged += (_, _) => FilterMenu();
         foreach (var rb in new[] { MenuFilterAll, MenuFilterShown, MenuFilterHidden }) rb.Checked += (_, _) => FilterMenu();
@@ -153,7 +153,7 @@ public partial class MainWindow
             _menuClassicGuard = false;
             UpdateMenuPreview();
         }
-        if (_busy) { Revert(); SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { Revert(); SetStatus("Подождите, Merno ещё выполняет другую задачу"); return; }
         // Сразу переключаем предпросмотр между Windows 11 и Windows 10, не дожидаясь перезапуска Проводника
         UpdateMenuPreview();
         try
@@ -249,14 +249,14 @@ public partial class MainWindow
             MenuJunkLabel.Visibility = Visibility.Visible;
             MenuJunkCount.Text = junk.ToString(); MenuJunkCount.FontSize = 24; MenuJunkCount.Foreground = B("Text");
             BtnMenuJunk.Style = (Style)FindResource("Outline");   // залитая на странице одна — «Применить»
-            BtnMenuJunk.Content = $"Убрать лишнее ({junk})";
+            BtnMenuJunk.Content = $"Скрыть отмеченные ({junk})";
         }
         else
         {
             MenuJunkLabel.Visibility = Visibility.Collapsed;
-            MenuJunkCount.Text = "Лишнего уже нет"; MenuJunkCount.FontSize = 18; MenuJunkCount.Foreground = B("Ok");
+            MenuJunkCount.Text = "Отмеченных нет"; MenuJunkCount.FontSize = 18; MenuJunkCount.Foreground = B("Ok");
             BtnMenuJunk.Style = (Style)FindResource("Outline");
-            BtnMenuJunk.Content = "Лишнего нет";
+            BtnMenuJunk.Content = "Отмеченных нет";
         }
         BtnMenuJunk.Padding = new Thickness(14, 9, 14, 9);
         SetOwn(BtnMenuJunk, junk > 0);
@@ -277,7 +277,7 @@ public partial class MainWindow
         // _menuSel — пункты, где галочку изменили, но ещё не применили
         int toShow = _menuSel.Count(i => i.Hidden), toHide = _menuSel.Count(i => !i.Hidden), n = _menuSel.Count;
         MenuSelCount.Text = n == 0 ? "Галочка — пункт в меню. Измените нужное и примените."
-            : string.Join(" · ", new[] { toShow > 0 ? $"вернуть: {toShow}" : null, toHide > 0 ? $"убрать: {toHide}" : null }.Where(x => x != null));
+            : string.Join(" · ", new[] { toShow > 0 ? $"вернуть: {toShow}" : null, toHide > 0 ? $"скрыть: {toHide}" : null }.Where(x => x != null));
         BtnMenuApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
         SetOwn(BtnMenuApply, n > 0);
         BtnMenuSelNone.Visibility = _menuSel.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -449,7 +449,7 @@ public partial class MainWindow
         {
             MenuPreviewItemState.PendingHide => new TextBlock
             {
-                Text = "уберётся",
+                Text = "скроется",
                 FontSize = 10.5,
                 Foreground = B("Bad"),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -514,7 +514,7 @@ public partial class MainWindow
 
         var tipParts = new List<string> { entry.Label };
         if (!string.IsNullOrWhiteSpace(entry.Source?.Where)) tipParts.Add($"Где: {entry.Source.Where}");
-        if (entry.IsJunk) tipParts.Add("Помечено как «Лишнее»");
+        if (entry.IsJunk) tipParts.Add("Отмечено как часто не используемое");
         tipParts.Add(entry.State switch
         {
             MenuPreviewItemState.PendingHide => "Отмечено к скрытию. Нажмите, чтобы оставить в меню.",
@@ -550,7 +550,7 @@ public partial class MainWindow
             Padding = new Thickness(5, 1, 5, 1),
             Margin = new Thickness(6, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = "Лишнее", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = warn }
+            Child = new TextBlock { Text = "Отмечено", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = warn }
         };
     }
 
@@ -595,15 +595,15 @@ public partial class MainWindow
 
     private async Task MenuJunkAsync()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Подождите, Merno ещё выполняет другую задачу"); return; }
         var todo = _menuItems.Where(i => i.Junk && !i.Hidden).ToList();
-        if (todo.Count == 0) { SetStatus("Лишнего уже нет"); return; }
-        if (!Ask($"Скрыть бесполезные пункты меню ({todo.Count})?\n\n" + string.Join("\n", todo.Select(i => "• " + i.Name)) +
-                 "\n\nОткрытые папки закроются. Любой пункт можно вернуть.",
-                 "Merno", MessageBoxImage.Question, "Скрыть")) return;
+        if (todo.Count == 0) { SetStatus("Отмеченных пунктов нет"); return; }
+        if (!Ask($"Скрыть отмеченные пункты меню ({todo.Count})?\n\n" + string.Join("\n", todo.Select(i => "• " + i.Name)) +
+                 "\n\nПроводник перезапустится, открытые окна папок закроются. Любой пункт можно вернуть.",
+                 "Merno", MessageBoxImage.Question, "Скрыть пункты")) return;
         if (!App.IsAdmin)
         {
-            var jr = await RunElevatedJobAsync(new ElevatedJob { HideMenuJunk = true }, "Убираю лишние пункты меню с правами администратора…");
+            var jr = await RunElevatedJobAsync(new ElevatedJob { HideMenuJunk = true }, "Скрываю отмеченные пункты меню с правами администратора…");
             if (jr == null) return;
             await BuildMenuAsync();
             SetStatus(!string.IsNullOrEmpty(jr.Message) ? jr.Message : $"Скрыто пунктов: {jr.MenuChanged}");
@@ -611,7 +611,7 @@ public partial class MainWindow
         }
         int fail = 0;
         string? firstErr = null;
-        if (!await Busy("Убираю лишние пункты меню…", () =>
+        if (!await Busy("Скрываю отмеченные пункты меню…", () =>
         {
             foreach (var it in todo)
             {
@@ -646,7 +646,7 @@ public partial class MainWindow
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         UIElement left = it.Junk && !it.Hidden
-            ? new TitleLine(title, TagChip("Лишнее", "Warn"))
+            ? new TitleLine(title, TagChip("Отмечено", "Warn", "Отмечено как часто не используемое"))
             : title;
 
         UIElement? scopeLabel = !string.IsNullOrWhiteSpace(it.Where)
@@ -678,7 +678,7 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(it.Where)) tipParts.Add($"Где: {it.Where}");
         string? desc = !string.IsNullOrEmpty(it.Desc) ? it.Desc : it.System ? null : "Добавила сторонняя программа.";
         if (!string.IsNullOrWhiteSpace(desc)) tipParts.Add(Typo.Nbsp(desc)!);
-        if (it.Junk) tipParts.Add("Помечено как лишний пункт.");
+        if (it.Junk) tipParts.Add("Отмечено как часто не используемое.");
 
         return CompactSelRow(cb, left, icon: null, rightMeta: scopeLabel, more: null, minHeight: 42, rowTip: string.Join("\n", tipParts));
     }
@@ -686,7 +686,7 @@ public partial class MainWindow
     /// <summary>«Применить»: вернуть отмеченные пункты, убрать снятые.</summary>
     private async Task ApplyMenuAsync()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Подождите, Merno ещё выполняет другую задачу"); return; }
         var todo = _menuSel.ToList();
         if (todo.Count == 0) return;
         if (!App.IsAdmin)
@@ -703,7 +703,7 @@ public partial class MainWindow
             return;
         }
         int fail = 0;
-        if (!await QueueRun("Контекстное меню", "Применяю изменения меню…", todo, it => (it.Hidden ? "Вернуть: " : "Убрать: ") + it.Name, it =>
+        if (!await QueueRun("Контекстное меню", "Применяю изменения меню…", todo, it => (it.Hidden ? "Вернуть: " : "Скрыть: ") + it.Name, it =>
         {
             try
             {
@@ -719,6 +719,6 @@ public partial class MainWindow
         bool restart = _menuNeedsRestart;
         await BuildMenuAsync();
         _menuNeedsRestart = restart; UpdateMenuSummary();
-        SetStatus(fail > 0 ? $"Готово {todo.Count - fail} из {todo.Count}" : restart ? "Готово. Чтобы увидеть изменения, перезапустите Проводник" : "Готово");
+        SetStatus(fail > 0 ? $"Изменено {todo.Count - fail} из {todo.Count}. Подробности в журнале." : restart ? $"Изменено: {todo.Count}. Чтобы увидеть изменения, перезапустите Проводник." : $"Изменено: {todo.Count}.");
     }
 }

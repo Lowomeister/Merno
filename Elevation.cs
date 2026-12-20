@@ -183,7 +183,7 @@ internal static class Elevation
                 }
                 catch (OperationCanceledException) when (idleCts.IsCancellationRequested)
                 {
-                    return new() { Ok = false, Message = "Helper перестал отвечать (нет активности более 30 минут)." };
+                    return new() { Ok = false, Message = "Фоновая служба Merno перестала отвечать (нет активности более 30 минут). Закройте текущую задачу и попробуйте ещё раз." };
                 }
             }
             else
@@ -220,12 +220,12 @@ internal static class Elevation
                         break;
                     case "result":
                         finalResult = msg.Result;
-                        return finalResult ?? new() { Ok = false, Message = "Пустой результат helper." };
+                        return finalResult ?? new() { Ok = false, Message = "Не удалось получить итог операции. Попробуйте ещё раз." };
                 }
             }
             catch { /* игнорируем повреждённую строку прогресса */ }
         }
-        return finalResult ?? new() { Ok = false, Message = "Helper не вернул результат." };
+        return finalResult ?? new() { Ok = false, Message = "Не удалось получить итог операции. Попробуйте ещё раз." };
     }
 
     /// <summary>Выполнить job: в административном процессе сразу, в обычном — через UAC и именованный канал helper-процесса.</summary>
@@ -270,7 +270,7 @@ internal static class Elevation
                 Arguments = $"{ElevatedJobRunner.PipeArg} {pipeName}"
             };
             using var process = Process.Start(psi);
-            if (process == null) return new() { Ok = false, Message = "Не удалось запустить helper." };
+            if (process == null) return new() { Ok = false, Message = "Не удалось запустить действие с правами администратора. Попробуйте ещё раз." };
 
             using (var connectCts = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
             {
@@ -278,7 +278,7 @@ internal static class Elevation
                 var exitTask = process.WaitForExitAsync(connectCts.Token);
                 var completed = Task.WhenAny(connectTask, exitTask).GetAwaiter().GetResult();
                 if (completed != connectTask)
-                    return new() { Ok = false, Message = "Helper завершился до подключения к каналу." };
+                    return new() { Ok = false, Message = "Фоновая служба Merno завершилась раньше времени. Попробуйте повторить действие." };
                 connectTask.GetAwaiter().GetResult();
             }
 

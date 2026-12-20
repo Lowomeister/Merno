@@ -38,13 +38,13 @@ public partial class MainWindow
         QaExplorer.Click += (_, _) => Fire(async () =>
         {
             if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer, adminRequired: false))
-                SetStatus("Проводник перезапущен");
+                SetStatus("Проводник перезапущен. Открытые окна папок закрылись.");
         }, "Проводник");
         QaDns.Click += (_, _) => Fire(async () =>
         {
             int code = -1;
-            if (await Busy("Сбрасываю кэш DNS…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code, adminRequired: false))
-                SetStatus(code == 0 ? "Кэш DNS очищен" : "Не получилось сбросить кэш DNS");
+            if (await Busy("Очищаю кэш DNS…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code, adminRequired: false))
+                SetStatus(code == 0 ? "Кэш DNS очищен" : "Не получилось очистить кэш DNS");
         }, "Кэш DNS");
         QaDisk.Click += (_, _) =>
         {
@@ -74,8 +74,8 @@ public partial class MainWindow
         {
             if (!_homeChecked && !_settings.CheckDismissed && CheckResults.Visibility != Visibility.Visible)
                 HomeTipsEmpty.Text = PendingBox.Visibility == Visibility.Visible
-                    ? "Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows."
-                    : "Критичных проблем не найдено. Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows.";
+                    ? "Нажмите «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows."
+                    : "Среди доступных проверок проблем не обнаружено. Нажмите «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows.";
             UpdateHomeTipsVisibility();
         };
         CheckResults.IsVisibleChanged += (_, _) => UpdateHomeTipsVisibility();
@@ -312,18 +312,18 @@ public partial class MainWindow
         }
         if (busyCheck)
         {
-            AddCompactState("\uE895", B("Sub"), "Проверяю обновления программ…", "Запрашиваю список установленных пакетов через winget.");
+            AddCompactState("\uE895", B("Sub"), "Проверяю обновления программ…", "Запрашиваю список установленных пакетов через установщик программ.");
             return;
         }
         if (_homeWingetAvailable == false)
         {
-            AddCompactState("\uE7BA", B("Warn"), "Установщик программ (winget) не настроен", "Откройте раздел «Программы», чтобы включить автоматическую установку и обновления.");
+            AddCompactState("\uE7BA", B("Warn"), "Установщик программ не настроен", "Откройте раздел «Программы», чтобы включить автоматическую установку и обновления.");
             return;
         }
         if (_updLast == null)
         {
             if (_homeUpdCheckedOnce)
-                AddCompactState("\uE7BA", B("Warn"), "Не удалось проверить обновления", "winget не ответил. Нажмите «Проверить обновления», чтобы попробовать ещё раз.");
+                AddCompactState("\uE7BA", B("Warn"), "Не удалось проверить обновления", "Установщик программ не ответил. Нажмите «Проверить обновления», чтобы попробовать ещё раз.");
             else
                 AddCompactState("\uE895", B("Sub"), "Обновления ещё не проверены", "Нажмите «Проверить обновления», чтобы узнать, для каких программ вышли новые версии.");
             return;
@@ -333,9 +333,9 @@ public partial class MainWindow
         if (updatable.Count == 0)
         {
             string sub = stuckCount > 0
-                ? $"Через winget обновлений нет. Ещё {stuckCount} {Plural(stuckCount, "программу", "программы", "программ")} нужно обновить вручную."
-                : "Доступных обновлений через winget не найдено.";
-            AddCompactState("\uE73E", B("Ok"), "Все программы актуальны", sub);
+                ? $"Через установщик обновлений нет. Ещё {stuckCount} {Plural(stuckCount, "программу", "программы", "программ")} нужно обновить вручную."
+                : "Доступных через установщик обновлений не найдено.";
+            AddCompactState("\uE73E", B("Ok"), "Обновлений через установщик не найдено", sub);
             return;
         }
 

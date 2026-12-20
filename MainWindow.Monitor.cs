@@ -79,7 +79,8 @@ public partial class MainWindow
         for (int i = 0; i < list.Count; i++)
         {
             var m = list[i];
-            string sub = $"Разрешение {m.Width}×{m.Height}. Сейчас {m.Now}\u00A0Гц" + (m.Rates.Count > 1 ? $", доступно: {string.Join(", ", m.Rates)}\u00A0Гц." : ".");
+            string hzHint = i == 0 ? " (обновлений экрана в секунду)" : "";
+            string sub = $"Разрешение {m.Width}×{m.Height}. Сейчас {m.Now}\u00A0Гц{hzHint}" + (m.Rates.Count > 1 ? $", доступно: {string.Join(", ", m.Rates)}\u00A0Гц." : ".");
             FrameworkElement right;
             Brush? title = null;
             if (m.CanFaster)
@@ -101,7 +102,7 @@ public partial class MainWindow
         MonList.Children.Add(new TextBlock
         {
             Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 8, 0, 0), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left, TextWrapping = TextWrapping.Wrap,
-            Text = Typo.Nbsp("Нет нужной частоты? Проверьте кабель: для 144\u00A0Гц и выше нужен DisplayPort или HDMI версии 2.0 или новее. Иногда частоту ограничивает сам монитор: проверьте его настройки кнопками на корпусе.")
+            Text = Typo.Nbsp("Нет нужной частоты? Для высокой частоты обычно нужен DisplayPort или достаточно новый HDMI; точные требования зависят от разрешения и модели монитора. Проверьте кабель, переходник и настройки самого монитора.")
         });
         var more = OpenDisplaySettingsButton();
         more.HorizontalAlignment = HorizontalAlignment.Left; more.Margin = new Thickness(0, 12, 0, 0);
@@ -117,9 +118,9 @@ public partial class MainWindow
 
     private async Task RaiseRateAsync(MonitorInfo m, int hz)
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (_busy) { SetStatus("Подождите, предыдущая задача ещё выполняется"); return; }
         if (!Ask($"Включить {hz}\u00A0Гц на мониторе «{m.Name}»?\n\nЭкран может на секунду мигнуть. Если изображение пропадёт, ничего не нажимайте: " +
-                 $"через {MonRevertSec} секунд Merno сам вернёт {m.Now}\u00A0Гц.", "Частота монитора", MessageBoxImage.Warning, $"Включить {hz}\u00A0Гц")) return;
+                 $"через {MonRevertSec} секунд Merno автоматически вернёт {m.Now}\u00A0Гц.", "Частота монитора", MessageBoxImage.Warning, $"Включить {hz}\u00A0Гц")) return;
         int old = m.Now;
         string dev = m.Device ?? "";
         string? err = null;
@@ -145,7 +146,7 @@ public partial class MainWindow
                 Warn($"Не удалось автоматически вернуть {old}\u00A0Гц: {revertErr}\n\nОткройте «Параметры экрана» Windows, чтобы восстановить частоту вручную.");
                 SetStatus($"Не удалось вернуть {old}\u00A0Гц");
             }
-            else SetStatus($"Вернул {old}\u00A0Гц");
+            else SetStatus($"Возвращено {old}\u00A0Гц");
         }
         BuildMonitors();
     }

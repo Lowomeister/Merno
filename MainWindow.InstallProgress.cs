@@ -670,7 +670,7 @@ public partial class MainWindow
         else if (wait > 0)
             summary = "Остановлено. Остались в очереди: " + string.Join(", ", waitNames);
         else
-            summary = "Можно пользоваться.";
+            summary = "Завершено.";
 
         return (title, pct, fullSuccess, summary);
     }
@@ -708,7 +708,7 @@ public partial class MainWindow
         var btns = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         if (_qRunning)
         {
-            var stop = new Button { Content = _qStop ? "Остановлю после текущей" : "Остановить после текущей", Style = (Style)FindResource("ActionNeutral"), IsEnabled = !_qStop, Margin = new Thickness(0, 0, 8, 0) };
+            var stop = new Button { Content = _qStop ? "Остановка после текущей" : "Остановить после текущей", Style = (Style)FindResource("ActionNeutral"), IsEnabled = !_qStop, Margin = new Thickness(0, 0, 8, 0) };
             stop.Click += (_, _) => { _qStop = true; RenderInstCard(); };
             btns.Children.Add(stop);
         }

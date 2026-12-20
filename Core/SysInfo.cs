@@ -428,29 +428,29 @@ public class SysInfo
     {
         Issues.Clear();
         if (RamSticks == 1 && !Laptop && !IsVM)
-            Issues.Add(new Issue { Severity = 2, Text = "Установлена одна планка оперативной памяти", Advice = "Из-за этого игры идут заметно медленнее. Поставьте вторую такую же планку." });
+            Issues.Add(new Issue { Severity = 2, Text = "Установлена одна планка оперативной памяти", Advice = "Игры и программы могут работать медленнее. Если планируете обновление компьютера, вторая совместимая планка может помочь." });
         if (RamMaxSpeed > 0 && RamSpeed > 0 && RamSpeed < RamMaxSpeed)
-            Issues.Add(new Issue { Severity = 1, Text = $"Память работает на {RamSpeed} МГц вместо {RamMaxSpeed}", Advice = "Память может работать быстрее. Включите в BIOS профиль памяти XMP или EXPO (название зависит от платы). Это бесплатно. Если после этого компьютер сбоит, выключите профиль обратно." });
+            Issues.Add(new Issue { Severity = 1, Text = $"Память работает на {RamSpeed}\u00A0МГц вместо {RamMaxSpeed}", Advice = "Возможно, память работает не на максимальной скорости. Профиль XMP или EXPO включается в BIOS/UEFI, но поддерживается не на всех платах и не для всех модулей. Если не уверены, попросите помощь; при сбоях отключите профиль обратно." });
         else if (RamSpeed is > 0 and <= 2666 && !Laptop && Build > 0)
-            Issues.Add(new Issue { Severity = 1, Text = $"Память работает на {RamSpeed} МГц", Advice = "Возможно, память может работать быстрее. Проверьте, есть ли в BIOS профиль памяти XMP или EXPO, и включите его." });
+            Issues.Add(new Issue { Severity = 1, Text = $"Память работает на {RamSpeed}\u00A0МГц", Advice = "Возможно, память может работать быстрее. Профиль XMP или EXPO настраивается в BIOS/UEFI и поддерживается не на всех платах и модулях. Если не уверены, попросите помощь." });
         if (RamGB > 0 && RamGB < 8)
-            Issues.Add(new Issue { Severity = 2, Text = $"Мало оперативной памяти: {RamGB} ГБ", Advice = "Программы и браузер будут работать медленно. Нужно хотя бы 8 ГБ, для игр лучше 16 ГБ." });
+            Issues.Add(new Issue { Severity = 2, Text = $"Небольшой объём оперативной памяти: {RamGB}\u00A0ГБ", Advice = "Программы и браузер могут работать медленнее при большом числе открытых окон. Для повседневной работы часто комфортнее 8\u00A0ГБ и больше, для игр — от 16\u00A0ГБ." });
         if (SysDisk == "HDD")
-            Issues.Add(new Issue { Severity = 2, Text = "Windows стоит на медленном диске", Advice = "Если перенести Windows на SSD, компьютер будет включаться и открывать программы в разы быстрее." });
+            Issues.Add(new Issue { Severity = 2, Text = "Windows установлена на жёстком диске (HDD)", Advice = "Жёсткий диск обычно медленнее твердотельного накопителя (SSD). При переносе системы на SSD загрузка Windows и запуск программ могут заметно ускориться." });
         var drives = fixedDrives ?? DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed).ToArray();
         foreach (var d in drives.Where(d => d.TotalSize > 20L << 30))
             if (d.AvailableFreeSpace < d.TotalSize / 10)
-                Issues.Add(new Issue { Severity = 2, Text = $"На диске {d.Name.TrimEnd('\\')} свободно меньше 10 % ({d.AvailableFreeSpace >> 30} ГБ)", Page = "PageClean", Target = "CleanList", Advice = "Запустите очистку и удалите ненужные программы и игры." });
-        // проверенный драйвер (свежий от NVIDIA, последний для GTX 900/10) — совет не нужен; старый 566.36 — нужен (Drivers.GoodDrivers)
+                Issues.Add(new Issue { Severity = 2, Text = $"На диске {d.Name.TrimEnd('\\')} свободно меньше 10\u00A0% ({d.AvailableFreeSpace >> 30}\u00A0ГБ)", Page = "PageClean", Target = "CleanList", Advice = "Можно запустить очистку диска и удалить неиспользуемые программы или игры." });
+        // рекомендованный драйвер (свежий от NVIDIA, последний для GTX 900/10) — совет не нужен; старый 566.36 — нужен (Drivers.GoodDrivers)
         foreach (var driver in GpuDriverStates.Where(driver => HasDGpu && driver.Date < DateTime.Now.AddMonths(-12) &&
             !(driver.Name?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true && Drivers.IsGood(Drivers.NvidiaVersion(driver.Version)))))
             Issues.Add(new Issue { Kind = "gpu_driver_age", DeviceId = driver.DeviceId, DriverVersion = driver.Version, Severity = 1,
-                Text = $"Драйвер видеокарты старше года: {driver.Name}", Page = "PageDrivers", Target = "DrvCardGpu",
-                Advice = "Проверьте доступные версии в разделе «Драйверы». Если оставляете текущую версию, отметьте «Оставить эту версию»." });
+                Text = $"Драйвер видеокарты установлен больше года назад: {driver.Name}", Page = "PageDrivers", Target = "DrvCardGpu",
+                Advice = "Если всё работает стабильно, обновлять драйвер необязательно. При желании проверьте рекомендованные версии в разделе «Драйверы» или отметьте «Оставить эту версию»." });
         if ((DateTime.Now - LastBoot).TotalDays > 7)
-            Issues.Add(new Issue { Severity = 1, Text = $"Компьютер не перезагружался\n{(int)(DateTime.Now - LastBoot).TotalDays} дн.", Advice = "Обычное «Завершение работы» не перезагружает Windows полностью. Раз в несколько дней нажимайте «Перезагрузка»." });
+            Issues.Add(new Issue { Severity = 1, Text = $"Компьютер не перезагружался\n{(int)(DateTime.Now - LastBoot).TotalDays}\u00A0дн.", Advice = "При включённом «Быстром запуске» обычное выключение не всегда сбрасывает сессию полностью. Перезагрузка помогает завершить установку обновлений и обновить состояние служб." });
         if (Issues.Count == 0)
-            Issues.Add(new Issue { Severity = 0, Text = "Проблем с железом не найдено", Advice = "Всё в порядке." });
+            Issues.Add(new Issue { Severity = 0, Text = "Среди доступных проверок проблем не обнаружено", Advice = "Программа не проверяет всё оборудование и не гарантирует отсутствие неисправностей." });
     }
 
     public string OneLine()

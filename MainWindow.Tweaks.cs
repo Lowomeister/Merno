@@ -54,7 +54,7 @@ public partial class MainWindow
         PGame.Click += (_, _) => SetPreset(Catalog.Preset("gaming", _tweaks));
         PMin.Click += (_, _) => SetPreset(Catalog.Preset("recommended", _tweaks));
         PSave.Click += (_, _) => ExportFirstRunPresetDialog();
-        PLoad.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: false), "Загрузка конфига");
+        PLoad.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: false), "Загрузка набора настроек");
         TweakMore.Click += (_, _) =>
         {
             var cm = TweakMore.ContextMenu;
@@ -329,7 +329,7 @@ public partial class MainWindow
     private Button MoreButton(ContextMenu menu)
     {
         var more = new Button { Content = "", FontFamily = (FontFamily)FindResource("Icons"), Style = (Style)FindResource("Ghost"), Padding = new Thickness(8, 5, 8, 5),
-                                Margin = new Thickness(6, 0, -4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Ещё" };
+                                Margin = new Thickness(6, 0, -4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Действия с настройкой" };
         more.ContextMenu = menu;
         more.Click += (_, _) => { menu.PlacementTarget = more; menu.Placement = PlacementMode.Bottom; menu.IsOpen = true; };
         return more;
@@ -430,8 +430,8 @@ public partial class MainWindow
             1 => Chip("Осторожно", "Warn"),
             2 => new Border
             {
-                Child = Chip("Риск", "Bad"),
-                ToolTip = "Может сломать Windows"
+                Child = Chip("Высокий риск", "Bad"),
+                ToolTip = "Высокий риск: снижает защиту системы или может нарушить работу отдельных программ и игр"
             },
             _ => null
         };
@@ -442,7 +442,7 @@ public partial class MainWindow
         {
             IsEnabled = ok && (!applied || t.CanRevert),
             IsChecked = keep ? !applied : applied,
-            ToolTip = applied && !t.CanRevert ? "Уже сделано. Отменить кнопкой нельзя" : null
+            ToolTip = applied && !t.CanRevert ? "Уже применено. Отменить кнопкой отката нельзя" : null
         };
         void Changed()
         {
@@ -509,11 +509,11 @@ public partial class MainWindow
     private static string TweakDetails(Tweak t) => string.Join("\n\n", new[] {
         t.Hint == t.Desc ? null : t.Hint,
         t.Reboot ? "Нужна перезагрузка." : null,
-        t.Risk == 2 ? "Может сломать Windows. Только если знаете, что делаете." : null,
+        t.Risk == 2 ? "Высокий риск: снижает защиту системы или может нарушить работу отдельных программ и игр. Включайте, только если понимаете последствия." : null,
         t.CanRevert ? null
-            : t.Id == "edge_remove" ? "Отменить кнопкой нельзя: Edge можно скачать заново с сайта Microsoft."
-            : t.Id == "onedrive" ? "Отменить кнопкой нельзя: OneDrive можно скачать заново с сайта Microsoft."
-            : "Отменить кнопкой нельзя: удалённые приложения возвращаются через «Программы» → «Приложения Windows»."
+            : t.Id == "edge_remove" ? "Отменить кнопкой отката нельзя: Microsoft Edge можно установить заново вручную с сайта Microsoft."
+            : t.Id == "onedrive" ? "Отменить кнопкой отката нельзя: OneDrive можно установить заново вручную с сайта Microsoft."
+            : "Отменить кнопкой отката нельзя: часть удалённых приложений можно вернуть вручную через «Программы» → «Приложения Windows»."
     }.Where(x => !string.IsNullOrWhiteSpace(x)).Select(Typo.Nbsp));
 
     /// <summary>Карточка «Изменения», счётчики разделов, фильтров и наборов.</summary>
@@ -560,8 +560,8 @@ public partial class MainWindow
         foreach (var t in _tweaks) namesById[t.Id] = t.Name;
 
         foreach (var (b, name, desc, id) in new[] {
-            (PRec, "Обычный", "16 безопасных настроек", "recommended"),
-            (PGame, "Игровой", "Обычный + 8 игровых и питательных", "gaming") })
+            (PRec, "Обычный", "16 рекомендованных настроек, которые можно вернуть", "recommended"),
+            (PGame, "Игровой", "Обычный + 8 настроек для игр и питания", "gaming") })
         {
             int? add = null; bool allOn = false;
             IReadOnlyList<string> toAddNames = Array.Empty<string>();
@@ -695,28 +695,28 @@ public partial class MainWindow
 
     private void SavePreset()
     {
-        var dlg = new Microsoft.Win32.SaveFileDialog { Filter = "Набор Merno (*.json)|*.json", FileName = "Мой набор.json" };
+        var dlg = new Microsoft.Win32.SaveFileDialog { Filter = "Файл настроек Merno (*.json)|*.json", FileName = "Свой набор настроек.json" };
         if (dlg.ShowDialog(this) != true) return;
         var ids = _tweakChecks.Where(x => x.Value.IsChecked == true).Select(x => x.Key).ToArray();
         try
         {
             File.WriteAllText(dlg.FileName, UI.TweaksPlanner.SerializePreset(ids, App.Version));
-            Log.Ok("Набор сохранён: " + System.IO.Path.GetFileName(dlg.FileName));
+            Log.Ok("Набор настроек сохранён: " + System.IO.Path.GetFileName(dlg.FileName));
         }
-        catch (Exception ex) { Log.Warn("Сохранение набора: " + ex.Message); Warn("Не получилось сохранить файл. Выберите другую папку."); }
+        catch (Exception ex) { Log.Warn("Сохранение набора настроек: " + ex.Message); Warn("Не получилось сохранить файл. Выберите другую папку."); }
     }
 
     private void LoadPreset()
     {
-        var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Набор Merno (*.json)|*.json" };
+        var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "Файл настроек Merno (*.json)|*.json" };
         if (dlg.ShowDialog(this) != true) return;
         try
         {
             var ids = UI.TweaksPlanner.ParsePreset(File.ReadAllText(dlg.FileName));
             SetPreset(ids);
-            Log.Ok("Набор загружен: " + System.IO.Path.GetFileName(dlg.FileName));
+            Log.Ok("Набор настроек загружен: " + System.IO.Path.GetFileName(dlg.FileName));
         }
-        catch (Exception ex) { Log.Warn("Загрузка набора: " + ex.Message); Warn("Не получилось открыть файл. Похоже, это не набор Merno."); }
+        catch (Exception ex) { Log.Warn("Загрузка набора настроек: " + ex.Message); Warn("Не удалось прочитать файл. Убедитесь, что это файл настроек Merno."); }
     }
 
     internal static bool NeedsAppxRefresh(IEnumerable<Tweak> sel, IEnumerable<Tweak>? undo = null) =>
@@ -755,7 +755,7 @@ public partial class MainWindow
                 ? $"Не удалось изменить часть настроек (выполнено: {totalSuccess}, ошибок: {allFailed.Count})."
                 : "Не удалось применить выбранные настройки.")
             : (totalSuccess > 0
-                ? "Готово. Часть изменений заработает после перезагрузки."
+                ? $"Готово. Выполнено: {totalSuccess}." + (anyReboot ? " Часть изменений заработает после перезагрузки." : "")
                 : "Изменений нет.");
 
         return (dialogMessage, statusText, anyReboot || totalSuccess > 3);
@@ -778,7 +778,7 @@ public partial class MainWindow
         if (selectedCount > 0 && result.Applied == 0)
             return ("Выбранные настройки не были применены.", "Не удалось применить выбранные настройки.");
 
-        return (null, "Готово. Часть изменений заработает после перезагрузки.");
+        return (null, $"Готово. Выполнено: {result.Applied + undoCount}. Часть изменений заработает после перезагрузки.");
     }
 
     /// <summary>Перепроверяет только изменённые настройки вместо повторного прохода по всему каталогу.</summary>
@@ -813,12 +813,16 @@ public partial class MainWindow
         var (sel, undo) = Pending();
         if (sel.Count + undo.Count == 0) { SetStatus("Изменений нет"); return; }
         var irreversible = sel.Where(t => !t.CanRevert).ToList();
-        if (irreversible.Count > 0 && !Ask("Эти действия нельзя отменить кнопкой отката:\n\n" + string.Join("\n", irreversible.Select(t => "• " + t.Name)) + "\n\nПродолжить?", "Merno", MessageBoxImage.Warning, "Продолжить")) return;
+        if (irreversible.Count > 0 && !Ask("Эти действия нельзя отменить кнопкой отката:\n\n" + string.Join("\n", irreversible.Select(t => "• " + t.Name)) + "\n\nПродолжить?", "Merno", MessageBoxImage.Warning, "Применить без отката")) return;
         var risky = sel.Where(t => t.Risk == 2).ToList();
-        if (risky.Count > 0 && !Ask("Эти настройки могут сломать Windows:\n\n" + string.Join("\n", risky.Select(r => "• " + r.Name)) + "\n\nВключить всё равно?", "Merno", MessageBoxImage.Warning, "Включить")) return;
+        if (risky.Count > 0 && !Ask("У этих настроек высокий риск — они снижают защиту системы или могут нарушить работу отдельных программ и игр:\n\n" + string.Join("\n", risky.Select(r => "• " + r.Name)) + "\n\nВключить выбранные настройки?", "Merno", MessageBoxImage.Warning, "Включить с риском")) return;
         // второе подтверждение для самых опасных (отключение запроса UAC): красное окно, по умолчанию — «Отмена»
         foreach (var t in sel)
-            if (t.Confirm is string confirm && !MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", "Да, включить", "Отмена", true, B("Bad"), confirm)) return;
+        {
+            if (t.Confirm is not string confirm) continue;
+            string confirmBtn = t.Id == "uac_quiet" ? "Отключить запрос прав" : "Отключить защиту";
+            if (!MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", confirmBtn, "Отмена", true, B("Bad"), confirm)) return;
+        }
         // точка восстановления — если среди изменений есть «Осторожно»/«Риск» или необратимое действие:
         // обычные настройки и так откатываются из копии Merno, а точка — это минута ожидания и место на диске
         bool rp = TweakRP.IsChecked == true && RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, sel), rep = TweakReport.IsChecked == true;

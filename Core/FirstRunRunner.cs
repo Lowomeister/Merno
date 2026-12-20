@@ -197,7 +197,7 @@ public static class FirstRunRunner
         if (plan.ModeTweaks.Count > 0) items.Add($"Оптимизация ({plan.ModeTweaks.Count})");
 
         int look = plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0 ? items.Count : -1;
-        if (plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0) items.Add("Внешний вид и лишнее");
+        if (plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0) items.Add("Внешний вид и очистка");
 
         int rtStart = items.Count;
         items.AddRange(plan.Runtimes.Select(r => r.name));
@@ -361,7 +361,7 @@ public static class FirstRunRunner
             if (noWinget)
             {
                 string stId = plan.Runtimes.Count > 0 ? "rt" : "apps";
-                SetStage(stId, FirstRunStageState.Now, "Готовлю установщик winget…");
+                SetStage(stId, FirstRunStageState.Now, "Готовлю установщик программ…");
                 var (wOk, wErr) = ops.InstallWinget();
                 if (wOk)
                 {
@@ -386,7 +386,7 @@ public static class FirstRunRunner
                 if (noWinget)
                 {
                     rtFail.Add(r.name);
-                    SetQueue(q.RtStart + ri, FirstRunQueueState.Fail, "Нет winget");
+                    SetQueue(q.RtStart + ri, FirstRunQueueState.Fail, "Нет установщика программ");
                 }
                 else
                 {
@@ -418,7 +418,7 @@ public static class FirstRunRunner
                 if (noWinget)
                 {
                     appFail.Add(a.name);
-                    SetQueue(q.AppsStart + ai, FirstRunQueueState.Fail, "Нет winget");
+                    SetQueue(q.AppsStart + ai, FirstRunQueueState.Fail, "Нет установщика программ");
                 }
                 else
                 {
@@ -530,7 +530,7 @@ public static class FirstRunRunner
 
         if (plan.WillCreateRestorePoint && rpOk) doneLines.Add("Точка восстановления создана");
         if (plan.ModeTweaks.Count > 0) doneLines.Add($"Оптимизация: применено настроек {optOk} из {plan.ModeTweaks.Count}");
-        if (plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0) doneLines.Add($"Внешний вид и лишние приложения: выполнено {lookOk} из {plan.LookTweaks.Count + plan.DebloatTweaks.Count}");
+        if (plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0) doneLines.Add($"Внешний вид и очистка: выполнено {lookOk} из {plan.LookTweaks.Count + plan.DebloatTweaks.Count}");
         if (plan.Runtimes.Count > 0) doneLines.Add($"Базовые компоненты: установлено {rtOk.Count} из {plan.Runtimes.Count}");
         if (plan.Apps.Count > 0) doneLines.Add($"Программы: установлено {appOk.Count} из {plan.Apps.Count}");
         if (plan.InstallDrivers && drvErr == null) doneLines.Add(drvOk > 0 ? $"Драйверы из Windows Update: установлено {drvOk}" : "Драйверы из Windows Update: новых нет");
@@ -539,7 +539,7 @@ public static class FirstRunRunner
 
         if (tFail.Count > 0) errors.AddRange(tFail);
         if (noWinget && plan.Runtimes.Count + plan.Apps.Count > 0)
-            errors.Add("Не удалось настроить winget — установите «Установщик приложения» из Microsoft Store.");
+            errors.Add("Не удалось настроить установщик программ. Установите «Установщик приложения» из Microsoft Store.");
         else
         {
             if (rtFail.Count > 0) errors.Add("Компоненты не встали: " + string.Join(", ", rtFail));

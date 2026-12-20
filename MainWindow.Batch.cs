@@ -108,8 +108,8 @@ public partial class MainWindow
         }
         if (todo.Count == 0) { Info("Среди отмеченных нет программ, которые можно удалить."); return; }
         bool anyWin = todo.Any(a => a.AppxName != null), anyExe = todo.Any(a => a.AppxName == null);
-        string note = "\n\n" + (anyExe ? "Merno попробует удалить обычные программы без окон. Если программа требует подтверждения, откроется её окно — по одному." : "")
-                    + (anyExe && anyWin ? " " : "") + (anyWin ? "Приложения Windows можно вернуть из Microsoft Store." : "");
+        string note = "\n\n" + (anyExe ? "Где возможно, Merno удалит обычные программы без лишних окон. Если установщик запросит подтверждение, его окно откроется по очереди. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны." : "")
+                    + (anyExe && anyWin ? " " : "") + (anyWin ? "Многие приложения Windows позже можно вернуть из Microsoft Store." : "");
         if (!Ask($"Удалить {todo.Count} {Plural(todo.Count, "программу", "программы", "программ")}?" + note, "Merno", MessageBoxImage.Warning, "Удалить")) return;
         if (!await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
 
@@ -273,14 +273,14 @@ public partial class MainWindow
                            : picked.Where(a => _appsInstalled.Contains(a.name)).ToList();
         if (todo.Count == 0)
         {
-            Info(install ? "Среди отмеченных нет программ, которые Merno ставит сама. Нажмите «Сайт», чтобы скачать вручную."
+            Info(install ? "Среди отмеченных нет программ для автоматической установки. Нажмите «Сайт», чтобы скачать их вручную."
                          : "Среди отмеченных нет установленных программ.");
             return;
         }
         string what = install ? $"Установить отмеченные программы ({todo.Count})?" : $"Удалить отмеченные программы ({todo.Count})?";
         string note = install
-            ? "\n\nУстановка займёт несколько минут. Установятся только отмеченные программы."
-            : "\n\nУдаление нельзя отменить: программы придётся ставить заново. Merno удалит их без окон, где это поддерживается; для остальных откроется окно программы удаления.";
+            ? "\n\nУстановка может занять несколько минут. Установятся только отмеченные программы."
+            : "\n\nУдаление нельзя отменить через Merno: программы придётся устанавливать заново. Где возможно, Merno удалит их без лишних окон; если установщик запросит подтверждение, откроется его окно. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны.";
         if (!Ask(what + note, "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Установить" : "Удалить")) return;
 
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
@@ -354,8 +354,8 @@ public partial class MainWindow
             return;
         }
         string what = install ? $"Установить отмеченные компоненты ({todo.Count})?" : $"Удалить отмеченные компоненты ({todo.Count})?";
-        string note = install ? "\n\nЭто займёт несколько минут."
-            : "\n\nБез этих компонентов игры и программы могут перестать запускаться.";
+        string note = install ? "\n\nУстановка может занять несколько минут."
+            : "\n\nБез этих компонентов некоторые игры и программы могут перестать запускаться.";
         if (!Ask(what + note, "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Установить" : "Удалить")) return;
 
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные компоненты")) return;
@@ -466,12 +466,12 @@ public partial class MainWindow
                            : picked.Where(a => g.Installed.Contains(a.name)).ToList();
         if (todo.Count == 0)
         {
-            Info(install ? "Среди отмеченных нет того, что Merno ставит сама. Нажмите «Сайт» или «В Microsoft Store»." : "Среди отмеченных нет установленного.");
+            Info(install ? "Среди отмеченных нет пунктов для автоматической установки. Нажмите «Сайт» или «В Microsoft Store»." : "Среди отмеченных нет установленного.");
             return;
         }
-        if (!Ask((install ? $"{g.InstallLabel.Replace(" отмеченные", "")} отмеченные ({todo.Count})?\n\nЭто займёт несколько минут."
-                          : $"Удалить отмеченные ({todo.Count})?\n\nУдаление нельзя отменить."),
-                 "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Начать" : "Удалить")) return;
+        if (!Ask((install ? $"{g.InstallLabel.Replace(" отмеченные", "")} отмеченные ({todo.Count})?\n\nЭто может занять несколько минут."
+                          : $"Удалить отмеченные ({todo.Count})?\n\nУдаление нельзя отменить через Merno. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны."),
+                 "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? g.InstallLabel.Replace(" отмеченные", "") : "Удалить")) return;
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
         if (!App.IsAdmin)
         {
@@ -487,7 +487,7 @@ public partial class MainWindow
             return;
         }
         var failed = new List<string>();
-        if (!await Busy(install ? $"Ставлю отмеченные ({todo.Count})…" : $"Удаляю отмеченные ({todo.Count})…", () =>
+        if (!await Busy(install ? $"Устанавливаю отмеченные ({todo.Count})…" : $"Удаляю отмеченные ({todo.Count})…", () =>
         {
             foreach (var a in todo)
             {
@@ -497,7 +497,9 @@ public partial class MainWindow
         })) return;
         g.Sel.Clear();
         if (g.Rebuild != null) await g.Rebuild();
-        SetStatus(failed.Count == 0 ? "Готово" : "Не получилось: " + string.Join(", ", failed));
+        SetStatus(failed.Count == 0
+            ? (install ? $"Установлено: {todo.Count}" : $"Удалено: {todo.Count}")
+            : $"Выполнено {todo.Count - failed.Count} из {todo.Count}. Не получилось: " + string.Join(", ", failed));
     }
 
     internal static string FormatBatchStatus(string successMessage, int total, IReadOnlyList<string> failed, IReadOnlyList<string> incomplete)
@@ -534,7 +536,7 @@ public partial class MainWindow
             if (list.Count == 0) return true;
             var names = string.Join(", ", list.Select(p => { try { return p.ProcessName; } catch { return "программа"; } })
                                               .Distinct(StringComparer.CurrentCultureIgnoreCase));
-            if (!MernoDialog($"Сейчас запущено: {names}.\n\nЕсли не закрыть, {what} могут не удалиться. Merno закроет их сам — несохранённые данные в них могут пропасть. Закрыть и продолжить?",
+            if (!MernoDialog($"Сейчас запущено: {names}.\n\nЕсли не закрыть, {what} могут не удалиться. Merno закроет их автоматически — несохранённые данные в них могут пропасть. Закрыть и продолжить?",
                     "Программа запущена", "Закрыть и продолжить", "Отмена", true, B("Warn"))) return false;
             // Без прав администратора UI не закроет программы, запущенные от администратора (и процессы с более
             // высокой целостностью). В обычном режиме их закроет повышенный helper перед удалением

@@ -80,7 +80,7 @@ public static class Temps
             {
                 Name = p[0], C = c, Gpu = true,
                 Extra = string.Join(" · ", extra),
-                Why = c.HasValue ? null : "драйвер NVIDIA не отдаёт температуру"
+                Why = c.HasValue ? null : "драйвер NVIDIA не предоставляет температуру"
             });
         }
     }
@@ -120,7 +120,7 @@ public static class Temps
                         Name = model.Length > 0 ? model : $"Диск {id}",
                         C = smart.Temperature,
                         Extra = string.IsNullOrEmpty(health) ? null : health,
-                        Why = smart.Temperature == null ? "накопитель не отдаёт температуру" : null
+                        Why = smart.Temperature == null ? "накопитель не предоставляет температуру" : null
                     });
                 }
             }
@@ -187,7 +187,7 @@ public static class Temps
                         Name = name,
                         C = t,
                         Extra = string.IsNullOrEmpty(health) ? null : health,
-                        Why = t == null ? "накопитель не отдаёт температуру" : null
+                        Why = t == null ? "накопитель не предоставляет температуру" : null
                     });
                 }
             }

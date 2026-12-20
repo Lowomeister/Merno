@@ -138,10 +138,10 @@ public partial class MainWindow
             var p = problems[i];
             bool vm = p.Maker is "VirtualBox" or "VMware" or "Red Hat VirtIO" or "Microsoft Hyper-V";
             string sub = vm
-                ? $"{p.Problem}. Устройство виртуальной машины ({p.Maker}) — ставится с дополнениями гостевой ОС."
+                ? $"{p.Problem}. Устройство виртуальной машины ({p.Maker}) — устанавливается с дополнениями гостевой ОС."
                 : p.Maker.Length > 0
-                    ? $"{p.Problem}. Производитель: {p.Maker}. Проверьте «Обновления Windows» или сайт {p.Maker}."
-                    : $"{p.Problem}. Проверьте «Обновления Windows» или найдите драйвер по коду устройства.";
+                    ? $"{p.Problem}. Производитель: {p.Maker}. Проверьте «Центр обновления Windows» или сайт {p.Maker}."
+                    : $"{p.Problem}. Проверьте «Центр обновления Windows» или найдите драйвер по коду устройства в интернете.";
 
             var row = new Border
             {
@@ -154,7 +154,7 @@ public partial class MainWindow
             if (!string.IsNullOrEmpty(p.HwId))
             {
                 var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-                var find = new Button { Content = "Найти драйвер", Style = (Style)FindResource("Outline"), Padding = new Thickness(10, 5, 10, 5), FontSize = 12 };
+                var find = new Button { Content = "Найти в интернете", Style = (Style)FindResource("Outline"), Padding = new Thickness(10, 5, 10, 5), FontSize = 12, ToolTip = "Открыть поиск по коду устройства в Google" };
                 var hwid = p.HwId;
                 find.Click += (_, _) => Sh.Open(Drivers.HwSearchUrl(hwid));
                 var copy = new Button { Content = "Копировать код", Style = (Style)FindResource("Ghost"), Padding = new Thickness(9, 5, 9, 5), FontSize = 12, Margin = new Thickness(6, 0, 0, 0) };
@@ -279,7 +279,8 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 10, 0)
         });
-        var goodChip = Chip("Проверен для игр", "Ok");
+        var goodChip = Chip("В подборке Merno", "Ok");
+        goodChip.ToolTip = "Эта версия входит в подборку Merno. Результат зависит от видеокарты, игр и системы.";
         goodChip.Visibility = isGoodNv ? Visibility.Visible : Visibility.Collapsed;
         titleLine.Children.Add(goodChip);
         leftInfo.Children.Add(titleLine);
@@ -358,7 +359,7 @@ public partial class MainWindow
                 items.Children.Add(BuildDriverTilesGrid(
                     list,
                     nvCurrent,
-                    "Скачается официальный установщик NVIDIA. Если ставите драйвер старше текущего, в установщике выберите «Выборочная установка» и «Чистая установка»."));
+                    "Откроется загрузка с сайта NVIDIA. Если ставите версию старше текущей, в установщике выберите «Выборочная установка» и «Чистая установка»."));
         }
         else if (vendor == "AMD")
         {
@@ -368,7 +369,7 @@ public partial class MainWindow
                 items.Children.Add(BuildDriverTilesGrid(
                     list,
                     null,
-                    "Откроется официальная страница загрузки AMD. В установщике можно выбрать «Driver Only», если не нужна панель Adrenalin."));
+                    "Откроется страница загрузки AMD. В установщике можно выбрать «Driver Only», если не нужна панель Adrenalin."));
         }
 
         if (items.Children.Count == 0) return;
@@ -542,7 +543,7 @@ public partial class MainWindow
             if (!App.IsAdmin)
             {
                 var job = want ? new ElevatedJob { Apply = new() { t.Id } } : new ElevatedJob { Revert = new() { t.Id } };
-                var jr = await RunElevatedJobAsync(job, want ? "Запрещаю Windows менять драйверы…" : "Снимаю запрет…");
+                var jr = await RunElevatedJobAsync(job, want ? "Отключаю установку драйверов через Центр обновления…" : "Включаю установку драйверов через Центр обновления…");
                 if (jr == null) { cb.IsChecked = on; RefreshState(); return; }
                 if (!jr.Ok || !string.IsNullOrWhiteSpace(jr.Message))
                 {
@@ -551,10 +552,10 @@ public partial class MainWindow
                 }
                 on = want;
                 RefreshState();
-                SetStatus(want ? "Готово. Windows больше не будет менять драйверы" : "Готово. Windows снова может ставить драйверы");
+                SetStatus(want ? "Готово. Центр обновления Windows больше не будет устанавливать драйверы" : "Готово. Центр обновления Windows снова может устанавливать драйверы");
                 return;
             }
-            bool started = await Busy(want ? "Запрещаю Windows менять драйверы…" : "Снимаю запрет…", () =>
+            bool started = await Busy(want ? "Отключаю установку драйверов через Центр обновления…" : "Включаю установку драйверов через Центр обновления…", () =>
             {
                 if (want) { using var backupSession = Backup.Session(); try { t.Apply(_ctx); } finally { Backup.Save(); } }
                 else { var (ok, m) = Backup.RevertTweak(t, _ctx); if (!ok) msg = m; }
@@ -563,7 +564,7 @@ public partial class MainWindow
             if (msg != null) { Warn("Не получилось снять запрет:\n\n" + msg); cb.IsChecked = on; RefreshState(); return; }
             on = want;
             RefreshState();
-            SetStatus(want ? "Готово. Windows больше не будет менять драйверы" : "Готово. Windows снова может ставить драйверы");
+            SetStatus(want ? "Готово. Центр обновления Windows больше не будет устанавливать драйверы" : "Готово. Центр обновления Windows снова может устанавливать драйверы");
         };
 
         var row = new Border { Padding = new Thickness(2, 2, 2, 8), Cursor = Cursors.Hand, Background = Brushes.Transparent };
@@ -576,10 +577,10 @@ public partial class MainWindow
         dp.Children.Add(stateText);
 
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        sp.Children.Add(new TextBlock { Text = "Не давать Windows менять драйвер", FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
+        sp.Children.Add(new TextBlock { Text = "Не обновлять драйверы через Центр обновления Windows", FontWeight = FontWeights.SemiBold, FontSize = 13, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
         sp.Children.Add(new TextBlock
         {
-            Text = Typo.Nbsp("Центр обновления иногда ставит поверх AMD Adrenalin старую версию. Драйверы для всех устройств придётся обновлять самому."),
+            Text = Typo.Nbsp("Центр обновления Windows иногда устанавливает поверх AMD Adrenalin другую версию. После включения драйверы для устройств придётся обновлять вручную."),
             FontSize = 12,
             Foreground = B("Sub"),
             TextWrapping = TextWrapping.Wrap,
@@ -690,7 +691,7 @@ public partial class MainWindow
             Style = (Style)FindResource("SearchBox"),
             Text = _drvOemQuery,
             Padding = new Thickness(36, 0, 34, 0),
-            ToolTip = "Поиск по устройству, классу, производителю или имени oem.inf"
+            ToolTip = "Поиск по устройству, классу, производителю или имени пакета (oem.inf)"
         };
         var searchIc = new TextBlock
         {
@@ -704,7 +705,7 @@ public partial class MainWindow
         };
         var searchHint = new TextBlock
         {
-            Text = "Поиск по устройству или inf…",
+            Text = "Поиск по устройству или имени пакета…",
             FontSize = 13,
             Foreground = B("Sub"),
             Opacity = 0.7,
@@ -745,7 +746,7 @@ public partial class MainWindow
 
         topBar.Children.Add(new TextBlock
         {
-            Text = "Сторонние пакеты драйверов. Удаляйте только если драйвер мешает — Merno сначала создаст точку восстановления.",
+            Text = "Сторонние пакеты драйверов для опытных пользователей. Удаляйте только если драйвер мешает работе — перед удалением Merno создаст точку восстановления.",
             Style = (Style)FindResource("SubText"),
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
@@ -836,7 +837,7 @@ public partial class MainWindow
                 if (BlockedByWinInstall("Удалите драйвер")) return;
                 bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverRemove);
                 if (!MernoDialog($"Удалить драйвер «{drv.Device}» ({drv.Provider} {drv.Version})?\n\n" +
-                                 "Устройство вернётся к драйверу Windows и может работать хуже, пока вы не поставите драйвер производителя заново." +
+                                 "Устройство переключится на стандартный драйвер Windows и может работать хуже, пока вы снова не установите драйвер производителя." +
                                  (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
                                  "Удалить драйвер?", "Удалить", "Отмена", true, B("Bad"))) return;
                 if (!App.IsAdmin)
@@ -1112,12 +1113,12 @@ public partial class MainWindow
             UpdateGroupBar(_drvGrp);
 
             if (DrvMain.Children.Count == 0)
-                DrvMain.Children.Add(DrvErrorRow("Отдельных драйверов от производителей не найдено. Драйверы от Windows ищите в разделе «Обновления Windows».", null));
+                DrvMain.Children.Add(DrvErrorRow("Отдельных драйверов от производителей не найдено. Доступные обновления драйверов можно проверить в разделе «Обновления Windows».", null));
 
             if (listFailed) Note("Список драйверов не получен", "bad");
             else if (problems.Count == 0)
             {
-                Note("Все устройства работают", "ok");
+                Note("Ошибок устройств не обнаружено", "ok");
                 _driversHealthSev = 0;
                 RefreshHomeStatusFromCache();
             }

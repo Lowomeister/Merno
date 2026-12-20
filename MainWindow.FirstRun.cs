@@ -34,9 +34,9 @@ public partial class MainWindow
     private static readonly (string Title, string Short)[] FrStepMeta =
     {
         ("Оптимизация", "Режим и защита"),
-        ("Вид и лишнее", "Интерфейс и мусор"),
-        ("Компоненты и программы", "Базовый минимум"),
-        ("Драйверы и обновления", "Система и железо")
+        ("Внешний вид и очистка", "Интерфейс и приложения"),
+        ("Компоненты и программы", "Библиотеки и программы"),
+        ("Драйверы и обновления", "Система и устройства")
     };
 
     // Базовые компоненты для игр и программ (имена из Assets/apps.json)
@@ -113,11 +113,11 @@ public partial class MainWindow
         ("Можно спокойно переключаться по вкладкам",
          "Пока мастер ставит компоненты, программы и обновления, ход работы виден в нижней полоске окна. Вернётесь сюда — экран покажет актуальный этап."),
         ("Драйвер видеокарты лучше ставить отдельно",
-         "Windows Update часто ставит старую базовую версию драйвера. После перезагрузки откройте «Система → Драйверы» — там подберётся свежая стабильная версия."),
+         "Если игры или программы работают нестабильно, после перезагрузки загляните в «Система → Драйверы» и проверьте рекомендованные версии. Исправно работающий драйвер менять необязательно."),
         ("Проверьте автозагрузку после установки своих программ",
-         "Многие лаунчеры и утилиты тихо добавляют себя в автозапуск при первом запуске. Загляните потом в «Система» → «Автозагрузка», чтобы убрать лишнее."),
+         "Многие лаунчеры и утилиты добавляют себя в автозапуск при первом открытии. Загляните потом в «Система» → «Автозагрузка», чтобы отключить то, что вам не нужно при старте."),
         ("Настройки Merno можно сохранить для переноса",
-         "В «Настройках» есть экспорт профиля: если потом будете настраивать другой компьютер, свои предпочтения можно перенести файлом за минуту.")
+         "В «Настройках» можно сохранить выбранные настройки в файл, чтобы позже перенести их на другой компьютер.")
     };
 
     private FrView _frView = FrView.Wizard;
@@ -516,7 +516,7 @@ public partial class MainWindow
         return new FirstRunPreset
         {
             Version = 2,
-            Name = _frMode switch { "gaming" => "Игровой", "custom" => "Кастомный", _ => "Обычный" },
+            Name = _frMode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" },
             Mode = _frMode,
             SelectedModeTweaks = modeTweaks,
             SelectedTweaks = allSelectedTweaks.OrderBy(x => x, StringComparer.Ordinal).ToList(),
@@ -657,8 +657,8 @@ public partial class MainWindow
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
             Filter = FirstRunPreset.FileFilter,
-            FileName = $"Merno-конфиг-{DateTime.Now:yyyy-MM-dd}.json",
-            Title = "Сохранить кастомный конфиг Merno"
+            FileName = $"Набор настроек Merno — {DateTime.Now:yyyy-MM-dd}.json",
+            Title = "Сохранить набор настроек Merno"
         };
         if (dlg.ShowDialog(this) != true) return;
 
@@ -666,12 +666,12 @@ public partial class MainWindow
         {
             var preset = BuildCurrentFirstRunPreset();
             FirstRunPreset.Save(dlg.FileName, preset);
-            Info($"Конфиг сохранён в файл:\n{dlg.FileName}\n\nЕго можно загрузить позже в пресете «Кастомный» или в разделе «Настройки».", "Кастомный конфиг");
+            Info($"Файл настроек Merno сохранён:\n{dlg.FileName}\n\nЕго можно загрузить позже через «Свой набор» или в разделе «Настройки».", "Набор настроек");
         }
         catch (Exception ex)
         {
-            Log.Warn("Сохранение конфига: " + ex.Message);
-            Warn("Не удалось сохранить файл конфига. Выберите другую папку.");
+            Log.Warn("Сохранение набора настроек: " + ex.Message);
+            Warn("Не удалось сохранить файл настроек. Выберите другую папку.");
         }
     }
 
@@ -688,7 +688,7 @@ public partial class MainWindow
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
             Filter = FirstRunPreset.FileFilter,
-            Title = "Загрузить кастомный конфиг Merno"
+            Title = "Загрузить набор настроек Merno"
         };
         if (dlg.ShowDialog(this) != true) return;
 
@@ -697,18 +697,18 @@ public partial class MainWindow
             var preset = FirstRunPreset.Load(dlg.FileName);
             if (preset == null)
             {
-                Warn("Файл конфига пустой или повреждён.");
+                Warn("Файл настроек пустой или повреждён.");
                 return;
             }
             ApplyFirstRunPreset(preset);
             if (navigateToWizard)
                 ShowPage(PageFirstRun);
-            SetStatus($"Конфиг «{System.IO.Path.GetFileName(dlg.FileName)}» загружен в мастер");
+            SetStatus($"Набор настроек «{System.IO.Path.GetFileName(dlg.FileName)}» загружен в мастер");
         }
         catch (Exception ex)
         {
-            Log.Warn("Загрузка конфига: " + ex.Message);
-            Warn("Не удалось прочитать файл конфига. Проверьте, что выбран корректный JSON-файл Merno.");
+            Log.Warn("Загрузка набора настроек: " + ex.Message);
+            Warn("Не удалось прочитать файл. Убедитесь, что это файл настроек Merno.");
         }
     }
 
@@ -997,10 +997,10 @@ public partial class MainWindow
 
         var savePresetBtn = new Button
         {
-            Content = "Сохранить конфиг",
+            Content = "Сохранить в файл",
             Style = (Style)FindResource("Outline"),
             Margin = new Thickness(0, 0, 8, 0),
-            ToolTip = "Скачать текущий набор настроек в файл, чтобы применять его позже"
+            ToolTip = "Сохранить текущий набор настроек в файл, чтобы использовать его позже"
         };
         savePresetBtn.Click += (_, _) => ExportFirstRunPresetDialog();
 
@@ -1058,9 +1058,9 @@ public partial class MainWindow
         var modesGrid = new UniformGrid { Columns = _frCompactModes ? 1 : 3, Margin = new Thickness(0, 0, _frCompactModes ? 0 : -10, 8) };
         var defs = new (string Id, string Name, string Badge, string Desc)[]
         {
-            ("rec", "Обычный", "По умолчанию", "Убирает телеметрию, рекламу и лишний фон. Подойдёт почти всем."),
-            ("gaming", "Игровой", "Для игр", "Настройки для плавных игр, приоритет процессу и минимум фоновых задержек."),
-            ("custom", "Кастомный", "Свой конфиг", "Создайте свой конфиг с нуля, скачайте в файл или загрузите готовый.")
+            ("rec", "Обычный", "По умолчанию", "Отключает часть телеметрии, рекламных блоков и фоновых задач. Подойдёт большинству."),
+            ("gaming", "Игровой", "Для игр", "Добавляет настройки для игр и питания. Прирост кадров не гарантируется."),
+            ("custom", "Свой набор", "Вручную", "Выберите пункты с нуля, сохраните в файл или загрузите готовый набор.")
         };
 
         for (int i = 0; i < defs.Length; i++)
@@ -1125,7 +1125,7 @@ public partial class MainWindow
             var modeOverview = modePlan.BuildOverview(_frSkipped);
             var modeSummary = d.Id == "custom" && !active
                 ? "Старт с нуля · свой набор или импорт из файла"
-                : $"1. Оптимизация: {modeOverview[0].ItemCount} · 2. Вид/очистка: {modeOverview[1].ItemCount} · 3. Программы: {modeOverview[2].ItemCount} · 4. Драйверы: {modeOverview[3].ItemCount}";
+                : $"1. Оптимизация: {modeOverview[0].ItemCount} · 2. Внешний вид и очистка: {modeOverview[1].ItemCount} · 3. Компоненты и программы: {modeOverview[2].ItemCount} · 4. Драйверы и обновления: {modeOverview[3].ItemCount}";
             sp.Children.Add(new TextBlock
             {
                 Text = modeSummary,
@@ -1182,9 +1182,9 @@ public partial class MainWindow
             var cBtns = new StackPanel { Orientation = Orientation.Horizontal };
             DockPanel.SetDock(cBtns, Dock.Right);
 
-            var loadBtn = new Button { Content = "Загрузить конфиг", Style = (Style)FindResource("Outline"), Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 8, 0) };
-            loadBtn.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: false), "Загрузка конфига");
-            var saveBtn = new Button { Content = "Скачать конфиг", Style = (Style)FindResource("Ghost"), Padding = new Thickness(12, 5, 12, 5) };
+            var loadBtn = new Button { Content = "Загрузить из файла", Style = (Style)FindResource("Outline"), Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 8, 0) };
+            loadBtn.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: false), "Загрузка набора настроек");
+            var saveBtn = new Button { Content = "Сохранить в файл", Style = (Style)FindResource("Ghost"), Padding = new Thickness(12, 5, 12, 5) };
             saveBtn.Click += (_, _) => ExportFirstRunPresetDialog();
 
             cBtns.Children.Add(loadBtn);
@@ -1192,7 +1192,7 @@ public partial class MainWindow
             cdp.Children.Add(cBtns);
             cdp.Children.Add(new TextBlock
             {
-                Text = "Кастомный режим: отметьте нужные пункты на 4 этапах с нуля или загрузите сохранённый .json конфиг.",
+                Text = "Свой набор: отметьте нужные пункты на четырёх этапах с нуля или загрузите сохранённый файл настроек Merno.",
                 FontSize = 12,
                 Foreground = B("Sub"),
                 TextWrapping = TextWrapping.Wrap,
@@ -1209,7 +1209,7 @@ public partial class MainWindow
         // Раскрывашка списка твиков режима с галочками
         var allModeTweaks = FrModeTweaks();
         var activeCount = FrActiveModeTweaks().Count;
-        string modeLabel = _frMode switch { "gaming" => "Игровой", "custom" => "Кастомный", _ => "Обычный" };
+        string modeLabel = _frMode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" };
 
         var expBox = new Border
         {
@@ -1288,7 +1288,7 @@ public partial class MainWindow
             on => { FrAutoUnskip(0); _frRestorePoint = on; RenderPlanSide(); RenderStepper(); }));
     }
 
-    // ───────── ШАГ 2: ВИД И ЛИШНЕЕ ─────────
+    // ───────── ШАГ 2: ВНЕШНИЙ ВИД И ОЧИСТКА ─────────
     private void BuildStep2LookAndDebloat(StackPanel host)
     {
         host.Children.Add(FrGroupHeader("Внешний вид и удобство", null));
@@ -1311,11 +1311,11 @@ public partial class MainWindow
             }
         }
 
-        host.Children.Add(FrGroupHeader("Лишние приложения Windows", "Удаление нельзя отменить в «Откате»", warn: true, topMargin: 14));
+        host.Children.Add(FrGroupHeader("Встроенные приложения Windows", "Удаление нельзя отменить в «Откате изменений»", warn: true, topMargin: 14));
         var debTodo = _frDebloatTweaks.Where(t => !_frAppliedTweaks.Contains(t.Id)).ToList();
         if (debTodo.Count == 0)
         {
-            host.Children.Add(new TextBlock { Text = "Лишние встроенные приложения уже удалены.", Style = (Style)FindResource("SubText") });
+            host.Children.Add(new TextBlock { Text = "Встроенные приложения из списка уже удалены.", Style = (Style)FindResource("SubText") });
         }
         else
         {
@@ -1876,23 +1876,23 @@ public partial class MainWindow
     {
         host.Children.Add(FrPlateCheck(
             "Установить обновления Windows",
-            "Найдёт и поставит системные обновления безопасности. Может занять 15–30 минут и потребует перезагрузки.",
+            "Найдёт и установит доступные обновления Windows. Может занять 15–30 минут и потребовать перезагрузки.",
             _frWinUpdates,
             on => { FrAutoUnskip(3); _frWinUpdates = on; RenderPlanSide(); RenderStepper(); },
-            badgeText: "15–30 мин · перезагрузка",
+            badgeText: "Ориентир: 15–30 мин · перезагрузка",
             badgeTone: "Warn"));
 
         host.Children.Add(FrPlateCheck(
-            "Поставить драйверы устройств через Windows Update",
-            "Чипсет, сеть, Bluetooth, звук и контроллеры. Займёт несколько минут.",
+            "Проверить и установить драйверы через Windows Update",
+            "Проверит и установит доступные драйверы, которые Windows предлагает для устройств. Время зависит от числа обновлений.",
             _frDriversWu,
             on => { FrAutoUnskip(3); _frDriversWu = on; RenderPlanSide(); RenderStepper(); }));
 
         if (_frHasGpuSoundOption)
         {
             host.Children.Add(FrPlateCheck(
-                "Не переключать звук на монитор",
-                "Отключит HDMI/DisplayPort аудио видеокарты после установки драйверов, чтобы не пропадал звук в наушниках или колонках. Вернуть можно в «Драйверы» → «Звук».",
+                "Отключить звук через монитор или телевизор (HDMI/DisplayPort)",
+                "Отключит аудиовыход видеокарты после установки драйверов. Если звук идёт через встроенные динамики монитора или телевизора, он пропадёт. Вернуть можно в «Драйверы» → «Звук».",
                 _frMuteGpuSound,
                 on => { FrAutoUnskip(3); _frMuteGpuSound = on; RenderPlanSide(); RenderStepper(); }));
         }
@@ -1910,7 +1910,7 @@ public partial class MainWindow
                 openDrv.Click += (_, _) => ShowPageByName("PageDrivers");
                 host.Children.Add(FrHintActionCard(
                     $"Видеокарта: {gpuName}",
-                    "Драйвер видеокарты лучше ставить отдельно с официального сайта — проверенная версия есть в «Драйверах».",
+                    "Драйвер видеокарты лучше обновлять со страницы производителя. Рекомендуемые Merno версии есть в разделе «Драйверы».",
                     openDrv, warn: false));
             }
 
@@ -1933,7 +1933,7 @@ public partial class MainWindow
 
         var plan = BuildFirstRunPlan();
         var overview = plan.BuildOverview(_frSkipped);
-        string modeName = _frMode switch { "gaming" => "Игровой", "custom" => "Кастомный", _ => "Обычный" };
+        string modeName = _frMode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" };
         int totalActions = plan.TotalActionCount;
 
         var surface = new Border { Style = (Style)FindResource("GroupedSurface") };
@@ -2156,7 +2156,7 @@ public partial class MainWindow
         var parts = new List<string> { $"В плане: {totalActions} действ. ({stages} этап.)" };
         if (plan.NeedsReboot) parts.Add("потребуется перезагрузка");
         if (plan.HasIrreversibleChanges) parts.Add("удаление встроенных приложений нельзя откатить");
-        if (plan.InstallWindowsUpdates) parts.Add("обновления Windows займут 15–30 мин");
+        if (plan.InstallWindowsUpdates) parts.Add("обновления Windows могут занять 15–30 мин");
         parts.Add("настройки Windows можно вернуть позже в «Инструменты» → «Откат изменений»");
         _frWizardMetaTb.Text = Typo.Nbsp(string.Join(" · ", parts) + ".");
     }
@@ -2219,7 +2219,7 @@ public partial class MainWindow
             });
         }
 
-        string modeName = _frMode switch { "gaming" => "Игровой", "custom" => "Кастомный", _ => "Обычный" };
+        string modeName = _frMode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" };
 
         foreach (var stage in overview)
         {
@@ -2497,7 +2497,7 @@ public partial class MainWindow
 
         string gpu = (_ctx.S?.Gpu ?? "").Trim();
         if (gpu.Length > 0)
-            AddNext("Драйвер видеокарты:", $"поставьте стабильную версию для {gpu} в разделе «Драйверы».", warn: false, pageTarget: "PageDrivers");
+            AddNext("Драйвер видеокарты:", $"посмотрите рекомендуемые версии для {gpu} в разделе «Драйверы».", warn: false, pageTarget: "PageDrivers");
 
         AddNext("Автозагрузка:", "когда доставите свои игры и программы, проверьте «Система» → «Автозагрузка».", warn: false, pageTarget: "PageStartup");
 
@@ -2748,7 +2748,7 @@ public partial class MainWindow
         };
         btns.Children.Add(backBtn);
 
-        var saveCfgBtn = new Button { Content = "Скачать конфиг", Style = (Style)FindResource("Outline"), Margin = new Thickness(0, 0, 10, 8) };
+        var saveCfgBtn = new Button { Content = "Сохранить в файл", Style = (Style)FindResource("Outline"), Margin = new Thickness(0, 0, 10, 8) };
         saveCfgBtn.Click += (_, _) => ExportFirstRunPresetDialog();
         btns.Children.Add(saveCfgBtn);
 
@@ -2782,7 +2782,7 @@ public partial class MainWindow
 
         if (plan.StageCount == 0)
         {
-            SetStatus("Ничего не выбрано");
+            SetStatus("Отметьте хотя бы один пункт на любом этапе");
             return;
         }
 
@@ -2799,10 +2799,10 @@ public partial class MainWindow
         if (rp) _frRunStages.Add(new FrRunStage { Id = "rp", Title = "Точка восстановления" });
         if (modeTweaks.Count > 0)
         {
-            string mName = _frMode switch { "gaming" => "Игровой", "custom" => "Кастомный", _ => "Обычный" };
+            string mName = _frMode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" };
             _frRunStages.Add(new FrRunStage { Id = "opt", Title = $"Оптимизация ({mName})" });
         }
-        if (lookTweaks.Count + debTweaks.Count > 0) _frRunStages.Add(new FrRunStage { Id = "look", Title = "Внешний вид и лишние приложения" });
+        if (lookTweaks.Count + debTweaks.Count > 0) _frRunStages.Add(new FrRunStage { Id = "look", Title = "Внешний вид и очистка" });
         if (runtimes.Count > 0) _frRunStages.Add(new FrRunStage { Id = "rt", Title = $"Базовые компоненты ({runtimes.Count})" });
         if (apps.Count > 0) _frRunStages.Add(new FrRunStage { Id = "apps", Title = $"Программы ({apps.Count}): " + string.Join(", ", apps.Take(4).Select(a => a.name)) + (apps.Count > 4 ? "…" : "") });
         if (drivers) _frRunStages.Add(new FrRunStage { Id = "drv", Title = "Драйверы из Windows Update" });

@@ -57,14 +57,14 @@ public partial class MainWindow
         BtnToolsExplorer.Click += (_, _) => Fire(async () =>
         {
             if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer, adminRequired: false))
-                SetStatus("Проводник перезапущен");
+                SetStatus("Проводник перезапущен. Открытые окна папок закрылись.");
         }, "Проводник");
 
         BtnToolsDns.Click += (_, _) => Fire(async () =>
         {
             int code = -1;
-            if (await Busy("Сбрасываю кэш DNS…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code, adminRequired: false))
-                SetStatus(code == 0 ? "Кэш DNS очищен" : "Не получилось сбросить кэш DNS");
+            if (await Busy("Очищаю кэш адресов сайтов…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code, adminRequired: false))
+                SetStatus(code == 0 ? "Кэш DNS очищен. Это не сбрасывает адаптеры и VPN." : "Не удалось очистить кэш DNS. Попробуйте ещё раз.");
         }, "Кэш DNS");
 
         BtnToolsTaskMgr.Click += (_, _) => Sh.Open(Sh.Sys32("taskmgr.exe"));
@@ -213,7 +213,7 @@ public partial class MainWindow
             {
                 bool open = ToolsRamAreasWrap.Visibility != Visibility.Visible;
                 ToolsRamAreasWrap.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-                BtnToolsRamAreasToggle.Content = open ? "Скрыть области ▴" : "Настроить области ▾";
+                BtnToolsRamAreasToggle.Content = open ? "Скрыть настройки для опытных ▴" : "Дополнительно для опытных ▾";
             };
         }
 
@@ -226,7 +226,7 @@ public partial class MainWindow
         }
 
         ToolsRamBarHost.SizeChanged += (_, _) => UpdateToolsRamBarWidth();
-        BtnToolsCleanRam.Click += (_, _) => Fire(CleanRamFromToolsAsync, "Очистка ОЗУ");
+        BtnToolsCleanRam.Click += (_, _) => Fire(CleanRamFromToolsAsync, "Очистка памяти");
 
         _toolsRamTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _toolsRamTimer.Tick += (_, _) => RefreshToolsRamSnapshot();
@@ -333,10 +333,10 @@ public partial class MainWindow
         : $"Каждые {minutes} мин";
 
     private static string FormatRamThresholdButton(int percent) =>
-        percent <= 0 ? "Порог: выкл ▾" : $"Порог ≥ {percent}% ▾";
+        percent <= 0 ? "Порог: выкл ▾" : $"Порог ≥ {percent}\u00A0% ▾";
 
     private static string FormatRamThresholdMenuOption(int percent) =>
-        percent <= 0 ? "Выкл (без порога)" : $"При загрузке ≥ {percent}%";
+        percent <= 0 ? "Выкл (без порога)" : $"При загрузке ≥ {percent}\u00A0%";
 
     private void UpdateRamAutoCleanUi()
     {
@@ -380,7 +380,7 @@ public partial class MainWindow
 
         if (!App.IsAdmin)
         {
-            string warn = "Для фоновой автоочистки запустите Merno от имени администратора (UAC в фоне не запрашивается).";
+            string warn = "Чтобы фоновая автоочистка работала, запустите программу от имени администратора. В фоне права администратора не запрашиваются.";
             ToolsRamAutoStatus.Text = hasHistory ? $"{warn}\n{statusLine}" : warn;
             ToolsRamAutoStatus.Foreground = B("Warn");
             ToolsRamAutoStatus.Visibility = Visibility.Visible;
@@ -389,7 +389,7 @@ public partial class MainWindow
 
         if (interval <= 0 && threshold <= 0)
         {
-            string warn = "Выберите интервал или порог загрузки ОЗУ, чтобы автоочистка срабатывала.";
+            string warn = "Выберите интервал или порог загрузки памяти, чтобы автоочистка срабатывала.";
             ToolsRamAutoStatus.Text = hasHistory ? $"{warn}\n{statusLine}" : warn;
             ToolsRamAutoStatus.Foreground = B("Warn");
             ToolsRamAutoStatus.Visibility = Visibility.Visible;
@@ -559,10 +559,12 @@ public partial class MainWindow
 
     private static string FormatCompactRamCleanResult(long freedBytes, MemorySnapshot before, MemorySnapshot after)
     {
-        string delta = before.IsValid && after.IsValid ? $" ({before.LoadPercent}% → {after.LoadPercent}%)" : "";
+        string delta = before.IsValid && after.IsValid
+            ? $" Загрузка памяти: {before.LoadPercent}\u00A0% → {after.LoadPercent}\u00A0%."
+            : "";
         return freedBytes > 0
-            ? $"Очищено {Sh.Size(freedBytes)}{delta}"
-            : $"ОЗУ уже на максимуме{delta}";
+            ? $"Освобождено {Sh.Size(freedBytes)}.{delta}"
+            : $"Свободной памяти не прибавилось.{delta}";
     }
 
     private void ShowToolsRamResult(string text, System.Windows.Media.Brush foreground)
@@ -593,14 +595,14 @@ public partial class MainWindow
         _toolsRamLast = snap;
         if (!snap.IsValid)
         {
-            ToolsRamUsage.Text = "Оперативная память";
+            ToolsRamUsage.Text = "Оперативная память (ОЗУ)";
             ToolsRamDetail.Text = "Нет данных о памяти";
             UpdateToolsRamBarWidth();
             UpdateRamAutoCleanUi();
             return;
         }
 
-        ToolsRamUsage.Text = $"ОЗУ: {snap.LoadPercent}% · {Sh.Size(snap.UsedPhysicalBytes)} / {Sh.Size(snap.TotalPhysicalBytes)}";
+        ToolsRamUsage.Text = $"ОЗУ: {snap.LoadPercent}\u00A0% · {Sh.Size(snap.UsedPhysicalBytes)} / {Sh.Size(snap.TotalPhysicalBytes)}";
         string cachePart = snap.SystemCacheBytes > 0 ? $" · кэш {Sh.Size(snap.SystemCacheBytes)}" : "";
         ToolsRamDetail.Text = $"Свободно {Sh.Size(snap.AvailablePhysicalBytes)}{cachePart}";
 
@@ -640,11 +642,11 @@ public partial class MainWindow
         if (App.IsAdmin)
         {
             MemoryCleanResult? res = null;
-            bool ran = await Busy("Очищаю оперативную память…", () => res = MemoryCleaner.Clean(areas), adminRequired: true);
+            bool ran = await Busy("Освобождаю память, занятую кэшем…", () => res = MemoryCleaner.Clean(areas), adminRequired: true);
             if (!ran || res == null) return;
             if (!res.Ok)
             {
-                Warn(res.Error ?? "Не удалось очистить оперативную память.");
+                Warn(res.Error ?? "Не удалось освободить память. Подробности записаны в журнал.");
                 RefreshToolsRamSnapshot();
                 return;
             }
@@ -654,7 +656,7 @@ public partial class MainWindow
         {
             var jr = await RunElevatedJobAsync(
                 new ElevatedJob { CleanMemoryMask = (int)areas },
-                "Очищаю оперативную память с правами администратора…");
+                "Освобождаю память, занятую кэшем…");
             if (jr == null) return;
             freed = jr.Freed;
             if (!string.IsNullOrWhiteSpace(jr.Message)) partialWarn = jr.Message;
@@ -667,7 +669,7 @@ public partial class MainWindow
         string compact = FormatCompactRamCleanResult(freed, before, after);
         SetStatus(partialWarn ?? summary);
         ShowToolsRamResult(
-            string.IsNullOrEmpty(partialWarn) ? compact : $"{compact} — {partialWarn}",
+            string.IsNullOrEmpty(partialWarn) ? compact : $"{compact} {partialWarn}",
             !string.IsNullOrEmpty(partialWarn) ? B("Warn") : freed > 0 ? B("Ok") : B("Sub"));
         UpdateRamCleanButtonState();
     }
@@ -719,7 +721,7 @@ public partial class MainWindow
                 ToolsShutdownStatus.Text = $"Выключение через {span}";
                 ToolsShutdownStatus.Foreground = B("Accent");
                 ToolsShutdownDot.Fill = B("Accent");
-                ToolsShutdownHint.Text = $"Запланировано на {_toolsShutdownDeadline.Value:HH:mm}. Можно отменить в любой момент.";
+                ToolsShutdownHint.Text = $"Выключение запланировано на {_toolsShutdownDeadline.Value:HH:mm}. Сохраните работу заранее; таймер можно отменить.";
                 if (QaShutdownSub != null)
                 {
                     QaShutdownSub.Text = $"Через {span}";
@@ -733,7 +735,7 @@ public partial class MainWindow
             ToolsShutdownStatus.Text = "Таймер не запущен";
             ToolsShutdownStatus.Foreground = B("Text");
             ToolsShutdownDot.Fill = B("Sub");
-            ToolsShutdownHint.Text = "Выключит компьютер автоматически без запроса прав администратора. Можно отменить в любой момент.";
+            ToolsShutdownHint.Text = "Компьютер выключится автоматически без запроса прав администратора. Сохраните работу заранее; таймер можно отменить.";
             _toolsShutdownTimer?.Stop();
         }
         else
@@ -753,7 +755,7 @@ public partial class MainWindow
         }
     }
 
-    private const string ShutdownCustomDefaultHint = "Своё время: например 45 (мин), 1:30 или 2 ч (до 24 ч)";
+    private const string ShutdownCustomDefaultHint = "Своё время: например, 45 (мин), 1:30 или 2 ч (до 24 ч)";
 
     private void ResetToolsShutdownCustomHint()
     {

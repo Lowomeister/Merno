@@ -24,7 +24,7 @@ public partial class MainWindow
     private bool BlockedByWinInstall(string what)
     {
         if (!_winInstalling) return false;
-        Info($"Сейчас Merno ставит обновления Windows или драйверы. {what} после её окончания: иначе установка оборвётся на середине.", "Подождите");
+        Info($"Сейчас устанавливаются обновления Windows или драйверы. {what} после её окончания: иначе установка оборвётся на середине.", "Подождите");
         return true;
     }
     private List<WinPending> _winPending = new();
@@ -125,7 +125,7 @@ public partial class MainWindow
         openWinUpd.Click += (_, _) => Sh.Open("ms-settings:windowsupdate");
 
         string limitText = _settings.DownloadLimitMbps > 0
-            ? $"Лимит: {_settings.DownloadLimitMbps} Мбит/с"
+            ? $"Лимит: {_settings.DownloadLimitMbps}\u00A0Мбит/с"
             : "Лимит скорости";
         var limitBtn = new Button
         {
@@ -133,7 +133,7 @@ public partial class MainWindow
             FontSize = 13,
             Padding = new Thickness(12, 6, 12, 6),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Настроить ограничение скорости скачивания обновлений и программ"
+            ToolTip = "Настроить ограничение скорости фоновых загрузок Merno, установщика программ и обновлений Windows"
         };
         limitBtn.Click += (_, _) => OpenFeature("PageSettings", "RowNetLimit");
 
@@ -230,7 +230,7 @@ public partial class MainWindow
 
         section.Children.Add(new TextBlock
         {
-            Text = Typo.Nbsp("Последние обновления из журнала Windows. Нажмите на запись, чтобы открыть статью или найти KB на сайте Microsoft."),
+            Text = Typo.Nbsp("Последние обновления из журнала Windows. Нажмите на запись, чтобы открыть статью или найти обновление (KB) на сайте Microsoft."),
             Style = (Style)FindResource("SubText"),
             FontSize = 12,
             Margin = new Thickness(2, 0, 2, 10),
@@ -401,13 +401,13 @@ public partial class MainWindow
             WinSide.Children.Add(actBody);
 
             var (updSec, _, updBody) = DrvSection("Обновления Windows", Glyph.Sync);
-            updBody.Children.Add(DrvRow("Ищу обновления Windows…", "Обычно от 1 до 3 минут. Остальными разделами Merno можно пользоваться."));
+            updBody.Children.Add(DrvRow("Ищу обновления Windows…", "Поиск может занять 1–3 минуты. Остальными разделами Merno можно пользоваться."));
             TrimLastDivider(updBody);
             WinMain.Children.Add(updSec);
 
             var (drvSec, _, drvBody) = DrvSection("Обновления драйверов", Glyph.Download,
-                "Драйверы из «Обновлений Windows».");
-            drvBody.Children.Add(DrvRow("Ищу обновления драйверов…", "Иногда это занимает пару минут."));
+                "Драйверы из Центра обновления Windows.");
+            drvBody.Children.Add(DrvRow("Ищу обновления драйверов…", "Поиск может занять пару минут."));
             TrimLastDivider(drvBody);
             WinMain.Children.Add(drvSec);
 
@@ -516,15 +516,15 @@ public partial class MainWindow
             }
             else
             {
-                UpdateWinHero("ok", Glyph.Check, "Система актуальна", checkedPrefix);
-                NoteWin("Всё актуально", "ok");
+                UpdateWinHero("ok", Glyph.Check, "Доступных обновлений Windows не найдено", checkedPrefix);
+                NoteWin("Доступных обновлений не найдено", "ok");
             }
         }
         catch (Exception ex)
         {
             Log.Warn("Windows: " + ex.Message); Log.Skip(ex.ToString());
             UpdateWinHero("bad", Glyph.Warn, "Не удалось проверить обновления", WinBuildSummary());
-            NoteWin("Не получилось проверить обновления. Нажмите «Проверить ещё раз».", "bad");
+            NoteWin("Не удалось проверить обновления. Нажмите «Проверить ещё раз».", "bad");
         }
         finally { _winSearching = false; SetOwn(BtnWinRefresh, true); }
     }
@@ -577,7 +577,7 @@ public partial class MainWindow
         }
         if (list.Count == 0)
         {
-            body.Children.Add(DrvRow("Обновлений нет", "Новых обновлений системы не найдено.", null, B("Ok"), Glyph.Check));
+            body.Children.Add(DrvRow("Обновлений не найдено", "Доступных обновлений Windows не найдено.", null, B("Ok"), Glyph.Check));
             TrimLastDivider(body);
             return;
         }
@@ -644,7 +644,7 @@ public partial class MainWindow
 
         body.Children.Add(new TextBlock
         {
-            Text = Typo.Nbsp("Merno ставит обновления по одному. Пока идёт установка, остальными разделами можно пользоваться. Перезагружать компьютер до конца установки не нужно."),
+            Text = Typo.Nbsp("Обновления устанавливаются по одному. Пока идёт установка, остальными разделами можно пользоваться. Перезагружать компьютер до конца установки не нужно."),
             Style = (Style)FindResource("SubText"), Margin = new Thickness(12, 6, 12, 4), TextWrapping = TextWrapping.Wrap
         });
     }
@@ -665,7 +665,7 @@ public partial class MainWindow
         }
         if (list.Count == 0)
         {
-            body.Children.Add(DrvRow("Обновлений драйверов нет", "Всё свежее.", null, B("Ok"), Glyph.Check));
+            body.Children.Add(DrvRow("Обновлений драйверов не найдено", "Доступных драйверов через Центр обновления Windows не найдено.", null, B("Ok"), Glyph.Check));
             TrimLastDivider(body);
             return;
         }
@@ -746,9 +746,12 @@ public partial class MainWindow
         if (_updInstalling) { SetStatus("Подождите: Merno обновляется и скоро перезапустится"); return; }   // иначе перезапуск оборвёт установку
         int count = only?.Count ?? _winPending.Count;
         if (count == 0) return;
-        if (!Ask($"Установить обновления Windows ({count})?\n\nЭто может занять до часа. Компьютер пока работает как обычно, " +
-                 "а Merno будет показывать, что происходит сейчас. Перезагружать до конца установки не нужно.",
-                 "Обновления Windows", MessageBoxImage.Question, "Установить")) return;
+        string question = only == null
+            ? $"Установить все найденные обновления Windows ({count})?"
+            : $"Установить выбранные обновления Windows ({count})?";
+        if (!Ask($"{question}\n\nЭто может занять до часа. Компьютером можно пользоваться как обычно, " +
+                 "ход установки будет виден здесь. Перезагружать компьютер до конца установки не нужно.",
+                 "Обновления Windows", MessageBoxImage.Question, "Установить обновления")) return;
 
         if (!App.IsAdmin)
         {
@@ -868,7 +871,7 @@ public partial class MainWindow
         if (!Ask($"Установить драйверы ({ids.Count})?\n\nЭкран может мигнуть, а интернет может ненадолго пропасть. " +
                  "Остальными разделами Merno можно пользоваться." +
                  (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
-                 "Обновления драйверов", MessageBoxImage.Question, "Установить")) return;
+                 "Обновления драйверов", MessageBoxImage.Question, "Установить драйверы")) return;
 
         if (!App.IsAdmin)
         {
@@ -876,7 +879,7 @@ public partial class MainWindow
             if (jr == null) return;
             if (!jr.Ok || !string.IsNullOrEmpty(jr.Message))
             {
-                Warn(!string.IsNullOrEmpty(jr.Message) ? jr.Message : "Не получилось установить драйверы. Проверьте интернет и попробуйте позже.");
+                Warn(!string.IsNullOrEmpty(jr.Message) ? jr.Message : "Не удалось установить драйверы. Проверьте интернет и попробуйте позже.");
                 if (jr.Reboot) AskReboot();
             }
             else
@@ -914,7 +917,7 @@ public partial class MainWindow
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
         UpdateAdminLoginEnabled();
-        string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не получилось установить драйверы. Проверьте интернет и попробуйте позже." : null);
+        string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не удалось установить драйверы. Проверьте интернет и попробуйте позже." : null);
         QueueSingleDone(_qDrvGen, err == null, err);
         UpdateDrvSel();
         if (err != null)
