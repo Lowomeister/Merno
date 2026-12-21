@@ -39,6 +39,27 @@ foreach ($j in 'Assets\whatsnew.json', 'Assets\apps.json', 'Assets\drivers.json'
     try { $null = (Read $j) | ConvertFrom-Json; Ok "$j читается" } catch { No "$j не читается: $($_.Exception.Message)" }
 }
 
+# 2б. черновик «Что нового»: у каждого пункта next есть дата и текст (правило проекта)
+if ($draftWn) {
+    try {
+        $wnData = (Read 'Assets\whatsnew.json') | ConvertFrom-Json
+        $nextBlock = @($wnData | Where-Object { $_.version -eq 'next' })[0]
+        $badNext = @($nextBlock.items | Where-Object { [string]::IsNullOrWhiteSpace($_.text) -or $_.date -notmatch '^\d{2}\.\d{2}\.\d{4}$' })
+        if ($badNext.Count -gt 0) { No "в whatsnew.json у $($badNext.Count) пунктов next нет даты ДД.ММ.ГГГГ или текста" }
+        else { Ok 'у всех пунктов next есть дата' }
+        $prevDate = $null
+        $badOrder = @()
+        foreach ($it in @($nextBlock.items)) {
+            if ($it.date -notmatch '^\d{2}\.\d{2}\.\d{4}$') { continue }
+            $parsedDate = [datetime]::ParseExact($it.date, 'dd.MM.yyyy', [Globalization.CultureInfo]::InvariantCulture)
+            if ($null -ne $prevDate -and $parsedDate -gt $prevDate) { $badOrder += $it.date }
+            $prevDate = $parsedDate
+        }
+        if ($badOrder.Count -gt 0) { No "пункты next идут не от свежих к старым: $($badOrder -join ', ')" }
+        else { Ok 'пункты next идут от свежих к старым' }
+    } catch { No "не удалось проверить даты next: $($_.Exception.Message)" }
+}
+
 # 3. жёсткие правила каталога
 if ((Read 'Assets\apps.json') -match '(?i)yandex|яндекс') { No 'в apps.json есть Яндекс' } else { Ok 'в каталоге нет Яндекса' }
 
