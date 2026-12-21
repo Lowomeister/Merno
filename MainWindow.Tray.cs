@@ -75,9 +75,21 @@ public partial class MainWindow
                     if (Ask("Обнаружено устаревшее или небезопасное задание автозапуска Merno в Планировщике заданий.\n\nОтключить его с правами администратора?",
                             "Автозапуск Merno", MessageBoxImage.Warning, "Отключить", "Позже"))
                     {
-                        var r = await RunElevatedJobAsync(new ElevatedJob { AutostartOn = false }, "Отключаю небезопасный автозапуск с правами администратора…");
-                        if (r != null && r.Ok) SetStatus("Небезопасный автозапуск Merno отключён");
-                        else SetStatus(!string.IsNullOrEmpty(r?.Message) ? r.Message : "Не удалось отключить небезопасный автозапуск. Удалите задание «Merno» в Планировщике заданий.");
+                        if (_busy || _externalJobActive)
+                        {
+                            EnqueueOrRun("Отключение небезопасного автозапуска", async () =>
+                            {
+                                var r = await RunElevatedJobAsync(new ElevatedJob { AutostartOn = false }, "Отключаю небезопасный автозапуск с правами администратора…");
+                                if (r != null && r.Ok) SetStatus("Небезопасный автозапуск Merno отключён");
+                                else SetStatus(!string.IsNullOrEmpty(r?.Message) ? r.Message : "Не удалось отключить небезопасный автозапуск. Удалите задание «Merno» в Планировщике заданий.");
+                            }, "autostart:unsafe-off");
+                        }
+                        else
+                        {
+                            var r = await RunElevatedJobAsync(new ElevatedJob { AutostartOn = false }, "Отключаю небезопасный автозапуск с правами администратора…");
+                            if (r != null && r.Ok) SetStatus("Небезопасный автозапуск Merno отключён");
+                            else SetStatus(!string.IsNullOrEmpty(r?.Message) ? r.Message : "Не удалось отключить небезопасный автозапуск. Удалите задание «Merno» в Планировщике заданий.");
+                        }
                     }
                     else
                     {
@@ -430,6 +442,15 @@ public partial class MainWindow
 
     private async Task ToggleAutostartElevatedAsync(bool on)
     {
+        if (_busy || _externalJobActive)
+        {
+            EnqueueOrRun(
+                on ? "Включение автозапуска" : "Отключение автозапуска",
+                () => ToggleAutostartElevatedAsync(on),
+                "autostart:toggle",
+                onCancel: () => { _autostartGuard = true; SetAutostart.IsChecked = _settings.Autostart; _autostartGuard = false; });
+            return;
+        }
         SetAutostart.IsEnabled = false;
         var r = await RunElevatedJobAsync(new ElevatedJob { AutostartOn = on },
             on ? "Включаю автозапуск с правами администратора…" : "Выключаю автозапуск с правами администратора…");

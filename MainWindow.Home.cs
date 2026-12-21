@@ -308,7 +308,7 @@ public partial class MainWindow
 
     private async Task CheckAsync()
     {
-        if (_busy) return;
+        if (_busy || _externalJobActive) { EnqueueOrRun("Проверка компьютера", CheckAsync, "home:check"); return; }
         ++_adviceCleanGeneration;
         long junk = 0, recycle = 0; int recTotal = 0; bool chosen = false;
         List<string> todo = new(), gameTodo = new();
@@ -528,7 +528,8 @@ public partial class MainWindow
 
     private async Task OptimizeAsync()
     {
-        if (_busy || _ctx.S == null) return;
+        if (_ctx.S == null) { SetStatus("Подождите пару секунд, Merno ещё загружается"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun("Оптимизация Windows", OptimizeAsync, "home:optimize"); return; }
         string profile = ProfGame.IsChecked == true ? "gaming" : "recommended";
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         // необратимое (удаление приложений: debloat, widgets…) — только вручную, как в мастере первого запуска
@@ -1024,7 +1025,7 @@ public partial class MainWindow
 
     private async Task ReapplyDriftedTweaksAsync()
     {
-        if (_busy) return;
+        if (_busy || _externalJobActive) { EnqueueOrRun("Возврат настроек", ReapplyDriftedTweaksAsync, "home:reapply-drift"); return; }
         var selected = _driftDrifted
             .Where(t => _driftChecks.TryGetValue(t.Id, out var cb) && cb.IsChecked == true)
             .ToList();

@@ -211,7 +211,8 @@ public partial class MainWindow : Window
         row.Cursor = d.Present ? Cursors.Hand : Cursors.Arrow;
         row.MouseLeftButtonUp += (_, e) =>
         {
-            if (_busy || !d.Present) return;
+            if (!d.Present) return;
+            if (_busy || _externalJobActive) { SetStatus("Дождитесь завершения текущей задачи"); return; }
             if (e.OriginalSource is FrameworkElement fe && IsInside(fe, cb)) return;
             cb.IsChecked = !cb.IsChecked;
         };

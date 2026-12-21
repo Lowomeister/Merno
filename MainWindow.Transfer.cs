@@ -58,7 +58,6 @@ public partial class MainWindow
 
     private async Task ExportTransferAsync()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun("Сохранение настроек в файл", ExportTransferAsync, "transfer:export"); return; }
         var dlg = new Microsoft.Win32.SaveFileDialog { Filter = Transfer.Filter, FileName = $"Перенос настроек Merno {DateTime.Now:dd.MM.yyyy}.merno" };
         if (dlg.ShowDialog(this) != true) return;
         TransferData? d = null; string? err = null;

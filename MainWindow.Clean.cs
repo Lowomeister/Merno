@@ -2448,7 +2448,7 @@ public partial class MainWindow
     private Task CleanAsync() => CleanSelectedAsync(null);
     private async Task CleanSelectedAsync(CleanTarget? only)
     {
-        if (_busy) return;
+        if (_busy || _externalJobActive) { EnqueueOrRun(only != null ? $"Очистка: {only.Name}" : "Очистка диска", () => CleanSelectedAsync(only), only != null ? $"clean:{only.Id}" : "clean:selected"); return; }
         var sel = AdvicePolicy.CleanupSelection(_clean, only, c => _cleanChecks.TryGetValue(c.Id, out var cb) && cb.IsChecked == true).ToList();
         if (sel.Count == 0) { SetStatus("Отметьте хотя бы один пункт для очистки"); return; }
         if (sel.Any(c => c.Recycle) && !Ask("Удалённые из Корзины файлы вернуть нельзя. Очистить Корзину?", "Корзина", MessageBoxImage.Warning, "Очистить Корзину")) return;
