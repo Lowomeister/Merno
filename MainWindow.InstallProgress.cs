@@ -56,7 +56,16 @@ public partial class MainWindow
         if (_qWired) return;
         _qWired = true;
         InitRequestQueue();
-        BtnInstPopStop.Click += (_, _) => { _qStop = true; RenderInstAll(); };
+        BtnInstPopStop.Click += (_, _) =>
+        {
+            if (!_qRunning) return;
+            _qStop = true;
+            BtnInstPopStop.IsEnabled = false;
+            BtnInstPopStop.Content = "Остановлю после текущей";
+            SetStatus("Очередь остановится после завершения текущей задачи");
+            RenderInstAll();
+            if (InstPop.IsOpen) RenderInstPop();
+        };
         // 4 раза в секунду: короткая анимация каждого шага перетекает в следующий, полоса едет непрерывно.
         _progressClock = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
         _progressClock.Tick += (_, _) => OnProgressClockTick();

@@ -833,11 +833,9 @@ public static class Drivers
         if (code == 0 || code == 3010) { Log.Ok($"Драйвер удалён: {d.Device} (код {code})"); return null; }
         string details = (o ?? "").Trim();
         Log.Warn($"Драйвер «{d.Device}» ({inf}) удалить не получилось (код {code}): {details}");
-        string shortReason = string.IsNullOrEmpty(details)
-            ? $"Код ошибки pnputil: {code}."
-            : $"Ответ pnputil (код {code}): {details.Replace('\r', ' ').Replace('\n', ' ').Trim()}";
-        if (shortReason.Length > 260) shortReason = shortReason[..260] + "…";
-        return $"Windows не разрешила удалить драйвер. {shortReason} Попробуйте повторить в безопасном режиме («Инструменты»).";
+        if (details.Contains("One or more devices are presently installed", StringComparison.OrdinalIgnoreCase))
+            return "Этот пакет драйвера всё ещё используется устройством, поэтому Windows не дала его удалить. Попробуйте повторить в безопасном режиме («Инструменты»). Подробности записаны в журнал.";
+        return "Windows не разрешила удалить этот пакет драйвера. Попробуйте повторить в безопасном режиме («Инструменты»). Подробности записаны в журнал.";
     }
 
     /// <summary>Поиск обновлений драйверов в Центре обновления Windows (может занять 1–3 минуты).</summary>

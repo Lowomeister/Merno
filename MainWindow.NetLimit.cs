@@ -152,6 +152,16 @@ public partial class MainWindow
             NetLimit.Mbps = val;
             return;
         }
+        if (!App.IsAdmin && (_busy || _externalJobActive))
+        {
+            NetLimit.Mbps = val;
+            EnqueueOrRun(
+                val == 0 ? "Снятие ограничения скорости" : $"Ограничение скорости {val} Мбит/с",
+                () => { ApplyNetLimit(val); return Task.CompletedTask; },
+                "netlimit:apply",
+                onCancel: () => { NetLimit.Mbps = old; SelectNetLimit(old); });
+            return;
+        }
         _netLimitApplying = true;
         try
         {

@@ -758,7 +758,6 @@ public partial class MainWindow : Window
                 _pulse.Children.Add(growX); _pulse.Children.Add(growY); _pulse.Children.Add(fade);
             }
             _spin.Begin();
-            _pulse.Begin();
             SetStatus(status ?? "Работаю…", detectError: false);
             OnBusyStarted(status ?? "Работаю…");
         }

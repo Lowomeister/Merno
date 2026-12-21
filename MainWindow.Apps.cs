@@ -1695,8 +1695,9 @@ public partial class MainWindow
             var restoreAllBtn = new Button
             {
                 Content = "Вернуть все",
-                Style = (Style)FindResource("GhostCompact"),
+                Style = (Style)FindResource("ActionNeutral"),
                 Margin = new Thickness(0, 0, 6, 0),
+                Padding = new Thickness(10, 4, 10, 4),
                 ToolTip = "Снова показывать все пропущенные и игнорируемые обновления"
             };
             restoreAllBtn.Click += (_, _) =>
@@ -1746,18 +1747,22 @@ public partial class MainWindow
             return id;
         }
 
+        FrameworkElement BuildHiddenIcon(string appId, string name)
+            => UpdateRowIcon(new Apps.WingetUpdate(name, appId, "", ""), installed, catalogById);
+
         foreach (var id in ignoredItems)
         {
             string appId = id;
             string name = ResolveDisplayName(appId);
-            var row = new Border { Style = (Style)FindResource("RowStatic"), Padding = new Thickness(14, 9, 14, 9), Opacity = 0.88 };
+            var row = new Border { Style = (Style)FindResource("RowStatic"), Padding = new Thickness(14, 9, 14, 9), Opacity = 0.92 };
             var dp = new DockPanel();
 
             var restoreBtn = new Button
             {
                 Content = "Вернуть",
-                Style = (Style)FindResource("GhostCompact"),
+                Style = (Style)FindResource("ActionNeutral"),
                 VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(12, 5, 12, 5),
                 Margin = new Thickness(12, 0, 0, 0)
             };
             restoreBtn.Click += (_, _) =>
@@ -1781,6 +1786,10 @@ public partial class MainWindow
             DockPanel.SetDock(tag, Dock.Right);
             dp.Children.Add(tag);
 
+            var iconBox = BuildHiddenIcon(appId, name);
+            DockPanel.SetDock(iconBox, Dock.Left);
+            dp.Children.Add(iconBox);
+
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
             sp.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
             if (!string.Equals(name, appId, StringComparison.OrdinalIgnoreCase))
@@ -1796,14 +1805,15 @@ public partial class MainWindow
             string appId = kv.Key;
             string skippedVer = kv.Value;
             string name = ResolveDisplayName(appId);
-            var row = new Border { Style = (Style)FindResource("RowStatic"), Padding = new Thickness(14, 9, 14, 9), Opacity = 0.88 };
+            var row = new Border { Style = (Style)FindResource("RowStatic"), Padding = new Thickness(14, 9, 14, 9), Opacity = 0.92 };
             var dp = new DockPanel();
 
             var restoreBtn = new Button
             {
                 Content = "Вернуть",
-                Style = (Style)FindResource("GhostCompact"),
+                Style = (Style)FindResource("ActionNeutral"),
                 VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(12, 5, 12, 5),
                 Margin = new Thickness(12, 0, 0, 0)
             };
             restoreBtn.Click += (_, _) =>
@@ -1827,6 +1837,10 @@ public partial class MainWindow
             };
             DockPanel.SetDock(tag, Dock.Right);
             dp.Children.Add(tag);
+
+            var iconBox = BuildHiddenIcon(appId, name);
+            DockPanel.SetDock(iconBox, Dock.Left);
+            dp.Children.Add(iconBox);
 
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
             sp.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });

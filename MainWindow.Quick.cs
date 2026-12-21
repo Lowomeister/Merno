@@ -584,14 +584,38 @@ public partial class MainWindow
 
         if (Environment.IsPrivilegedProcess)
         {
-            QuickAdvList.Children.Add(new TextBlock
+            var notice = new Border
             {
-                Text = "Ваши плитки скрыты в режиме администратора из соображений безопасности.",
-                FontSize = 12,
-                Foreground = B("Sub"),
-                Margin = new Thickness(2, first ? 2 : 8, 0, 8),
-                TextWrapping = TextWrapping.Wrap
+                Background = B("AccentSoft"),
+                BorderBrush = B("Accent"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, first ? 2 : 10, 0, 10)
+            };
+            var ndp = new DockPanel();
+            var nIcon = new TextBlock
+            {
+                Text = "\uE72E",
+                FontFamily = (FontFamily)FindResource("Icons"),
+                FontSize = 14,
+                Foreground = B("Accent"),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            DockPanel.SetDock(nIcon, Dock.Left);
+            ndp.Children.Add(nIcon);
+            ndp.Children.Add(new TextBlock
+            {
+                Text = "Ваши плитки скрыты в режиме администратора из соображений безопасности. Перезапустите Merno в обычном режиме, чтобы ими пользоваться.",
+                FontSize = 12.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = B("Text"),
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center
             });
+            notice.Child = ndp;
+            QuickAdvList.Children.Add(notice);
             first = false;
         }
 

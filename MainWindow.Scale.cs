@@ -45,7 +45,6 @@ public partial class MainWindow
             Log.Write($"Размер интерфейса: {(val == 0 ? "авто" : val + " %")}");
         }
         UiScaleAuto.Checked += (_, _) => Set(0);
-        if (UiScaleAuto.Parent is FrameworkElement scaleBox) NarrowRow(scaleBox);   // в узком окне ползунок — под описанием
         UiScaleAuto.Unchecked += (_, _) => Set((int)Math.Round(WantedScale() * 100));
         // Мышь обрабатываем сами: ползунок берётся в любом месте дорожки (не только за кружок) и тянется.
         // Пока левая кнопка зажата — меняется только подпись «… %»; размер интерфейса — когда кнопку отпустили.
@@ -115,6 +114,16 @@ public partial class MainWindow
             ApplyUiScale(resize: false);
         };
         DpiChanged += (_, _) => { if (_settings.UiScale == 0) ApplyUiScale(resize: false); };
+        EventHandler onDisplayChanged = (_, _) =>
+        {
+            if (_settings.UiScale != 0) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_settings.UiScale == 0) ApplyUiScale(resize: false);
+            });
+        };
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += onDisplayChanged;
+        Closed += (_, _) => Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= onDisplayChanged;
         ApplyUiScale(resize: true);
     }
 

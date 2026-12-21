@@ -357,14 +357,17 @@ public partial class MainWindow
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     var item = a;
-                    del.Click += (_, _) => EnqueueOrRun($"Удаление {aName}", async () =>
+                    del.Click += (_, _) =>
                     {
-                        if (BlockedByWinInstall("Удалите программу")) return;
-                        // Edge, OneDrive и приложения Windows — своим способом, с тем же предупреждением, что в «Приложениях Windows»
-                        if (BuiltinFor(item) is BuiltinApp bi) { await RemoveBuiltinAsync(new List<BuiltinApp> { bi }); return; }
-                        if (!Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны." : "\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные»."),
-                                 "Merno", MessageBoxImage.Warning, "Удалить")) return;
-                        if (!await ConfirmCloseProcessesAsync(Uninstall.RunningFor(item), aName)) return;
+                        bool wasQueued = _busy || _externalJobActive;
+                        EnqueueOrRun($"Удаление {aName}", async () =>
+                        {
+                            if (BlockedByWinInstall("Удалите программу")) return;
+                            // Edge, OneDrive и приложения Windows — своим способом, с тем же предупреждением, что в «Приложениях Windows»
+                            if (BuiltinFor(item) is BuiltinApp bi) { await RemoveBuiltinAsync(new List<BuiltinApp> { bi }); return; }
+                            if (!wasQueued && !Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны." : "\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные»."),
+                                     "Merno", MessageBoxImage.Warning, "Удалить")) return;
+                            if (!await ConfirmCloseProcessesAsync(Uninstall.RunningFor(item), aName)) return;
                         if (!App.IsAdmin)
                         {
                             var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(new[] { aName }), $"Удаляю {aName} с правами администратора…", returnOnPartialFailure: true);
@@ -392,7 +395,8 @@ public partial class MainWindow
                             await OfferLeftoverScanAsync(aName, item.Publisher, item.Dir);
                         else if (!r.Ok && item.AppxName == null)
                             await OfferForcedUninstallAfterFailureAsync(item, r.Error);
-                    }, "Удаление программы");
+                        }, "Удаление программы");
+                    };
                     right.Children.Add(del);
                     if (item.AppxName == null)
                     {

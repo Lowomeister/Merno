@@ -172,7 +172,7 @@ public partial class MainWindow
 
             var removeBtn = new Button
             {
-                Content = "Убрать",
+                Content = "Отменить",
                 Style = (Style)FindResource("ActionNeutral"),
                 Padding = new Thickness(8, 2, 8, 2),
                 FontSize = 11,
