@@ -48,7 +48,9 @@ public class WhatsNewTests
         string root = FindSourceRoot();
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "Assets", "whatsnew.json")));
         var next = doc.RootElement.EnumerateArray()
-            .Single(v => v.GetProperty("version").GetString() == "next");
+            .SingleOrDefault(v => v.GetProperty("version").GetString() == "next");
+        if (next.ValueKind == JsonValueKind.Undefined)
+            return; // Release commits replace the "next" draft block with a concrete version number.
         var items = next.GetProperty("items").EnumerateArray().ToList();
         Assert.NotEmpty(items);
 
