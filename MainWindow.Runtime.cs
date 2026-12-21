@@ -298,6 +298,7 @@ public partial class MainWindow
         UpdateRuntimeFilterCounts();
         FilterRuntime();
         if (r.Ok) SetStatus(still ? $"{a.name}: не удалено" : $"{a.name}: удалено");
+        if (!still) await OfferLeftoverScanAsync(a.name, null, null);
     }
 
     private async Task InstallRuntimeAllAsync()

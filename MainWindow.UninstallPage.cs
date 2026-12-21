@@ -608,6 +608,71 @@ public partial class MainWindow
             SetStatus($"Удалено папок: {delDirs}, ключей реестра: {delReg}");
     }
 
+    private async Task OfferBatchLeftoverScanAsync(IEnumerable<(string Name, string? Publisher, string? Dir)> targets)
+    {
+        var list = targets
+            .Where(t => !string.IsNullOrWhiteSpace(t.Name))
+            .DistinctBy(t => t.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (list.Count == 0) return;
+        if (list.Count == 1)
+        {
+            var t = list[0];
+            await OfferLeftoverScanAsync(t.Name, t.Publisher, t.Dir);
+            return;
+        }
+        if (!Ask($"Удалено программ: {list.Count}.\n\nПроверить оставшиеся папки в AppData / ProgramData и безопасные ключи реестра? Ничего не удалится без вашего подтверждения.",
+                 "Проверка остатков", MessageBoxImage.Question, "Проверить", "Не сейчас"))
+            return;
+
+        var dirs = new List<string>();
+        var regs = new List<LeftoverEntry>();
+        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenRegs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long totalBytes = 0;
+        if (!await Busy($"Ищу остатки удалённых программ ({list.Count})…", () =>
+        {
+            foreach (var t in list)
+            {
+                var s = Leftovers.ScanForApp(t.Name, t.Publisher, t.Dir);
+                bool addedAnyDir = false;
+                foreach (var d in s.Dirs) if (seenDirs.Add(d)) { dirs.Add(d); addedAnyDir = true; }
+                foreach (var r in s.RegEntries) if (!string.IsNullOrEmpty(r.Path) && seenRegs.Add(r.Path)) regs.Add(r);
+                if (addedAnyDir) totalBytes += s.TotalBytes;
+            }
+        }, adminRequired: false))
+            return;
+
+        if (dirs.Count == 0 && regs.Count == 0)
+        {
+            SetStatus("Остатков для удалённых программ не найдено");
+            return;
+        }
+
+        var merged = new AppLeftoverScanResult
+        {
+            AppName = $"удалённые программы ({list.Count})",
+            Dirs = dirs,
+            RegEntries = regs,
+            TotalBytes = totalBytes
+        };
+        var (confirmed, selectedDirs, selectedReg) = ShowLeftoversPreviewDialog(merged);
+        if (!confirmed || (selectedDirs.Count == 0 && selectedReg.Count == 0)) return;
+
+        int delDirs = 0, delReg = 0;
+        List<string> errors = new();
+        if (!await Busy("Удаляю выбранные остатки…", () =>
+        {
+            (delDirs, delReg, errors) = Leftovers.CleanForApp(selectedDirs, selectedReg);
+        }, adminRequired: false))
+            return;
+
+        if (errors.Count > 0)
+            Warn("Часть остатков не удалось удалить:\n" + string.Join("\n", errors.Take(5)));
+        else
+            SetStatus($"Удалено папок: {delDirs}, ключей реестра: {delReg}");
+    }
+
     private (bool Confirmed, List<string> Dirs, List<LeftoverEntry> RegEntries) ShowLeftoversPreviewDialog(AppLeftoverScanResult scan)
     {
         var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20) };

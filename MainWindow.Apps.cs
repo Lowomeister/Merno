@@ -1225,47 +1225,53 @@ public partial class MainWindow
         if (showUninstall && isInst)
         {   // «Программы»: установлена — «Удалить», нет — «Установить» (после действия строка перерисовывается)
             var del = new Button { Content = "Удалить", Style = (Style)FindResource("ActionRemove"), MinWidth = actionBtnMinWidth, VerticalAlignment = VerticalAlignment.Center };
-            del.Click += (_, _) => EnqueueOrRun($"Удаление {a.name}", async () =>
+            del.Click += (_, _) =>
             {
-                if (BlockedByWinInstall("Удалите программу")) return;
-                if (!Ask($"Удалить «{a.name}» с компьютера?\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно.\n\nЗапущенные программы могут быть закрыты, а несохранённые данные — потеряны.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
-                if (!await ConfirmCloseRunningAsync(a)) return;
-                if (!App.IsAdmin)
+                bool wasQueued = _busy || _externalJobActive;
+                EnqueueOrRun($"Удаление {a.name}", async () =>
                 {
+                    if (BlockedByWinInstall("Удалите программу")) return;
+                    if (!wasQueued && !Ask($"Удалить «{a.name}» с компьютера?\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно.\n\nЗапущенные программы могут быть закрыты, а несохранённые данные — потеряны.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
+                    if (!await ConfirmCloseRunningAsync(a)) return;
+                    if (!App.IsAdmin)
+                    {
+                        del.IsEnabled = false; del.Content = "Удаляю…";
+                        var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(new[] { a.name }), $"Удаляю {a.name}…", returnOnPartialFailure: true);
+                        if (jr == null) { del.IsEnabled = true; del.Content = "Удалить"; return; }
+                        // Для одного выбранного приложения частичный успех — это всё ещё неудача:
+                        // helper вернёт Ok=false, если хоть один совпавший пакет/запись удалить не получилось.
+                        bool gone = jr.Ok && jr.Removed > 0;
+                        if (!gone) Warn(string.IsNullOrEmpty(jr.Message) ? $"Не получилось удалить {a.name}." : jr.Message);
+                        else
+                        {
+                            Apps.InvalidateAppxCache();
+                            OnAppRowInstalledChanged(a, selectableSet, installed: false, canAuto);
+                            SetStatus($"Удалено: {a.name}");
+                        }
+                        var next = AppRow(a, !gone, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
+                        if (!card) next.BorderThickness = row.BorderThickness;
+                        SwapRow(row, next);
+                        if (gone) await OfferLeftoverScanAsync(a.name, null, null);
+                        return;
+                    }
+                    (bool Ok, string? Message) r = (false, null);
+                    bool still = true;
                     del.IsEnabled = false; del.Content = "Удаляю…";
-                    var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(new[] { a.name }), $"Удаляю {a.name}…", returnOnPartialFailure: true);
-                    if (jr == null) { del.IsEnabled = true; del.Content = "Удалить"; return; }
-                    // Для одного выбранного приложения частичный успех — это всё ещё неудача:
-                    // helper вернёт Ok=false, если хоть один совпавший пакет/запись удалить не получилось.
-                    bool gone = jr.Ok && jr.Removed > 0;
-                    if (!gone) Warn(string.IsNullOrEmpty(jr.Message) ? $"Не получилось удалить {a.name}." : jr.Message);
+                    if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); }))
+                    { del.IsEnabled = true; del.Content = "Удалить"; return; }
+                    bool failed = !Apps.IsUninstallConfirmed(r.Ok, still);
+                    if (failed) Warn(r.Ok || string.IsNullOrEmpty(r.Message) ? $"Не получилось удалить {a.name}. Удалите программу через «Параметры» → «Приложения»." : r.Message);
                     else
                     {
-                        Apps.InvalidateAppxCache();
                         OnAppRowInstalledChanged(a, selectableSet, installed: false, canAuto);
                         SetStatus($"Удалено: {a.name}");
                     }
-                    var next = AppRow(a, !gone, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
-                    if (!card) next.BorderThickness = row.BorderThickness;
-                    SwapRow(row, next);
-                    return;
-                }
-                (bool Ok, string? Message) r = (false, null);
-                bool still = true;
-                del.IsEnabled = false; del.Content = "Удаляю…";
-                if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); }))
-                { del.IsEnabled = true; del.Content = "Удалить"; return; }
-                bool failed = !Apps.IsUninstallConfirmed(r.Ok, still);
-                if (failed) Warn(r.Ok || string.IsNullOrEmpty(r.Message) ? $"Не получилось удалить {a.name}. Удалите программу через «Параметры» → «Приложения»." : r.Message);
-                else
-                {
-                    OnAppRowInstalledChanged(a, selectableSet, installed: false, canAuto);
-                    SetStatus($"Удалено: {a.name}");
-                }
-                var swapped = AppRow(a, failed, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
-                if (!card) swapped.BorderThickness = row.BorderThickness;
-                SwapRow(row, swapped);
-            }, $"apps:uninstall:{a.name}");
+                    var swapped = AppRow(a, failed, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
+                    if (!card) swapped.BorderThickness = row.BorderThickness;
+                    SwapRow(row, swapped);
+                    if (!failed) await OfferLeftoverScanAsync(a.name, null, null);
+                }, $"apps:uninstall:{a.name}");
+            };
             btns.Children.Add(del);
         }
         bool hasMore = false;

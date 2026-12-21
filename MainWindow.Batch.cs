@@ -122,6 +122,8 @@ public partial class MainWindow
             await BuildUninstallAsync();
             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
             else SetStatus($"Удалено программ: {jr.Removed}");
+            if (jr.Removed > 0)
+                await OfferBatchLeftoverScanAsync(todo.Where(a => a.AppxName == null).Select(a => (a.Name, (string?)a.Publisher, (string?)a.Dir)));
             return;
         }
         var failed = new List<string>();
@@ -158,6 +160,9 @@ public partial class MainWindow
         if (failed.Count > 0)
             Warn(failReasons.Count > 0 ? string.Join("\n", failReasons.Take(4)) : "Не получилось удалить: " + string.Join(", ", failed) + ".");
         SetStatus(FormatBatchStatus($"Удалено программ: {todo.Count}", todo.Count, failed, stopped));
+        var removedTargets = todo.Where(a => a.AppxName == null && !failed.Contains(a.Name) && !stopped.Contains(a.Name))
+                                 .Select(a => (a.Name, (string?)a.Publisher, (string?)a.Dir));
+        await OfferBatchLeftoverScanAsync(removedTargets);
     }
 
     private void BuildRuntimeSelBar()
@@ -297,6 +302,8 @@ public partial class MainWindow
             await BuildAppsAsync();
             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
             else SetStatus(install ? $"Установлено программ: {jr.Installed}" : $"Удалено программ: {jr.Removed}");
+            if (!install && jr.Removed > 0)
+                await OfferBatchLeftoverScanAsync(todo.Select(a => (a.name, (string?)null, (string?)null)));
             return;
         }
 
@@ -372,6 +379,8 @@ public partial class MainWindow
             await BuildRuntimeAsync();
             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
             else SetStatus(install ? $"Установлено компонентов: {jr.Installed}" : $"Удалено компонентов: {jr.Removed}");
+            if (!install && jr.Removed > 0)
+                await OfferBatchLeftoverScanAsync(todo.Select(a => (a.name, (string?)null, (string?)null)));
             return;
         }
 
@@ -484,6 +493,8 @@ public partial class MainWindow
             if (g.Rebuild != null) await g.Rebuild();
             if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
             else SetStatus(install ? $"Установлено: {jr.Installed}" : $"Удалено: {jr.Removed}");
+            if (!install && jr.Removed > 0)
+                await OfferBatchLeftoverScanAsync(todo.Select(a => (a.name, (string?)null, (string?)null)));
             return;
         }
         var failed = new List<string>();
@@ -500,6 +511,8 @@ public partial class MainWindow
         SetStatus(failed.Count == 0
             ? (install ? $"Установлено: {todo.Count}" : $"Удалено: {todo.Count}")
             : $"Выполнено {todo.Count - failed.Count} из {todo.Count}. Не получилось: " + string.Join(", ", failed));
+        if (!install)
+            await OfferBatchLeftoverScanAsync(todo.Where(a => !failed.Contains(a.name)).Select(a => (a.name, (string?)null, (string?)null)));
     }
 
     internal static string FormatBatchStatus(string successMessage, int total, IReadOnlyList<string> failed, IReadOnlyList<string> incomplete)
