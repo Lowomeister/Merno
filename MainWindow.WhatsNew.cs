@@ -3,6 +3,7 @@
 
 using System.Reflection;
 using System.Text.Json;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -18,7 +19,8 @@ public partial class MainWindow
 {
     /// Since — номер доработки (например, 1.0.0.1), с которой пункт появился: только такие пункты открывают окно после доработки.
     /// Stage — только для блока next: "wip" у незакоммиченного пункта; у закоммиченного поля нет.
-    private sealed class WnItem { public string Text = ""; public string? Page; public string? Target; public bool Removed; public string? Since; public string? Stage; }
+    /// Date — дата изменения (ДД.ММ.ГГГГ): показывается справа от пункта в окне «Что нового».
+    internal sealed class WnItem { public string Text = ""; public string? Page; public string? Target; public bool Removed; public string? Since; public string? Stage; public string? Date; }
     private sealed class WnVersion { public string Version = ""; public string Date = ""; public List<WnItem> Items = new(); }
 
     private static string WnSeenFile => System.IO.Path.Combine(Log.WritableDataDir, "whatsnew-seen.txt");
@@ -145,7 +147,8 @@ public partial class MainWindow
                             Target = it.TryGetProperty("target", out var g) ? g.GetString() : null,
                             Removed = it.TryGetProperty("removed", out var r) && r.ValueKind == JsonValueKind.True,
                             Since = it.TryGetProperty("since", out var sn) ? sn.GetString() : null,
-                            Stage = it.TryGetProperty("stage", out var sg) ? sg.GetString() : null
+                            Stage = it.TryGetProperty("stage", out var sg) ? sg.GetString() : null,
+                            Date = it.TryGetProperty("date", out var dt) ? dt.GetString() : null
                         });
                 res.Add(ver);
             }
@@ -188,24 +191,26 @@ public partial class MainWindow
             var list = new StackPanel { Margin = new Thickness(4, 6, 4, 6) };
             if (isNext)
             {
-                // split the draft into what is already committed after the last release and what is still in progress
+                // The draft is ordered by each item's date, including items still in progress: newest first.
                 string since = lastRelease == null ? "" : " после версии " + lastRelease.Version + (string.IsNullOrWhiteSpace(lastRelease.Date) ? "" : " от " + lastRelease.Date);
-                var done = v.Items.Where(i => !IsWip(i)).ToList();
-                var wip = v.Items.Where(IsWip).ToList();
-                if (done.Count > 0)
+                bool firstStage = true;
+                bool? previousWip = null;
+                foreach (var it in WnNewestFirst(v.Items))
                 {
-                    list.Children.Add(WnStageHeader("Сделано" + since + ", войдёт в следующую версию", list.Children.Count == 0));
-                    foreach (var it in done) list.Children.Add(WnRow(win, it));
-                }
-                if (wip.Count > 0)
-                {
-                    list.Children.Add(WnStageHeader("В работе — ещё дорабатывается", list.Children.Count == 0));
-                    foreach (var it in wip) list.Children.Add(WnRow(win, it));
+                    bool wip = IsWip(it);
+                    if (previousWip != wip)
+                    {
+                        string stage = wip ? "В работе — ещё дорабатывается" : "Сделано" + since + ", войдёт в следующую версию";
+                        list.Children.Add(WnStageHeader(stage, firstStage));
+                        firstStage = false;
+                        previousWip = wip;
+                    }
+                    list.Children.Add(WnRow(win, it));
                 }
             }
             else
             {
-                foreach (var it in v.Items) list.Children.Add(WnRow(win, it));
+                foreach (var it in WnNewestFirst(v.Items)) list.Children.Add(WnRow(win, it));
             }
             // «next» — черновик до выпуска (номер ставится при выпуске)
             string head = (isNext ? "Готовится к выпуску" : "Версия " + v.Version + " · выпущена").ToUpperInvariant();
@@ -263,6 +268,16 @@ public partial class MainWindow
 
     private static bool IsWip(WnItem it) => string.Equals(it.Stage, "wip", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Дата пункта в формате ДД.ММ.ГГГГ; без корректной даты пункт уходит в конец списка.</summary>
+    internal static DateTime WnItemDate(string? date) =>
+        DateTime.TryParseExact(date, "dd.MM.yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
+            ? parsed
+            : DateTime.MinValue;
+
+    /// <summary>Свежие пункты сверху, при равных датах сохраняется исходный порядок.</summary>
+    internal static List<WnItem> WnNewestFirst(IEnumerable<WnItem> items) =>
+        items.OrderByDescending(it => WnItemDate(it.Date)).ToList();
+
     private UIElement WnStageHeader(string text, bool isFirst) => new TextBlock
     {
         Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = B("Sub"),
@@ -275,6 +290,18 @@ public partial class MainWindow
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.Children.Add(new TextBlock { Text = IsWip(it) ? "◦" : "•", Foreground = it.Removed || IsWip(it) ? B("Sub") : B("Accent") });
+
+        if (!string.IsNullOrWhiteSpace(it.Date))
+        {
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var dateTb = new TextBlock
+            {
+                Text = it.Date, FontFamily = MonoFont, FontSize = 11, Foreground = B("Sub"),
+                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12, 2, 0, 0), ToolTip = "Дата изменения"
+            };
+            Grid.SetColumn(dateTb, 2);
+            row.Children.Add(dateTb);
+        }
 
         var tb = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 21 };
         Grid.SetColumn(tb, 1);
