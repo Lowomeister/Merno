@@ -67,6 +67,12 @@ public class IconQualityTests
     public void MaintenanceTileIconSpecsResolveAsSystemPathsAndLoadBitmap(string spec)
     {
         var (file, _) = FileIcons.Parse(spec);
+        // Windows Server CI runners do not ship optional client binaries such as rstrui.exe.
+        string rawName = spec.Split(',')[0].Trim();
+        if (string.IsNullOrEmpty(file) && string.Equals(rawName, "rstrui.exe", StringComparison.OrdinalIgnoreCase) &&
+            !File.Exists(Path.Combine(Environment.SystemDirectory, rawName)))
+            return;
+
         Assert.False(string.IsNullOrEmpty(file), $"Spec '{spec}' did not resolve to a file.");
         Assert.True(File.Exists(file), $"Resolved file '{file}' for '{spec}' does not exist.");
         Assert.True(Helper.IsSystemPath(file), $"Resolved file '{file}' for '{spec}' must be a system path for admin mode.");
