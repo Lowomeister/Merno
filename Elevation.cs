@@ -31,17 +31,24 @@ internal static class Elevation
     internal static string? TryGetTrustedLauncher(string installedExe, Func<string?, bool> isTrusted) =>
         !string.IsNullOrEmpty(installedExe) && isTrusted(installedExe) ? installedExe : null;
 
-    /// <summary>Returns trusted installed launcher if available, otherwise current executable for explicit interactive restart.</summary>
+    /// <summary>Returns the executable for an explicit interactive restart by the user.</summary>
     internal static string? TryGetRestartTarget()
     {
-        string? trusted = TryGetTrustedLauncher();
-        if (trusted != null) return trusted;
         string? self = Environment.ProcessPath;
-        if (!string.IsNullOrWhiteSpace(self) &&
-            self.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-            File.Exists(self))
-            return self;
-        return null;
+        return ChooseRestartTarget(self, TryGetTrustedLauncher(), Updater.CanSelfUpdate(self), File.Exists);
+    }
+
+    /// <summary>
+    /// Установленная сборка запущена из versions\ и перезапускается через доверенный внешний Merno.exe.
+    /// Самостоятельная (dev) сборка перезапускает себя: старая установленная копия не должна молча подменять её.
+    /// </summary>
+    internal static string? ChooseRestartTarget(string? currentExe, string? trustedLauncher, bool currentIsInstalledPayload, Func<string, bool> fileExists)
+    {
+        bool usableCurrent = !string.IsNullOrWhiteSpace(currentExe) &&
+            currentExe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && fileExists(currentExe);
+        if (usableCurrent && !currentIsInstalledPayload) return currentExe;
+        if (!string.IsNullOrWhiteSpace(trustedLauncher)) return trustedLauncher;
+        return usableCurrent ? currentExe : null;
     }
 
     /// <summary>true — можно выполнять в текущем процессе; false — пользователь отказался/нужен перезапуск.</summary>

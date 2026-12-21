@@ -1237,17 +1237,12 @@ public partial class MainWindow
         if (BlockedByWinInstall("Перезапустите Merno")) return;
         try
         {
-            string? exe = Elevation.TryGetTrustedLauncher();
+            string? exe = Elevation.TryGetRestartTarget();
             if (exe == null)
             {
-                if (App.IsAdmin)
-                {
-                    SetStatus("Перезапуск от администратора доступен только для установленного Merno. Закройте и откройте Merno сами.");
-                    return;
-                }
-                exe = Environment.ProcessPath;
+                SetStatus("Не удалось определить исполняемый файл Merno для перезапуска.");
+                return;
             }
-            if (string.IsNullOrEmpty(exe)) { SetStatus("Не удалось определить путь Merno."); return; }
             var psi = new System.Diagnostics.ProcessStartInfo(exe, $"--restart {Environment.ProcessId}") { UseShellExecute = true };
             if (App.IsAdmin) psi.Verb = "runas";
             System.Diagnostics.Process.Start(psi);
