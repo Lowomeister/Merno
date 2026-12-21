@@ -183,11 +183,20 @@ public partial class MainWindow
         return new Rect(left / dx, top / dy, (right - left) / dx, (bottom - top) / dy);
     }
 
+    internal static double AutoScaleFor(double widthDip, double heightDip)
+    {
+        if (widthDip >= 3400 && heightDip >= 1800) return 1.5;
+        if (widthDip >= 2400 && heightDip >= 1300) return 1.25;
+        if (widthDip < 1024 || heightDip < 620) return 0.8;
+        if (widthDip < 1240 || heightDip < 660) return 0.9;
+        return 1.0;
+    }
+
     private double WantedScale()
     {
         if (_settings.UiScale > 0) return _settings.UiScale / 100.0;
-        double w = MonitorWidthDip();
-        return w >= 3400 ? 1.5 : w >= 2400 ? 1.25 : 1.0;
+        var wa = MonitorWorkAreaDip();
+        return AutoScaleFor(wa.Width, wa.Height);
     }
 
     /// <summary>resize — заодно увеличить окно, чтобы при крупном интерфейсе в него помещалось столько же.</summary>

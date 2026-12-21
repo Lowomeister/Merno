@@ -56,6 +56,7 @@ public partial class MainWindow
         if (_qWired) return;
         _qWired = true;
         InitRequestQueue();
+        BtnInstPopStop.Click += (_, _) => { _qStop = true; RenderInstAll(); };
         // 4 раза в секунду: короткая анимация каждого шага перетекает в следующий, полоса едет непрерывно.
         _progressClock = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
         _progressClock.Tick += (_, _) => OnProgressClockTick();
@@ -676,6 +677,7 @@ public partial class MainWindow
                 InstPopBar.IsActive = false;
                 InstPopBar.GoTo(0, animate: false);
                 InstPopList.Children.Clear();
+                BtnInstPopStop.Visibility = Visibility.Collapsed;
                 RenderPendingQueuePopup();
             }
             return;
@@ -704,6 +706,13 @@ public partial class MainWindow
 
         InstPopList.Children.Clear();
         foreach (var it in _q) InstPopList.Children.Add(QRow(it));
+        bool canStop = _qRunning && _q.Count > 1;
+        BtnInstPopStop.Visibility = canStop ? Visibility.Visible : Visibility.Collapsed;
+        if (canStop)
+        {
+            BtnInstPopStop.Content = _qStop ? "Остановлю после текущей" : "Остановить после текущей";
+            BtnInstPopStop.IsEnabled = !_qStop;
+        }
         RenderPendingQueuePopup();
     }
 
@@ -720,6 +729,7 @@ public partial class MainWindow
         InstPopBar.GoTo(view.Percent ?? 0, animate: !InstPopBar.IsIndeterminate);
 
         InstPopList.Children.Clear();
+        BtnInstPopStop.Visibility = Visibility.Collapsed;
         foreach (var it in info.Items)
         {
             var st = it.State switch

@@ -937,13 +937,19 @@ public partial class MainWindow
 
         int activeCount = targets.Count(t => t.IsActive);
         bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverRemove);
-        string activeWarn = activeCount > 0
-            ? $"\n\nВнимание: среди выбранных есть активные драйверы ({activeCount}). Устройства вернутся к стандартным драйверам Windows."
-            : "";
         string backupTip = "\n\nПеред удалением можно сохранить копию кнопкой «Сохранить копию».";
-        if (!MernoDialog(
+        if (activeCount > 0)
+        {
+            string msg = $"Удалить выбранные пакеты драйверов ({targets.Count})?\n\n" +
+                         $"Активных драйверов среди выбранных: {activeCount}. Может пропасть изображение, звук или сеть, пока Windows не поставит замену." +
+                         backupTip +
+                         (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : "");
+            if (!ConfirmActiveDriverDelete(msg, "Удалить активные драйверы?", "Удалить"))
+                return;
+        }
+        else if (!MernoDialog(
                 $"Удалить выбранные пакеты драйверов ({targets.Count})?" +
-                activeWarn + backupTip +
+                backupTip +
                 (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
                 "Удалить драйверы?", "Удалить", "Отмена", true, B("Bad")))
             return;
@@ -1000,6 +1006,79 @@ public partial class MainWindow
             Warn($"Удалено пакетов: {removed} из {targets.Count}.\n\n{string.Join("\n", failed.Take(5))}");
         else
             SetStatus($"Удалено драйверов: {removed}. Перезагрузите компьютер.");
+    }
+
+    private bool ConfirmActiveDriverDelete(string message, string title, string okText)
+    {
+        var root = new StackPanel { Margin = new Thickness(24, 20, 24, 18) };
+        root.Children.Add(new TextBlock
+        {
+            Text = title,
+            Style = (Style)FindResource("H2"),
+            FontSize = 18,
+            Foreground = B("Bad")
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = message,
+            FontSize = 13.5,
+            Foreground = B("Text"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 10, 0, 14)
+        });
+        var ack = new CheckBox
+        {
+            Style = (Style)FindResource("Check"),
+            Margin = new Thickness(0, 0, 0, 16),
+            Content = new TextBlock
+            {
+                Text = "Я понимаю, что после удаления может пропасть изображение, звук или сеть",
+                FontSize = 13,
+                Foreground = B("Text"),
+                TextWrapping = TextWrapping.Wrap
+            }
+        };
+        root.Children.Add(ack);
+
+        var ok = new Button
+        {
+            Content = okText,
+            Style = (Style)FindResource("ActionRemove"),
+            Padding = new Thickness(16, 7, 16, 7),
+            IsEnabled = false,
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        var cancel = new Button
+        {
+            Content = "Отмена",
+            Style = (Style)FindResource("Ghost"),
+            Padding = new Thickness(14, 7, 14, 7),
+            IsCancel = true
+        };
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        btns.Children.Add(cancel);
+        btns.Children.Add(ok);
+        root.Children.Add(btns);
+
+        var win = new Window
+        {
+            Title = title,
+            Owner = this,
+            Width = 480,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = B("Bg"),
+            Foreground = B("Text"),
+            FontFamily = FontFamily,
+            ShowInTaskbar = false,
+            Content = root
+        };
+        win.SourceInitialized += (_, _) => DarkTitleBar(win);
+        ack.Checked += (_, _) => ok.IsEnabled = true;
+        ack.Unchecked += (_, _) => ok.IsEnabled = false;
+        ok.Click += (_, _) => win.DialogResult = true;
+        return win.ShowDialog() == true;
     }
 
     private void BuildOemRowsOnce()
@@ -1084,10 +1163,17 @@ public partial class MainWindow
             {
                 if (BlockedByWinInstall("Удалите драйвер")) return;
                 bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverRemove);
-                if (!MernoDialog($"Удалить драйвер «{drv.Device}» ({drv.Provider} {drv.Version})?\n\n" +
-                                 "Устройство вернётся к драйверу Windows и может работать хуже, пока вы не поставите драйвер производителя заново." +
-                                 (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
-                                 "Удалить драйвер?", "Удалить", "Отмена", true, B("Bad"))) return;
+                if (status.IsActive)
+                {
+                    string msg = $"Удалить активный драйвер «{drv.Device}» ({drv.Provider} {drv.Version})?\n\n" +
+                                 "Может пропасть изображение, звук или сеть, пока устройство не вернётся к стандартному драйверу Windows." +
+                                 (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : "");
+                    if (!ConfirmActiveDriverDelete(msg, "Удалить активный драйвер?", "Удалить")) return;
+                }
+                else if (!MernoDialog($"Удалить драйвер «{drv.Device}» ({drv.Provider} {drv.Version})?\n\n" +
+                                      "Устройство вернётся к драйверу Windows и может работать хуже, пока вы не поставите драйвер производителя заново." +
+                                      (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
+                                      "Удалить драйвер?", "Удалить", "Отмена", true, B("Bad"))) return;
                 if (!App.IsAdmin)
                 {
                     var jr = await RunElevatedJobAsync(new ElevatedJob { RemoveDrivers = new() { drv.Inf }, RestorePoint = needsRp }, "Удаляю драйвер…");
@@ -1236,6 +1322,8 @@ public partial class MainWindow
             HashSet<string>? allActiveInfs = _settings.Advanced
                 ? await Task.Run(() => Drivers.ActiveOemInfsOrNull())
                 : null;
+            if (_settings.Advanced && allActiveInfs == null)
+                Log.Skip("Активные oem.inf через WMI не получены — используем резервный список драйверов.");
             var fallbackInfs = new HashSet<string>(
                 installed.Where(d => Drivers.IsOemInf(d.Inf)).Select(d => d.Inf.Trim()),
                 StringComparer.OrdinalIgnoreCase);

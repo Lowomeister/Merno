@@ -126,7 +126,9 @@ public static class Unelevated
         {
             var psi = new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = true };
             if (!string.IsNullOrWhiteSpace(args)) psi.Arguments = args;
-            return System.Diagnostics.Process.Start(psi) != null;
+            // UseShellExecute returns null without throwing when the shell delegates opening to an already-running process (e.g. Explorer/browser).
+            using var _ = System.Diagnostics.Process.Start(psi);
+            return true;
         }
         catch (Exception ex) { Log.Warn("Открытие: " + ex.Message); return false; }
     }

@@ -532,6 +532,19 @@ public partial class MainWindow
 
         bool showGroupHeaders = _quickCat == null || q.Length > 0;
 
+        if (Environment.IsPrivilegedProcess)
+        {
+            QuickAdvList.Children.Add(new TextBlock
+            {
+                Text = "Ваши плитки скрыты в режиме администратора из соображений безопасности.",
+                FontSize = 12,
+                Foreground = B("Sub"),
+                Margin = new Thickness(2, first ? 2 : 8, 0, 8),
+                TextWrapping = TextWrapping.Wrap
+            });
+            first = false;
+        }
+
         // Свои — первой группой: их добавили сами, они нужнее всего
         if (CategoryVisible("Мои"))
         {

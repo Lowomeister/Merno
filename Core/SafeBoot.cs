@@ -65,4 +65,32 @@ internal static class SafeBoot
             throw;
         }
     }
+
+    /// <summary>Temporarily pauses Windows Update for 1 day via UX\Settings so a safe-mode reboot does not stall on pending updates.</summary>
+    internal static (bool Ok, string? Error) PauseUpdatesForOneDay()
+    {
+        if (!Environment.IsPrivilegedProcess)
+            return (false, "Для паузы обновлений нужны права администратора.");
+        try
+        {
+            const string key = @"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings";
+            var now = DateTime.UtcNow;
+            string start = now.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
+            string end = now.AddDays(1).ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
+            bool ok = Reg.SetNoBackup("HKLM", key, "PauseUpdatesStartTime", start, Microsoft.Win32.RegistryValueKind.String)
+                   && Reg.SetNoBackup("HKLM", key, "PauseUpdatesExpiryTime", end, Microsoft.Win32.RegistryValueKind.String)
+                   && Reg.SetNoBackup("HKLM", key, "PauseFeatureUpdatesStartTime", start, Microsoft.Win32.RegistryValueKind.String)
+                   && Reg.SetNoBackup("HKLM", key, "PauseFeatureUpdatesEndTime", end, Microsoft.Win32.RegistryValueKind.String)
+                   && Reg.SetNoBackup("HKLM", key, "PauseQualityUpdatesStartTime", start, Microsoft.Win32.RegistryValueKind.String)
+                   && Reg.SetNoBackup("HKLM", key, "PauseQualityUpdatesEndTime", end, Microsoft.Win32.RegistryValueKind.String);
+            if (!ok) return (false, "Не удалось записать параметры паузы Windows Update.");
+            Log.Ok($"Обновления Windows поставлены на паузу на 1 день (до {end}).");
+            return (true, null);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Пауза обновлений перед безопасным режимом: " + ex.Message);
+            return (false, ex.Message);
+        }
+    }
 }

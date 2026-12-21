@@ -180,4 +180,53 @@ public class WinUpdateKbToolsTests
         Assert.Equal("Возврат обновления Windows", ElevatedJobRunner.DescribeJobTitle(new ElevatedJob { SetWinUpdateHidden = new WinUpdateHiddenCommand { Hidden = false } }));
         Assert.Equal("Удаление обновления Windows", ElevatedJobRunner.DescribeJobTitle(new ElevatedJob { UninstallKb = "KB5048667" }));
     }
+
+    [Theory]
+    [InlineData("Package_for_KB5048667~31bf3856ad364e35~amd64~~26100.2894.1.11", true)]
+    [InlineData("Package_for_DotNetRollup~31bf3856ad364e35~amd64~~10.0.9277.1", true)]
+    [InlineData("", false)]
+    [InlineData("Package_for_KB5048667 ", false)]
+    [InlineData("Package;whoami", false)]
+    [InlineData("Package /force", false)]
+    [InlineData("Package\nEvil", false)]
+    public void IsValidDismPackageName_ValidatesStrictly(string name, bool expected) =>
+        Assert.Equal(expected, WinUpdate.IsValidDismPackageName(name));
+
+    [Fact]
+    public void FindDismPackageNamesForKb_MatchesExactKbAndIgnoresPartialDigits()
+    {
+        const string dismOutput = """
+            Package Identity : Package_for_KB5048667~31bf3856ad364e35~amd64~~26100.1.1.0
+            State : Installed
+            Package Identity : Package_for_KB50486670~31bf3856ad364e35~amd64~~26100.1.1.0
+            State : Installed
+            Package Identity : Package_for_KB5048667~31bf3856ad364e35~amd64~~26100.1.1.0
+            State : Superseded
+            Package Identity : Bad Package Name With Spaces
+            State : Installed
+            """;
+
+        var found = WinUpdate.FindDismPackageNamesForKb(dismOutput, "KB5048667");
+        Assert.Single(found);
+        Assert.Equal("Package_for_KB5048667~31bf3856ad364e35~amd64~~26100.1.1.0", found[0]);
+        Assert.Equal(
+            "/online /remove-package /packagename:Package_for_KB5048667~31bf3856ad364e35~amd64~~26100.1.1.0 /norestart",
+            WinUpdate.BuildDismRemovePackageArgs(found[0]));
+        Assert.Null(WinUpdate.BuildDismRemovePackageArgs("bad pkg"));
+    }
+
+    [Theory]
+    [InlineData(0, true, false)]
+    [InlineData(3010, true, true)]
+    [InlineData(1641, true, true)]
+    [InlineData(87, false, false)]
+    [InlineData(-2146498523, false, false)]
+    public void ParseDismRemoveExitCode_MapsCodes(int code, bool expectedOk, bool expectedReboot)
+    {
+        var (ok, reboot, err) = WinUpdate.ParseDismRemoveExitCode(code);
+        Assert.Equal(expectedOk, ok);
+        Assert.Equal(expectedReboot, reboot);
+        if (expectedOk) Assert.Null(err);
+        else Assert.False(string.IsNullOrWhiteSpace(err));
+    }
 }

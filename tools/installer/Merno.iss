@@ -61,6 +61,7 @@ ru.MernoRunning=Merno сейчас открыт. Закройте его (в т�
 ru.UpdateWaiting=Обновление ждёт, пока закроется Merno. Если Merno открыт, закройте его (в том числе значок в трее) и нажмите «Повтор». Если нажать «Отмена», останется прежняя версия.
 ru.UpdateFailed=Обновление Merno не установилось. Прежняя версия осталась, обновить можно позже.
 ru.DirInvalidDrive=Выберите папку на локальном диске (не корень диска, не съёмный и не сетевой диск).
+ru.DirInvalidRoot=Нельзя устанавливать в корень диска. Выберите папку (например, C:\Merno).
 ru.DirInvalidSystem=Нельзя устанавливать Merno прямо в системную папку Windows. Выберите отдельную подпапку, например D:\Programs\Merno.
 ru.DirInvalidLink=Выбранная папка или путь к ней содержит символьную ссылку. Выберите обычную локальную папку.
 
@@ -202,6 +203,11 @@ var
 begin
   Result := False;
   Dir := RemoveBackslashUnlessRoot(Trim(RawDir));
+  if (Length(Dir) = 3) and (Dir[2] = ':') and (Dir[3] = '\') then
+  begin
+    ErrorMsg := CustomMessage('DirInvalidRoot');
+    exit;
+  end;
   if (Length(Dir) <= 3) or (Pos('\\', Dir) = 1) or (Dir[2] <> ':') or (Dir[3] <> '\') then
   begin
     ErrorMsg := CustomMessage('DirInvalidDrive');

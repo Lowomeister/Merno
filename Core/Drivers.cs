@@ -830,9 +830,14 @@ public static class Drivers
         Log.Write($"Удаляю драйвер: {d.Device} ({inf}, {d.Provider} {d.Version})");
         var (code, o) = Sh.Run(Sh.Sys32("pnputil.exe"), $"/delete-driver {inf} /uninstall /force", 180_000);
         // 3010 — готово, нужна перезагрузка
-        if (code == 0 || code == 3010) { Log.Ok($"Драйвер удалён: {d.Device}"); return null; }
-        Log.Warn($"Драйвер «{d.Device}» удалить не получилось: {o}");
-        return "Windows не дала удалить драйвер. Попробуйте в безопасном режиме («Инструменты»).";
+        if (code == 0 || code == 3010) { Log.Ok($"Драйвер удалён: {d.Device} (код {code})"); return null; }
+        string details = (o ?? "").Trim();
+        Log.Warn($"Драйвер «{d.Device}» ({inf}) удалить не получилось (код {code}): {details}");
+        string shortReason = string.IsNullOrEmpty(details)
+            ? $"Код ошибки pnputil: {code}."
+            : $"Ответ pnputil (код {code}): {details.Replace('\r', ' ').Replace('\n', ' ').Trim()}";
+        if (shortReason.Length > 260) shortReason = shortReason[..260] + "…";
+        return $"Windows не дала удалить драйвер. {shortReason} Попробуйте в безопасном режиме («Обслуживание»).";
     }
 
     /// <summary>Поиск обновлений драйверов в Центре обновления Windows (может занять 1–3 минуты).</summary>

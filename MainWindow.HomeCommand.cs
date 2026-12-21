@@ -455,14 +455,17 @@ public partial class MainWindow
                 Padding = new Thickness(6, 2, 6, 2),
                 Margin = new Thickness(4, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "Скрыть до следующей проверки"
+                ToolTip = $"Пропустить эту версию ({updItem.To})"
             };
             hideBtn.Click += (_, e) =>
             {
                 e.Handled = true;
-                _homeHiddenUpdates.Add(updItem.Id);
+                var skipped = _settings.UpdSkippedVersions ??= new();
+                Apps.SkipUpdateVersion(skipped, updItem.Id, updItem.To);
+                _updSel.Remove(updItem.Id);
+                _settings.Save();
                 RenderHomeUpdates();
-                SetStatus($"«{updItem.Name}» скрыто до следующей проверки");
+                SetStatus($"«{updItem.Name}» ({updItem.To}) пропущено до следующей версии");
             };
             right.Children.Add(hideBtn);
             Grid.SetColumn(right, 3);

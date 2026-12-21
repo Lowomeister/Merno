@@ -328,6 +328,16 @@ public static class Backup
                 .Contains(e.Name, StringComparer.OrdinalIgnoreCase)) return true;
         foreach (var uninstall in new[] { @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\", @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\" })
             if (e.Path.StartsWith(uninstall, StringComparison.OrdinalIgnoreCase) && !e.Path[uninstall.Length..].Contains('\\') && e.Path.Length > uninstall.Length) return true;
+        // службы из «Диспетчера служб»: возврат Start и DelayedAutostart для некритичных служб
+        const string svcRoot = @"SYSTEM\CurrentControlSet\Services\";
+        if (e.Hive == "HKLM" && e.Path.StartsWith(svcRoot, StringComparison.OrdinalIgnoreCase) &&
+            (Eq(e.Name, "Start") || Eq(e.Name, "DelayedAutostart")))
+        {
+            string svcName = e.Path[svcRoot.Length..];
+            if (!svcName.Contains('\\') && ServiceManager.IsValidServiceName(svcName) &&
+                ServiceManager.LookupAdvice(svcName).Advice != ServiceAdviceKind.Critical)
+                return true;
+        }
         return false;
     }
 
@@ -337,7 +347,11 @@ public static class Backup
     {
         try
         {
-            if (!EntryAllowed(e)) return false;
+            if (!EntryAllowed(e))
+            {
+                Log.Warn($"Откат пропущен (путь не разрешён): {e.Hive}\\{e.Path}\\{e.Name}");
+                return false;
+            }
             using var root = Reg.Root(e.Hive!);
             if (!e.Exists)
             {
@@ -363,8 +377,7 @@ public static class Backup
             k.SetValue(e.Name ?? "", v, kind);
             return true;
         }
-        catch { Log.Warn($"Не удалось вернуть настройку: {e.Name}"
-); return false; }
+        catch (Exception ex) { Log.Warn($"Не удалось вернуть настройку {e.Hive}\\{e.Path}\\{e.Name}: {ex.Message}"); return false; }
     }
 
     static void StripTweak(BackupData d, string id)
@@ -514,11 +527,39 @@ public static class Backup
         Normalize(data);
         int failed = 0;
         foreach (var entry in Enumerable.Reverse(data.Reg))
-            try { if (!registry(entry)) failed++; } catch { failed++; }
+            try
+            {
+                if (!registry(entry))
+                {
+                    Log.Warn($"Откат не удался (реестр): {entry.Hive}\\{entry.Path}\\{entry.Name}");
+                    failed++;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Откат не удался (реестр): {entry.Hive}\\{entry.Path}\\{entry.Name} — {ex.Message}");
+                failed++;
+            }
         foreach (var item in Enumerable.Reverse(data.Extras))
-            try { if (!extra(item)) failed++; } catch { failed++; }
+            try
+            {
+                if (!extra(item))
+                {
+                    Log.Warn($"Откат не удался ({item.Kind}): {item.Value}");
+                    failed++;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Откат не удался ({item.Kind}): {item.Value} — {ex.Message}");
+                failed++;
+            }
         foreach (var tweak in data.Tweaks.Distinct())
-            if (NeedsMissingSnapshot(data, tweak) && !Handled(withoutSnapshot, tweak)) failed++;
+            if (NeedsMissingSnapshot(data, tweak) && !Handled(withoutSnapshot, tweak))
+            {
+                Log.Warn($"Откат не удался (нет снимка): {tweak}");
+                failed++;
+            }
         return failed;
     }
 
@@ -606,7 +647,9 @@ public static class Backup
             string service = path.Split('\\').Last();
             if (!NameOk(service)) return false;
             var result = Sh.Run(Sh.Sys32("sc.exe"), $"start {service}", 15_000);
-            return result.Code is 0 or 1056;
+            if (result.Code is 0 or 1056) return true;
+            Log.Warn($"Откат: не удалось запустить службу {service} (код {result.Code}): {(result.Output ?? "").Trim()}");
+            return false;
         }
         return true;
     }

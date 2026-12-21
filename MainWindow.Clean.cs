@@ -74,7 +74,6 @@ public partial class MainWindow
     private string? _diskCurrentFolderPath;
     private CancellationTokenSource? _diskAnalyzeCts;
     private CancellationTokenSource? _diskDrillCts;
-    private CancellationTokenSource? _diskDupCts;
     private CancellationTokenSource? _driveBreakdownCts;
     private CancellationTokenSource? _windowsMeasureCts;
     private System.Windows.Threading.DispatcherTimer? _cleanRecheckTimer;
@@ -104,14 +103,6 @@ public partial class MainWindow
     private Button? _btnDiskBack, _btnDiskOpenCurrent;
     private WrapPanel? _diskBreadcrumbPanel;
     private TextBlock? _diskAnalyzeFooterHint;
-    private Button? _btnFindDuplicates;
-    private Border? _diskDuplicatesBar;
-    private Button? _btnDupBack, _btnDupCancel, _btnDupPickFolder;
-    private TextBlock? _diskDupSummary;
-    private bool _diskDuplicatesMode;
-    private int _diskDupScanGen;
-    private string? _diskDupRootPath;
-    private DuplicateScanResult? _diskDupResult;
 
     private void InitClean()
     {
@@ -191,7 +182,6 @@ public partial class MainWindow
         StopCleanAnimations();
         try { _diskAnalyzeCts?.Cancel(); } catch (ObjectDisposedException) { }
         CancelDiskDrillScan();
-        CancelDuplicateScan();
         try { _driveBreakdownCts?.Cancel(); } catch (ObjectDisposedException) { }
         try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
     }
@@ -513,18 +503,6 @@ public partial class MainWindow
         _btnDiskLimit10 = MakeDiskLimitButton("Топ 10", DiskAnalyzeLimitMode.Top10, "Показать 10 самых крупных папок");
         _btnDiskLimit30 = MakeDiskLimitButton("Топ 30", DiskAnalyzeLimitMode.Top30, "Показать 30 самых крупных папок");
         _btnDiskLimitAll = MakeDiskLimitButton("Все", DiskAnalyzeLimitMode.All, "Показать все найденные папки");
-        _btnFindDuplicates = new Button
-        {
-            Style = (Style)FindResource("Ghost"),
-            Content = "Дубликаты",
-            FontSize = 11.5,
-            Padding = new Thickness(8, 3, 8, 3),
-            MinHeight = 26,
-            Margin = new Thickness(6, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Найти одинаковые файлы в выбранной папке (без автоматического удаления)"
-        };
-        _btnFindDuplicates.Click += (_, _) => PickAndScanDuplicates();
 
         _diskAnalyzeLimitBox = new StackPanel
         {
@@ -538,7 +516,6 @@ public partial class MainWindow
         _diskAnalyzeLimitBox.Children.Add(_btnDiskLimit10);
         _diskAnalyzeLimitBox.Children.Add(_btnDiskLimit30);
         _diskAnalyzeLimitBox.Children.Add(_btnDiskLimitAll);
-        _diskAnalyzeLimitBox.Children.Add(_btnFindDuplicates);
 
         oldHeaderDock.Children.Clear();
 
@@ -676,470 +653,6 @@ public partial class MainWindow
         };
         Grid.SetRow(_diskBreadcrumbBar, 0);
         contentGrid.Children.Add(_diskBreadcrumbBar);
-
-        BuildDiskDuplicatesBar(contentGrid);
-    }
-
-    private void BuildDiskDuplicatesBar(Grid contentGrid)
-    {
-        if (_diskDuplicatesBar != null) return;
-
-        var backContent = new StackPanel { Orientation = Orientation.Horizontal };
-        backContent.Children.Add(new TextBlock
-        {
-            Text = "\uE72B",
-            FontFamily = (FontFamily)FindResource("Icons"),
-            FontSize = 11,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 1, 5, 0)
-        });
-        backContent.Children.Add(new TextBlock
-        {
-            Text = "К папкам",
-            FontSize = 12,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-
-        _btnDupBack = new Button
-        {
-            Style = (Style)FindResource("GhostCompact"),
-            Content = backContent,
-            MinHeight = 24,
-            Padding = new Thickness(7, 2, 8, 2),
-            Margin = new Thickness(0, 0, 8, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Вернуться к списку папок"
-        };
-        _btnDupBack.Click += (_, _) => ExitDuplicatesMode();
-
-        _diskDupSummary = new TextBlock
-        {
-            FontSize = 12,
-            Foreground = B("Sub"),
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        };
-
-        _btnDupCancel = new Button
-        {
-            Style = (Style)FindResource("GhostCompact"),
-            Content = "Отмена",
-            FontSize = 12,
-            MinHeight = 24,
-            Padding = new Thickness(8, 2, 8, 2),
-            Margin = new Thickness(8, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            Visibility = Visibility.Collapsed
-        };
-        _btnDupCancel.Click += (_, _) => CancelDuplicateScan();
-
-        _btnDupPickFolder = new Button
-        {
-            Style = (Style)FindResource("GhostCompact"),
-            Content = "Выбрать папку",
-            FontSize = 12,
-            MinHeight = 24,
-            Padding = new Thickness(8, 2, 8, 2),
-            Margin = new Thickness(6, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Выбрать другую папку для поиска дубликатов"
-        };
-        _btnDupPickFolder.Click += (_, _) => PickAndScanDuplicates();
-
-        var barGrid = new Grid();
-        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        barGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        Grid.SetColumn(_btnDupBack, 0);
-        Grid.SetColumn(_diskDupSummary, 1);
-        Grid.SetColumn(_btnDupCancel, 2);
-        Grid.SetColumn(_btnDupPickFolder, 3);
-
-        barGrid.Children.Add(_btnDupBack);
-        barGrid.Children.Add(_diskDupSummary);
-        barGrid.Children.Add(_btnDupCancel);
-        barGrid.Children.Add(_btnDupPickFolder);
-
-        _diskDuplicatesBar = new Border
-        {
-            Background = B("Side"),
-            BorderBrush = B("Line"),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Padding = new Thickness(12, 7, 12, 7),
-            Visibility = Visibility.Collapsed,
-            SnapsToDevicePixels = true,
-            Child = barGrid
-        };
-        Grid.SetRow(_diskDuplicatesBar, 0);
-        contentGrid.Children.Add(_diskDuplicatesBar);
-    }
-
-    private void CancelDuplicateScan()
-    {
-        CancellationTokenSource? cts = _diskDupCts;
-        _diskDupCts = null;
-        if (cts == null) return;
-        try { cts.Cancel(); }
-        catch (ObjectDisposedException) { }
-    }
-
-    private void PickAndScanDuplicates()
-    {
-        string initialDir = !string.IsNullOrEmpty(_diskDupRootPath) && Directory.Exists(_diskDupRootPath)
-            ? _diskDupRootPath
-            : !string.IsNullOrEmpty(_diskCurrentFolderPath) && Directory.Exists(_diskCurrentFolderPath)
-                ? _diskCurrentFolderPath
-                : _selectedAnalyzeDrive;
-
-        var dialog = new Microsoft.Win32.OpenFolderDialog
-        {
-            Title = "Выберите папку для поиска дубликатов",
-            InitialDirectory = Directory.Exists(initialDir) ? initialDir : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
-        };
-        if (dialog.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dialog.FolderName))
-            return;
-
-        Fire(() => ScanDuplicatesAsync(dialog.FolderName), "Поиск дубликатов");
-    }
-
-    private void ExitDuplicatesMode()
-    {
-        CancelDuplicateScan();
-        _diskDuplicatesMode = false;
-        _diskDupScanGen++;
-        if (_diskDuplicatesBar != null)
-            _diskDuplicatesBar.Visibility = Visibility.Collapsed;
-        if (_btnDupCancel != null)
-            _btnDupCancel.Visibility = Visibility.Collapsed;
-        if (_diskAnalyzeFooterHint != null)
-            _diskAnalyzeFooterHint.Text = "Нажмите на папку для просмотра внутри · Иконка справа: Проводник";
-
-        if (!string.IsNullOrEmpty(_diskCurrentFolderPath) && _diskDrillCache.TryGetValue(_diskCurrentFolderPath, out var cachedDrill))
-        {
-            RenderDiskDrillContents(_diskCurrentFolderPath, cachedDrill);
-        }
-        else if (_diskAnalyzeCache.TryGetValue(_selectedAnalyzeDrive, out var cachedRoot))
-        {
-            RenderDiskAnalyzeResults(_selectedAnalyzeDrive, cachedRoot);
-        }
-        else
-        {
-            SetDiskRootModeChrome(isRoot: true);
-            string letter = string.IsNullOrEmpty(_selectedAnalyzeDrive) ? "C:" : _selectedAnalyzeDrive.TrimEnd('\\');
-            DiskAnalyzeStatus.Text = $"Нажмите «Просканировать», чтобы увидеть самые крупные папки на диске {letter}.";
-            BtnDiskAnalyzeEmpty.Visibility = Visibility.Visible;
-            DiskAnalyzeEmpty.Visibility = Visibility.Visible;
-            DiskAnalyzeProgress.Visibility = Visibility.Collapsed;
-            DiskAnalyzeList.Children.Clear();
-            DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
-            DiskAnalyzeFooterRight.Text = GetDiskLimitShortLabel();
-        }
-    }
-
-    private async Task ScanDuplicatesAsync(string folderPath)
-    {
-        _diskAnalyzeCts?.Cancel();
-        CancelDiskDrillScan();
-        CancelDuplicateScan();
-
-        int scanGen = ++_diskDupScanGen;
-        _diskDuplicatesMode = true;
-        _diskDupRootPath = folderPath;
-        _diskDupResult = null;
-
-        SetDiskRootModeChrome(isRoot: false);
-        if (_diskBreadcrumbBar != null)
-            _diskBreadcrumbBar.Visibility = Visibility.Collapsed;
-        if (_diskAnalyzeLimitBox != null)
-            _diskAnalyzeLimitBox.Visibility = Visibility.Collapsed;
-        if (_diskDuplicatesBar != null)
-            _diskDuplicatesBar.Visibility = Visibility.Visible;
-        if (_btnDupCancel != null)
-            _btnDupCancel.Visibility = Visibility.Visible;
-        if (_btnDupPickFolder != null)
-            _btnDupPickFolder.IsEnabled = false;
-        if (_diskDupSummary != null)
-            _diskDupSummary.Text = $"Папка: {GetFolderDisplayName(folderPath)} · сканирование…";
-        if (_diskAnalyzeFooterHint != null)
-            _diskAnalyzeFooterHint.Text = "Автоудаления нет: каждый файл удаляется только вручную в Корзину";
-
-        DiskAnalyzeList.Children.Clear();
-        DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
-        BtnDiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
-        DiskAnalyzeStatus.Text = $"Ищу дубликаты в папке «{GetFolderDisplayName(folderPath)}»…";
-        DiskAnalyzeEmpty.Visibility = Visibility.Visible;
-        DiskAnalyzeProgress.Visibility = Visibility.Visible;
-        DiskAnalyzeFooterRight.Text = "Сканирую…";
-
-        var cts = new CancellationTokenSource();
-        _diskDupCts = cts;
-        var progress = new Progress<string>(msg =>
-        {
-            if (_diskDupScanGen == scanGen && _diskDuplicatesMode)
-                DiskAnalyzeStatus.Text = msg;
-        });
-
-        try
-        {
-            DuplicateScanResult result = await Task.Run(
-                () => DiskAnalyzer.FindDuplicates(folderPath, cts.Token, progress),
-                cts.Token);
-
-            if (cts.IsCancellationRequested || _diskDupScanGen != scanGen || !_diskDuplicatesMode)
-                return;
-
-            _diskDupResult = result;
-            RenderDuplicateResults(result);
-        }
-        catch (OperationCanceledException)
-        {
-            if (_diskDupScanGen == scanGen && _diskDuplicatesMode)
-            {
-                DiskAnalyzeStatus.Text = "Поиск дубликатов отменён.";
-                DiskAnalyzeEmpty.Visibility = Visibility.Visible;
-                DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
-                DiskAnalyzeFooterRight.Text = "Отменено";
-                if (_diskDupSummary != null)
-                    _diskDupSummary.Text = $"Папка: {GetFolderDisplayName(folderPath)} · отменено";
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("Поиск дубликатов: " + ex.Message);
-            if (_diskDupScanGen == scanGen && _diskDuplicatesMode)
-            {
-                DiskAnalyzeStatus.Text = "Не удалось просканировать папку на дубликаты.";
-                DiskAnalyzeEmpty.Visibility = Visibility.Visible;
-                DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
-                DiskAnalyzeFooterRight.Text = "Ошибка";
-            }
-        }
-        finally
-        {
-            if (ReferenceEquals(_diskDupCts, cts))
-                _diskDupCts = null;
-            cts.Dispose();
-            if (_diskDupScanGen == scanGen)
-            {
-                DiskAnalyzeProgress.Visibility = Visibility.Collapsed;
-                if (_btnDupCancel != null)
-                    _btnDupCancel.Visibility = Visibility.Collapsed;
-                if (_btnDupPickFolder != null)
-                    _btnDupPickFolder.IsEnabled = true;
-            }
-        }
-    }
-
-    private void RenderDuplicateResults(DuplicateScanResult result)
-    {
-        DiskAnalyzeList.Children.Clear();
-        DiskAnalyzeScroll.ScrollToTop();
-        DiskAnalyzeProgress.Visibility = Visibility.Collapsed;
-
-        string folderName = GetFolderDisplayName(result.RootPath);
-        string skippedNote = result.SkippedFilesCount > 0
-            ? $" · пропущено: {result.SkippedFilesCount}"
-            : "";
-
-        if (result.Groups.Count == 0)
-        {
-            DiskAnalyzeStatus.Text = $"В папке «{folderName}» дубликаты не найдены (проверено файлов: {result.ScannedFilesCount}{skippedNote}).";
-            DiskAnalyzeEmpty.Visibility = Visibility.Visible;
-            DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
-            DiskAnalyzeFooterRight.Text = "Дубликатов нет";
-            if (_diskDupSummary != null)
-                _diskDupSummary.Text = $"Папка: {folderName} · дубликатов не найдено";
-            return;
-        }
-
-        DiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
-        DiskAnalyzeScroll.Visibility = Visibility.Visible;
-
-        long totalReclaimable = result.TotalReclaimableBytes;
-        if (_diskDupSummary != null)
-        {
-            _diskDupSummary.Text = $"Групп: {result.Groups.Count} · можно освободить {Sh.Size(totalReclaimable)}{skippedNote}";
-            _diskDupSummary.ToolTip = result.RootPath;
-        }
-        DiskAnalyzeFooterRight.Text = $"{result.Groups.Count} {Plural(result.Groups.Count, "группа", "группы", "групп")} · {Sh.Size(totalReclaimable)}";
-
-        for (int i = 0; i < result.Groups.Count; i++)
-        {
-            DuplicateFileGroup group = result.Groups[i];
-            DiskAnalyzeList.Children.Add(CreateDuplicateGroupCard(result.RootPath, group, i, isLastGroup: i == result.Groups.Count - 1));
-        }
-    }
-
-    private UIElement CreateDuplicateGroupCard(string rootPath, DuplicateFileGroup group, int index, bool isLastGroup)
-    {
-        var cardStack = new StackPanel();
-        string shortHash = group.Sha256Hex.Length >= 8 ? group.Sha256Hex[..8] : group.Sha256Hex;
-
-        var header = new Border
-        {
-            Background = B("Side"),
-            BorderBrush = B("Line"),
-            BorderThickness = new Thickness(0, index == 0 ? 0 : 1, 0, 1),
-            Padding = new Thickness(14, 7, 14, 7),
-            SnapsToDevicePixels = true
-        };
-        var headerDock = new DockPanel();
-        var rightTb = new TextBlock
-        {
-            Text = $"Можно освободить: {Sh.Size(group.ReclaimableBytes)}",
-            FontFamily = MonoFont,
-            FontSize = 11.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = B("Warn"),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        DockPanel.SetDock(rightTb, Dock.Right);
-
-        var leftTb = new TextBlock
-        {
-            Text = $"{group.FilePaths.Count} {Plural(group.FilePaths.Count, "копия", "копии", "копий")} · {Sh.Size(group.FileSize)} · SHA-256: {shortHash}",
-            FontFamily = MonoFont,
-            FontSize = 11.5,
-            Foreground = B("Sub"),
-            VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = $"Полный SHA-256: {group.Sha256Hex}"
-        };
-        headerDock.Children.Add(rightTb);
-        headerDock.Children.Add(leftTb);
-        header.Child = headerDock;
-        cardStack.Children.Add(header);
-
-        for (int i = 0; i < group.FilePaths.Count; i++)
-        {
-            string filePath = group.FilePaths[i];
-            bool isLastRow = i == group.FilePaths.Count - 1 && isLastGroup;
-            cardStack.Children.Add(CreateDuplicateFileRow(rootPath, group, filePath, isLastRow));
-        }
-
-        return cardStack;
-    }
-
-    private Border CreateDuplicateFileRow(string rootPath, DuplicateFileGroup group, string filePath, bool isLast)
-    {
-        var row = new Border
-        {
-            Background = Brushes.Transparent,
-            BorderBrush = B("Line"),
-            BorderThickness = new Thickness(0, 0, 0, isLast ? 0 : 1),
-            Padding = new Thickness(14, 8, 12, 8),
-            ToolTip = filePath,
-            SnapsToDevicePixels = true
-        };
-        row.MouseEnter += (_, _) => row.Background = B("CardHover");
-        row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-
-        var g = new Grid();
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-        textStack.Children.Add(new TextBlock
-        {
-            Text = Path.GetFileName(filePath),
-            FontSize = 12.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = B("Text"),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
-        textStack.Children.Add(new TextBlock
-        {
-            Text = FormatRelativePath(Path.GetDirectoryName(filePath) ?? filePath, rootPath.TrimEnd('\\') + "\\", filePath),
-            FontSize = 11,
-            Foreground = B("Sub"),
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
-
-        var btnOpen = new Button
-        {
-            Style = (Style)FindResource("GhostCompact"),
-            Content = new TextBlock
-            {
-                Text = "\uE8A7",
-                FontFamily = (FontFamily)FindResource("Icons"),
-                FontSize = 12,
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center
-            },
-            Width = 28,
-            Height = 26,
-            MinHeight = 26,
-            Padding = new Thickness(0),
-            Margin = new Thickness(0, 0, 6, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Открыть в Проводнике"
-        };
-        btnOpen.Click += (_, _) => ProcessManager.OpenFileLocation(filePath);
-
-        var btnDelete = new Button
-        {
-            Style = (Style)FindResource("GhostCompact"),
-            Content = "В корзину",
-            FontSize = 11.5,
-            MinHeight = 26,
-            Padding = new Thickness(8, 2, 8, 2),
-            VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Переместить этот файл в Корзину после подтверждения"
-        };
-        btnDelete.Click += (_, _) => DeleteDuplicateFileWithConfirmation(group, filePath);
-
-        Grid.SetColumn(textStack, 0);
-        Grid.SetColumn(btnOpen, 1);
-        Grid.SetColumn(btnDelete, 2);
-        g.Children.Add(textStack);
-        g.Children.Add(btnOpen);
-        g.Children.Add(btnDelete);
-        row.Child = g;
-        return row;
-    }
-
-    private void DeleteDuplicateFileWithConfirmation(DuplicateFileGroup group, string filePath)
-    {
-        if (!MernoDialog(
-            $"Переместить этот файл в Корзину?\n\n{filePath}\nРазмер: {Sh.Size(group.FileSize)}\n\nДругие копии в группе останутся на месте.",
-            "Удаление дубликата", "В корзину", "Отмена", safe: true))
-        {
-            return;
-        }
-
-        if (!DiskAnalyzer.MoveFileToRecycleBin(filePath))
-        {
-            Warn($"Не удалось переместить файл в Корзину: {filePath}");
-            SetStatus("Не удалось переместить файл в Корзину");
-            return;
-        }
-
-        Log.Ok($"Дубликат перемещён в Корзину: {filePath}");
-        SetStatus($"Перемещено в Корзину: {Path.GetFileName(filePath)}");
-
-        if (_diskDupResult != null)
-        {
-            var updatedGroups = new List<DuplicateFileGroup>(_diskDupResult.Groups.Count);
-            foreach (var g in _diskDupResult.Groups)
-            {
-                if (!string.Equals(g.Sha256Hex, group.Sha256Hex, StringComparison.Ordinal) || g.FileSize != group.FileSize)
-                {
-                    updatedGroups.Add(g);
-                    continue;
-                }
-
-                var remaining = g.FilePaths
-                    .Where(p => !string.Equals(p, filePath, StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                if (remaining.Count > 1)
-                    updatedGroups.Add(g with { FilePaths = remaining });
-            }
-
-            _diskDupResult = _diskDupResult with { Groups = updatedGroups };
-            RenderDuplicateResults(_diskDupResult);
-        }
     }
 
     private Button MakeDiskLimitButton(string text, DiskAnalyzeLimitMode mode, string tooltip)
@@ -1229,11 +742,6 @@ public partial class MainWindow
         try { _driveBreakdownCts?.Cancel(); } catch (ObjectDisposedException) { }
         try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
         CancelDiskDrillScan();
-        CancelDuplicateScan();
-        _diskDuplicatesMode = false;
-        _diskDupScanGen++;
-        if (_diskDuplicatesBar != null)
-            _diskDuplicatesBar.Visibility = Visibility.Collapsed;
         _diskCurrentFolderPath = null;
         _diskDrillRenderCap = DiskDrillChunkSize;
         ClearDiskSubfolderStateForDrive(root);
@@ -1341,11 +849,6 @@ public partial class MainWindow
         }
 
         CancelDiskDrillScan();
-        CancelDuplicateScan();
-        _diskDuplicatesMode = false;
-        _diskDupScanGen++;
-        if (_diskDuplicatesBar != null)
-            _diskDuplicatesBar.Visibility = Visibility.Collapsed;
         _diskCurrentFolderPath = null;
         _diskAnalyzeAllRenderCap = DiskAnalyzeChunkSize;
         _diskDrillRenderCap = DiskDrillChunkSize;

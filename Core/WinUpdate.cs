@@ -352,12 +352,78 @@ public static class WinUpdate
         }
     }
 
-    /// <summary>Uninstalls an installed Windows update by strictly validated KB ID using wusa.exe /uninstall /kb:&lt;digits&gt; /quiet /norestart.</summary>
+    private static readonly System.Text.RegularExpressions.Regex DismPkgNameRx =
+        new(@"^[A-Za-z0-9._~\-]{3,200}\z", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>True only for safe DISM package identity names.</summary>
+    internal static bool IsValidDismPackageName(string? name) =>
+        !string.IsNullOrWhiteSpace(name)
+        && !name.Any(char.IsControl)
+        && name == name.Trim()
+        && DismPkgNameRx.IsMatch(name);
+
+    /// <summary>Extracts validated DISM Package Identity names matching the given KB from `dism /online /get-packages /english` output.</summary>
+    internal static List<string> FindDismPackageNamesForKb(string? dismOutput, string? kb)
+    {
+        var result = new List<string>();
+        string? digits = NormalizeKbDigits(kb);
+        if (digits == null || string.IsNullOrWhiteSpace(dismOutput))
+            return result;
+
+        var kbMatch = new System.Text.RegularExpressions.Regex(
+            $@"(?i)(?<![0-9])(?:KB){digits}(?![0-9])");
+
+        foreach (string rawLine in dismOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string line = rawLine.Trim();
+            int colon = line.IndexOf(':');
+            if (colon <= 0) continue;
+            string key = line[..colon].Trim();
+            if (!key.Equals("Package Identity", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string pkg = line[(colon + 1)..].Trim();
+            if (!IsValidDismPackageName(pkg))
+                continue;
+            if (kbMatch.IsMatch(pkg) && !result.Contains(pkg, StringComparer.OrdinalIgnoreCase))
+                result.Add(pkg);
+        }
+        return result;
+    }
+
+    /// <summary>Builds safe dism.exe arguments for removing a validated package identity without reboot.</summary>
+    internal static string? BuildDismRemovePackageArgs(string? packageName) =>
+        IsValidDismPackageName(packageName)
+            ? $"/online /remove-package /packagename:{packageName} /norestart"
+            : null;
+
+    /// <summary>Interprets dism.exe exit code after package removal.</summary>
+    internal static (bool Ok, bool Reboot, string? Error) ParseDismRemoveExitCode(int code, string? rawOutput = null)
+    {
+        switch (code)
+        {
+            case 0:
+                return (true, false, null);
+            case 3010: // ERROR_SUCCESS_REBOOT_REQUIRED
+            case 1641: // ERROR_SUCCESS_REBOOT_INITIATED
+                return (true, true, null);
+            case -2146498523: // 0x800F0825 CBS_E_CANNOT_UNINSTALL
+            case -2146498511: // 0x800F0831 CBS_E_STORE_CORRUPTION / permanent
+            case 87:
+                Log.Warn($"Удаление KB (DISM код {code}): {(rawOutput ?? "").Trim()}");
+                return (false, false, "Microsoft не разрешает удаление этого обновления (вероятно, это комбинированное SSU+LCU обновление).");
+            default:
+                string detail = string.IsNullOrWhiteSpace(rawOutput) ? "" : " " + rawOutput.Trim();
+                Log.Warn($"Удаление KB (DISM код {code}):{detail}");
+                return (false, false, $"Не удалось удалить обновление через DISM (код {code}). Некоторые накопительные или системные обновления Windows нельзя удалить.");
+        }
+    }
+
+    /// <summary>Uninstalls an installed Windows update by strictly validated KB ID: tries DISM first, then falls back to wusa.exe.</summary>
     public static (bool Ok, bool Reboot, string? Error) UninstallKb(string? kb)
     {
         string? normalizedKb = NormalizeKbId(kb);
-        string? args = BuildWusaUninstallArgs(kb);
-        if (normalizedKb == null || args == null)
+        string? digits = NormalizeKbDigits(kb);
+        if (normalizedKb == null || digits == null)
             return (false, false, "Некорректный идентификатор KB.");
 
         using var operation = SystemOperation.TryEnter();
@@ -365,12 +431,43 @@ public static class WinUpdate
             return (false, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
 
         Log.Write($"Удаляю обновление Windows {normalizedKb}…");
-        var (code, output) = Sh.Run("wusa.exe", args, 900_000);
+
+        string dismExe = Sh.Sys32("dism.exe");
+        var (listCode, listOut) = Sh.Run(dismExe, "/online /get-packages /english", 180_000);
+        if (listCode == 0 && !string.IsNullOrWhiteSpace(listOut))
+        {
+            var packages = FindDismPackageNamesForKb(listOut, normalizedKb);
+            if (packages.Count > 0)
+            {
+                bool anyReboot = false;
+                foreach (string pkg in packages)
+                {
+                    string? dismArgs = BuildDismRemovePackageArgs(pkg);
+                    if (dismArgs == null) continue;
+                    Log.Write($"DISM: удаляю пакет {pkg}…");
+                    var (dCode, dOut) = Sh.Run(dismExe, dismArgs, 900_000);
+                    if (dCode == -1 && dOut == Sh.TimedOut)
+                        return (false, false, "Windows долго не отвечает при удалении обновления. Попробуйте позже.");
+                    var dRes = ParseDismRemoveExitCode(dCode, dOut);
+                    if (!dRes.Ok)
+                        return dRes;
+                    if (dRes.Reboot) anyReboot = true;
+                }
+                Log.Ok($"Удалено обновление Windows {normalizedKb} через DISM" + (anyReboot ? ", требуется перезагрузка" : ""));
+                return (true, anyReboot, null);
+            }
+            Log.Skip($"DISM не нашёл пакет по имени для {normalizedKb}, пробую wusa.exe…");
+        }
+
+        string fallbackArgs = $"/uninstall /kb:{digits} /norestart";
+        var (code, output) = Sh.Run(Sh.Sys32("wusa.exe"), fallbackArgs, 900_000);
         if (code == -1 && output == Sh.TimedOut)
             return (false, false, "Windows долго не отвечает при удалении обновления. Попробуйте позже.");
         var res = ParseWusaExitCode(code, output);
         if (res.Ok)
             Log.Ok($"Удалено обновление Windows {normalizedKb}" + (res.Reboot ? ", требуется перезагрузка" : ""));
+        else if (code == 87)
+            return (false, false, "Windows не приняла параметры удаления. Комбинированные накопительные обновления (SSU+LCU) в Windows 10/11 часто нельзя удалить.");
         return res;
     }
 

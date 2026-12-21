@@ -1353,7 +1353,12 @@ public partial class MainWindow : Window
 
         double trackW = TourTrack.ActualWidth > 0 ? TourTrack.ActualWidth : 180;
         double progress = (_tourStep + (_tourResultPhase ? 1.0 : 0.35)) / TourSteps.Length;
-        TourFill.Width = Math.Max(8, Math.Min(trackW, trackW * progress));
+        double targetFill = Math.Max(8, Math.Min(trackW, trackW * progress));
+        bool animateTour = _settings.SmoothAnimations && string.IsNullOrEmpty(ShotDir);
+        if (animateTour && !double.IsNaN(TourFill.Width) && TourFill.Width > 0)
+            TourFill.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(targetFill, TimeSpan.FromMilliseconds(220)) { EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut } });
+        else
+            TourFill.Width = targetFill;
 
         UpdateLayout();
         double W = Tour.ActualWidth, H = Tour.ActualHeight;
@@ -1383,7 +1388,24 @@ public partial class MainWindow : Window
         if (r.IsEmpty) r = new Rect(W / 2, H / 2, 0, 0);
 
         TourShade.Data = new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, W, H)), new RectangleGeometry(r, 10, 10));
-        Canvas.SetLeft(TourRing, r.X); Canvas.SetTop(TourRing, r.Y); TourRing.Width = r.Width; TourRing.Height = r.Height;
+        bool hadRingPos = !double.IsNaN(Canvas.GetLeft(TourRing)) && !double.IsNaN(Canvas.GetTop(TourRing));
+        if (animateTour && hadRingPos)
+        {
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            var dur = TimeSpan.FromMilliseconds(220);
+            TourRing.BeginAnimation(Canvas.LeftProperty, new System.Windows.Media.Animation.DoubleAnimation(r.X, dur) { EasingFunction = ease });
+            TourRing.BeginAnimation(Canvas.TopProperty, new System.Windows.Media.Animation.DoubleAnimation(r.Y, dur) { EasingFunction = ease });
+            TourRing.BeginAnimation(WidthProperty, new System.Windows.Media.Animation.DoubleAnimation(r.Width, dur) { EasingFunction = ease });
+            TourRing.BeginAnimation(HeightProperty, new System.Windows.Media.Animation.DoubleAnimation(r.Height, dur) { EasingFunction = ease });
+        }
+        else
+        {
+            TourRing.BeginAnimation(Canvas.LeftProperty, null);
+            TourRing.BeginAnimation(Canvas.TopProperty, null);
+            TourRing.BeginAnimation(WidthProperty, null);
+            TourRing.BeginAnimation(HeightProperty, null);
+            Canvas.SetLeft(TourRing, r.X); Canvas.SetTop(TourRing, r.Y); TourRing.Width = r.Width; TourRing.Height = r.Height;
+        }
 
         const double cw = 380;
         TourCard.Measure(new Size(cw, double.PositiveInfinity));
@@ -1414,7 +1436,22 @@ public partial class MainWindow : Window
         else if (r.Bottom + 24 + ch < H) { x = Math.Min(Math.Max(16, r.Right - cw), W - cw - 16); y = r.Bottom + 24; }
         else if (r.Y - 24 - ch > 0) { x = Math.Min(Math.Max(16, r.Right - cw), W - cw - 16); y = r.Y - 24 - ch; }
         else { x = (W - cw) / 2; y = Math.Max(16, r.Y + Math.Min(120, r.Height / 3)); }
-        Canvas.SetLeft(TourCard, x); Canvas.SetTop(TourCard, y);
+        bool hadCardPos = !double.IsNaN(Canvas.GetLeft(TourCard)) && !double.IsNaN(Canvas.GetTop(TourCard));
+        if (animateTour && hadCardPos)
+        {
+            var ease = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
+            var dur = TimeSpan.FromMilliseconds(220);
+            TourCard.BeginAnimation(Canvas.LeftProperty, new System.Windows.Media.Animation.DoubleAnimation(x, dur) { EasingFunction = ease });
+            TourCard.BeginAnimation(Canvas.TopProperty, new System.Windows.Media.Animation.DoubleAnimation(y, dur) { EasingFunction = ease });
+            TourCard.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(0.75, 1.0, TimeSpan.FromMilliseconds(180)) { EasingFunction = ease });
+        }
+        else
+        {
+            TourCard.BeginAnimation(Canvas.LeftProperty, null);
+            TourCard.BeginAnimation(Canvas.TopProperty, null);
+            TourCard.BeginAnimation(OpacityProperty, null);
+            Canvas.SetLeft(TourCard, x); Canvas.SetTop(TourCard, y);
+        }
     }
 
     private void ShowTourSkipConfirm()
@@ -1959,7 +1996,9 @@ public partial class MainWindow : Window
         Tool("", inSafe ? "Вернуться в обычную Windows" : "Перезагрузить в безопасный режим",
              inSafe ? "Сейчас Windows в безопасном режиме. Merno вернёт обычный запуск и перезагрузит компьютер."
                     : "Windows запустится только с самым нужным. Удобно, чтобы начисто удалить драйвер видеокарты или упрямую программу.", "Перезагрузить",
-             () => RunToolAsync(inSafe ? "safemode_off" : "safemode_on", "Готовлю перезагрузку…", () => Busy("Готовлю перезагрузку…", () => Tools.SafeMode(!inSafe))),
+             () => inSafe
+                 ? RunToolAsync("safemode_off", "Готовлю перезагрузку…", () => Busy("Готовлю перезагрузку…", () => Tools.SafeMode(false)))
+                 : EnterSafeModeWithUpdateCheckAsync(),
              inSafe
                  ? "Что сделает Merno:\n• Уберёт отметку «запускаться в безопасном режиме» и перезагрузит компьютер в обычную Windows.\n\nСохраните открытые файлы. Компьютер перезагрузится."
                  : "Что сделает Merno:\n" +
@@ -1980,6 +2019,78 @@ public partial class MainWindow : Window
              "2. Откроет его, чтобы вы сразу увидели, что внутри.\n\n" +
              "В Windows ничего не меняется. Файл можно показать тому, кто помогает, или приложить к сообщению в Telegram («Связаться с нами»).",
              iconSpec: "msinfo32.exe,0");
+    }
+
+    private Task EnterSafeModeWithUpdateCheckAsync()
+    {
+        if (WinUpdate.RebootPending())
+        {
+            var choice = AskSafeModePendingUpdates();
+            if (choice == 0) return Task.CompletedTask;
+            if (choice == 1)
+            {
+                return RunToolAsync("safemode_on", "Ставлю обновления на паузу и готовлю перезагрузку…", () => Busy("Готовлю перезагрузку…", () =>
+                {
+                    if (App.IsAdmin)
+                    {
+                        var (paused, err) = SafeBoot.PauseUpdatesForOneDay();
+                        if (!paused) Log.Warn("Пауза обновлений: " + (err ?? "ошибка"));
+                    }
+                    Tools.SafeMode(true);
+                }));
+            }
+        }
+        return RunToolAsync("safemode_on", "Готовлю перезагрузку…", () => Busy("Готовлю перезагрузку…", () => Tools.SafeMode(true)));
+    }
+
+    /// <summary>0 = Отмена, 1 = Пауза на 1 день и перезагрузить, 2 = Перезагрузить без паузы.</summary>
+    private int AskSafeModePendingUpdates()
+    {
+        int result = 0;
+        var root = new StackPanel { Margin = new Thickness(24, 20, 24, 18) };
+        root.Children.Add(new TextBlock
+        {
+            Text = "Есть ожидающие обновления Windows",
+            Style = (Style)FindResource("H2"),
+            FontSize = 18
+        });
+        root.Children.Add(new TextBlock
+        {
+            Text = "Windows ждёт перезагрузку для установки обновлений. Если сейчас зайти в безопасный режим, перезагрузка может затянуться или откатить обновления.\n\n" +
+                   "Можно поставить обновления на паузу на минимальный срок (1 день) и перезагрузиться сразу.",
+            FontSize = 13.5,
+            Foreground = B("Text"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 10, 0, 16)
+        });
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = new Button { Content = "Отмена", Style = (Style)FindResource("Ghost"), Padding = new Thickness(12, 7, 12, 7), IsCancel = true };
+        var skip = new Button { Content = "Без паузы", Style = (Style)FindResource("ActionNeutral"), Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(8, 0, 0, 0) };
+        var pause = new Button { Content = "Пауза на 1 день и перезагрузить", Style = (Style)FindResource("Primary"), Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(8, 0, 0, 0) };
+        btns.Children.Add(cancel);
+        btns.Children.Add(skip);
+        btns.Children.Add(pause);
+        root.Children.Add(btns);
+
+        var win = new Window
+        {
+            Title = "Ожидающие обновления Windows",
+            Owner = this,
+            Width = 520,
+            SizeToContent = SizeToContent.Height,
+            ResizeMode = ResizeMode.NoResize,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = B("Bg"),
+            Foreground = B("Text"),
+            FontFamily = FontFamily,
+            ShowInTaskbar = false,
+            Content = root
+        };
+        win.SourceInitialized += (_, _) => DarkTitleBar(win);
+        pause.Click += (_, _) => { result = 1; win.Close(); };
+        skip.Click += (_, _) => { result = 2; win.Close(); };
+        win.ShowDialog();
+        return result;
     }
 
     // ================================================================== ОТКАТ

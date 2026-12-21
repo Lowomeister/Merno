@@ -596,7 +596,7 @@ public static class ServiceManager
         return true;
     }
 
-    private static bool IsValidServiceName(string? name) =>
+    internal static bool IsValidServiceName(string? name) =>
         !string.IsNullOrWhiteSpace(name)
         && name.IndexOf('\\') < 0
         && name.IndexOf('/') < 0
