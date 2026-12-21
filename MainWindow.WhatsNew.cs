@@ -191,22 +191,13 @@ public partial class MainWindow
             var list = new StackPanel { Margin = new Thickness(4, 6, 4, 6) };
             if (isNext)
             {
-                // The draft is ordered by each item's date, including items still in progress: newest first.
-                string since = lastRelease == null ? "" : " после версии " + lastRelease.Version + (string.IsNullOrWhiteSpace(lastRelease.Date) ? "" : " от " + lastRelease.Date);
-                bool firstStage = true;
-                bool? previousWip = null;
-                foreach (var it in WnNewestFirst(v.Items))
-                {
-                    bool wip = IsWip(it);
-                    if (previousWip != wip)
-                    {
-                        string stage = wip ? "В работе — ещё дорабатывается" : "Сделано" + since + ", войдёт в следующую версию";
-                        list.Children.Add(WnStageHeader(stage, firstStage));
-                        firstStage = false;
-                        previousWip = wip;
-                    }
-                    list.Children.Add(WnRow(win, it));
-                }
+                // The draft is ordered by each item's date, including items still in progress: newest first,
+                // with one intro line and an inline badge on WIP items instead of repeating stage headers.
+                var layout = BuildNextDraftLayout(v.Items, lastRelease?.Version, lastRelease?.Date);
+                if (!string.IsNullOrWhiteSpace(layout.Intro))
+                    list.Children.Add(WnIntroHeader(layout.Intro));
+                foreach (var row in layout.Rows)
+                    list.Children.Add(WnRow(win, row.Item, row.IsWip));
             }
             else
             {
@@ -266,6 +257,9 @@ public partial class MainWindow
     /// <summary>Предложение отчёта о сбое отложено до закрытия «Что нового».</summary>
     private bool _crashOfferDeferred;
 
+    internal sealed record WnDraftRow(WnItem Item, bool IsWip);
+    internal sealed record WnDraftLayout(string? Intro, IReadOnlyList<WnDraftRow> Rows);
+
     private static bool IsWip(WnItem it) => string.Equals(it.Stage, "wip", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Дата пункта в формате ДД.ММ.ГГГГ; без корректной даты пункт уходит в конец списка.</summary>
@@ -278,13 +272,32 @@ public partial class MainWindow
     internal static List<WnItem> WnNewestFirst(IEnumerable<WnItem> items) =>
         items.OrderByDescending(it => WnItemDate(it.Date)).ToList();
 
-    private UIElement WnStageHeader(string text, bool isFirst) => new TextBlock
+    /// <summary>Раскладка черновика next: единый список от свежих к старым и одна поясняющая строка.</summary>
+    internal static WnDraftLayout BuildNextDraftLayout(IEnumerable<WnItem> items, string? lastReleaseVersion, string? lastReleaseDate)
+    {
+        var rows = WnNewestFirst(items)
+            .Select(it => new WnDraftRow(it, IsWip(it)))
+            .ToList();
+        if (rows.Count == 0)
+            return new WnDraftLayout(null, rows);
+
+        string since = string.IsNullOrWhiteSpace(lastReleaseVersion)
+            ? ""
+            : " после версии " + lastReleaseVersion + (string.IsNullOrWhiteSpace(lastReleaseDate) ? "" : " от " + lastReleaseDate);
+        bool hasWip = rows.Any(r => r.IsWip);
+        string intro = hasWip
+            ? $"Сделано{since} — новые пункты сверху; незавершённые отмечены «в работе»."
+            : $"Сделано{since}, войдёт в следующую версию — новые пункты сверху.";
+        return new WnDraftLayout(intro, rows);
+    }
+
+    private UIElement WnIntroHeader(string text) => new TextBlock
     {
         Text = text, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = B("Sub"),
-        TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, isFirst ? 0 : 12, 0, 4)
+        TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6)
     };
 
-    private UIElement WnRow(Window win, WnItem it)
+    private UIElement WnRow(Window win, WnItem it, bool showWipBadge = false)
     {
         var row = new Grid { Margin = new Thickness(0, 3, 0, 3) };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
@@ -307,9 +320,12 @@ public partial class MainWindow
         Grid.SetColumn(tb, 1);
         if (it.Removed)
         {
-            tb.Text = it.Text + " (убрано)";
-            tb.Foreground = B("Sub");
-            tb.TextDecorations = TextDecorations.Strikethrough;
+            var removedRun = new Run(it.Text + " (убрано)")
+            {
+                Foreground = B("Sub"),
+                TextDecorations = TextDecorations.Strikethrough
+            };
+            tb.Inlines.Add(removedRun);
         }
         else if (!string.IsNullOrEmpty(it.Page))
         {
@@ -325,8 +341,15 @@ public partial class MainWindow
         }
         else
         {
-            tb.Text = it.Text;
-            tb.Foreground = B("Text");
+            tb.Inlines.Add(new Run(it.Text) { Foreground = B("Text") });
+        }
+        if (showWipBadge)
+        {
+            tb.Inlines.Add(new Run(" · в работе")
+            {
+                Foreground = B("Sub"),
+                FontSize = 12
+            });
         }
         row.Children.Add(tb);
         return row;

@@ -83,6 +83,45 @@ public class WhatsNewTests
         Assert.Equal(DateTime.MinValue, MainWindow.WnItemDate("не дата"));
     }
 
+    [Fact]
+    public void BuildNextDraftLayoutUsesSingleIntroAndStableNewestFirstOrderWithoutStageHeaders()
+    {
+        var interleaved = new List<MainWindow.WnItem>
+        {
+            new() { Text = "сделано 19", Date = "19.12.2026" },
+            new() { Text = "wip 20", Date = "20.12.2026", Stage = "wip" },
+            new() { Text = "сделано 21а", Date = "21.12.2026" },
+            new() { Text = "wip 21б", Date = "21.12.2026", Stage = "WIP" },
+            new() { Text = "wip 22", Date = "22.12.2026", Stage = "wip" }
+        };
+
+        var layout = MainWindow.BuildNextDraftLayout(interleaved, "2.2.0", "20.12.2026");
+
+        Assert.NotNull(layout.Intro);
+        Assert.Contains("2.2.0", layout.Intro);
+        Assert.Contains("20.12.2026", layout.Intro);
+        Assert.Contains("в работе", layout.Intro);
+        Assert.Equal(
+            new[] { "wip 22", "сделано 21а", "wip 21б", "wip 20", "сделано 19" },
+            layout.Rows.Select(r => r.Item.Text));
+        Assert.Equal(
+            new[] { true, false, true, true, false },
+            layout.Rows.Select(r => r.IsWip));
+
+        var doneOnly = new List<MainWindow.WnItem>
+        {
+            new() { Text = "сделано 22", Date = "22.12.2026" }
+        };
+        var doneLayout = MainWindow.BuildNextDraftLayout(doneOnly, "2.2.0", "20.12.2026");
+        Assert.NotNull(doneLayout.Intro);
+        Assert.DoesNotContain("в работе", doneLayout.Intro);
+        Assert.All(doneLayout.Rows, r => Assert.False(r.IsWip));
+
+        var emptyLayout = MainWindow.BuildNextDraftLayout(Array.Empty<MainWindow.WnItem>(), "2.2.0", "20.12.2026");
+        Assert.Null(emptyLayout.Intro);
+        Assert.Empty(emptyLayout.Rows);
+    }
+
     private static string FindSourceRoot()
     {
         for (var d = new DirectoryInfo(AppContext.BaseDirectory); d != null; d = d.Parent)
