@@ -47,12 +47,12 @@ public static class Cleaner
                         E(@"%SystemRoot%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache"),
                         E(@"%SystemRoot%\SoftwareDistribution\DeliveryOptimization")
                     },
-                    Hint="Скачанные пакеты обновлений и кэш Оптимизации доставки. При активной установке обновлений пропускается." },
+                    Hint="Ранее скачанные файлы обновлений. При необходимости Windows загрузит их снова. При активной установке обновлений пропускается." },
             new() { Id="recycle", Name="Корзина (удаляется навсегда)", Default=false, Recycle=true,
                     Hint="Файлы, которые вы уже удалили. Восстановить после очистки нельзя." },
             new() { Id="browser_cache", Name="Кэш браузеров", Default=false, SkipBusy=true,
                     Paths=CleanupPaths.BrowserCachePaths(profile, windows, programData),
-                    Hint="Только кэш картинок и скриптов Chrome, Edge, Brave, Opera и Vivaldi (включая каналы Beta, Dev, Canary и Nightly). Вкладки, пароли и входы на сайты не трогаются." },
+                    Hint="Кэш картинок и скриптов Chrome, Edge, Brave, Opera и Vivaldi (включая каналы Beta, Dev, Canary и Nightly), а также скачанные установщики обновлений EdgeUpdate. Вкладки, пароли и входы на сайты не трогаются." },
             new() { Id="app_cache", Name="Кэш Discord и Steam", Default=false, SkipBusy=true,
                     Paths=new[]{
                         E(@"%APPDATA%\discord\Cache\Cache_Data"),
@@ -65,7 +65,7 @@ public static class Cleaner
                     Hint="Кэш картинок и страниц внутри Discord и Steam. Вход в аккаунты, игры и настройки сохраняются." },
             new() { Id="leftovers", Name="Остатки удалённых программ", Default=false, Leftovers=true,
                     Hint="Могут содержать настройки и сохранения. Удалённые папки нельзя вернуть через откат." },
-            new() { Id="dumps_logs", Name="Дампы сбоев и старые логи (>7 дней)", Default=false, MinAgeHours=168,
+            new() { Id="dumps_logs", Name="Отчёты о сбоях и старые журналы (>7 дней)", Default=false, MinAgeHours=168,
                     Paths=new[]{
                         E(@"%LOCALAPPDATA%\CrashDumps"),
                         E(@"%ProgramData%\Microsoft\Windows\WER\ReportArchive"),
@@ -94,10 +94,10 @@ public static class Cleaner
             Log.Skip($"Очистка WinSxS: пропущено — {why}.");
             return;
         }
-        onProgress?.Invoke("Глубокая очистка WinSxS (DISM)… это может занять 5–30 минут");
-        Log.Head("Глубокая очистка WinSxS (DISM)");
+        onProgress?.Invoke("Глубокая очистка обновлений Windows… Обычно занимает 5–30 минут");
+        Log.Head("Глубокая очистка обновлений Windows (DISM WinSxS)");
         var (code, _) = Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup /Quiet", 1_800_000);
-        if (code == 0) Log.Ok("Глубокая очистка WinSxS (DISM) завершена.");
+        if (code == 0) Log.Ok("Глубокая очистка обновлений Windows (DISM) завершена.");
         else Log.Warn($"DISM /StartComponentCleanup завершился с кодом {code}.");
     }
 
@@ -163,11 +163,11 @@ public static class Cleaner
     /// <summary>Почему сейчас нельзя чистить кэш обновлений (null — можно). Текст продолжает «пропущено: …».</summary>
     static string? WuBusyReason()
     {
-        if (UpdatesInstalling) return "Merno сейчас устанавливает обновления, повторите очистку позже";
+        if (UpdatesInstalling) return "сейчас устанавливаются обновления, повторите очистку позже";
         if (Reg.KeyExists("HKLM", @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"))
             return "сначала перезагрузите компьютер";
         if (ServiceRunning("TrustedInstaller"))
-            return "Windows сейчас ставит обновления, повторите позже";
+            return "Windows сейчас устанавливает обновления, повторите позже";
         return null;
     }
 
@@ -345,10 +345,14 @@ public static class Cleaner
         {
             if (t.Dism)
             {
-                P("Чищу остатки старых обновлений. Это может занять до получаса…");
-                Log.Skip("  Чищу остатки старых обновлений…");
+                P("Удаляю старые копии обновлений Windows. Это может занять 5–30 минут…");
+                Log.Skip("  Чищу хранилище компонентов (DISM /StartComponentCleanup)…");
                 var (dismCode, _) = Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup /Quiet", 1_800_000);
-                if (dismCode != 0) err = $"DISM завершился с кодом {dismCode}";
+                if (dismCode != 0)
+                {
+                    Log.Warn($"DISM /StartComponentCleanup завершился с кодом {dismCode}.");
+                    err = "Не удалось очистить старые копии обновлений Windows. Подробности записаны в журнал (Настройки → Журнал).";
+                }
             }
             else if (t.Recycle)
             {
@@ -1230,7 +1234,7 @@ public static class Startup
         }
         if (!ok)
         {
-            Log.Warn($"Автозагрузка: «{it.Title ?? it.Name}» — Windows не подтвердила изменение");
+            Log.Warn($"Автозагрузка: «{it.Title ?? it.Name}» — Windows всё ещё показывает прежнее состояние");
             return false;
         }
         it.Enabled = enable;
@@ -1316,7 +1320,7 @@ public static class Startup
         }
         if (!ok)
         {
-            Log.Warn($"Автозагрузка: «{it.Title ?? it.Name}» — Windows не подтвердила удаление");
+            Log.Warn($"Автозагрузка: «{it.Title ?? it.Name}» — Windows всё ещё показывает эту программу в автозагрузке");
             return false;
         }
         Log.Write($"Убрано из автозагрузки: {it.Title ?? it.Name}");
@@ -1358,14 +1362,15 @@ public static class Tools
         Log.Write(c1 == 0 ? "Шаг 1 из 2: образ Windows проверен" : "Шаг 1 из 2: образ Windows проверить не удалось, продолжаю", c1 == 0 ? LogLevel.Ok : LogLevel.Warn);
         Log.Head("Шаг 2 из 2: проверяю системные файлы");
         var (c2, _) = Sh.Run(Sh.Sys32("sfc.exe"), "/scannow", 3_600_000);
-        Log.Write(c2 == 0 ? "Готово. Windows в порядке" : "Исправить всё не получилось. Перезагрузите компьютер и запустите проверку ещё раз",
+        Log.Write(c2 == 0 ? "Готово. Проверка системных файлов завершена" : "Исправить всё не удалось. Перезагрузите компьютер и запустите проверку ещё раз",
                   c2 == 0 ? LogLevel.Ok : LogLevel.Warn);
         if (c1 == 0 && c2 == 0)
-            return (true, "Готово. Windows проверена и в порядке.");
+            return (true, "Проверка завершена: ошибок в системных файлах не обнаружено.");
         var parts = new List<string>();
         if (c1 != 0) parts.Add($"DISM вернул код {c1}");
         if (c2 != 0) parts.Add($"SFC вернул код {c2}");
-        return (false, "Проверка Windows завершилась с ошибками (" + string.Join(", ", parts) + "). Перезагрузите компьютер и повторите проверку.");
+        Log.Warn("Проверка Windows завершилась с ошибками: " + string.Join(", ", parts));
+        return (false, "Проверка Windows завершилась с ошибками. Перезагрузите компьютер и повторите проверку; подробности записаны в журнал (Настройки → Журнал).");
     }
 
     public static (bool Ok, string Message) OptimizeDisks()
@@ -1381,9 +1386,8 @@ Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -and $_.FileSystem 
         var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
         if (code != 0 && lines.Count == 0)
         {
-            string err = "Не удалось оптимизировать диски: " + (string.IsNullOrWhiteSpace(o) ? $"код {code}" : o.Trim());
-            Log.Warn(err);
-            return (false, err);
+            Log.Warn("Не удалось оптимизировать диски: " + (string.IsNullOrWhiteSpace(o) ? $"код {code}" : o.Trim()));
+            return (false, "Не удалось оптимизировать диски. Подробности записаны в журнал (Настройки → Журнал).");
         }
         var failed = new List<string>();
         foreach (var l in lines)
@@ -1397,10 +1401,11 @@ Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -and $_.FileSystem 
         }
         if (code != 0 || failed.Count > 0)
         {
-            string msg = failed.Count > 0 ? string.Join("; ", failed) : $"Оптимизация дисков завершилась с кодом {code}";
+            if (failed.Count == 0) Log.Warn($"Оптимизация дисков завершилась с кодом {code}");
+            string msg = failed.Count > 0 ? string.Join("; ", failed) : "Не удалось оптимизировать диски. Подробности записаны в журнал (Настройки → Журнал).";
             return (false, msg);
         }
-        return (true, lines.Count > 0 ? string.Join("; ", lines) : "Готово. Диски оптимизированы.");
+        return (true, lines.Count > 0 ? string.Join("; ", lines) : "Оптимизация дисков завершена.");
     }
 
     public static void NetReset()
@@ -1412,7 +1417,7 @@ Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -and $_.FileSystem 
             string? skipped = null;
             bool ok = command.Item2 == "int ip reset" ? NetIpResetOk(code, output, out skipped) : code == 0;
             if (!ok) throw new IOException("Сброс сети завершился не полностью. Проверьте журнал и настройки VPN/адресов.");
-            if (skipped != null) Log.Skip("netsh int ip reset: Windows не дала сбросить один служебный раздел (" + skipped + "). Так бывает всегда, сеть сброшена");
+            if (skipped != null) Log.Skip("netsh int ip reset: Windows не дала сбросить один служебный раздел (" + skipped + "). Так бывает в Windows 10 и 11, сеть сброшена");
         }
         Log.Ok("Сеть сброшена. Перезагрузите компьютер.");
     }
@@ -1482,7 +1487,7 @@ public static class Report
         sb.AppendLine("КАК ОТМЕНИТЬ ИЗМЕНЕНИЯ");
         sb.AppendLine("  1. Запустите Merno → «Настройки» → «Откат изменений» → выберите запись → «Вернуть как было».");
         sb.AppendLine("  2. Если не помогло: там же нажмите «Восстановление системы» и выберите точку «Merno» с нужной датой (если её удалось создать).");
-        sb.AppendLine("  Merno сохранил прежние настройки: вернуть можно настройки, записи автозагрузки из реестра и Store, лимит скорости. Ярлыки из папки автозагрузки, очистку файлов и удалённые приложения — нельзя.");
+        sb.AppendLine("  Прежние значения сохраняются для настроек, записей автозагрузки из реестра и Store, а также лимита скорости. Ярлыки из папки автозагрузки, очистку файлов и удалённые приложения вернуть нельзя.");
         sb.AppendLine(new string('=', 64));
         return sb.ToString();
     }

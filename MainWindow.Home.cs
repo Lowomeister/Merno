@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -212,7 +212,7 @@ public partial class MainWindow
         int startupOn = AdvicePolicy.StartupCandidates(_settings, _adviceStartup);
         if (todo > 0) AddResult("", B("Warn"), $"Можно применить ещё {todo} {Plural(todo, "рекомендуемую настройку", "рекомендуемые настройки", "рекомендуемых настроек")}",
                                 TweakExamples(todoIds) + "«Где исправить» отметит их в «Настройках Windows».", go: () => OpenTweakAdvice(todoIds), key: "tweaks");
-        if (gameTodo > 0) AddResult("", B("Warn"), $"Для игр можно включить ещё {gameTodo} {Plural(gameTodo, "настройку", "настройки", "настроек")}", "Они делают игры плавнее. " + TweakExamples(gameIds) + "«Где исправить» отметит их в «Настройках Windows».", go: () => OpenTweakAdvice(gameIds), key: "gaming");
+        if (gameTodo > 0) AddResult("", B("Warn"), $"Для игр можно включить ещё {gameTodo} {Plural(gameTodo, "настройку", "настройки", "настроек")}", "Они могут помочь в отдельных играх, но результат зависит от системы. " + TweakExamples(gameIds) + "«Где исправить» отметит их в «Настройках Windows».", go: () => OpenTweakAdvice(gameIds), key: "gaming");
         if (AdvicePolicy.SuggestCleanup(_adviceJunk)) AddResult("", B("Warn"), $"Можно очистить: {Sh.Size(_adviceJunk)}",
             "Оценка объёма временных файлов. Проверьте выбранные категории перед удалением.", "PageClean", "CleanList", key: "cleanup");
         var bin = _clean.FirstOrDefault(c => c.Recycle);
@@ -400,9 +400,9 @@ public partial class MainWindow
         BuildCleanList();
         _settings.CheckDismissed = false; _settings.Save();   // новая проверка — советы снова актуальны
         UpdateIssueHealth();
-        SetHealth("tweaks", todo.Count > 0 ? 1 : 0, $"Не применено {todo.Count} {Plural(todo.Count, "рекомендуемая настройка", "рекомендуемые настройки", "рекомендуемых настроек")}. Подробнее на «Главной»");
+        SetHealth("tweaks", todo.Count > 0 ? 1 : 0, $"Не применено {todo.Count} {Plural(todo.Count, "рекомендуемая настройка", "рекомендуемые настройки", "рекомендуемых настроек")}. Подробнее в разделе «Обзор»");
         var worst = WorstHealth();
-        SetStatus(worst.Sev >= 2 ? "Проверка завершена: есть проблемы" : worst.Sev == 1 ? "Проверка завершена: есть советы" : "Проверка завершена: всё в порядке");
+        SetStatus(worst.Sev >= 2 ? "Проверка завершена: есть проблемы" : worst.Sev == 1 ? "Проверка завершена: есть советы" : "Проверка завершена: среди доступных проверок проблем не обнаружено");
         UpdateHomeHardwareLine();
         BtnCheck.Style = (Style)FindResource("Outline");
         BtnCheck.Content = "Проверить";
@@ -503,7 +503,7 @@ public partial class MainWindow
                 CheckResults.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 10) });
                 CheckResults.Children.Add(new TextBlock
                 {
-                    Text = "Нажмите «Проверить», чтобы также оценить объём мусора, автозагрузку и настройки Windows.",
+                    Text = "Нажмите «Проверить», чтобы также оценить объём временных файлов, автозагрузку и настройки Windows.",
                     Style = (Style)FindResource("SubText"),
                     FontSize = 13,
                     TextWrapping = TextWrapping.Wrap
@@ -516,14 +516,14 @@ public partial class MainWindow
                 CheckResults.Visibility = Visibility.Collapsed;
                 HomeTipsEmpty.Visibility = Visibility.Visible;
                 HomeTipsEmpty.Text = PendingBox.Visibility == Visibility.Visible
-                    ? "Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows."
-                    : "Критичных проблем не найдено. Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows.";
+                    ? "Нажмите «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows."
+                    : "Среди доступных проверок проблем не обнаружено. Нажмите «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows.";
             }
         }
         UpdateHomeTipsVisibility();
         if (bad.Count == 1) SetHealth("issues", 2, bad[0].Text);
-        else if (bad.Count > 1) SetHealth("issues", 2, $"Найдено проблем: {bad.Count}. Подробнее на «Главной»");
-        else SetHealth("issues", tips > 0 ? 1 : 0, $"Есть {tips} {Plural(tips, "совет", "совета", "советов")}. Подробнее на «Главной»");
+        else if (bad.Count > 1) SetHealth("issues", 2, $"Найдено проблем: {bad.Count}. Подробнее в разделе «Обзор»");
+        else SetHealth("issues", tips > 0 ? 1 : 0, $"Есть {tips} {Plural(tips, "совет", "совета", "советов")}. Подробнее в разделе «Обзор»");
     }
 
     private async Task OptimizeAsync()
@@ -571,7 +571,7 @@ public partial class MainWindow
             _lastReport = r.Report;
             GoDone.Visibility = Visibility.Visible; BuildHomeRecent();
             bool hasErr = !r.Ok || !string.IsNullOrWhiteSpace(r.Message);
-            GoDoneTitle.Text = hasErr ? "Выполнено с ошибками" : (r.Applied > 0 || r.Freed > 0 ? "Готово" : "Всё уже было настроено");
+            GoDoneTitle.Text = hasErr ? "Выполнено с ошибками" : (r.Applied > 0 || r.Freed > 0 ? "Готово" : "Все выбранные настройки уже применены");
             GoDoneText.Text = $"Применено настроек: {r.Applied}." + (doClean ? $" Освобождено места: {Sh.Size(r.Freed)}." : "") +
                               (hasErr && !string.IsNullOrWhiteSpace(r.Message) ? $"\nЗамечания: {r.Message}" : "") +
                               (r.Report != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось.") +
@@ -638,7 +638,7 @@ public partial class MainWindow
 
         GoProgress.Visibility = Visibility.Collapsed;
         GoDone.Visibility = Visibility.Visible; BuildHomeRecent();
-        GoDoneTitle.Text = applied.Count > 0 || freed > 0 ? "Готово" : "Всё уже было настроено";
+        GoDoneTitle.Text = applied.Count > 0 || freed > 0 ? "Готово" : "Все выбранные настройки уже применены";
         GoDoneText.Text = $"Применено настроек: {applied.Count}." + (doClean ? $" Освобождено места: {Sh.Size(freed)}." : "") +
                           (doRp && !rpOk ? " Точку восстановления создать не получилось, но «Откат изменений» работает." : "") +
                           (doRp && rpOk ? rpLine : "") +
@@ -657,7 +657,7 @@ public partial class MainWindow
             // после «Начать» человек уже выбрал сам — остальные рекомендуемые не навязываем (AdvicePolicy.TweaksChosen)
             bool chosenAfter = await Task.Run(() => { try { return AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { return false; } });
             int left = chosenAfter ? 0 : _tweaks.Count(t => t.Rec && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied);
-            SetHealth("tweaks", left > 0 ? 1 : 0, $"Не применено {left} {Plural(left, "рекомендуемая настройка", "рекомендуемые настройки", "рекомендуемых настроек")}. Подробнее на «Главной»");
+            SetHealth("tweaks", left > 0 ? 1 : 0, $"Не применено {left} {Plural(left, "рекомендуемая настройка", "рекомендуемые настройки", "рекомендуемых настроек")}. Подробнее в разделе «Обзор»");
         }
         BuildCleanList();
         if (doClean) await RefreshCleanupAdviceAsync(cleanList);
@@ -715,11 +715,10 @@ public partial class MainWindow
             DockPanel.SetDock(ic, Dock.Left);
             var sp = new StackPanel();
             sp.Children.Add(new TextBlock { Text = name, FontSize = 12, Foreground = B("Sub") });
-            // длинное значение — «…», нажатие раскрывает его целиком (без всплывающей подсказки)
-            var val = new ExpandText(value);
-            val.Inner.FontSize = 14; val.Inner.Foreground = B("Text");
+            var val = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, FontSize = 14, Foreground = B("Text"), ToolTip = value };
             sp.Children.Add(val);
-            if (!string.IsNullOrWhiteSpace(sub)) { var st = new ExpandText(sub); st.Inner.FontSize = 12; sp.Children.Add(st); }
+            if (!string.IsNullOrWhiteSpace(sub))
+                sp.Children.Add(new TextBlock { Text = sub, TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = B("Sub"), ToolTip = sub });
             dp.Children.Add(ic); dp.Children.Add(sp);
             HwTags.Children.Add(dp);
         }
@@ -797,8 +796,7 @@ public partial class MainWindow
             var t = new TextBlock { Text = when, FontSize = 12, Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
             DockPanel.SetDock(t, Dock.Right);
             dp.Children.Add(ok); dp.Children.Add(t);
-            var whatTb = new ExpandText(what) { VerticalAlignment = VerticalAlignment.Center };
-            whatTb.Inner.FontSize = 14; whatTb.Inner.Foreground = B("Text");
+            var whatTb = new TextBlock { Text = what, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, FontSize = 14, Foreground = B("Text"), ToolTip = what };
             dp.Children.Add(whatTb);
             HomeRecent.Children.Add(dp);
         }

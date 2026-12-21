@@ -274,7 +274,7 @@ public static class Updater
         return install != null && file != null && file.StartsWith(Path.Combine(install, "versions") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
             ProtectedCode.IsTrustedInstalledFile(file);
     }
-    internal const string ManualUpdateMessage = "Сам обновляется только установленный Merno. Скачайте Merno-Setup.exe с GitHub: он установит новую версию, и дальше обновления будут приходить сами.";
+    internal const string ManualUpdateMessage = "Автоматически обновляется только установленная версия Merno. Скачайте Merno-Setup.exe с GitHub: он установит новую версию, и дальше обновления будут приходить автоматически.";
 
     internal static void ExtractKit(string archive, string destination)
     {

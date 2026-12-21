@@ -626,7 +626,7 @@ public static class Apps
             Log.Warn("Spotify через LoaderSpot: " + sp.Message + ". Пробую winget.");
         }
         string? winget = a.winget;
-        if (string.IsNullOrEmpty(winget)) return (false, "Эту программу скачайте с сайта, нажав «Сайт».");
+        if (string.IsNullOrEmpty(winget)) return (false, "Эту программу нужно скачать вручную — нажмите «Сайт».");
         Log.Write($"Устанавливаю {a.name}…");
         // WebView2 «уже установлен», а файлов нет: в реестре осталась старая запись. Убираем её (с копией), иначе установщик ничего не поставит.
         if (winget.Contains("Microsoft.EdgeWebView2Runtime", StringComparison.OrdinalIgnoreCase)) WebView2.RepairStaleRegistration();
@@ -647,7 +647,7 @@ public static class Apps
                 if (code == HashMismatch)
                 {
                     Log.Warn($"{a.name}: каталог winget ещё не знает новую версию с сайта (код {code})");
-                    return (false, $"{a.name} только что обновился на сайте, а каталог winget ещё не успел. Попробуйте через несколько часов или скачайте с сайта, нажав «Сайт».");
+                    return (false, $"Новая версия «{a.name}» уже вышла на сайте, а каталог установщика (winget) ещё не обновился. Попробуйте через несколько часов или скачайте вручную, нажав «Сайт».");
                 }
             }
             // 0 — установлено; 0x8A15002B — обновлений нет; 0x8A150061 — уже установлено (Merno не узнал её по названию);
@@ -655,11 +655,11 @@ public static class Apps
             if (code == 0 || code == -1978335189 || code == -1978335135) continue;
             if (code == -1978334967) { Log.Ok($"{a.name}: установлено, заработает после перезагрузки"); continue; }
             Log.Warn($"{a.name}: установить не получилось (код {code})");
-            return (false, $"Не удалось установить {a.name}. Скачайте её с сайта, нажав «Сайт».");
+            return (false, $"Не удалось установить «{a.name}». Попробуйте скачать вручную, нажав «Сайт».");
         }
         InvalidateAppxCache();
         Log.Ok($"Установлено: {a.name}.");
-        return (true, $"{a.name} установлен.");
+        return (true, $"{a.name}: установка завершена.");
     }
 
     // ---------- Spotify через LoaderSpot ----------
@@ -778,10 +778,10 @@ public static class Apps
                 if (Installed(new[] { a }).Contains(a.name))
                 {
                     Log.Ok($"Установлено: {a.name} {bestVer}.");
-                    return (true, $"{a.name} установлен.");
+                    return (true, $"{a.name}: установка завершена (через LoaderSpot, подпись Spotify проверена).");
                 }
             }
-            return (false, "установщик LoaderSpot не поставил Spotify");
+            return (false, "установщик LoaderSpot не установил Spotify");
         }
         catch (Exception ex)
         {
@@ -1359,7 +1359,6 @@ public static class Apps
             if (startsWithFix && trivialOnlyKeywords.Any(k => low.Contains(k, StringComparison.Ordinal)))
                 continue;
 
-            if (line.Length > 105) line = line[..102].TrimEnd() + "…";
             return "Новое: " + line;
         }
         return null;
@@ -1381,15 +1380,15 @@ public static class Apps
     internal static RuntimeSummary SummarizeRuntimeCount(int need, bool wingetOk)
     {
         if (need <= 0)
-            return new RuntimeSummary(0, wingetOk, "Всё нужное уже установлено.", "Всё установлено", false);
+            return new RuntimeSummary(0, wingetOk, "Все рекомендованные компоненты уже установлены.", "Рекомендованные установлены", false);
 
         int mod100 = Math.Abs(need) % 100;
         int mod10 = mod100 % 10;
         string unit = mod10 == 1 && mod100 != 11 ? "компонента" : "компонентов";
         if (!wingetOk)
-            return new RuntimeSummary(need, false, $"Не хватает {need} {unit}. Для установки нужен winget.", "Нужен winget", false);
+            return new RuntimeSummary(need, false, $"Не хватает {need} {unit}. Автоматическая установка сейчас недоступна (нужен установщик программ winget). Включите его выше или скачайте вручную с сайта.", "Установка недоступна", false);
 
-        return new RuntimeSummary(need, true, $"Не хватает {need} {unit}. Займёт несколько минут.", "Установить всё нужное", true);
+        return new RuntimeSummary(need, true, $"Не хватает {need} {unit}. Установка может занять несколько минут.", "Установить рекомендованные", true);
     }
 
     /// <summary>Builds a non-admin elevation job for installing an item from the catalog, topics, or search results.</summary>
@@ -1490,7 +1489,7 @@ public static class Apps
                 Log.Ok($"Удалено: {a.name}.");
                 return (true, null);
             }
-            return (false, $"Не удалось удалить {a.name}. Удалите его в «Параметры» → «Приложения».");
+            return (false, $"Не удалось удалить «{a.name}». Попробуйте удалить через «Параметры» → «Приложения».");
         }
         if (!string.IsNullOrEmpty(a.winget) && WingetAvailable())
         {
@@ -1562,7 +1561,7 @@ public static class Apps
         }
         if (CatalogPresent(a) == false) return ConfirmCatalogRemoved(a);
         if (removeErrors.Count > 0) return (false, removeErrors[0]);
-        return (false, $"Не удалось полностью удалить {a.name}: программа всё ещё обнаруживается в системе.");
+        return (false, $"Не удалось удалить «{a.name}»: программа всё ещё отображается в списке установленных. Попробуйте через «Параметры» → «Приложения».");
     }
 
     // ---------- поиск по каталогу winget ----------
@@ -1578,11 +1577,11 @@ public static class Apps
     static readonly (string Title, string[] Words, Pick[] Apps)[] Topics =
     {
         ("Браузеры", new[] { "браузер", "browser", "интернет" }, new Pick[] {
-            new("Google Chrome", "Google.Chrome", "Самый популярный браузер, все расширения и синхронизация с Google."),
-            new("Mozilla Firefox", "Mozilla.Firefox", "Независимый браузер с упором на приватность."),
-            new("Brave", "Brave.Brave", "Браузер со встроенной блокировкой рекламы."),
+            new("Google Chrome", "Google.Chrome", "Браузер от Google с расширениями и синхронизацией."),
+            new("Mozilla Firefox", "Mozilla.Firefox", "Браузер с гибкими настройками приватности."),
+            new("Brave", "Brave.Brave", "Браузер со встроенной блокировкой рекламы и трекеров."),
             new("Opera GX", "Opera.OperaGX", "Браузер для геймеров: можно ограничить, сколько памяти и процессора он занимает."),
-            new("Vivaldi", "Vivaldi.Vivaldi", "Очень гибко настраивается под себя.") }),
+            new("Vivaldi", "Vivaldi.Vivaldi", "Браузер с гибкими настройками интерфейса.") }),
         ("Общение", new[] { "мессенджер", "чат", "общение", "звонк", "messenger", "chat" }, new Pick[] {
             new("Telegram Desktop", "Telegram.TelegramDesktop", "Мессенджер Telegram для компьютера."),
             new("Discord", "Discord.Discord", "Голосовой и текстовый чат для игр и сообществ."),
@@ -1592,24 +1591,24 @@ public static class Apps
             new("Kdenlive", "KDE.Kdenlive", "Продвинутый бесплатный видеоредактор."),
             new("HandBrake", "HandBrake.HandBrake", "Сжатие и конвертация видео.") }),
         ("Видеоплееры", new[] { "плеер", "видео", "фильм", "кино", "player", "video" }, new Pick[] {
-            new("VLC media player", "VideoLAN.VLC", "Открывает почти любое видео."),
-            new("MPC-HC", "clsid2.mpc-hc", "Лёгкий и быстрый классический плеер."),
-            new("PotPlayer", "Daum.PotPlayer", "Плеер с множеством настроек и хорошей картинкой.") }),
+            new("VLC media player", "VideoLAN.VLC", "Проигрыватель для большинства форматов видео и музыки."),
+            new("MPC-HC", "clsid2.mpc-hc", "Лёгкий классический видеоплеер."),
+            new("PotPlayer", "Daum.PotPlayer", "Видеоплеер с большим числом настроек.") }),
         ("Музыка и звук", new[] { "музык", "аудио", "music", "audio", "звук" }, new Pick[] {
-            new("Spotify", "Spotify.Spotify", "Музыка и подкасты по подписке."),
+            new("Spotify", "Spotify.Spotify", "Музыка и подкасты (бесплатный тариф с рекламой и подписка). Установщик загружается через сторонний каталог LoaderSpot с проверкой подписи Spotify."),
             new("AIMP", "AIMP.AIMP", "Лёгкий плеер для своей музыкальной коллекции."),
             new("Audacity", "Audacity.Audacity", "Запись и монтаж звука.") }),
         ("Архиваторы", new[] { "архив", "zip", "rar", "распаков", "archive" }, new Pick[] {
-            new("7-Zip", "7zip.7zip", "Бесплатный архиватор: ZIP, 7z, RAR и другие."),
+            new("7-Zip", "7zip.7zip", "Бесплатный архиватор для ZIP, 7z, RAR и других форматов."),
             new("PeaZip", "Giorgiotani.Peazip", "Бесплатный архиватор с удобным окном."),
             new("WinRAR", "RARLab.WinRAR", "Классический архиватор (условно-бесплатный).") }),
         ("Торрент-клиенты", new[] { "торрент", "torrent", "скачать файлы" }, new Pick[] {
             new("qBittorrent", "qBittorrent.qBittorrent", "Бесплатный торрент-клиент без рекламы.") }),
         ("Документы и офис", new[] { "офис", "office", "ворд", "ms word", "excel", "документ", "таблиц" }, new Pick[] {
-            new("LibreOffice", "TheDocumentFoundation.LibreOffice", "Бесплатная замена Word, Excel и PowerPoint."),
-            new("ONLYOFFICE", "ONLYOFFICE.DesktopEditors", "Бесплатный офис, очень похож на Microsoft Office.") }),
+            new("LibreOffice", "TheDocumentFoundation.LibreOffice", "Бесплатный офисный пакет для документов, таблиц и презентаций."),
+            new("ONLYOFFICE", "ONLYOFFICE.DesktopEditors", "Бесплатный офисный пакет для документов, таблиц и презентаций.") }),
         ("PDF", new[] { "pdf", "пдф" }, new Pick[] {
-            new("SumatraPDF", "SumatraPDF.SumatraPDF", "Очень быстрый просмотрщик PDF и электронных книг."),
+            new("SumatraPDF", "SumatraPDF.SumatraPDF", "Лёгкий просмотрщик PDF и электронных книг."),
             new("Adobe Acrobat Reader", "Adobe.Acrobat.Reader.64-bit", "Официальная программа для PDF от Adobe.") }),
         ("Скриншоты и запись экрана", new[] { "скриншот", "скрин", "запись экрана", "стрим", "screenshot", "obs studio" }, new Pick[] {
             new("OBS Studio", "OBSProject.OBSStudio", "Запись экрана и стримы."),
@@ -1617,45 +1616,45 @@ public static class Apps
             new("Greenshot", "Greenshot.Greenshot", "Простые скриншоты с пометками.") }),
         ("Графика и фото", new[] { "фото", "графи", "рисова", "редактор фото", "photo", "фотошоп", "photoshop" }, new Pick[] {
             new("Paint.NET", "dotPDN.PaintDotNet", "Простой и быстрый редактор картинок."),
-            new("GIMP", "GIMP.GIMP", "Бесплатная замена Photoshop."),
+            new("GIMP", "GIMP.GIMP", "Бесплатный редактор растровой графики."),
             new("Krita", "KDE.Krita", "Рисование и цифровая живопись."),
             new("Inkscape", "Inkscape.Inkscape", "Векторная графика.") }),
         ("Программирование", new[] { "код", "программир", "code", "разработ", "python", "питон", "пайтон", "node", "pycharm" }, new Pick[] {
-            new("Visual Studio Code", "Microsoft.VisualStudioCode", "Самый популярный редактор кода."),
-            new("Python 3.14", "Python.Python.3.14", "Язык программирования для скриптов, ботов и учёбы."),
-            new("Node.js LTS", "OpenJS.NodeJS.LTS", "JavaScript вне браузера."),
+            new("Visual Studio Code", "Microsoft.VisualStudioCode", "Редактор кода с поддержкой расширений."),
+            new("Python 3.14", "Python.Python.3.14", "Язык программирования для скриптов и учёбы."),
+            new("Node.js LTS", "OpenJS.NodeJS.LTS", "Среда выполнения JavaScript."),
             new("JetBrains Toolbox", "JetBrains.Toolbox", "Установщик PyCharm, IntelliJ IDEA и других сред."),
             new("Visual Studio Community 2026", "Microsoft.VisualStudio.Community", "Среда для C#, C++ и .NET."),
-            new("Notepad++", "Notepad++.Notepad++", "Лёгкий редактор текста и кода."),
-            new("Git", "Git.Git", "Система контроля версий."),
-            new("Windows Terminal", "Microsoft.WindowsTerminal", "Удобная командная строка во вкладках.") }),
+            new("Notepad++", "Notepad++.Notepad++", "Текстовый редактор для заметок и кода."),
+            new("Git", "Git.Git", "Система контроля версий для работы с кодом."),
+            new("Windows Terminal", "Microsoft.WindowsTerminal", "Окно со вкладками для PowerShell, командной строки и других оболочек.") }),
         ("Java для Minecraft", new[] { "java", "джава", "minecraft", "майнкрафт", "майнкрафт" }, new Pick[] {
-            new("Java 8", "EclipseAdoptium.Temurin.8.JRE", "Для Minecraft 1.16.5 и старше. Более новые версии Minecraft её не используют."),
-            new("Java 17", "EclipseAdoptium.Temurin.17.JRE", "Для Minecraft с 1.18 по 1.20.4."),
-            new("Java 21", "EclipseAdoptium.Temurin.21.JRE", "Подходит для Minecraft с 1.20.5 по 1.21.11."),
-            new("Java 25", "EclipseAdoptium.Temurin.25.JRE", "Для Minecraft 26.1 и новее. Старым версиям не подойдёт.") }),
-        ("Базы данных", new[] { "sql", "база данных", "базы данных", "бд", "postgres", "mysql", "database" }, new Pick[] {            new("DBeaver", "dbeaver.dbeaver", "Работа с любыми базами данных."),
+            new("Java 8", "EclipseAdoptium.Temurin.8.JRE", "Среда Java 8 (обычно для Minecraft 1.16.5 и более ранних версий)."),
+            new("Java 17", "EclipseAdoptium.Temurin.17.JRE", "Среда Java 17 (обычно для Minecraft 1.18–1.20.4)."),
+            new("Java 21", "EclipseAdoptium.Temurin.21.JRE", "Среда Java 21 (для Minecraft 1.20.5–1.21.11 и программ; уточняйте требования сборки)."),
+            new("Java 25", "EclipseAdoptium.Temurin.25.JRE", "Среда Java 25 (для Minecraft 26.1 и новее; старым сборкам может не подойти).") }),
+        ("Базы данных", new[] { "sql", "база данных", "базы данных", "бд", "postgres", "mysql", "database" }, new Pick[] {            new("DBeaver", "dbeaver.dbeaver", "Программа для работы с разными базами данных."),
             new("SQL Server Management Studio", "Microsoft.SQLServerManagementStudio.22", "Управление базами Microsoft SQL Server."),
             new("MySQL Workbench", "Oracle.MySQLWorkbench", "Проектирование и запросы к MySQL."),
             new("PostgreSQL 18", "PostgreSQL.PostgreSQL.18", "Сервер PostgreSQL вместе с pgAdmin.") }),
         ("Железо и мониторинг", new[] { "температур", "мониторинг", "железо", "фпс", "fps", "разгон" }, new Pick[] {
-            new("HWiNFO", "REALiX.HWiNFO", "Подробные сведения и датчики железа."),
-            new("CPU-Z", "CPUID.CPU-Z", "Процессор, память и материнская плата."),
-            new("GPU-Z", "TechPowerUp.GPU-Z", "Всё о видеокарте."),
-            new("MSI Afterburner", "Guru3D.Afterburner", "Показывает кадры и температуру в играх, разгоняет видеокарту."),
-            new("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", "Здоровье дисков.") }),
+            new("HWiNFO", "REALiX.HWiNFO", "Датчики, температуры и сведения о ПК."),
+            new("CPU-Z", "CPUID.CPU-Z", "Сведения о процессоре, плате и памяти."),
+            new("GPU-Z", "TechPowerUp.GPU-Z", "Подробные сведения о видеокарте."),
+            new("MSI Afterburner", "Guru3D.Afterburner", "Мониторинг и разгон видеокарты."),
+            new("CrystalDiskInfo", "CrystalDewWorld.CrystalDiskInfo", "Показывает состояние и температуру накопителей.") }),
         ("Удалённый доступ", new[] { "удалён", "удален", "remote", "доступ к компьютеру" }, new Pick[] {
             new("RustDesk", "RustDesk.RustDesk", "Бесплатное подключение к другому компьютеру."),
-            new("AnyDesk", "AnyDesk.AnyDesk", "Популярная программа удалённого доступа.") }),
+            new("AnyDesk", "AnyDesk.AnyDesk", "Программа удалённого доступа к компьютеру.") }),
         ("Пароли", new[] { "парол", "password" }, new Pick[] {
             new("Bitwarden", "Bitwarden.Bitwarden", "Менеджер паролей с синхронизацией."),
-            new("KeePassXC", "KeePassXCTeam.KeePassXC", "Пароли хранятся только у вас, без облака.") }),
+            new("KeePassXC", "KeePassXCTeam.KeePassXC", "Локальный менеджер паролей (файл базы при желании можно синхронизировать через облако).") }),
         ("Заметки", new[] { "замет", "note", "notion", "obsidian" }, new Pick[] {
             new("Obsidian", "Obsidian.Obsidian", "Заметки и база знаний в обычных файлах."),
             new("Notion", "Notion.Notion", "Заметки, задачи и вики в одном месте.") }),
         ("Полезное для Windows", new[] { "утилит", "powertoys", "полезн" }, new Pick[] {
-            new("PowerToys", "Microsoft.PowerToys", "Полезные мелочи для Windows от Microsoft."),
-            new("Everything", "voidtools.Everything", "Мгновенный поиск файлов на компьютере.") }),
+            new("PowerToys", "Microsoft.PowerToys", "Набор дополнительных утилит Microsoft для Windows."),
+            new("Everything", "voidtools.Everything", "Быстрый поиск файлов на компьютере по имени.") }),
     };
 
     /// <summary>Все приложения, которые Merno считает проверенными (каталог + подборки).</summary>

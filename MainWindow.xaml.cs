@@ -52,23 +52,23 @@ public partial class MainWindow : Window
     private static readonly (string Title, string ActionText, string ResultText)[] TourSteps =
     {
         ("Проверьте компьютер",
-         "Нажмите «Проверить» — Merno безопасно оценит мусор, автозагрузку и драйверы, ничего не меняя.",
+         "Нажмите «Проверить» — Merno оценит временные файлы, автозагрузку и драйверы, ничего не меняя.",
          "Проверка завершена. Ничего не изменилось без вашего согласия."),
         ("Мастер настройки",
          "Откройте «Мастер настройки» — здесь можно настроить Windows за один проход.",
-         "Выберите профиль: «Обычный», «Игровой» или свой «Кастомный». Лишние шаги можно пропустить."),
+         "Выберите профиль: «Обычный», «Игровой» или «Свой набор». Ненужные шаги можно пропустить."),
         ("Программы",
-         "Нажмите «Программы», чтобы увидеть каталог популярных приложений и обновления.",
-         "Установка и обновление программ в один клик, а также компоненты для игр в подменю слева."),
+         "Нажмите «Программы», чтобы увидеть каталог программ и доступные обновления.",
+         "Установка и обновление программ, а также компоненты для игр в подменю слева."),
         ("Инструменты",
-         "Откройте «Инструменты» — все быстрые утилиты собраны в одном месте.",
-         "Сетка 3×3 для ремонта и быстрых действий, очистка ОЗУ и таймер выключения. В подменю есть «Быстрый доступ»."),
+         "Откройте «Инструменты» — быстрые действия и обслуживание собраны в одном месте.",
+         "Быстрые действия, очистка памяти (ОЗУ) и таймер выключения. В подменю есть «Быстрый доступ», «Откат изменений» и «Журнал»."),
         ("Быстрый поиск",
          "Нажмите сюда или Ctrl+K, чтобы найти любой раздел, настройку или окно Windows.",
          "Попробуйте ввести, например: частота, автозагрузка или Chrome."),
         ("Откат изменений",
          "Нажмите «Откат изменений» в подменю слева.",
-         "Всё, что меняет Merno в настройках и автозагрузке, можно вернуть как было."),
+         "Сохранённые настройки, службы и изменения автозагрузки можно вернуть как было. Очистку файлов и удаление приложений откат не отменяет."),
     };
     private Dictionary<string, (bool ok, bool applied)> _state = new();
     private bool _navSync;
@@ -628,7 +628,9 @@ public partial class MainWindow : Window
 
     internal static string FormatLogUiLine(string line, DateTime time)
     {
-        string body = line.Length > 600 ? line[..600] + " …" : line;
+        // Очень длинные строки не отдаём в TextBox целиком: иначе окно «Журнал» может не открыться.
+        // Пометка объясняет, где искать продолжение, и не выглядит как обрезанное многоточие.
+        string body = line.Length > 600 ? line[..600] + " [сокращено; полностью — в файле журнала]" : line;
         if (body.StartsWith("[+] ", StringComparison.Ordinal)) body = "+ " + body[4..];
         else if (body.StartsWith("[!] ", StringComparison.Ordinal)) body = "! " + body[4..];
         else if (body.StartsWith("[-] ", StringComparison.Ordinal)) body = "- " + body[4..];
@@ -674,13 +676,13 @@ public partial class MainWindow : Window
         if (App.IsAdmin)
         {
             AdminBannerText.Text = "Merno перезапущен в режиме администратора";
-            BtnSettingsAdminToggle.Content = "Выйти из режима админа";
+            BtnSettingsAdminToggle.Content = "Выйти из режима администратора";
             SetAdminSub.Text = "Merno сейчас запущен с правами администратора. Вы можете вернуться в обычный режим.";
         }
         else
         {
             AdminBannerText.Text = "Merno перезапущен в обычном режиме";
-            BtnSettingsAdminToggle.Content = "Войти в режим админа";
+            BtnSettingsAdminToggle.Content = "Войти в режим администратора";
             SetAdminSub.Text = "Merno сейчас работает в обычном режиме. Права администратора можно включить здесь или по кнопке справа.";
         }
         UpdateAdminLoginEnabled();
@@ -696,13 +698,13 @@ public partial class MainWindow : Window
         if (App.IsAdmin)
         {
             if (Ask("Перезапустить Merno в обычном режиме (без прав администратора)?",
-                    "Режим администратора", MessageBoxImage.Question, "Выйти из режима админа", "Отмена"))
+                    "Режим администратора", MessageBoxImage.Question, "Выйти из режима администратора", "Отмена"))
                 Elevation.RestartAsUser();
         }
         else
         {
             if (Ask("Перезапустить Merno с правами администратора?",
-                    "Режим администратора", MessageBoxImage.Question, "Войти в режим админа", "Отмена"))
+                    "Режим администратора", MessageBoxImage.Question, "Войти в режим администратора", "Отмена"))
                 Elevation.RestartAsAdmin();
         }
     }
@@ -831,7 +833,7 @@ public partial class MainWindow : Window
         StatusDot.Fill = HealthBrush();
         Status.Text = w.Sev > 0 ? w.Text : "Готово к работе";
         Status.Foreground = w.Sev >= 2 ? B("Bad") : w.Sev == 1 ? B("Warn") : B("Sub");
-        Status.ToolTip = w.Sev > 0 ? "Подробнее на «Главной»" : null;
+        Status.ToolTip = w.Sev > 0 ? "Подробнее в разделе «Обзор»" : null;
     }
 
     /// <summary>Нажатие на строку состояния: ошибку — скрыть, проблему — показать на «Главной».</summary>
@@ -844,14 +846,15 @@ public partial class MainWindow : Window
 
     private static string FirstSentence(string t)
     {
-        t = (t ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
-        return t.Length > 160 ? t[..157] + "…" : t;
+        // Для строки состояния берём первую строку сообщения целиком. Она переносится,
+        // поэтому обрезать текст многоточием не нужно.
+        return (t ?? "").Replace("\r", "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
     }
 
     /// <summary>Выполняет работу в фоне, пока окно «занято». false — не запущено: уже идёт другая операция.</summary>
     private async Task<bool> Busy(string status, Action work, bool adminRequired = true)
     {
-        if (_busy || _externalJobActive) { SetStatus("Подождите, Merno ещё занят"); return false; }
+        if (_busy || _externalJobActive) { SetStatus("Дождитесь завершения текущей операции"); return false; }
         if (adminRequired && !App.IsAdmin) { Elevation.Ensure(status.TrimEnd('…', ':')); return false; }
         SetBusy(true, status);
         Exception? error = null;
@@ -1080,11 +1083,12 @@ public partial class MainWindow : Window
     private bool ConfirmAdvanced()
     {
         return MernoDialog(
-            "Что появится:\n" +
-            "• В «Настройках Windows» каждую настройку можно изменить по отдельности.\n" +
-            "• В «Контекстном меню» можно убрать лишние пункты из меню, которое открывается правой кнопкой мыши.",
-            "Расширенный режим", "Включить", "Отмена", true,
-            warning: "Дальнейшие действия выполняются на свой страх и риск: эти настройки могут сломать Windows. Разработчики не несут ответственности.");
+            "В расширенном режиме появятся разделы:\n" +
+            "• «Настройки Windows» — ручное изменение параметров системы и интерфейса.\n" +
+            "• «Контекстное меню» — скрытие неиспользуемых пунктов в меню правой кнопки мыши.\n" +
+            "• «Процессы и службы», а также расширенные вкладки драйверов — для опытных пользователей.\n\n" +
+            "Большинство изменений можно вернуть в разделе «Откат изменений». Настройки, которые снижают защиту или удаляют встроенные приложения, отмечены отдельным предупреждением.",
+            "Расширенный режим", "Включить", "Отмена", true);
     }
 
     /// <summary>Меню показано раскрытым (в узком окне оно сворачивается само, выбор пользователя не меняется).</summary>
@@ -1335,7 +1339,7 @@ public partial class MainWindow : Window
                 count = AdvicePolicy.VisibleIssues(_settings, _ctx.S?.Issues ?? new()).Count();
             if (count > 0)
                 return $"Нашли {count} {Plural(count, "совет", "совета", "советов")}. Ничего не изменилось без вашего согласия.";
-            return "Компьютер проверен — всё в порядке. Ничего не изменилось без вашего согласия.";
+            return "Среди доступных проверок проблем не обнаружено. Ничего не изменилось без вашего согласия.";
         }
         return resultText;
     }
@@ -1563,11 +1567,11 @@ public partial class MainWindow : Window
         {
             Text = $"Продолжить знакомство с Merno ({stepNum}/{TourSteps.Length})",
             FontSize = 13,
-            FontWeight = FontWeights.Medium,
-            Foreground = B("Text"),
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
-        });
+                FontWeight = FontWeights.Medium,
+                Foreground = B("Text"),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            });
 
         host.Background = B("AccentSoft");
         host.BorderBrush = B("Accent");
@@ -1688,8 +1692,7 @@ public partial class MainWindow : Window
                 FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.NoWrap
+                TextWrapping = TextWrapping.Wrap
             });
             if (!string.IsNullOrEmpty(sub))
             {
@@ -1699,8 +1702,7 @@ public partial class MainWindow : Window
                     FontSize = 12,
                     Foreground = B("Sub"),
                     Margin = new Thickness(0, 3, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap
+                    TextWrapping = TextWrapping.Wrap
                 });
             }
             cell.Child = st;
@@ -1942,16 +1944,17 @@ public partial class MainWindow : Window
         // confirm — подробно, что сделает инструмент: перед запуском всегда спрашиваем «Запустить / Отмена»,
         // чтобы случайное нажатие на плитку ничего не начинало.
         int insertAt = 0;
-        void Tool(string glyph, string title, string desc, string btn, Func<Task> act, string? confirm = null, bool warn = false, string? iconSpec = null)
+        void Tool(string glyph, string title, string desc, string btn, Func<Task> act, string? confirm = null, bool warn = false, string? iconSpec = null, string? tip = null)
         {
             string cleanDesc = Typo.Nbsp(desc) ?? desc;
+            string cleanTip = Typo.Nbsp(tip ?? desc) ?? (tip ?? desc);
             var content = BuildCompactTileContent(glyph, title, cleanDesc, showArrow: true, iconSpec: iconSpec);
             var tile = new Button
             {
                 Style = (Style)FindResource("CompactTile"),
                 Content = content,
                 Margin = new Thickness(0, 0, 10, 10),
-                ToolTip = cleanDesc
+                ToolTip = cleanTip
             };
             tile.Click += (_, _) =>
             {
@@ -1962,11 +1965,11 @@ public partial class MainWindow : Window
             _actionButtons.Add(tile);
             ToolList.Children.Insert(insertAt++, tile);
         }
-        Tool("", "Проверить и починить Windows", "Помогает при ошибках и вылетах Windows. Займёт от 10 до 30 минут.", "Запустить",
-             () => RunToolAsync("repair", "Чиню Windows… обычно от 10 до 30 минут", async () =>
+        Tool("", "Проверить и починить Windows", "Ошибки Windows · обычно 10–30 мин", "Запустить",
+             () => RunToolAsync("repair", "Проверка системных файлов… обычно от 10 до 30 минут", async () =>
              {
                  (bool Ok, string Message) res = (false, "");
-                 bool ran = await Busy("Чиню Windows… обычно от 10 до 30 минут", () => res = Tools.Repair());
+                 bool ran = await Busy("Проверка системных файлов… обычно от 10 до 30 минут", () => res = Tools.Repair());
                  if (!ran) return;
                  if (!res.Ok) { Warn(res.Message); SetStatus(res.Message); }
                  else SetStatus(res.Message);
@@ -1974,28 +1977,31 @@ public partial class MainWindow : Window
              "Что сделает Merno:\n" +
              "1. Проверит образ Windows и скачает с серверов Microsoft исправные копии повреждённых файлов. Нужен интернет.\n" +
              "2. Проверит системные файлы и заменит испорченные.\n\n" +
-             "Займёт от 10 до 30 минут, компьютером можно пользоваться. Ваши файлы, программы и настройки не трогаются. После окончания лучше перезагрузить компьютер.\n\n" +
-             "Когда помогает: Windows выдаёт ошибки, вылетают встроенные программы, не открываются Параметры или Пуск.",
-             iconSpec: "imageres.dll,-1022");
-        Tool("", "Починить интернет", "Помогает, если интернет есть, а сайты не открываются. Нужна перезагрузка. VPN, возможно, придётся настроить заново.", "Сбросить",
-             () => RunToolAsync("netreset", "Чиню интернет…", () => Busy("Чиню интернет…", Tools.NetReset)),
+             "Обычно занимает от 10 до 30 минут, компьютером можно пользоваться, но возможны замедления. Ваши файлы, программы и настройки не трогаются. После окончания лучше перезагрузить компьютер.\n\n" +
+             "Когда помогает: Windows выдаёт ошибки, вылетают встроенные программы, не открываются «Параметры» или «Пуск».",
+             iconSpec: "imageres.dll,-1022",
+             tip: "Помогает при ошибках и сбоях Windows. Обычно занимает от 10 до 30 минут.");
+        Tool("", "Починить интернет", "Сброс сети · нужна перезагрузка", "Сбросить",
+             () => RunToolAsync("netreset", "Сброс сетевых настроек…", () => Busy("Сброс сетевых настроек…", Tools.NetReset)),
              "Что сделает Merno:\n" +
              "1. Очистит сохранённые адреса сайтов. Это может помочь, если сайт переехал, а компьютер «помнит» старый адрес.\n" +
              "2. Сбросит сетевые настройки Windows. Это может помочь, если их изменила программа или вирус.\n\n" +
              "После этого нужно перезагрузить компьютер. До перезагрузки интернет может не работать.\n\n" +
              "Учтите: VPN, прокси и вручную прописанные сетевые адреса могут сброситься. Их придётся настроить заново. Пароль от Wi-Fi останется.", warn: true,
-             iconSpec: "ncpa.cpl,0");
-        Tool("", "Создать точку восстановления", "Если что-то сломается, вы сможете вернуть Windows к этому моменту.", "Создать",
+             iconSpec: "ncpa.cpl,0",
+             tip: "Помогает, если интернет есть, а сайты не открываются. Нужна перезагрузка. VPN и прокси, возможно, придётся настроить заново.");
+        Tool("", "Создать точку восстановления", "Сохранить текущее состояние системы", "Создать",
              () => RunToolAsync("restorepoint", "Создаю точку восстановления…", () => Busy("Создаю точку восстановления…", () => Backup.CreateRestorePoint())),
              "Что сделает Merno:\n" +
              "Попросит Windows запомнить текущее состояние системы: настройки, драйверы и системные файлы.\n\n" +
              "Если потом что-то сломается, Windows можно вернуть к этому моменту («Откат изменений» → «Восстановление системы»). Ваши документы, фото и игры точка не сохраняет и при откате не трогает.\n\n" +
-             "Займёт около минуты. Если защита системы выключена, Merno включит её для системного диска.",
-             iconSpec: "rstrui.exe,0");
+             "Займёт около минуты. Если защита системы выключена, программа включит её для системного диска.",
+             iconSpec: "rstrui.exe,0",
+             tip: "Если что-то сломается, вы сможете вернуть системные файлы и настройки к этому моменту.");
         bool inSafe = GetSystemMetrics(67 /* SM_CLEANBOOT */) != 0;
         Tool("", inSafe ? "Вернуться в обычную Windows" : "Перезагрузить в безопасный режим",
-             inSafe ? "Сейчас Windows в безопасном режиме. Merno вернёт обычный запуск и перезагрузит компьютер."
-                    : "Windows запустится только с самым нужным. Удобно, чтобы начисто удалить драйвер видеокарты или упрямую программу.", "Перезагрузить",
+             inSafe ? "Вернуть обычный запуск Windows"
+                    : "Запуск только с базовыми службами", "Перезагрузить",
              () => inSafe
                  ? RunToolAsync("safemode_off", "Готовлю перезагрузку…", () => Busy("Готовлю перезагрузку…", () => Tools.SafeMode(false)))
                  : EnterSafeModeWithUpdateCheckAsync(),
@@ -2006,8 +2012,11 @@ public partial class MainWindow : Window
                    "2. Перезагрузит компьютер.\n\n" +
                    "Сохраните открытые файлы. В безопасном режиме не будет интернета, звука и обычного разрешения экрана. Это нормально.\n\n" +
                    "Это только на один раз: следующая перезагрузка будет уже в обычную Windows.\n\nЕсли включён BitLocker или шифрование устройства, заранее сохраните ключ восстановления. Windows может запросить его при загрузке.", warn: true,
-             iconSpec: "msconfig.exe,0");
-        Tool("", "Отчёт о компьютере", "Файл со сведениями о компьютере на рабочем столе. Удобно показать тому, кто помогает.", "Сохранить",
+             iconSpec: "msconfig.exe,0",
+             tip: inSafe
+                 ? "Сейчас Windows в безопасном режиме. Merno вернёт обычный запуск и перезагрузит компьютер."
+                 : "Windows запустится только с базовыми драйверами и службами. Удобно, чтобы удалить драйвер видеокарты или проблемную программу.");
+        Tool("", "Отчёт о компьютере", "Сведения о ПК в файле на рабочем столе", "Сохранить",
              () => Busy("Сохраняю отчёт…", () =>
              {
                  _lastReport = Report.Write(_ctx.S ?? SysInfo.Collect(), null, 0);
@@ -2015,10 +2024,11 @@ public partial class MainWindow : Window
                  else SetStatus("Отчёт не сохранён. Проверьте, доступен ли рабочий стол и запущен ли Проводник.");
              }, adminRequired: false),
              "Что сделает Merno:\n" +
-             "1. Сохранит на рабочий стол текстовый файл со сведениями о компьютере: процессор, видеокарта, память, диски, версии Windows и драйверов, найденные проблемы.\n" +
+             "1. Сохранит на рабочий стол текстовый файл со сведениями о компьютере: процессор, видеокарта, память, диски, версии Windows и драйверов, результаты проверок.\n" +
              "2. Откроет его, чтобы вы сразу увидели, что внутри.\n\n" +
              "В Windows ничего не меняется. Файл можно показать тому, кто помогает, или приложить к сообщению в Telegram («Связаться с нами»).",
-             iconSpec: "msinfo32.exe,0");
+             iconSpec: "msinfo32.exe,0",
+             tip: "Сохранит файл со сведениями о компьютере на рабочем столе. Удобно показать тому, кто помогает.");
     }
 
     private Task EnterSafeModeWithUpdateCheckAsync()
@@ -2123,8 +2133,7 @@ public partial class MainWindow : Window
             string sum = d.Title != null ? d.Title : what.Count > 0
                 ? $"{what.Count} {Plural(what.Count, "настройка", "настройки", "настроек")}: " + string.Join(", ", what.Take(4)) + (what.Count > 4 ? " и др." : "")
                 : d.Reg.Any(r => r.Path?.Contains("StartupApproved") == true) ? "Изменения автозагрузки" : $"Изменений: {d.Reg.Count}";
-            var sumTb = new ExpandText(sum) { Margin = new Thickness(0, 3, 0, 0) };
-            sumTb.Inner.FontSize = 13;
+            var sumTb = new TextBlock { Text = sum, TextWrapping = TextWrapping.Wrap, FontSize = 13, Foreground = B("Sub"), Margin = new Thickness(0, 3, 0, 0), ToolTip = sum };
             sp.Children.Add(sumTb);
             BakList.Items.Add(new ListBoxItem { Content = sp, Tag = file });
         }
@@ -2135,7 +2144,7 @@ public partial class MainWindow : Window
     {
         if (_busy) return;
         if (BakList.SelectedItem is not ListBoxItem { Tag: string file }) { SetStatus("Выберите запись в списке"); return; }
-        if (!Ask("Вернуть всё, что было изменено в выбранной записи?", "Merno", MessageBoxImage.Question, "Вернуть как было")) return;
+        if (!Ask("Вернуть сохранённые настройки из выбранной записи?\n\nОчистку файлов и удаление приложений откат не отменяет.", "Откат изменений", MessageBoxImage.Question, "Вернуть как было")) return;
         if (!App.IsAdmin)
         {
             if (await RunElevatedJobAsync(new ElevatedJob { RollbackFile = file }, "Возвращаю как было…") == null) return;
@@ -2172,9 +2181,9 @@ public partial class MainWindow : Window
         // Как начать — три шага; плитка с цифрой вместо значка
         var steps = new[]
         {
-            ("Пройдите «Мастер настройки»", "В разделе «Обзор» → «Мастер настройки»: оптимизация, вид и лишнее, компоненты и программы, драйверы и обновления. Ничего не меняется, пока не нажмёте «Начать настройку»."),
-            ("Перезагрузите компьютер", "Так все изменения заработают."),
-            ("Иногда нажимайте «Проверить»","Merno подскажет, если появится мусор, лишнее в автозагрузке или устаревший драйвер."),
+            ("Пройдите «Мастер настройки»", "В разделе «Обзор» → «Мастер настройки»: оптимизация, внешний вид и очистка, компоненты и программы, драйверы и обновления. Ничего не меняется, пока не нажмёте «Начать настройку»."),
+            ("Перезагрузите компьютер", "Так все изменения вступят в силу."),
+            ("Иногда нажимайте «Проверить»","Merno покажет, если появятся временные файлы, неиспользуемые пункты в автозагрузке или устаревший драйвер."),
         };
         for (int i = 0; i < steps.Length; i++)
         {
@@ -2186,22 +2195,22 @@ public partial class MainWindow : Window
         var secs = new (string Glyph, string Title, string Sub, string Page, string? Target)[]
         {
             ("", "Обзор: Главная", "Состояние компьютера, быстрая проверка, обновления и последние изменения.", "PageHome", null),
-            ("", "Обзор: Мастер настройки", "Пошаговая настройка Windows: оптимизация, вид и лишнее, компоненты и программы, драйверы и обновления.", "PageFirstRun", null),
-            ("", "Программы: Установить", "Автопоиск по winget и быстрый набор программ. Можно отметить несколько сразу.", "PageApps", "AppsList"),
-            ("", "Программы: Обновления", "Проверка и обновление установленных программ.", "PageAppUpdates", null),
-            ("", "Программы: Установленные и Приложения Windows", "Удаление установленных программ, встроенных приложений Windows и возврат удалённых из Microsoft Store.", "PageUninstall", null),
-            ("", "Программы: Компоненты и DLL", "То, без чего не запускаются игры: Visual C++, DirectX, .NET.", "PageRuntime", null),
-            ("", "Диск: Очистка и тяжёлые папки", "Ненужные файлы, остатки программ, обслуживание диска и анализ больших папок. Личные файлы не трогает.", "PageClean", "CleanList"),
+            ("", "Обзор: Мастер настройки", "Пошаговая настройка Windows: оптимизация, внешний вид и очистка, компоненты и программы, драйверы и обновления.", "PageFirstRun", null),
+            ("", "Программы: Установить", "Поиск и каталог программ. Можно отметить несколько сразу.", "PageApps", "AppsList"),
+            ("", "Программы: Обновления", "Проверка и обновление установленных программ через установщик.", "PageAppUpdates", null),
+            ("", "Программы: Установленные и Приложения Windows", "Удаление установленных программ, встроенных приложений Windows и возврат многих из них через Microsoft Store.", "PageUninstall", null),
+            ("", "Программы: Компоненты и DLL", "Библиотеки, которые часто нужны играм и программам: Visual C++, DirectX, .NET.", "PageRuntime", null),
+            ("", "Диск: Очистка и тяжёлые папки", "Временные файлы, кэш, остатки программ, обслуживание диска и анализ больших папок. Личные файлы не трогает.", "PageClean", "CleanList"),
             ("", "Система: Мой компьютер", "Процессор, память, видеокарта, диски, сеть, монитор и температура.", "Pc", null),
             ("", "Система: Автозагрузка", "Что запускается вместе с Windows. Меньше программ может ускорить загрузку.", "PageStartup", "StartList"),
-            ("", "Система: Драйверы", "Скачайте драйверы видеокарты, звука и других устройств со страницы производителя.", "PageDrivers", "DrvCardGpu"),
-            ("", "Система: Обновления Windows", "Обновления системы и драйверов от Windows. Показывает, активирована ли Windows.", "Windows", null),
+            ("", "Система: Драйверы", "Сведения об устройствах и ссылки на страницы загрузки драйверов.", "PageDrivers", "DrvCardGpu"),
+            ("", "Система: Обновления Windows", "Обновления системы и драйверов от Windows. Показывает состояние активации Windows.", "Windows", null),
             ("", "Система: Настройки Windows", "Для опытных: каждая настройка по отдельности. Нужен «Расширенный режим».", "PageTweaks", null),
-            ("", "Система: Контекстное меню", "Для опытных: лишние пункты меню правой кнопки мыши. Нужен «Расширенный режим».", "PageMenu", null),
-            ("", "Инструменты: Обслуживание", "Починить Windows и интернет, очистить ОЗУ, таймер выключения, точка восстановления.", "PageTools", null),
-            ("", "Инструменты: Быстрый доступ", "Нужные окна Windows в один клик.", "PageQuick", null),
-            ("", "Инструменты: Откат изменений", "Вернуть настройки, которые поменял Merno.", "PageRollback", "BakList"),
-            ("", "Инструменты: Журнал", "Всё, что делал Merno, по шагам.", "PageLog", null),
+            ("", "Система: Контекстное меню", "Для опытных: скрытие неиспользуемых пунктов меню правой кнопки мыши. Нужен «Расширенный режим».", "PageMenu", null),
+            ("", "Инструменты: Обслуживание", "Быстрые действия, очистка памяти (ОЗУ) и таймер выключения.", "PageTools", null),
+            ("", "Инструменты: Быстрый доступ", "Окна Windows и ваши программы, папки и сайты в одном месте.", "PageQuick", null),
+            ("", "Инструменты: Откат изменений", "Вернуть сохранённые настройки и изменения, которые можно отменить.", "PageRollback", "BakList"),
+            ("", "Инструменты: Журнал", "Подробная запись действий Merno по шагам.", "PageLog", null),
         };
         foreach (var s in secs)
         {
@@ -2213,9 +2222,9 @@ public partial class MainWindow : Window
         // Если что-то пошло не так
         var fix = new (string Glyph, string Title, string Sub, string Page, string? Target)[]
         {
-            ("", "Откат изменений", "Вернуть настройки, которые поменял Merno. Затем перезагрузите компьютер.", "PageRollback", "BakList"),
+            ("", "Откат изменений", "Вернуть сохранённые настройки и изменения, которые можно отменить. Затем перезагрузите компьютер.", "PageRollback", "BakList"),
             ("", "Восстановление системы", "Если Windows работает неправильно, можно вернуться к точке восстановления.", "PageRollback", "BtnSysRestore"),
-            ("", "Журнал", "Всё, что делал Merno, по шагам.", "PageLog", null),
+            ("", "Журнал", "Подробная запись действий Merno по шагам.", "PageLog", null),
             ("", "Связаться с нами", "Ошибка, идея или вопрос. Напишите нам в Telegram или откройте задачу на GitHub.", "PageContact", null),
         };
         foreach (var s in fix)

@@ -72,6 +72,7 @@ internal static class CleanupPaths
             E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Cache\Cache_Data"),
             E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\Code Cache"),
             E(@"%LOCALAPPDATA%\Microsoft\Edge\User Data\Default\GPUCache"),
+            E(@"%LOCALAPPDATA%\Microsoft\EdgeUpdate\Download"),
             E(@"%LOCALAPPDATA%\Microsoft\Edge Beta\User Data\Default\Cache\Cache_Data"),
             E(@"%LOCALAPPDATA%\Microsoft\Edge Beta\User Data\Default\Code Cache"),
             E(@"%LOCALAPPDATA%\Microsoft\Edge Beta\User Data\Default\GPUCache"),

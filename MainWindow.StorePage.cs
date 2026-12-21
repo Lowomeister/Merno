@@ -75,7 +75,7 @@ public partial class MainWindow
             return;
         }
         if (store == null)
-            StoreList.Children.Add(new TextBlock { Text = "Не удалось проверить, есть ли Microsoft Store. Попробуйте открыть страницу ещё раз.", Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
+            StoreList.Children.Add(new TextBlock { Text = "Не удалось проверить, установлен ли Microsoft Store. Попробуйте открыть страницу ещё раз.", Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
         else if (store == false)
         {
             // без Магазина приложения не вернуть — сначала предлагаем поставить его
@@ -105,7 +105,7 @@ public partial class MainWindow
             }, "Microsoft Store");
             var sp = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
             sp.Children.Add(new TextBlock { Text = "Microsoft Store не найден", FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap });
-            sp.Children.Add(new TextBlock { Text = "Без него приложения не вернуть. Нажмите кнопку и подождите пару минут.", Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
+            sp.Children.Add(new TextBlock { Text = "Merno восстанавливает встроенные приложения через Microsoft Store. Сначала нужно установить магазин; это может занять несколько минут.", Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
             dp.Children.Add(btn); dp.Children.Add(sp);
             warn.Child = dp;
             StoreList.Children.Add(warn);

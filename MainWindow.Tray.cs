@@ -181,7 +181,7 @@ public partial class MainWindow
         int act = _settings.CloseAction;
         if (act == 0 && _tray != null)
         {
-            bool tray = MernoDialog("Свёрнутый Merno ждёт в трее. Правый щелчок по значку открывает быструю очистку и другие действия. " +
+            bool tray = MernoDialog("Свёрнутый Merno ждёт в трее. Правый щелчок по значку открывает очистку временных файлов и кэша обновлений, и другие действия. " +
                                     "Выбор можно поменять в «Настройках» → «При закрытии окна».",
                                     "Свернуть Merno в трей или закрыть?", "Свернуть", "Закрыть", false);
             act = tray ? 1 : 2;
@@ -243,19 +243,19 @@ public partial class MainWindow
         open.FontWeight = FontWeights.SemiBold;
         menu.Items.Add(new Separator());
         Item("Очистить корзину", TrayRecycle, true);
-        Item("Быстрая очистка", TrayQuickClean, true);
-        Item("Очистить ОЗУ", TrayCleanRam, true);
+        Item("Очистить временные файлы и кэш обновлений", TrayQuickClean, true);
+        Item("Освободить память, занятую кэшем", TrayCleanRam, true);
         Item("Очистить кэш DNS", () => TrayRun("Кэш DNS", "Очищаю кэш DNS…", () =>
         {
             var (code, _) = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000);
-            if (code == 0) { Log.Ok("Кэш DNS очищен"); return "Готово. Если сайты не открывались, попробуйте открыть их снова."; }
+            if (code == 0) { Log.Ok("Кэш DNS очищен"); return "Кэш DNS очищен. Если сайты не открывались, попробуйте открыть их снова."; }
             Log.Warn("Не удалось очистить кэш DNS");
             return "Не получилось очистить кэш DNS. Попробуйте ещё раз или перезагрузите компьютер.";
         }, adminRequired: false), true);
-        Item("Перезапустить Проводник", () => TrayRun("Проводник", "Перезапускаю панель задач и папки…", () =>
+        Item("Перезапустить Проводник", () => TrayRun("Проводник", "Перезапускаю Проводник…", () =>
         {
             ShellMenu.RestartExplorer();
-            return "Готово. Панель задач и папки перезапущены.";
+            return "Проводник перезапущен. Открытые окна папок закрылись.";
         }, adminRequired: false), true);
         menu.Items.Add(new Separator());
         Item("Выход", ExitFromTray, false);
@@ -310,7 +310,7 @@ public partial class MainWindow
                 return outcome.Message ?? "Не удалось очистить корзину.";
             long reported = outcome.Freed > 0 ? outcome.Freed : beforeSize;
             Log.Ok("Корзина очищена" + (reported > 0 ? $": {Sh.Size(reported)}" : ""));
-            return reported > 0 ? $"Готово. Освобождено {Sh.Size(reported)}." : "Корзина уже пустая.";
+            return reported > 0 ? $"Корзина очищена. Освобождено {Sh.Size(reported)}." : "Корзина уже пустая.";
         }, adminRequired: false);
     }
 
@@ -328,7 +328,7 @@ public partial class MainWindow
         if (result == null || !result.Ok)
         {
             string err = string.IsNullOrWhiteSpace(result?.Message)
-                ? "Повышенный процесс не вернул результат."
+                ? "Не удалось выполнить действие. Попробуйте ещё раз."
                 : result.Message;
             SetStatus(err);
             if (hidden) Balloon(err, title);
@@ -341,17 +341,18 @@ public partial class MainWindow
 
     private async void TrayQuickClean()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRunSync("Быстрая очистка", TrayQuickClean, "tray:quickclean", showBalloon: true); return; }
-        if (App.IsAdmin) { TrayRun("Быстрая очистка", "Очищаю мусор…", QuickClean, adminRequired: true); return; }
+        const string title = "Очистка временных файлов";
+        if (_busy || _externalJobActive) { EnqueueOrRunSync(title, TrayQuickClean, "tray:quickclean", showBalloon: true); return; }
+        if (App.IsAdmin) { TrayRun(title, "Очищаю временные файлы и кэш обновлений…", QuickClean, adminRequired: true); return; }
         try
         {
             var ids = Cleaner.Targets().Where(x => x.Default && !x.Recycle && !x.Dism && !x.Leftovers).Select(x => x.Id).ToList();
-            var r = await RunTrayElevatedJobAsync(new ElevatedJob { Clean = ids }, "Быстрая очистка с правами администратора…", "Быстрая очистка");
+            var r = await RunTrayElevatedJobAsync(new ElevatedJob { Clean = ids }, "Очищаю временные файлы и кэш обновлений…", title);
             if (r == null) return;
-            string msg = $"Готово. Освобождено {Sh.Size(r.Freed)}.";
+            string msg = $"Очистка завершена. Освобождено {Sh.Size(r.Freed)}.";
             if (!string.IsNullOrWhiteSpace(r.Message)) msg = $"{msg} {r.Message}";
             SetStatus(msg);
-            Balloon(msg, "Быстрая очистка");
+            Balloon(msg, title);
         }
         catch (Exception ex) { Log.Warn($"Трей (Быстрая очистка): {ex.Message}"); }
     }
@@ -362,7 +363,7 @@ public partial class MainWindow
         var areas = MemoryCleaner.SanitizeAreas(_settings.RamCleanMask);
         if (App.IsAdmin)
         {
-            TrayRun("Очистка ОЗУ", "Очищаю оперативную память…", () =>
+            TrayRun("Очистка памяти", "Освобождаю память, занятую кэшем…", () =>
             {
                 var mr = MemoryCleaner.Clean(areas);
                 Dispatcher.BeginInvoke(() =>
@@ -370,7 +371,7 @@ public partial class MainWindow
                     if (mr.Ok) MarkRamCleanedNow(mr.FreedBytes, isAuto: false);
                     RefreshToolsRamSnapshot();
                 });
-                if (!mr.Ok) return mr.Error ?? "Не удалось очистить оперативную память.";
+                if (!mr.Ok) return mr.Error ?? "Не удалось освободить память.";
                 return MemoryCleaner.FormatResultMessage(mr.FreedBytes);
             }, adminRequired: true);
             return;
@@ -379,15 +380,15 @@ public partial class MainWindow
         {
             var r = await RunTrayElevatedJobAsync(
                 new ElevatedJob { CleanMemoryMask = (int)areas },
-                "Очищаю оперативную память с правами администратора…",
-                "Очистка ОЗУ");
+                "Освобождаю память, занятую кэшем…",
+                "Очистка памяти");
             if (r == null) return;
             MarkRamCleanedNow(r.Freed, isAuto: false);
             RefreshToolsRamSnapshot();
             string msg = MemoryCleaner.FormatResultMessage(r.Freed);
             if (!string.IsNullOrWhiteSpace(r.Message)) msg = $"{msg} {r.Message}";
             SetStatus(msg);
-            Balloon(msg, "Очистка ОЗУ");
+            Balloon(msg, "Очистка памяти");
         }
         catch (Exception ex) { Log.Warn($"Трей (Очистка ОЗУ): {ex.Message}"); }
     }
@@ -402,7 +403,7 @@ public partial class MainWindow
             catch (Exception ex) { Log.Warn($"{c.Name}: {ex.Message}"); }
         }
         Log.Ok($"Быстрая очистка: освобождено {Sh.Size(freed)}");
-        return $"Готово. Освобождено {Sh.Size(freed)}.";
+        return $"Очистка завершена. Освобождено {Sh.Size(freed)}.";
     }
 
     private void ToggleAutostart(bool on)

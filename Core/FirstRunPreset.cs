@@ -32,7 +32,7 @@ public sealed class AppSettingsSnapshot
 /// </summary>
 public sealed class FirstRunPreset
 {
-    public const string FileFilter = "Конфиг Merno (*.json)|*.json|Все файлы (*.*)|*.*";
+    public const string FileFilter = "Набор настроек Merno (*.json)|*.json|Все файлы (*.*)|*.*";
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -41,7 +41,7 @@ public sealed class FirstRunPreset
     };
 
     public int Version { get; set; } = 2;
-    public string Name { get; set; } = "Кастомный конфиг";
+    public string Name { get; set; } = "Свой набор";
     public DateTime SavedAtUtc { get; set; } = DateTime.UtcNow;
     public string Mode { get; set; } = "custom";
     public List<string> SelectedModeTweaks { get; set; } = new();

@@ -187,7 +187,7 @@ public partial class MainWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         });
         return dp;
     }
@@ -362,7 +362,7 @@ public partial class MainWindow
                         if (BlockedByWinInstall("Удалите программу")) return;
                         // Edge, OneDrive и приложения Windows — своим способом, с тем же предупреждением, что в «Приложениях Windows»
                         if (BuiltinFor(item) is BuiltinApp bi) { await RemoveBuiltinAsync(new List<BuiltinApp> { bi }); return; }
-                        if (!Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nMerno попробует удалить программу без окон. Если она требует подтверждения, откроется её окно." : "\n\nВернуть его можно в «Программы» → «Приложения Windows»."),
+                        if (!Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны." : "\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные»."),
                                  "Merno", MessageBoxImage.Warning, "Удалить")) return;
                         if (!await ConfirmCloseProcessesAsync(Uninstall.RunningFor(item), aName)) return;
                         if (!App.IsAdmin)
@@ -415,8 +415,7 @@ public partial class MainWindow
                     FontSize = 14,
                     Foreground = a.System ? B("Sub") : B("Text"),
                     VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap
+                    TextWrapping = TextWrapping.Wrap
                 };
                 nameTb.Inlines.Add(new System.Windows.Documents.Run(aName));
                 var inlineMeta = string.Join(" · ", new[]
@@ -496,8 +495,7 @@ public partial class MainWindow
                 FontSize = 14,
                 Foreground = B("Text"),
                 VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.NoWrap,
+                TextWrapping = TextWrapping.Wrap,
                 Text = entryName
             };
             var titleBlock = new TitleLine(nameTb, Chip(hive, "Warn")) { VerticalAlignment = VerticalAlignment.Center };

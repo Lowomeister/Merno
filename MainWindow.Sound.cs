@@ -75,7 +75,7 @@ public partial class MainWindow : Window
             Content = "Настройки звука Windows",
             Style = (Style)FindResource("GhostCompact"),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Выбрать, какое устройство звучит по умолчанию (mmsys.cpl)"
+            ToolTip = "Открыть классические настройки звука Windows"
         };
         open.Click += (_, _) => Sh.Open(Sh.Sys32("mmsys.cpl"));   // полный путь: короткое имя Windows искала бы и рядом с Merno
         DockPanel.SetDock(open, Dock.Right);
@@ -121,7 +121,7 @@ public partial class MainWindow : Window
         sp.Children.Add(new TextBlock
         {
             Text = d.Name, FontWeight = FontWeights.SemiBold, FontSize = 14,
-            Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis
+            Foreground = B("Text"), TextWrapping = TextWrapping.Wrap
         });
         var sub = new TextBlock
         {
@@ -180,7 +180,7 @@ public partial class MainWindow : Window
                     guard = true; cb.IsChecked = !d.Disabled; guard = false;
                     state.Text = Sound.State(d); state.Foreground = Paint(d); sub.Text = Sound.Advice(d); SyncIcon();
                     if (!string.IsNullOrEmpty(jr?.Message)) SetStatus(jr.Message);
-                    else if (jr != null) SetStatus("Не получилось изменить звук.");
+                    else if (jr != null) SetStatus("Не удалось изменить звук.");
                     return;
                 }
                 guard = true; cb.IsChecked = !d.Disabled; guard = false;
@@ -194,7 +194,7 @@ public partial class MainWindow : Window
             if (!r.Ok)
             {
                 guard = true; cb.IsChecked = !want; guard = false;
-                SetStatus(r.Error ?? "Не получилось изменить звук. Попробуйте ещё раз.");
+                SetStatus(r.Error ?? "Не удалось изменить звук. Попробуйте ещё раз.");
                 return;
             }
             d.Disabled = !want; d.Error = false; d.Pending = r.Reboot;
@@ -234,7 +234,7 @@ public partial class MainWindow : Window
         titleBox.Children.Add(new TextBlock
         {
             Text = d.Name, FontWeight = FontWeights.SemiBold, FontSize = 14,
-            Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis
+            Foreground = B("Text"), TextWrapping = TextWrapping.Wrap
         });
         titleBox.Children.Add(new TextBlock
         {
@@ -264,7 +264,7 @@ public partial class MainWindow : Window
         var name = new TextBlock
         {
             Text = Sound.PartName(e) + (e.Capture ? " · запись" : " · звук"), FontSize = 13, Foreground = B("Text"),
-            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
+            VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap
         };
         Grid.SetColumn(name, 1);
         var state = new TextBlock { FontSize = 13, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -297,7 +297,7 @@ public partial class MainWindow : Window
                 var freshPart = d.Endpoints.FirstOrDefault(x => x.Id == e.Id) ?? e;
                 guard = true; cb.IsChecked = !freshPart.Off; guard = false;
                 Show(freshPart);
-                if (jr == null || !jr.Ok || !string.IsNullOrEmpty(jr.Message)) { SetStatus(jr?.Message ?? "Не получилось изменить звук."); return; }
+                if (jr == null || !jr.Ok || !string.IsNullOrEmpty(jr.Message)) { SetStatus(jr?.Message ?? "Не удалось изменить звук."); return; }
                 SetStatus($"{Sound.PartName(freshPart)}: {(freshPart.Off ? "отключено" : "включено")}");
                 return;
             }
@@ -307,7 +307,7 @@ public partial class MainWindow : Window
             var fresh = d.Endpoints.FirstOrDefault(x => x.Id == e.Id) ?? e;
             guard = true; cb.IsChecked = !fresh.Off; guard = false;
             Show(fresh);
-            if (!r.Ok) { SetStatus(r.Error ?? "Не получилось. Попробуйте ещё раз."); return; }
+            if (!r.Ok) { SetStatus(r.Error ?? "Не удалось изменить звук. Попробуйте ещё раз."); return; }
             SetStatus($"{Sound.PartName(fresh)}: {(want ? "включено" : "отключено")}");
         }
         void Apply()

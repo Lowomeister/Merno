@@ -192,7 +192,7 @@ public sealed class FirstRunPlan
                 stage3Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Update, "Обновление", updates));
 
             if (MuteGpuSound)
-                stage3Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Optimize, "Оптимизация", new[] { "Отключить HDMI/DisplayPort аудио видеокарты" }));
+                stage3Groups.Add(new FirstRunActionGroup(FirstRunActionKind.Optimize, "Оптимизация", new[] { "Отключить звук через монитор/ТВ (HDMI/DisplayPort)" }));
         }
 
         return new[]

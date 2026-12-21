@@ -81,7 +81,7 @@ public partial class MainWindow
             if (_wnOpen || _wnPending) { _crashOfferDeferred = true; return; }   // не поверх «Что нового»
             string? report = CrashReport.TakePending();
             if (report == null) return;
-            if (!Ask("В прошлый раз Merno закрылся с ошибкой. Отчёт о ней без имён и путей можно скопировать и отправить нам в Telegram. Так мы быстрее её исправим.",
+            if (!Ask("Во время прошлого запуска Merno произошёл сбой. Отчёт (без путей к личным папкам и учётных данных) можно скопировать и отправить нам в Telegram. Так мы быстрее исправим проблему.",
                      "Merno закрылся с ошибкой", yes: "Скопировать и написать", no: "Не сейчас")) return;
             if (TryCopy(report)) SetStatus("Отчёт скопирован. Вставьте его в сообщение в Telegram.");
             // ошибка есть и в errors.log — её соберёт «Скопировать сведения»

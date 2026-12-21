@@ -144,14 +144,14 @@ public static class WingetSetup
     /// <summary>Скачать и поставить свежий winget. progress — текст для строки состояния.</summary>
     public static (bool Ok, string? Error) Install(Action<string>? progress)
     {
-        if (Build < MinBuild) return (false, "На этой версии Windows 10 установка программ не работает. Нужна Windows 10 версии 1809 или новее.");
+        if (Build < MinBuild) return (false, "На этой версии Windows 10 автоматическая установка программ недоступна. Нужна Windows 10 версии 1809 или новее.");
         Apps.ResetWinget();
         // не %TEMP%: туда любая программа пользователя могла бы подложить файлы, которые мы ставим с правами администратора
         string? dir = null;
         try
         {
             dir = Log.NewWorkDir("winget");
-            progress?.Invoke("Узнаю свежую версию…");
+            progress?.Invoke("Проверяю последнюю версию установщика программ…");
             var json = Http.GetStringAsync("https://api.github.com/repos/microsoft/winget-cli/releases/latest").GetAwaiter().GetResult();
             string? bundleUrl = null, depsUrl = null, tag = "";
             using (var doc = JsonDocument.Parse(json))
@@ -166,13 +166,13 @@ public static class WingetSetup
             }
             // только с GitHub — ссылки из ответа не должны уводить на чужие сайты
             bool Gh(string? u) => u != null && Uri.TryCreate(u, UriKind.Absolute, out var x) && x.Scheme == "https" && x.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase);
-            if (!Gh(bundleUrl) || !Gh(depsUrl)) return (false, "Установщик winget на GitHub не найден. Попробуйте позже.");
+            if (!Gh(bundleUrl) || !Gh(depsUrl)) return (false, "Файл установщика программ на GitHub не найден. Попробуйте позже.");
 
             string bundle = Path.Combine(dir, "AppInstaller.msixbundle"), deps = Path.Combine(dir, "deps.zip");
-            Download(depsUrl!, deps, "Скачиваю библиотеки", progress);
-            Download(bundleUrl!, bundle, $"Скачиваю winget {tag}", progress);
+            Download(depsUrl!, deps, "Скачиваю необходимые библиотеки", progress);
+            Download(bundleUrl!, bundle, $"Скачиваю установщик программ {tag}", progress);
 
-            progress?.Invoke("Распаковываю…");
+            progress?.Invoke("Распаковываю файлы…");
             string depsDir = Path.Combine(dir, "deps");
             ZipFile.ExtractToDirectory(deps, depsDir);
             string arch = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture switch
@@ -187,7 +187,7 @@ public static class WingetSetup
             var appx = packages
                 .Where(f => Path.GetDirectoryName(f)!.Split(Path.DirectorySeparatorChar).Any(p => p.Equals(arch, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
-            if (appx.Count == 0) return (false, "В выпуске winget нет библиотек для этой Windows. Установите «Установщик приложения» из Microsoft Store.");
+            if (appx.Count == 0) return (false, "В выпуске установщика нет библиотек для вашей версии Windows. Установите «Установщик приложения» из Microsoft Store.");
 
             foreach (var package in appx.Append(bundle))
             {
@@ -200,7 +200,7 @@ public static class WingetSetup
                 if (!certificate.SubjectName.EnumerateRelativeDistinguishedNames().Any(r => !r.HasMultipleElements && r.GetSingleElementType().Value == "2.5.4.10" && r.GetSingleElementValue() == "Microsoft Corporation"))
                     throw new InvalidDataException("Пакет winget подписан не Microsoft.");
             }
-            progress?.Invoke("Ставлю winget…");
+            progress?.Invoke("Устанавливаю установщик программ…");
             string list = string.Join(",", appx.Select(f => "'" + Sh.Esc(f) + "'"));
             // ссылки берутся из ответа GitHub без подписи — ставим только пакеты, подписанные Microsoft
             var (installCode, o) = Sh.PS($@"$ErrorActionPreference = 'Stop'
@@ -214,7 +214,7 @@ try {{
             if (installCode != 0 || err != null || !(o ?? "").Split('\n').Any(l => l.Trim() == "OK"))
             {
                 Log.Warn("Установка winget не подтверждена: " + (err ?? o));
-                return (false, "Не удалось установить winget. Подробности записаны в журнал: «Настройки» → «Журнал».");
+                return (false, "Не удалось установить компонент для автоматической установки программ. Подробности записаны в «Настройки» → «Журнал».");
             }
 
             // ярлык winget появляется не сразу
@@ -224,7 +224,7 @@ try {{
                 Thread.Sleep(2000);
                 Apps.ResetWinget();
             }
-            if (Check() != State.Ok) return (false, "winget поставился, но пока не отвечает. Перезапустите Merno.");
+            if (Check() != State.Ok) return (false, "Компонент установлен, но пока не отвечает. Перезапустите Merno.");
             Log.Ok($"winget установлен: {Version()}");
             return (true, null);
         }
@@ -232,12 +232,12 @@ try {{
         {
             // подпись не Microsoft, пакет не прошёл проверку Windows или архив повреждён — дело не в интернете
             Log.Warn("Установка winget: " + ex.Message);
-            return (false, "Скачанные файлы winget не прошли проверку. Попробуйте ещё раз или установите «Установщик приложения» из Microsoft Store.");
+            return (false, "Скачанные файлы установщика не прошли проверку подписи. Попробуйте ещё раз или установите «Установщик приложения» из Microsoft Store.");
         }
         catch (Exception ex)
         {
             Log.Warn("Установка winget: " + ex.Message);
-            return (false, "Не удалось скачать winget. Проверьте интернет и попробуйте ещё раз.");
+            return (false, "Не удалось скачать установщик программ. Проверьте подключение к интернету и попробуйте ещё раз.");
         }
         finally
         {

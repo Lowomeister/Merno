@@ -38,13 +38,13 @@ public partial class MainWindow
         QaExplorer.Click += (_, _) => Fire(async () =>
         {
             if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer, adminRequired: false))
-                SetStatus("Проводник перезапущен");
+                SetStatus("Проводник перезапущен. Открытые окна папок закрылись.");
         }, "Проводник");
         QaDns.Click += (_, _) => Fire(async () =>
         {
             int code = -1;
-            if (await Busy("Сбрасываю кэш DNS…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code, adminRequired: false))
-                SetStatus(code == 0 ? "Кэш DNS очищен" : "Не получилось сбросить кэш DNS");
+            if (await Busy("Очищаю кэш DNS…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code, adminRequired: false))
+                SetStatus(code == 0 ? "Кэш DNS очищен" : "Не получилось очистить кэш DNS");
         }, "Кэш DNS");
         QaDisk.Click += (_, _) =>
         {
@@ -74,8 +74,8 @@ public partial class MainWindow
         {
             if (!_homeChecked && !_settings.CheckDismissed && CheckResults.Visibility != Visibility.Visible)
                 HomeTipsEmpty.Text = PendingBox.Visibility == Visibility.Visible
-                    ? "Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows."
-                    : "Критичных проблем не найдено. Нажмите «Проверить», чтобы оценить объём мусора, автозагрузку и настройки Windows.";
+                    ? "Нажмите «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows."
+                    : "Среди доступных проверок проблем не обнаружено. Нажмите «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows.";
             UpdateHomeTipsVisibility();
         };
         CheckResults.IsVisibleChanged += (_, _) => UpdateHomeTipsVisibility();
@@ -303,18 +303,18 @@ public partial class MainWindow
         }
         if (busyCheck)
         {
-            AddCompactState("\uE895", B("Sub"), "Проверяю обновления программ…", "Запрашиваю список установленных пакетов через winget.");
+            AddCompactState("\uE895", B("Sub"), "Проверяю обновления программ…", "Запрашиваю список установленных пакетов через установщик программ.");
             return;
         }
         if (_homeWingetAvailable == false)
         {
-            AddCompactState("\uE7BA", B("Warn"), "Установщик программ (winget) не настроен", "Откройте раздел «Программы», чтобы включить автоматическую установку и обновления.");
+            AddCompactState("\uE7BA", B("Warn"), "Установщик программ не настроен", "Откройте раздел «Программы», чтобы включить автоматическую установку и обновления.");
             return;
         }
         if (_updLast == null)
         {
             if (_homeUpdCheckedOnce)
-                AddCompactState("\uE7BA", B("Warn"), "Не удалось проверить обновления", "winget не ответил. Нажмите «Проверить обновления», чтобы попробовать ещё раз.");
+                AddCompactState("\uE7BA", B("Warn"), "Не удалось проверить обновления", "Установщик программ не ответил. Нажмите «Проверить обновления», чтобы попробовать ещё раз.");
             else
                 AddCompactState("\uE895", B("Sub"), "Обновления ещё не проверены", "Нажмите «Проверить обновления», чтобы узнать, для каких программ вышли новые версии.");
             return;
@@ -324,9 +324,9 @@ public partial class MainWindow
         if (updatable.Count == 0)
         {
             string sub = stuckCount > 0
-                ? $"Через winget обновлений нет. Ещё {stuckCount} {Plural(stuckCount, "программу", "программы", "программ")} нужно обновить вручную."
-                : "Доступных обновлений через winget не найдено.";
-            AddCompactState("\uE73E", B("Ok"), "Все программы актуальны", sub);
+                ? $"Через установщик обновлений нет. Ещё {stuckCount} {Plural(stuckCount, "программу", "программы", "программ")} нужно обновить вручную."
+                : "Доступных через установщик обновлений не найдено.";
+            AddCompactState("\uE73E", B("Ok"), "Обновлений через установщик не найдено", sub);
             return;
         }
 
@@ -386,7 +386,7 @@ public partial class MainWindow
                 FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center
             };
             leftSp.Children.Add(nameTb);
@@ -396,7 +396,7 @@ public partial class MainWindow
                 Foreground = B("Accent"),
                 Opacity = 0.9,
                 Margin = new Thickness(0, 2, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 Visibility = Visibility.Collapsed
             };
             leftSp.Children.Add(noteTb);
@@ -415,7 +415,7 @@ public partial class MainWindow
                 FontFamily = MonoFont,
                 FontSize = 12,
                 MaxWidth = 210,
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center
             };
             verTb.Inlines.Add(new Run($"{u.From} → ") { Foreground = B("Sub") });
@@ -762,13 +762,9 @@ public partial class MainWindow
             var d = shown[idx];
             bool isSys = string.Equals(d.Name, sysRoot, StringComparison.OrdinalIgnoreCase);
             string letter = d.Name.TrimEnd('\\');
-            string fullLabel = isSys
+            string label = isSys
                 ? $"Диск {letter} (Система)"
                 : string.IsNullOrWhiteSpace(d.VolumeLabel) ? $"Диск {letter}" : $"Диск {letter} ({d.VolumeLabel})";
-            string shortVol = !isSys && !string.IsNullOrWhiteSpace(d.VolumeLabel) && d.VolumeLabel.Length > 14
-                ? d.VolumeLabel[..13] + "…"
-                : d.VolumeLabel;
-            string label = isSys ? $"Диск {letter} (Система)" : string.IsNullOrWhiteSpace(shortVol) ? $"Диск {letter}" : $"Диск {letter} ({shortVol})";
             string freeText = $"{Sh.Size(d.AvailableFreeSpace)} свободно";
             double usedRatio = Math.Clamp(1.0 - (d.AvailableFreeSpace / (double)d.TotalSize), 0.02, 1.0);
 
@@ -776,7 +772,7 @@ public partial class MainWindow
             {
                 Margin = new Thickness(0, 0, 0, idx == shown.Count - 1 ? 0 : 14),
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = $"{fullLabel} — {freeText} из {Sh.Size(d.TotalSize)}\nНажмите, чтобы открыть анализ тяжёлых папок"
+                ToolTip = $"{label} — {freeText} из {Sh.Size(d.TotalSize)}\nНажмите, чтобы открыть анализ тяжёлых папок"
             };
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var freeTb = new TextBlock
@@ -796,8 +792,8 @@ public partial class MainWindow
                 FontSize = 13,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                ToolTip = fullLabel
+                TextWrapping = TextWrapping.Wrap,
+                ToolTip = label
             };
             head.Children.Add(freeTb);
             head.Children.Add(titleTb);
@@ -823,7 +819,7 @@ public partial class MainWindow
                     FontSize = 12,
                     FontFamily = MonoFont,
                     Foreground = B("Sub"),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
                     ToolTip = modelName
                 });
 
@@ -854,7 +850,7 @@ public partial class MainWindow
                     FontSize = 12,
                     FontFamily = MonoFont,
                     Foreground = B("Sub"),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
                     ToolTip = totalText
                 });
             }
@@ -938,7 +934,7 @@ public partial class MainWindow
                 Text = value,
                 FontSize = 12,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 ToolTip = value
             });
             Grid.SetColumn(right, 1);

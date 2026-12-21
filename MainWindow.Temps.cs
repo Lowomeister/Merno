@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
 using System.Windows;
@@ -85,15 +85,14 @@ public partial class MainWindow : Window
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 14,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             });
             var sub = new TextBlock
             {
                 Text = Sub(t),
                 Style = (Style)FindResource("SubText"),
                 FontSize = 12,
-                TextWrapping = TextWrapping.NoWrap,
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 2, 0, 0)
             };
             sub.Visibility = sub.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -144,12 +143,12 @@ public partial class MainWindow : Window
             }
             if (all.Count == 0 || all.All(t => !t.C.HasValue))
                 hint.Text = diskNeedsAdmin
-                    ? "Температура и износ дисков доступны при запуске от администратора. Подробные датчики также покажет HWiNFO."
-                    : "Windows не отдаёт температуру на этом компьютере — это не поломка. Подробные датчики покажет HWiNFO.";
+                    ? "Температура и износ дисков доступны при запуске от имени администратора. Подробные датчики также покажет программа HWiNFO."
+                    : "Windows не предоставляет эти датчики Merno на этом компьютере — это не поломка. Подробные датчики покажет программа HWiNFO.";
             else
                 hint.Text = diskNeedsAdmin
-                    ? "Обновляется автоматически. Температура и износ дисков доступны при запуске от администратора."
-                    : "Обновляется автоматически. Температуру процессора и материнской платы Windows не отдаёт — её покажет HWiNFO.";
+                    ? "Обновляется автоматически. Температура и износ дисков доступны при запуске от имени администратора."
+                    : "Обновляется автоматически. Windows не предоставляет температуру процессора и материнской платы Merno — её покажет программа HWiNFO.";
         }
 
         async void Tick()

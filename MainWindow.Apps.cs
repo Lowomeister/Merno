@@ -39,12 +39,17 @@ public partial class MainWindow
         };
     }
 
-    private static int CalcShowcaseColumns(int mode, double width) => mode switch
+    private const double ShowcaseMinColumnWidth = 500;
+    private const double ShowcaseGap = 10;
+
+    /// <summary>Число колонок по ширине карточки, а не только по ширине окна: подписи должны влезать целиком.</summary>
+    internal static int CalcShowcaseColumns(int mode, double width)
     {
-        1 => 1,
-        2 => width >= 620 || width <= 0 ? 2 : 1,
-        _ => width >= 960 || width <= 0 ? 3 : width >= 620 ? 2 : 1
-    };
+        int maxColumns = mode switch { 1 => 1, 2 => 2, _ => 3 };
+        if (double.IsNaN(width) || double.IsInfinity(width) || width <= 0) return maxColumns;
+        int fit = (int)((width + ShowcaseGap) / (ShowcaseMinColumnWidth + ShowcaseGap));
+        return Math.Max(1, Math.Min(maxColumns, fit));
+    }
 
     private void OnFlowViewChanged(object sender, RoutedEventArgs e)
     {
@@ -178,7 +183,7 @@ public partial class MainWindow
         {
             _appUpdatesCount = 0;
             OnAppUpdatesCountChanged(0);
-            RenderUpdatesEmpty("Для проверки обновлений включите установку программ (winget).", warn: true);
+            RenderUpdatesEmpty("Для проверки обновлений включите автоматическую установку программ (winget).", warn: true);
         }
         }
         catch (Exception ex)
@@ -210,7 +215,7 @@ public partial class MainWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         });
         return dp;
     }
@@ -222,7 +227,7 @@ public partial class MainWindow
         var n = new TextBlock { Text = count.ToString(), Foreground = B("Sub"), Opacity = 0.85, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(n, Dock.Right);
         dp.Children.Add(n);
-        var label = new TextBlock { Text = title, FontSize = 13, Foreground = B("Text"), Opacity = 0.9, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        var label = new TextBlock { Text = title, FontSize = 13, Foreground = B("Text"), Opacity = 0.9, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         dp.Children.Add(label);
         var b = new Border { Child = dp, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(-10, 0, -10, 1), CornerRadius = new CornerRadius(6),
                              Background = Brushes.Transparent, Cursor = System.Windows.Input.Cursors.Hand };
@@ -294,7 +299,7 @@ public partial class MainWindow
             if (rest.Length == 0) rest = "браузер";
             var alt = (Apps.Topic(rest).Apps ?? new List<AppItem>()).Take(3).ToList();
             if (alt.Count == 0) return;
-            _searchBox.Children.Add(new TextBlock { Text = "Вместо этого можно поставить:",
+            _searchBox.Children.Add(new TextBlock { Text = "Вместо этого можно установить:",
                                                     Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 2, 0, 8) });
             HashSet<string> ia = new();
             await Task.Run(() => ia = Apps.Installed(alt), ct);
@@ -313,7 +318,7 @@ public partial class MainWindow
         {
             var spinRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };
             spinRow.Children.Add(new ProgressBar { IsIndeterminate = true, Width = 54, Height = 4, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
-            spinRow.Children.Add(new TextBlock { Text = $"Ищу «{q}» в winget…", Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center });
+            spinRow.Children.Add(new TextBlock { Text = $"Ищу «{q}» в каталоге программ…", Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center });
             _searchBox.Children.Add(spinRow);
             HashSet<string> trusted = new();
             try { await Task.Run(() => { found = Apps.Search(q) ?? new(); trusted = Apps.TrustedIds() ?? new(); }, ct); }
@@ -349,9 +354,9 @@ public partial class MainWindow
         }
         _searchBox.Children.Add(new TextBlock
         {
-            Text = picks != null ? "Проверенные программы для этой задачи. Если ищете конкретную программу, напишите её название."
-                 : found.Any(a => a.trusted) ? "Значок ★ отмечает проверенные Merno программы. Остальные Merno не проверял: ставьте то, что знаете."
-                 : "Эти программы Merno не проверял. Ставьте то, что знаете.",
+            Text = picks != null ? "Программы из подборки Merno для этой задачи. Если ищете конкретную программу, напишите её название."
+                 : found.Any(a => a.trusted) ? "Метка «Подборка Merno» отмечает программы из каталога Merno. Остальные не входят в подборку: устанавливайте только те программы, которым доверяете."
+                 : "Эти программы не входят в подборку Merno. Устанавливайте только те, которым доверяете.",
             Style = (Style)FindResource("SubText"), Foreground = picks != null || found.Any(a => a.trusted) ? B("Sub") : B("Warn"), Margin = new Thickness(0, 0, 0, 8)
         });
         var apps = found;
@@ -375,12 +380,12 @@ public partial class MainWindow
         var row = new Border { Style = (Style)FindResource("RowStatic"), BorderThickness = new Thickness(2, 0, 0, 0), BorderBrush = B("Warn"), Margin = new Thickness(0, 0, 0, 12) };
         var dp = new DockPanel();
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
-        sp.Children.Add(new TextBlock { Text = "Программы не ставятся автоматически", FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap });
+        sp.Children.Add(new TextBlock { Text = "Программы не устанавливаются автоматически", FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap });
         string why = state switch
         {
-            WingetSetup.State.Old => "Компонент Windows для установки программ устарел. Merno обновит его сам.",
-            WingetSetup.State.Unsupported => "На этой версии Windows 10 установку программ не включить (нужна 1809 или новее). Откройте сайт программы через кнопку «⋯» и скачайте её оттуда.",
-            _ => "Для установки программ нужен компонент Windows. Merno поставит его сам (около 300 МБ, от Microsoft)."
+            WingetSetup.State.Old => "Компонент Windows для автоматической установки программ устарел. Merno обновит его автоматически.",
+            WingetSetup.State.Unsupported => "На этой версии Windows 10 автоматическую установку программ не включить (нужна 1809 или новее). Откройте сайт программы через кнопку «⋯» и скачайте её вручную.",
+            _ => "Для автоматической установки программ нужен компонент Windows (winget). Merno установит его автоматически (около 300 МБ, от Microsoft)."
         };
         sp.Children.Add(new TextBlock { Text = Typo.Nbsp(why), Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
         if (state != WingetSetup.State.Unsupported)
@@ -502,7 +507,7 @@ public partial class MainWindow
                 AppUpdSub.Foreground = B("Sub");
                 BtnAppUpdCheck.IsEnabled = false;
                 BtnAppUpdAll.IsEnabled = false;
-                AppUpdList.Children.Add(new TextBlock { Text = "Проверяю через winget…", Foreground = B("Sub"), Margin = new Thickness(2, 4, 0, 0) });
+                AppUpdList.Children.Add(new TextBlock { Text = "Проверяю доступные обновления…", Foreground = B("Sub"), Margin = new Thickness(2, 4, 0, 0) });
 
                 all = await Task.Run(() => Apps.Updates());
             }
@@ -542,7 +547,7 @@ public partial class MainWindow
             if (list == null || list.Count == 0)
             {
                 RenderUpdatesEmpty(
-                    list == null ? "Не получилось проверить обновления. Попробуйте через минуту." : "Все установленные программы свежие.",
+                    list == null ? "Не получилось проверить обновления. Попробуйте через минуту." : "Доступных через установщик обновлений не найдено.",
                     warn: list == null);
                 AddStuck(stuck, installed, catalogById);
                 AddIgnoredAndSkippedSection(installed, catalogById);
@@ -703,7 +708,7 @@ public partial class MainWindow
                     FontSize = 14,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = B("Text"),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
                     ToolTip = u.Name
                 });
                 var noteTb = new TextBlock
@@ -712,7 +717,7 @@ public partial class MainWindow
                     Foreground = B("Accent"),
                     Opacity = 0.9,
                     Margin = new Thickness(0, 2, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
                     Visibility = Visibility.Collapsed
                 };
                 sp.Children.Add(noteTb);
@@ -727,7 +732,7 @@ public partial class MainWindow
                         Foreground = B("Sub"),
                         Opacity = 0.78,
                         Margin = new Thickness(0, 1, 0, 0),
-                        TextTrimming = TextTrimming.CharacterEllipsis
+                        TextWrapping = TextWrapping.Wrap
                     });
                 }
                 dp.Children.Add(sp);
@@ -810,7 +815,7 @@ public partial class MainWindow
             DockPanel.SetDock(ico, Dock.Left);
             dp.Children.Add(ico);
 
-            dp.Children.Add(new TextBlock { Text = u.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = u.Name });
+            dp.Children.Add(new TextBlock { Text = u.Name, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, ToolTip = u.Name });
             row.Child = dp;
             stack.Children.Add(row);
         }
@@ -836,7 +841,7 @@ public partial class MainWindow
         if (_busy || _externalJobActive) { EnqueueOrRun($"Обновление программ ({list.Count})", () => RunUpgradesAsync(list), "apps:upgrades"); return; }
         if (BlockedByWinInstall("Обновите программы")) return;
         if (list.Count == 0) return;
-        if (list.Count > 1 && !Ask($"Обновить программы ({list.Count})?\n\nЗапущенные программы лучше закрыть. Займёт несколько минут.", "Merno", MessageBoxImage.Question, "Обновить")) return;
+        if (list.Count > 1 && !Ask($"Обновить программы ({list.Count})?\n\nЗапущенные программы лучше закрыть, чтобы не потерять несохранённые данные. Это может занять несколько минут.", "Merno", MessageBoxImage.Question, "Обновить")) return;
         // сам winget (App Installer) — последним: после его обновления winget какое-то время не отвечает
         list = list.OrderBy(Apps.IsWingetItself).ToList();
         var failed = new List<string>();
@@ -868,7 +873,7 @@ public partial class MainWindow
                      jr.Message.Contains("Helper", StringComparison.OrdinalIgnoreCase)))
                 {
                     if (Ask($"Не удалось обновить программы без прав администратора:\n{jr.Message}\n\nПерезапустить Merno в режиме администратора?",
-                            "Обновление программ", MessageBoxImage.Question, "Войти в режим админа", "Отмена"))
+                            "Обновление программ", MessageBoxImage.Question, "Войти в режим администратора", "Отмена"))
                     {
                         Elevation.RestartAsAdmin();
                         return;
@@ -941,7 +946,7 @@ public partial class MainWindow
         await BuildUpdatesCardAsync();
         int okCount = list.Count - failed.Count - stuckNow.Count;
         if (failed.Count == 0 && stuckNow.Count == 0)
-            SetStatus(list.Count == 1 ? $"{list[0].Name} обновлена" : $"Программы обновлены ({list.Count})");
+            SetStatus(list.Count == 1 ? $"Обновлено: {list[0].Name}" : $"Программы обновлены ({list.Count})");
         else if (failed.Count == 0)
             SetStatus((okCount > 0 ? $"Обновлено: {okCount}. " : "") + $"{string.Join(", ", stuckNow)}: обновите в самой программе", detectError: false);
         else
@@ -1083,18 +1088,53 @@ public partial class MainWindow
         return box;
     }
 
+    private static readonly Dictionary<string, string> AppDetailTip = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Быстрая помощь"] = "Удалённое подключение к экрану другого человека. Разрешайте доступ только тем, кому доверяете.",
+        ["Карты"] = "Работают без интернета после предварительной загрузки нужного региона в приложении.",
+        ["Терминал"] = "Окно со вкладками для PowerShell, командной строки и других оболочек.",
+        ["KeePassXC"] = "Локальный менеджер паролей. Файл базы при желании можно синхронизировать через облако.",
+        ["Java 8"] = "Обычно для Minecraft 1.16.5 и более ранних версий (зависит от сборки и лаунчера).",
+        ["Java 17"] = "Обычно для Minecraft 1.18–1.20.4 (зависит от сборки и лаунчера).",
+        ["Java 21"] = "Обычно для Minecraft 1.20.5–1.21.11 и программ (уточняйте требования сборки).",
+        ["Java 25"] = "Обычно для Minecraft 26.1 и новее (старым сборкам может не подойти).",
+        ["MSI Afterburner"] = "Мониторинг и разгон видеокарты (изменение частот и напряжений — для опытных).",
+        ["Display Driver Uninstaller (DDU)"] = "Удаление драйвера видеокарты и оставшихся файлов. Обычно нужно только при проблемах с драйвером.",
+        ["StartAllBack"] = "Меняет меню «Пуск» и панель задач. Совместимость зависит от версии Windows.",
+        ["ExplorerPatcher"] = "Меняет панель задач и «Пуск». Совместимость зависит от обновлений Windows.",
+        ["Hiddify"] = "Сетевой клиент с поддержкой современных протоколов (для опытных пользователей)."
+    };
+
     private static string? BuildAppInfoTip(AppItem a, bool isInst)
     {
-        var lines = new List<string>(3);
+        var lines = new List<string>(5);
+        if (!string.IsNullOrWhiteSpace(a.name) && AppDetailTip.TryGetValue(a.name, out var detail))
+            lines.Add(detail);
+        else if (!string.IsNullOrWhiteSpace(a.desc))
+            lines.Add(a.desc);
         if (!string.IsNullOrWhiteSpace(a.category))
             lines.Add("Раздел: " + a.category);
-        if (!string.IsNullOrWhiteSpace(a.winget))
-            lines.Add("Установка: через winget (" + a.winget + ")");
+        if (string.Equals(a.loader, "spotify", StringComparison.OrdinalIgnoreCase))
+        {
+            lines.Add("Установка: через сторонний каталог LoaderSpot (с проверкой цифровой подписи Spotify).");
+            if (!string.IsNullOrWhiteSpace(a.winget))
+                lines.Add("При неудаче — попытка автоматической установки через установщик Windows.");
+        }
+        else if (!string.IsNullOrWhiteSpace(a.winget))
+        {
+            lines.Add(string.Equals(a.source, "msstore", StringComparison.OrdinalIgnoreCase)
+                ? "Установка: Merno установит автоматически из Microsoft Store."
+                : "Установка: Merno установит автоматически.");
+        }
         else if (!string.IsNullOrWhiteSpace(a.url))
-            lines.Add("Установка: с официального сайта");
+        {
+            bool downloadPage = a.url.Contains("github.com", StringComparison.OrdinalIgnoreCase)
+                || a.url.Contains("winstall.app", StringComparison.OrdinalIgnoreCase);
+            lines.Add(downloadPage ? "Установка: откроется страница загрузки." : "Установка: откроется официальный сайт.");
+        }
         if (isInst)
-            lines.Add("Статус: уже установлено на этом ПК");
-        else if (!string.IsNullOrWhiteSpace(a.url) && Uri.TryCreate(a.url, UriKind.Absolute, out var u))
+            lines.Add("Статус: уже установлено на этом компьютере.");
+        else if (!string.IsNullOrWhiteSpace(a.url) && Uri.TryCreate(a.url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https")
             lines.Add("Сайт: " + u.Host.Replace("www.", "", StringComparison.OrdinalIgnoreCase));
         return lines.Count > 0 ? string.Join("\n", lines) : null;
     }
@@ -1138,8 +1178,7 @@ public partial class MainWindow
             FontSize = 11,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(14, 0, 0, 0),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.NoWrap,
+            TextWrapping = TextWrapping.Wrap,
             Visibility = isInst ? Visibility.Visible : Visibility.Collapsed
         };
         const double actionBtnMinWidth = 92;
@@ -1189,7 +1228,7 @@ public partial class MainWindow
             del.Click += (_, _) => EnqueueOrRun($"Удаление {a.name}", async () =>
             {
                 if (BlockedByWinInstall("Удалите программу")) return;
-                if (!Ask($"Удалить «{a.name}» с компьютера?\n\nMerno попробует сделать это без окон и подтверждений. Если программа требует подтверждения, откроется её окно.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
+                if (!Ask($"Удалить «{a.name}» с компьютера?\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно.\n\nЗапущенные программы могут быть закрыты, а несохранённые данные — потеряны.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
                 if (!await ConfirmCloseRunningAsync(a)) return;
                 if (!App.IsAdmin)
                 {
@@ -1243,7 +1282,7 @@ public partial class MainWindow
             }
             else
             {
-                var more = new Button { Content = "\uE712", FontFamily = (FontFamily)FindResource("Icons"), Style = (Style)FindResource("Ghost"), Width = 24, Height = 24, MinHeight = 0, Padding = new Thickness(0), Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Ещё" };
+                var more = new Button { Content = "\uE712", FontFamily = (FontFamily)FindResource("Icons"), Style = (Style)FindResource("Ghost"), Width = 24, Height = 24, MinHeight = 0, Padding = new Thickness(0), Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "Дополнительные действия" };
                 if (ActiveTheme.IsNewYear) more.Foreground = MoreIceBrush;
                 var menu = new ContextMenu();
                 var mi = new MenuItem { Header = siteLabel == "Сайт" ? "Открыть сайт программы" : siteLabel };
@@ -1298,8 +1337,7 @@ public partial class MainWindow
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 14,
                 Foreground = B("Text"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.NoWrap
+                TextWrapping = TextWrapping.Wrap
             };
             titleBlock.Inlines.Add(new System.Windows.Documents.Run(a.name ?? ""));
             info.Children.Add(new TitleLine(titleBlock, state));
@@ -1313,8 +1351,7 @@ public partial class MainWindow
                     Foreground = B("Sub"),
                     Opacity = 0.82,
                     Margin = new Thickness(0, 1, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap
+                    TextWrapping = TextWrapping.Wrap
                 });
             }
             row.ToolTip = BuildAppInfoTip(a, isInst);
@@ -1344,7 +1381,7 @@ public partial class MainWindow
         var icon = AppIcon(a);
         DockPanel.SetDock(icon, Dock.Left);
         var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
-        var title = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
+        var title = new TextBlock { FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
         title.Inlines.Add(new System.Windows.Documents.Run(a.name ?? ""));
         if (!string.IsNullOrEmpty(a.author))
             title.Inlines.Add(new System.Windows.Documents.Run("   автор: " + a.author) { FontWeight = FontWeights.Normal, FontSize = 12, Foreground = B("Accent") });
@@ -1360,7 +1397,7 @@ public partial class MainWindow
             row.ToolTip = BuildAppInfoTip(a, isInst);
         }
         // «★ Проверено» и «Установлено» не сжимаются: раньше них ужимается название
-        var trusted = a.trusted ? TagText("★ Проверено", "Accent") : null;
+        var trusted = a.trusted ? TagText("Подборка Merno", "Accent") : null;
         var titleTags = new List<UIElement>();
         if (trusted != null) titleTags.Add(trusted);
         titleTags.Add(state);
@@ -1376,15 +1413,13 @@ public partial class MainWindow
                     Foreground = B("Sub"),
                     Opacity = 0.82,
                     Margin = new Thickness(0, 1, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap
+                    TextWrapping = TextWrapping.Wrap
                 });
                 row.ToolTip = BuildAppInfoTip(a, isInst);
             }
             else
             {
-                // описание в одну строку; не поместилось — «…» раскрывает его целиком
-                sp.Children.Add(new ExpandText(Typo.Nbsp(sub) ?? "") { Margin = new Thickness(0, 3, 0, 0) });
+                sp.Children.Add(new TextBlock { Text = Typo.Nbsp(sub) ?? "", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = B("Sub"), Margin = new Thickness(0, 3, 0, 0), ToolTip = sub });
             }
         }
         dp.Children.Add(btns); dp.Children.Add(icon); dp.Children.Add(sp);
@@ -1524,7 +1559,7 @@ public partial class MainWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         });
         return dp;
     }
@@ -1690,7 +1725,7 @@ public partial class MainWindow
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Sub"),
             VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis
+            TextWrapping = TextWrapping.Wrap
         });
         AppUpdList.Children.Add(headRow);
 
@@ -1747,9 +1782,9 @@ public partial class MainWindow
             dp.Children.Add(tag);
 
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
-            sp.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
+            sp.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
             if (!string.Equals(name, appId, StringComparison.OrdinalIgnoreCase))
-                sp.Children.Add(new TextBlock { Text = appId, FontFamily = MonoFont, FontSize = 11, Foreground = B("Sub"), Opacity = 0.78, TextTrimming = TextTrimming.CharacterEllipsis });
+                sp.Children.Add(new TextBlock { Text = appId, FontFamily = MonoFont, FontSize = 11, Foreground = B("Sub"), Opacity = 0.78, TextWrapping = TextWrapping.Wrap });
             dp.Children.Add(sp);
 
             row.Child = dp;
@@ -1794,9 +1829,9 @@ public partial class MainWindow
             dp.Children.Add(tag);
 
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ClipToBounds = true };
-            sp.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
+            sp.Children.Add(new TextBlock { Text = name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
             if (!string.Equals(name, appId, StringComparison.OrdinalIgnoreCase))
-                sp.Children.Add(new TextBlock { Text = appId, FontFamily = MonoFont, FontSize = 11, Foreground = B("Sub"), Opacity = 0.78, TextTrimming = TextTrimming.CharacterEllipsis });
+                sp.Children.Add(new TextBlock { Text = appId, FontFamily = MonoFont, FontSize = 11, Foreground = B("Sub"), Opacity = 0.78, TextWrapping = TextWrapping.Wrap });
             dp.Children.Add(sp);
 
             row.Child = dp;

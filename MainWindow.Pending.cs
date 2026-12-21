@@ -85,7 +85,7 @@ public partial class MainWindow
             cards.Add(PendingCard(Glyph.Pulse, B("Warn"),
                 $"Монитор работает на {mon.Now}\u00A0Гц вместо {mon.Max}\u00A0Гц",
                 $"Экран умеет {mon.Max}\u00A0Гц. На такой частоте изображение может выглядеть плавнее. Переключение занимает пару секунд, " +
-                $"а если изображение пропадёт, Merno сам вернёт {mon.Now}\u00A0Гц.",
+                $"а если изображение пропадёт, Merno автоматически вернёт {mon.Now}\u00A0Гц.",
                 PendingButton($"Включить {mon.Max}\u00A0Гц", true,
                     (_, _) => Fire(async () => { await RaiseRateAsync(mon, mon.Max); await RefreshPendingAsync(); }, "Частота монитора")),
                 () => Dismiss(monKey)));
@@ -95,8 +95,8 @@ public partial class MainWindow
         {
             _pendingWhat.Add(updates.Count == 1 ? "поставить обновление Windows" : $"поставить обновления Windows ({updates.Count})");
             string sub = updates.Count == 1
-                ? "Windows нашла одно обновление. Merno поставит его в фоне. Остальными разделами можно пользоваться."
-                : $"Windows нашла обновлений: {updates.Count}. Merno поставит их по одному в фоне. Остальными разделами можно пользоваться.";
+                ? "Windows нашла одно обновление. Merno установит его в фоне. Остальными разделами можно пользоваться."
+                : $"Windows нашла обновлений: {updates.Count}. Merno установит их по одному в фоне. Остальными разделами можно пользоваться.";
             cards.Add(PendingCard(Glyph.Download, B("Accent"),
                 "Есть обновления Windows",
                 sub,

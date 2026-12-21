@@ -153,18 +153,17 @@ public partial class MainWindow
     }
 }
 
-/// <summary>Responsive launcher tile grid: 1 col (&lt;640px), 2 cols (640-1139px), 3 cols (1140-1679px), 4 cols (&gt;=1680px).</summary>
+/// <summary>Адаптивная сетка плиток: колонок столько, сколько помещается без обрезки подписей (не больше четырёх).</summary>
 internal sealed class QuickTilePanel : Panel
 {
     public double GapX { get; set; } = 10;
     public double GapY { get; set; } = 8;
+    private const double MinTileWidth = 390;
 
-    private static int ColumnsFor(double width)
+    internal static int ColumnsFor(double width)
     {
-        if (double.IsInfinity(width) || double.IsNaN(width) || width < 640) return 1;
-        if (width < 1140) return 2;
-        if (width < 1680) return 3;
-        return 4;
+        if (double.IsInfinity(width) || double.IsNaN(width) || width <= 0) return 1;
+        return Math.Max(1, Math.Min(4, (int)((width + 10) / (MinTileWidth + 10))));
     }
 
     protected override Size MeasureOverride(Size avail)

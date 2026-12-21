@@ -78,7 +78,6 @@ public partial class MainWindow
             if (!PageStartup.IsVisible)
                 _startupWasVisible = false;
         };
-        NarrowToolbar(StartFilter, searchMin: 210);
         SetOwn(BtnStartApply, false);
     }
 
@@ -107,7 +106,7 @@ public partial class MainWindow
         _startSigs.Clear();
         _startRowUis.Clear();
         StartList.Children.Clear();
-        StartList.Children.Add(new TextBlock { Text = "Ищу всё, что запускается вместе с Windows…", Foreground = B("Sub") });
+        StartList.Children.Add(new TextBlock { Text = "Ищу программы, которые запускаются вместе с Windows…", Foreground = B("Sub") });
         UpdateStartSummary();
         List<StartupItem> list = new();
         var missingMap = new Dictionary<StartupItem, bool>();
@@ -124,7 +123,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             Log.Warn("Автозагрузка: " + ex.Message); _startLoading = false;
-            ShowError(StartList, "Не получилось загрузить автозагрузку.", () => { BuildStartup(force: true); return Task.CompletedTask; });
+            ShowError(StartList, "Не удалось загрузить автозагрузку.", () => { BuildStartup(force: true); return Task.CompletedTask; });
             UpdateStartSummary();
             return;
         }
@@ -291,7 +290,7 @@ public partial class MainWindow
         if (_startLoading) return;
         StartList.Children.Clear(); _startChecks.Clear(); _startRowUis.Clear();
         UpdateStartSummary();
-        if (_startup.Count == 0) { StartList.Children.Add(new TextBlock { Text = "В автозагрузке ничего нет.", Foreground = B("Sub") }); return; }
+        if (_startup.Count == 0) { StartList.Children.Add(new TextBlock { Text = "Записей автозагрузки не найдено.", Foreground = B("Sub") }); return; }
         string query = (StartSearch.Text ?? "").Trim();
         var byName = StringComparer.CurrentCultureIgnoreCase;
         int sortMode = Math.Clamp(_settings.SortStartup, 0, 3);
@@ -422,8 +421,8 @@ public partial class MainWindow
             StartBreakdownText.Visibility = Visibility.Collapsed;
         }
 
-        StartCountInfo.Text = total == 0 ? "Вместе с Windows ничего не запускается."
-            : on == 0 ? "Всё выключено."
+        StartCountInfo.Text = total == 0 ? "Записей автозагрузки не найдено."
+            : on == 0 ? "Все найденные программы автозагрузки выключены."
             : AdvicePolicy.StartupCandidates(_settings, _startup) == 0 ? "Включены только защищённые программы и те, которые вы решили оставить."
             : "Нужную программу можно оставить: в её меню «⋯» выберите «Не предлагать отключать».";
     }
@@ -489,7 +488,7 @@ public partial class MainWindow
         var title = new TextBlock
         {
             FontSize = 14,
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
         title.Inlines.Add(new Run(name) { FontWeight = FontWeights.Medium, Foreground = B("Text") });
@@ -598,7 +597,7 @@ public partial class MainWindow
         var prot = todo.Where(x => x.Enabled && x.Protected).ToList();
         if (prot.Count > 0 && !Ask("Это нужно драйверам, защите или античиту. Без них что-то может перестать работать:\n\n" +
                                    string.Join("\n", prot.Select(x => "• " + (x.Title ?? x.Name))) + "\n\nВсё равно выключить?",
-                                   "Лучше не выключать", MessageBoxImage.Warning, "Выключить")) return;
+                                   "Лучше не выключать", MessageBoxImage.Warning, "Всё равно выключить")) return;
         if (!App.IsAdmin)
         {
             var job = new ElevatedJob
@@ -631,7 +630,7 @@ public partial class MainWindow
             {
                 SetStatus(jr.StartupChanged < todo.Count
                     ? $"Применено {jr.StartupChanged} из {todo.Count}"
-                    : "Готово. Сработает при следующем включении компьютера");
+                    : "Готово. Изменения подействуют при следующем запуске Windows (для программ входа — после входа в учётную запись)");
             }
             return;
         }
@@ -647,7 +646,7 @@ public partial class MainWindow
                     if (!Startup.SetEnabled(it, on))
                     {
                         lock (failed) failed.Add(it);
-                        return (false, $"Windows не подтвердила изменение: {it.Title ?? it.Name}");
+                        return (false, $"Windows всё ещё показывает прежнее состояние: {it.Title ?? it.Name}. Изменение не применено.");
                     }
                     Log.Ok($"{it.Name}: {(on ? "будет запускаться" : "больше не запускается")} вместе с Windows");
                     return (true, "");
@@ -656,7 +655,7 @@ public partial class MainWindow
                 {
                     lock (failed) failed.Add(it);
                     Log.Warn($"{it.Name}: {ex.Message}");
-                    return (false, ForPerson(ex, "Не получилось изменить"));
+                    return (false, ForPerson(ex, "Не удалось изменить"));
                 }
             });
         try { Backup.Save(); } catch (Exception ex) { Log.Warn("Автозагрузка, копия: " + ex.Message); }
@@ -666,8 +665,8 @@ public partial class MainWindow
         _adviceStartup = _startup;
         RenderCheckAdvice();
         RenderStartup();
-        SetStatus(failed.Count == 0 ? "Готово. Сработает при следующем включении компьютера"
-                                    : "Не получилось: " + string.Join(", ", failed.Select(x => x.Title ?? x.Name)));
+        SetStatus(failed.Count == 0 ? "Готово. Изменения подействуют при следующем запуске Windows (для программ входа — после входа в учётную запись)"
+                                    : "Не удалось изменить: " + string.Join(", ", failed.Select(x => x.Title ?? x.Name)));
     }
 
     /// <summary>Открывает папку программы в Проводнике и выделяет файл.</summary>
@@ -724,13 +723,13 @@ public partial class MainWindow
             bool removed = await Task.Run(() => Startup.Remove(it));
             if (!removed)
             {
-                Log.Warn($"Автозагрузка, удаление {it.Name}: Windows не подтвердила удаление");
-                Warn("Не получилось убрать программу из автозагрузки: Windows не подтвердила удаление. Строка оставлена в списке.");
+                Log.Warn($"Автозагрузка, удаление {it.Name}: Windows всё ещё показывает эту программу в автозагрузке");
+                Warn("Windows всё ещё показывает эту программу в автозагрузке. Изменение не применено.");
                 return;
             }
             try { Backup.Save(); } catch (Exception ex) { Log.Warn("Автозагрузка, копия: " + ex.Message); }
         }
-        catch (Exception ex) { Log.Warn($"Автозагрузка, удаление {it.Name}: {ex.Message}"); Warn("Не получилось убрать программу из автозагрузки."); return; }
+        catch (Exception ex) { Log.Warn($"Автозагрузка, удаление {it.Name}: {ex.Message}"); Warn("Не удалось убрать программу из автозагрузки."); return; }
         _startup.Remove(it); _startSel.Remove(it); _startMissing.Remove(it); _startSigs.Remove(it); _startRowUis.Remove(it);
         _adviceStartup = _startup;
         RenderCheckAdvice();

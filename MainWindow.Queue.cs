@@ -189,7 +189,7 @@ public partial class MainWindow
                 Text = $"{i + 1}. {item.Title}",
                 FontSize = 12,
                 Foreground = B("Sub"),
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = item.Title
             };

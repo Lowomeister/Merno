@@ -26,6 +26,7 @@ public partial class MainWindow
         UnSortName.IsChecked = unSort == 0;
         UnSortSize.IsChecked = unSort == 1;
         UnSortDate.IsChecked = unSort == 2;
+        NarrowToolbar(UnToolbarSide, searchMin: 240);
         BuildUnSelBar();
         UnViewAll.Checked += (_, _) => RenderUninstall();
         UnViewBuiltin.Checked += (_, _) => RenderUninstall();
@@ -202,7 +203,7 @@ public partial class MainWindow
             }, "Восстановление Microsoft Store");
             var wsp = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
             wsp.Children.Add(new TextBlock { Text = "Microsoft Store не найден", FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Warn") });
-            wsp.Children.Add(new TextBlock { Text = "Без магазина нельзя вернуть удалённые приложения Windows (выполнит wsreset -i).", Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0) });
+            wsp.Children.Add(new TextBlock { Text = "Merno восстанавливает встроенные приложения через Microsoft Store. Сначала нужно восстановить магазин; это может занять несколько минут.", Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
             wdp.Children.Add(restoreBtn); wdp.Children.Add(wsp);
             warn.Child = wdp;
             UnList.Children.Add(warn);
@@ -338,7 +339,7 @@ public partial class MainWindow
                 dp.Children.Add(ico);
 
                 var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                var nameTb = new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis };
+                var nameTb = new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap };
                 if (item.Danger != null)
                     sp.Children.Add(new TitleLine(nameTb, Chip("Для опытных", "Bad"), !item.Installed ? Chip("Удалено", "Sub") : null));
                 else if (!item.Installed)
@@ -347,7 +348,7 @@ public partial class MainWindow
                     sp.Children.Add(new TitleLine(nameTb));
 
                 if (!string.IsNullOrWhiteSpace(item.Desc))
-                    sp.Children.Add(new ExpandText(Typo.Nbsp(item.Desc) ?? "") { Margin = new Thickness(0, 3, 0, 0) });
+                    sp.Children.Add(new TextBlock { Text = Typo.Nbsp(item.Desc) ?? "", TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = B("Sub"), Margin = new Thickness(0, 3, 0, 0), ToolTip = item.Desc });
                 if (item.Danger != null)
                     sp.Children.Add(new TextBlock { Text = Typo.Nbsp(item.Danger), Foreground = B("Bad"), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
 
@@ -494,7 +495,7 @@ public partial class MainWindow
     {
         if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление «{name}»", () => RemoveStoreAppAsync(app, name), $"store:remove:{app.name}"); return; }
         if (BlockedByWinInstall("Удалите приложение")) return;
-        if (!Ask($"Удалить «{name}»?\n\nВернуть приложение можно в «Программы» → «Приложения Windows».", "Удаление приложения", MessageBoxImage.Warning, "Удалить")) return;
+        if (!Ask($"Удалить «{name}»?\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные».", "Удаление приложения", MessageBoxImage.Warning, "Удалить")) return;
         if (!App.IsAdmin)
         {
             var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { app.name } }, $"Удаляю «{name}» с правами администратора…", returnOnPartialFailure: true);
@@ -546,7 +547,7 @@ public partial class MainWindow
             await BuildUninstallAsync(force: true);
             if (BuiltinInstalled(builtin)) { SetStatus($"«{builtin.Name}» возвращено"); return; }
             ret.IsEnabled = true; ret.Content = "Вернуть";
-            Warn($"«{builtin.Name}» установлено, но Windows пока не видит его на компьютере. Перезагрузите компьютер и обновите список.");
+            Warn($"«{builtin.Name}» установлено, но Windows пока не отображает его в списке. Перезагрузите компьютер и обновите список.");
             return;
         }
         ret.IsEnabled = true; ret.Content = "Вернуть";

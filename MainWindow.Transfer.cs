@@ -36,20 +36,20 @@ public partial class MainWindow
         sp.Children.Add(new Border { Style = (Style)FindResource("RailDivider"), Margin = new Thickness(0, 16, 0, 16) });
         sp.Children.Add(new TextBlock
         {
-            Text = "КАСТОМНЫЙ КОНФИГ МАСТЕРА",
+            Text = "СВОЙ НАБОР НАСТРОЕК МАСТЕРА",
             Style = (Style)FindResource("RailSecTitle"),
             Margin = new Thickness(0, 0, 0, 8),
             TextWrapping = TextWrapping.Wrap
         });
         sp.Children.Add(new TextBlock
         {
-            Text = Typo.Nbsp("Сохраните свой сценарий настройки из мастера в .json или загрузите готовый конфиг в пресет «Кастомный»."),
+            Text = Typo.Nbsp("Сохраните свой набор настроек из мастера в файл или загрузите ранее сохранённый набор."),
             Style = (Style)FindResource("SubText")
         });
-        var savePreset = new Button { Content = "Скачать конфиг мастера", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
-        var loadPreset = new Button { Content = "Загрузить конфиг в мастер", Style = (Style)FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6, 0, 0) };
+        var savePreset = new Button { Content = "Сохранить набор в файл", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
+        var loadPreset = new Button { Content = "Загрузить набор из файла", Style = (Style)FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6, 0, 0) };
         savePreset.Click += (_, _) => ExportFirstRunPresetDialog();
-        loadPreset.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: true), "Кастомный конфиг");
+        loadPreset.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: true), "Свой набор настроек");
         _actionButtons.Add(savePreset); _actionButtons.Add(loadPreset);
         sp.Children.Add(savePreset); sp.Children.Add(loadPreset);
 
@@ -173,7 +173,7 @@ public partial class MainWindow
             }
             if (menu.Count > 0)
             {
-                Step("Убираю лишнее из меню…");
+                Step("Скрываю отмеченные пункты меню…");
                 QueueSet(qMenu, QState.Now);
                 try
                 {

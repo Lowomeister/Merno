@@ -308,7 +308,7 @@ public partial class MainWindow
         TweakPreviewChips.Children.Clear();
         TweakPreviewChips.Children.Add(PreviewMetaChip(tweak.Cat, "Sub"));
         if (tweak.Risk == 1) TweakPreviewChips.Children.Add(PreviewMetaChip("Осторожно", "Warn"));
-        else if (tweak.Risk == 2) TweakPreviewChips.Children.Add(PreviewMetaChip("Риск", "Bad"));
+        else if (tweak.Risk == 2) TweakPreviewChips.Children.Add(PreviewMetaChip("Высокий риск", "Bad"));
         if (tweak.Reboot) TweakPreviewChips.Children.Add(PreviewMetaChip("Перезагрузка", "Accent"));
         if (!tweak.CanRevert) TweakPreviewChips.Children.Add(PreviewMetaChip("Без отката", "Warn"));
 
@@ -491,7 +491,7 @@ public partial class MainWindow
         {
             FontSize = 11,
             Foreground = B("Sub"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         };
         var footerDp = new DockPanel();
@@ -568,8 +568,10 @@ public partial class MainWindow
         DockPanel.SetDock(chrome, Dock.Right);
         headerDp.Children.Add(chrome);
 
-        var leftHead = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        leftHead.Children.Add(new TextBlock
+        var leftHead = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        leftHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        leftHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var headGlyph = new TextBlock
         {
             Text = glyph,
             FontFamily = (FontFamily)FindResource("Icons"),
@@ -577,16 +579,20 @@ public partial class MainWindow
             Foreground = titleFg ?? B("Accent"),
             Margin = new Thickness(0, 0, 6, 0),
             VerticalAlignment = VerticalAlignment.Center
-        });
-        leftHead.Children.Add(new TextBlock
+        };
+        Grid.SetColumn(headGlyph, 0);
+        leftHead.Children.Add(headGlyph);
+        var headTitle = new TextBlock
         {
             Text = title,
             FontSize = 10.5,
             FontWeight = FontWeights.SemiBold,
             Foreground = fg,
-            TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
-        });
+        };
+        Grid.SetColumn(headTitle, 1);
+        leftHead.Children.Add(headTitle);
         headerDp.Children.Add(leftHead);
 
         var header = new Border
@@ -938,7 +944,7 @@ public partial class MainWindow
         }
         else if (id == "conv_hide_taskview")
         {
-            shortcutBadge = ScenePill("Win + Tab работает ✓", "Ok", fontSize: 10);
+            shortcutBadge = ScenePill("Win + Tab работает", "Ok", fontSize: 10);
             shortcutBadge.HorizontalAlignment = HorizontalAlignment.Right;
             shortcutBadge.VerticalAlignment = VerticalAlignment.Bottom;
             desktopArea.Children.Add(shortcutBadge);
@@ -1213,6 +1219,16 @@ public partial class MainWindow
         Grid.SetColumn(fill, 0);
         barGrid.Children.Add(fill);
 
+        var headLine = new Grid();
+        headLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var driveGlyph = SceneGlyph("\uEDA2", 11, B(brushKey));
+        Grid.SetColumn(driveGlyph, 0);
+        headLine.Children.Add(driveGlyph);
+        var driveName = new TextBlock { Text = name, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), Margin = new Thickness(5, 0, 0, 0), TextWrapping = TextWrapping.Wrap };
+        Grid.SetColumn(driveName, 1);
+        headLine.Children.Add(driveName);
+
         return new Border
         {
             Background = B("Surface2"),
@@ -1225,15 +1241,7 @@ public partial class MainWindow
             {
                 Children =
                 {
-                    new StackPanel
-                    {
-                        Orientation = Orientation.Horizontal,
-                        Children =
-                        {
-                            SceneGlyph("\uEDA2", 11, B(brushKey)),
-                            new TextBlock { Text = name, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), Margin = new Thickness(5, 0, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis }
-                        }
-                    },
+                    headLine,
                     barGrid,
                     new TextBlock { Text = free, FontSize = 9.5, Foreground = B("Sub"), Margin = new Thickness(0, 4, 0, 0) }
                 }
@@ -1360,9 +1368,9 @@ public partial class MainWindow
             };
 
             var mainBody = new StackPanel { Margin = new Thickness(8, 6, 8, 6) };
-            var modeText = new TextBlock { Text = "Мгновенное переключение", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Accent") };
+            var modeText = new TextBlock { Text = "Без анимаций", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Accent") };
             mainBody.Children.Add(modeText);
-            mainBody.Children.Add(new TextBlock { Text = "Без плавного шлейфа сворачивания", FontSize = 9.5, Foreground = B("Sub"), Margin = new Thickness(0, 3, 0, 0) });
+            mainBody.Children.Add(new TextBlock { Text = "Анимация сворачивания отключена", FontSize = 9.5, Foreground = B("Sub"), Margin = new Thickness(0, 3, 0, 0) });
 
             var mainWin = MiniWindow("Окно приложения", "\uE737", mainBody);
             mainWin.Width = 192;
@@ -1378,7 +1386,7 @@ public partial class MainWindow
 
             return (root, (after, animate) =>
             {
-                modeText.Text = after ? "Мгновенное переключение" : "Плавная анимация окна";
+                modeText.Text = after ? "Без анимаций" : "Плавная анимация окна";
                 modeText.Foreground = after ? B("Ok") : B("Sub");
                 AnimDouble(ghost1, UIElement.OpacityProperty, after ? 0 : 1, animate, 240);
                 AnimDouble(ghost2, UIElement.OpacityProperty, after ? 0 : 1, animate, 240);
@@ -1411,7 +1419,7 @@ public partial class MainWindow
                             Background = TintBrush("Warn", 0x20),
                             CornerRadius = new CornerRadius(4),
                             Padding = new Thickness(6, 3, 6, 3),
-                            Child = new TextBlock { Text = "Показать доп. параметры (Shift+F10)", FontSize = 10, Foreground = B("Warn") }
+                            Child = new TextBlock { Text = "Показать дополнительные параметры", FontSize = 10, Foreground = B("Warn") }
                         }
                     }
                 }
@@ -1523,7 +1531,7 @@ public partial class MainWindow
 
         return (root, (after, animate) =>
         {
-            delayLabel.Text = after ? "100 мс (быстро)" : "400 мс (пауза)";
+            delayLabel.Text = after ? "100 мс" : "400 мс";
             delayLabel.Foreground = after ? B("Ok") : B("Warn");
             delayBarFill.Background = after ? B("Ok") : B("Warn");
             AnimDouble(delayBarFill, FrameworkElement.WidthProperty, after ? 40 : 152, animate, 280);
@@ -1597,7 +1605,7 @@ public partial class MainWindow
                             Children =
                             {
                                 new TextBlock { Text = "Рекомендации и советы", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text") },
-                                new TextBlock { Text = "Попробуйте приложение…", FontSize = 9.5, Foreground = B("Sub") }
+                                new TextBlock { Text = "Попробуйте приложение", FontSize = 9.5, Foreground = B("Sub") }
                             }
                         }
                     }
@@ -1605,7 +1613,7 @@ public partial class MainWindow
             };
             var cleanNote = new TextBlock
             {
-                Text = "✓ Чистый Пуск без рекламных карточек",
+                Text = "Часть рекламных блоков отключена",
                 FontSize = 10.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = B("Ok"),
@@ -1652,7 +1660,7 @@ public partial class MainWindow
                     Children =
                     {
                         new TextBlock { Text = "Веб · Bing", FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = B("Warn"), Margin = new Thickness(0, 0, 0, 3) },
-                        new TextBlock { Text = "Поиск в сети…", FontSize = 10, Foreground = B("Sub") },
+                        new TextBlock { Text = "Поиск в сети", FontSize = 10, Foreground = B("Sub") },
                         new TextBlock { Text = "Новости и ссылки", FontSize = 9.5, Foreground = B("Sub"), Opacity = 0.75, Margin = new Thickness(0, 2, 0, 0) }
                     }
                 }
@@ -1716,7 +1724,7 @@ public partial class MainWindow
                 {
                     Children =
                     {
-                        SetDockRight(ScenePill("Xbox и Game Pass ✓", "Ok", fontSize: 9.5)),
+                        SetDockRight(ScenePill("Xbox и Game Pass остаются", "Ok", fontSize: 9.5)),
                         new StackPanel
                         {
                             VerticalAlignment = VerticalAlignment.Bottom,
@@ -1919,7 +1927,7 @@ public partial class MainWindow
                 FontWeight = kept ? FontWeights.SemiBold : FontWeights.Normal,
                 Foreground = kept ? B("Text") : B("Sub"),
                 TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                TextWrapping = TextWrapping.Wrap
             }
         };
 
@@ -1974,8 +1982,8 @@ public partial class MainWindow
             Grid.SetColumn(canvas, 0);
             grid.Children.Add(canvas);
 
-            var badge = ScenePill("Линейно 1:1", "Accent", fontSize: 10);
-            var sub = new TextBlock { Text = "Курсор = рука", FontSize = 10, Foreground = B("Sub"), Margin = new Thickness(0, 6, 0, 0) };
+            var badge = ScenePill("Без ускорения", "Accent", fontSize: 10);
+            var sub = new TextBlock { Text = "Точнее повторяет мышь", FontSize = 10, Foreground = B("Sub"), Margin = new Thickness(0, 6, 0, 0) };
             var right = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
             right.Children.Add(badge);
             right.Children.Add(sub);
@@ -1993,12 +2001,12 @@ public partial class MainWindow
                 dot.Fill = after ? B("Accent") : B("Warn");
                 if (badge.Child is TextBlock tb)
                 {
-                    tb.Text = after ? "Линейно 1:1" : "Ускорение";
+                    tb.Text = after ? "Без ускорения" : "Ускорение вкл.";
                     tb.Foreground = after ? B("Accent") : B("Warn");
                 }
                 badge.Background = TintBrush(after ? "Accent" : "Warn", 0x26);
                 badge.BorderBrush = TintBrush(after ? "Accent" : "Warn", 0x77);
-                sub.Text = after ? "Точный ввод" : "Скачки курсора";
+                sub.Text = after ? "Точнее повторяет мышь" : "Зависит от скорости";
             });
         }
 
@@ -2041,7 +2049,7 @@ public partial class MainWindow
                     }
                 }
             };
-            var okNote = ScenePill("5× Shift не прерывает игру ✓", "Ok", fontSize: 10.5);
+            var okNote = ScenePill("Вызов клавишами отключён", "Ok", fontSize: 10.5);
             okNote.HorizontalAlignment = HorizontalAlignment.Center;
             okNote.VerticalAlignment = VerticalAlignment.Center;
             okNote.Opacity = 0;
@@ -2092,7 +2100,7 @@ public partial class MainWindow
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock { Text = "● REC  Фон", FontFamily = MonoFont, FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = B("Bad") }
             };
-            var offPill = ScenePill("Запись выкл ✓", "Ok", fontSize: 10);
+            var offPill = ScenePill("Запись выключена", "Ok", fontSize: 10);
             offPill.HorizontalAlignment = HorizontalAlignment.Right;
             offPill.VerticalAlignment = VerticalAlignment.Center;
             offPill.Opacity = 0;
@@ -2158,7 +2166,7 @@ public partial class MainWindow
                 node3.Background = after ? B("AccentSoft") : B("Surface2");
                 tag.Text = isHags
                     ? (after ? "Видеокарта сама планирует кадры (HAGS)" : "Очередь видеокарты идёт через процессор")
-                    : (after ? "Прямой вывод SwapEffect без лишнего буфера" : "Дополнительное копирование через DWM");
+                    : (after ? "Оптимизированный вывод SwapEffect" : "Дополнительное копирование через DWM");
                 tag.Foreground = after ? B("Ok") : B("Sub");
             });
         }
@@ -2174,7 +2182,7 @@ public partial class MainWindow
         };
         var pStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         var (gameRow, gameFill, gameVal) = AnimatedMetricBar(id == "gamemode" ? "Игра" : "Игры и видео (MMCSS)", "Accent");
-        var (bgRow, bgFill, bgVal) = AnimatedMetricBar(id == "gamemode" ? "Фон и обновления" : "Фоновые задачи", "Sub");
+        var (bgRow, bgFill, bgVal) = AnimatedMetricBar(id == "gamemode" ? "Фоновые задачи" : "Фоновые задачи", "Sub");
         pStack.Children.Add(gameRow);
         pStack.Children.Add(bgRow);
         priorityCard.Child = pStack;
@@ -2186,7 +2194,7 @@ public partial class MainWindow
             AnimDouble(bgFill, FrameworkElement.WidthProperty, after ? 48 : 118, animate, 300);
             gameVal.Text = after ? "Высокий" : "Обычный";
             gameVal.Foreground = after ? B("Ok") : B("Sub");
-            bgVal.Text = after ? (id == "gamemode" ? "Пауза" : "Ниже") : "Мешают";
+            bgVal.Text = after ? (id == "gamemode" ? "Меньше помех" : "Ниже") : "Обычный фон";
             bgVal.Foreground = after ? B("Sub") : B("Warn");
         });
     }
@@ -2246,7 +2254,7 @@ public partial class MainWindow
             };
             var dp = new DockPanel();
             var rightNote = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0), Width = 116 };
-            var modePill = ScenePill(isHigh ? "Макс. частота" : "Полная скорость", "Accent", fontSize: 10);
+            var modePill = ScenePill(isHigh ? "Выше произв." : "Без ограничения", "Accent", fontSize: 10);
             var hintTb = new TextBlock { FontSize = 10, Foreground = B("Sub"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
             rightNote.Children.Add(modePill);
             rightNote.Children.Add(hintTb);
@@ -2280,7 +2288,7 @@ public partial class MainWindow
                         AnimDouble(bars[i], FrameworkElement.HeightProperty, after ? 58 : beforeH[i], animate, 280);
                         bars[i].Background = after ? B("Accent") : B("Sub");
                     }
-                    hintTb.Text = after ? "Частота стабильно держится высоко" : "Частота падает в простое";
+                    hintTb.Text = after ? "Схема «Высокая производительность» (выше расход и нагрев)" : "Сбалансированная схема питания";
                     if (modePill.Child is TextBlock tb) { tb.Text = after ? "Высокая" : "Баланс"; tb.Foreground = after ? B("Accent") : B("Sub"); }
                 }
                 else
@@ -2290,8 +2298,8 @@ public partial class MainWindow
                     AnimDouble(bars[2], FrameworkElement.HeightProperty, after ? 52 : 18, animate, 280);
                     bars[1].Background = after ? B("Ok") : B("Warn");
                     bars[2].Background = after ? B("Ok") : B("Warn");
-                    hintTb.Text = after ? "Фоновые программы не урезаются" : "Фон замедлен энергосбережением";
-                    if (modePill.Child is TextBlock tb) { tb.Text = after ? "Без тормозов" : "Урезание фона"; tb.Foreground = after ? B("Ok") : B("Warn"); }
+                    hintTb.Text = after ? "Ограничение фона отключено" : "Фон ограничен энергосбережением";
+                    if (modePill.Child is TextBlock tb) { tb.Text = after ? "Без ограничения" : "Ограничение"; tb.Foreground = after ? B("Ok") : B("Warn"); }
                 }
             });
         }
@@ -2312,7 +2320,7 @@ public partial class MainWindow
                 {
                     c.BorderBrush = after ? TintBrush("Ok", 0x99) : TintBrush("Warn", 0x77);
                     AnimDouble(c, UIElement.OpacityProperty, after ? 1 : 0.72, animate, 240);
-                    s.Text = after ? "● Всегда активно" : "☾ Режим сна";
+                    s.Text = after ? "● Энергосбережение выкл." : "☾ Режим сна";
                     s.Foreground = after ? B("Ok") : B("Warn");
                 }
             });
@@ -2339,7 +2347,7 @@ public partial class MainWindow
                 Children =
                 {
                     SceneGlyph("\uEDA2", 13, B("Accent")),
-                    new TextBlock { Text = " Локальный диск (C:)", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center }
+                    new TextBlock { Text = " Системный диск", FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center }
                 }
             });
             stack.Children.Add(top);
@@ -2364,9 +2372,9 @@ public partial class MainWindow
                 AnimDouble(hiberSeg, FrameworkElement.WidthProperty, after ? 0 : 68, animate, 300);
                 AnimDouble(hiberSeg, UIElement.OpacityProperty, after ? 0 : 1, animate, 220);
                 AnimDouble(freeSeg, FrameworkElement.WidthProperty, after ? 158 : 90, animate, 300);
-                freeTag.Text = after ? "+6…12 ГБ свободно" : "hiberfil.sys занят";
+                freeTag.Text = after ? "Место может освободиться" : "Файл гибернации";
                 freeTag.Foreground = after ? B("Ok") : B("Warn");
-                legend.Text = after ? "Файл гибернации удалён · сон продолжает работать" : "Файл hiberfil.sys занимает место на диске C:";
+                legend.Text = after ? "Файл гибернации удалён · сон продолжает работать" : "Файл hiberfil.sys занимает место на системном диске";
             });
         }
 
@@ -2517,7 +2525,7 @@ public partial class MainWindow
             });
         }
 
-        var win = MiniWindow("Службы Windows (services.msc)", "\uE713", list);
+        var win = MiniWindow("Службы Windows", "\uE713", list);
         win.Margin = new Thickness(12, 10, 12, 8);
 
         return (win, (after, _) =>
@@ -2597,9 +2605,9 @@ public partial class MainWindow
             AnimDouble(shieldBadge, UIElement.OpacityProperty, after ? 1 : 0, animate, 240);
             subNote.Text = id switch
             {
-                "delivery_opt" => after ? "Загрузка только с серверов Microsoft ✓" : "Ваш канал тратится на раздачу другим ПК",
-                "activity" => after ? "Журнал действий не уходит в облако ✓" : "Синхронизация открытых программ включена",
-                _ => after ? "DiagTrack и задачи сбора отключены ✓" : "Фоновая отправка диагностических пакетов"
+                "delivery_opt" => after ? "Загрузка только с серверов Microsoft" : "Ваш канал тратится на раздачу другим ПК",
+                "activity" => after ? "Публикация журнала действий ограничена" : "Синхронизация открытых программ включена",
+                _ => after ? "Минимум для редакции; службы и задачи отключены" : "Фоновая отправка диагностических пакетов"
             };
             subNote.Foreground = after ? B("Ok") : B("Warn");
         });
@@ -2620,7 +2628,7 @@ public partial class MainWindow
                 Children =
                 {
                     SceneGlyph(glyph, 16, B(brushKey)),
-                    new TextBlock { Text = label, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis }
+                    new TextBlock { Text = label, FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap }
                 }
             }
         };
@@ -2631,9 +2639,9 @@ public partial class MainWindow
     {
         var body = new StackPanel { Margin = new Thickness(10, 8, 10, 8), VerticalAlignment = VerticalAlignment.Center };
 
-        // Строка обновлений безопасности — всегда активна ✓
+        // Строка обновлений безопасности — приходит как обычно
         var secRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        secRow.Children.Add(SetDockRight(ScenePill("✓ Приходят", "Ok", fontSize: 9.5)));
+        secRow.Children.Add(SetDockRight(ScenePill("Как обычно", "Ok", fontSize: 9.5)));
         secRow.Children.Add(new TextBlock { Text = "Обновления безопасности", FontSize = 11, Foreground = B("Text"), VerticalAlignment = VerticalAlignment.Center });
         body.Children.Add(secRow);
 
@@ -2642,7 +2650,7 @@ public partial class MainWindow
             Text = id switch
             {
                 "no_auto_reboot" => "Перезагрузка после установки",
-                "no_driver_wu" => "Драйверы устройств через WU",
+                "no_driver_wu" => "Драйверы через Центр обновления",
                 _ => "Крупные обновления функций"
             },
             FontSize = 11,
@@ -2682,9 +2690,9 @@ public partial class MainWindow
         {
             string label = id switch
             {
-                "no_auto_reboot" => after ? "Только вручную" : "Автоперезагрузка",
+                "no_auto_reboot" => after ? "Не при работе" : "Автоперезагрузка",
                 "no_driver_wu" => after ? "Исключены" : "Автозамена",
-                _ => after ? "+365 дней" : "Сразу"
+                _ => after ? "До 365 дней" : "Без отсрочки"
             };
             string tone = after ? "Accent" : "Warn";
             statusText.Text = label;
@@ -2750,7 +2758,7 @@ public partial class MainWindow
                         SceneGlyph("\uE7BA", 18, B("Bad")),
                         new TextBlock
                         {
-                            Text = isUac ? "Окно UAC отключено" : "Предупреждения SmartScreen выключены",
+                            Text = isUac ? "Запрос прав (UAC) отключён" : "Предупреждения SmartScreen выключены",
                             FontSize = 11.5,
                             FontWeight = FontWeights.SemiBold,
                             Foreground = B("Bad"),
@@ -2759,7 +2767,7 @@ public partial class MainWindow
                         },
                         new TextBlock
                         {
-                            Text = isUac ? "Программы получают права без вашего вопроса" : "Незнакомые файлы запускаются без проверки",
+                            Text = isUac ? "Любая программа получает права без вопроса" : "Незнакомые файлы запускаются без проверки",
                             FontSize = 10,
                             Foreground = B("Sub"),
                             HorizontalAlignment = HorizontalAlignment.Center,
@@ -2834,7 +2842,7 @@ public partial class MainWindow
             AnimDouble(knobT, TranslateTransform.XProperty, after ? 0 : 16, animate, 240);
             stateTb.Text = isDefender
                 ? (after ? "Выключен · высокий риск без антивируса" : "Активна защита в реальном времени")
-                : (after ? "Отключена · ниже защита ядра и античитов" : "Целостность памяти включена");
+                : (after ? "Отключена · ниже защита; часть античитов может не работать" : "Целостность памяти включена");
             stateTb.Foreground = B(tone);
         });
     }

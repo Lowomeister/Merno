@@ -205,8 +205,8 @@ public class MenuPreviewTests
 
         var driveModel = MenuPreviewBuilder.Build(items, MenuScope.Drives, isClassic: false);
         Assert.Equal("Диски", driveModel.ScopeLabel);
-        Assert.Equal("Этот компьютер · Диск C:", driveModel.Scene.Breadcrumb);
-        Assert.Equal("Диск C:", driveModel.Scene.TargetName);
+        Assert.Equal("Этот компьютер · Системный диск", driveModel.Scene.Breadcrumb);
+        Assert.Equal("Системный диск", driveModel.Scene.TargetName);
         Assert.Contains(driveModel.Entries, e => e.Kind == MenuPreviewEntryKind.BuiltIn && e.Label == "Открыть");
         Assert.Contains(driveModel.Entries, e => e.Kind == MenuPreviewEntryKind.BuiltIn && e.Label == "Свойства");
         Assert.Contains(driveModel.Entries, e => e.Kind == MenuPreviewEntryKind.Item && e.Label == "Проверить диск в утилите");

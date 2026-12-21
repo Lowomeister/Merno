@@ -136,7 +136,8 @@ public class SoundMenuTrayFixTests
 
         Assert.False(ok);
         Assert.NotNull(err);
-        Assert.Contains("Access denied", err);
+        Assert.Contains("изменён не полностью", err);
+        Assert.DoesNotContain("Access denied", err);
     }
 
     [Fact]

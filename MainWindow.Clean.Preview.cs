@@ -211,7 +211,7 @@ public partial class MainWindow
                 FontSize = 11.5,
                 Foreground = B("Text"),
                 Opacity = 0.9,
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = item.Path
             };

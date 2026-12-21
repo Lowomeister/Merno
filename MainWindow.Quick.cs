@@ -45,24 +45,24 @@ public partial class MainWindow
         new("resmon", "Инструменты", "Монитор ресурсов", "resmon.exe"),
         new("msinfo", "Инструменты", "Сведения о системе", "msinfo32.exe"),
         new("features", "Инструменты", "Компоненты Windows", "optionalfeatures.exe"),
-        new("netplwiz", "Инструменты", "Учётные записи (вход без пароля)", "netplwiz.exe"),
+        new("netplwiz", "Инструменты", "Учётные записи пользователей", "netplwiz.exe"),
         new("rstrui", "Инструменты", "Восстановление системы", "rstrui.exe"),
         new("cleanmgr", "Инструменты", "Очистка диска (Windows)", "cleanmgr.exe"),
-        new("cmdadmin", "Инструменты", "Терминал", "wt.exe"),
+        new("cmdadmin", "Инструменты", "Терминал или PowerShell", "wt.exe"),
 
         new("display", "Параметры", "Экран", "ms-settings:display"),
         new("sound", "Параметры", "Звук", "ms-settings:sound"),
-        new("power", "Параметры", "Электропитание", "ms-settings:powersleep"),
+        new("power", "Параметры", "Электропитание и сон", "ms-settings:powersleep"),
         new("network", "Параметры", "Сеть и интернет", "ms-settings:network"),
         new("bluetooth", "Параметры", "Bluetooth и устройства", "ms-settings:bluetooth"),
-        new("mouse", "Параметры", "Мышь", "ms-settings:mousetouchpad"),
+        new("mouse", "Параметры", "Мышь и сенсорная панель", "ms-settings:mousetouchpad"),
         new("defaultapps", "Параметры", "Приложения по умолчанию", "ms-settings:defaultapps"),
-        new("windowsupdate", "Параметры", "Центр обновления", "ms-settings:windowsupdate"),
+        new("windowsupdate", "Параметры", "Центр обновления Windows", "ms-settings:windowsupdate"),
         new("privacy", "Параметры", "Конфиденциальность", "ms-settings:privacy"),
         new("gamemode", "Параметры", "Игровой режим", "ms-settings:gaming-gamemode"),
         new("graphics", "Параметры", "Графика", "ms-settings:display-advancedgraphics"),
         new("display-adv", "Параметры", "Частота обновления экрана", "ms-settings:display-advanced"),
-        new("storage", "Параметры", "Память устройства", "ms-settings:storagesense"),
+        new("storage", "Параметры", "Автоочистка хранилища", "ms-settings:storagesense"),
         new("startupapps", "Параметры", "Автозапуск приложений", "ms-settings:startupapps"),
         new("defender", "Параметры", "Безопасность Windows", "windowsdefender:"),
         new("recovery", "Параметры", "Восстановление", "ms-settings:recovery"),
@@ -77,53 +77,102 @@ public partial class MainWindow
 
     private static readonly bool ShowMenuToggleInQuick = false;
 
-    /// <summary>Одна строка пояснения к окну из каталога — зачем оно нужно.</summary>
+    /// <summary>Короткая строка под заголовком плитки — чтобы не обрезалась в сетке (как в «Программах»).</summary>
     private static readonly Dictionary<string, string> QuickInfo = new()
     {
-        ["devmgmt"] = "Видеокарта, звук, USB и другое «железо», драйверы",
-        ["diskmgmt"] = "Разделы и буквы дисков, форматирование",
-        ["services"] = "Фоновые службы Windows: запуск и остановка",
-        ["taskmgr"] = "Что нагружает компьютер, закрытие зависших программ",
-        ["msconfig"] = "Безопасный режим и параметры загрузки",
-        ["eventvwr"] = "Журнал ошибок и сбоев Windows",
-        ["ncpa"] = "Сетевые адаптеры, Wi-Fi и DNS",
-        ["mmsys"] = "Устройства записи и воспроизведения звука",
-        ["powercfg"] = "Схемы питания и действия кнопки включения",
-        ["appwiz"] = "Список установленных программ и их удаление",
-        ["control"] = "Старые настройки Windows в привычном виде",
+        ["devmgmt"] = "Видеокарта, звук, USB и драйверы",
+        ["diskmgmt"] = "Разделы дисков · форматирование опасно",
+        ["services"] = "Фоновые службы Windows",
+        ["taskmgr"] = "Нагрузка и зависшие программы",
+        ["msconfig"] = "Параметры загрузки Windows",
+        ["eventvwr"] = "Ошибки и журналы Windows",
+        ["ncpa"] = "Адаптеры, параметры и DNS",
+        ["mmsys"] = "Воспроизведение, запись и звук",
+        ["powercfg"] = "Схемы и параметры питания",
+        ["appwiz"] = "Классический список программ",
+        ["control"] = "Классическая Панель управления",
         ["envvars"] = "Переменные PATH, TEMP и другие",
-        ["sysprops"] = "Файл подкачки, быстродействие, имя компьютера",
-        ["regedit"] = "Тонкие настройки Windows. Неосторожные правки опасны",
-        ["taskschd"] = "Что запускается по расписанию",
-        ["gpedit"] = "Правила Windows для опытных (нет в версии Home)",
-        ["wf"] = "Правила для входящих и исходящих соединений",
-        ["resmon"] = "Нагрузка на процессор, память, диск и сеть",
-        ["msinfo"] = "Подробные данные о системе и железе",
-        ["features"] = "Включение .NET, Hyper-V, песочницы и другого",
-        ["netplwiz"] = "Вход в Windows без ввода пароля",
-        ["rstrui"] = "Откат Windows к точке восстановления",
-        ["cleanmgr"] = "Стандартная очистка диска от временных файлов",
-        ["cmdadmin"] = "Командная строка и PowerShell",
+        ["sysprops"] = "Быстродействие, подкачка, имя ПК",
+        ["regedit"] = "Реестр · высокий риск",
+        ["taskschd"] = "Задачи по расписанию и событиям",
+        ["gpedit"] = "Политики Windows (для опытных)",
+        ["wf"] = "Правила сетевых подключений",
+        ["resmon"] = "Процессор, память, диск и сеть",
+        ["msinfo"] = "Сведения о системе и оборудовании",
+        ["features"] = "Hyper-V, песочница и компоненты",
+        ["netplwiz"] = "Учётные записи · риск автовхода",
+        ["rstrui"] = "Возврат к точке восстановления",
+        ["cleanmgr"] = "Встроенная очистка Windows",
+        ["cmdadmin"] = "Команды в окне терминала",
+        ["display"] = "Разрешение, масштаб, мониторы",
+        ["sound"] = "Устройства ввода, вывода и звук",
+        ["power"] = "Гашение экрана и режим сна",
+        ["network"] = "Wi-Fi, Ethernet, VPN, прокси",
+        ["bluetooth"] = "Наушники, мышь, клавиатура",
+        ["mouse"] = "Скорость, кнопки и тачпад",
+        ["defaultapps"] = "Программы для файлов и ссылок",
+        ["windowsupdate"] = "Проверка и пауза обновлений",
+        ["privacy"] = "Доступ к камере, микрофону и данным",
+        ["gamemode"] = "Приоритет для запущенных игр",
+        ["graphics"] = "Выбор видеокарты для программ",
+        ["display-adv"] = "Частота обновления экрана (Гц)",
+        ["storage"] = "Автоочистка временных файлов",
+        ["startupapps"] = "Программы при входе в Windows",
+        ["defender"] = "Защита от угроз и брандмауэр",
+        ["recovery"] = "Сброс и варианты загрузки",
+        ["activation"] = "Состояние активации Windows",
+        ["about"] = "Версия Windows, процессор и память",
+        ["nightlight"] = "Тёплые тона экрана вечером",
+        ["mic"] = "Разрешения на микрофон",
+    };
+
+    /// <summary>Полное пояснение для всплывающей подсказки, окна выбора и поиска.</summary>
+    private static readonly Dictionary<string, string> QuickTip = new()
+    {
+        ["devmgmt"] = "Устройства компьютера и их драйверы: видеокарта, звук, USB и другие",
+        ["diskmgmt"] = "Разделы, буквы дисков и форматирование. Форматирование удаляет данные с раздела",
+        ["services"] = "Фоновые службы Windows: запуск, остановка и тип запуска",
+        ["taskmgr"] = "Нагрузка на компьютер и закрытие зависших программ",
+        ["msconfig"] = "Параметры загрузки Windows, в том числе безопасный режим (для диагностики и восстановления)",
+        ["eventvwr"] = "Журналы событий Windows: ошибки, предупреждения и сведения о работе системы и программ",
+        ["ncpa"] = "Сетевые адаптеры и параметры подключений, включая DNS",
+        ["mmsys"] = "Выбор устройств воспроизведения и записи, громкость и проверка звука",
+        ["powercfg"] = "Схемы электропитания и дополнительные параметры питания",
+        ["appwiz"] = "Классический список установленных программ Windows и их удаление",
+        ["control"] = "Классическая Панель управления Windows",
+        ["envvars"] = "Системные и пользовательские переменные среды (PATH, TEMP и другие). Для тонкой настройки программ",
+        ["sysprops"] = "Дополнительные свойства системы: быстродействие, файл подкачки, имя компьютера",
+        ["regedit"] = "Хранилище системных настроек Windows. Ошибка может нарушить работу системы — не меняйте значения, если не уверены",
+        ["taskschd"] = "Запланированные задачи Windows: что, когда и при каком событии запускается автоматически",
+        ["gpedit"] = "Групповые политики Windows для опытных. В домашней редакции обычно недоступны",
+        ["wf"] = "Брандмауэр Windows: правила входящих и исходящих подключений",
+        ["resmon"] = "Подробная нагрузка на процессор, память, диск и сеть",
+        ["msinfo"] = "Подробные сведения о системе и оборудовании",
+        ["features"] = "Дополнительные компоненты Windows: например, Hyper-V или Windows Sandbox (состав зависит от редакции)",
+        ["netplwiz"] = "Управление учётными записями и автоматическим входом. Автовход снижает защиту и может быть недоступен при входе по PIN или Windows Hello",
+        ["rstrui"] = "Возврат системных файлов, драйверов и настроек к точке восстановления. Личные файлы не удаляются, но более поздние программы могут перестать работать",
+        ["cleanmgr"] = "Встроенная очистка Windows: временные файлы и другие данные, которые можно удалить",
+        ["cmdadmin"] = "Окно для команд PowerShell или командной строки. Если Терминал не установлен, откроется PowerShell",
         ["display"] = "Разрешение, масштаб, несколько мониторов",
         ["sound"] = "Выбор устройств ввода и вывода, громкость",
-        ["power"] = "Когда гасить экран и уходить в сон",
+        ["power"] = "Когда гасить экран и переводить компьютер в сон",
         ["network"] = "Wi-Fi, Ethernet, VPN, прокси",
         ["bluetooth"] = "Подключение наушников, мыши, клавиатуры",
-        ["mouse"] = "Скорость курсора, кнопки, прокрутка",
-        ["defaultapps"] = "Чем открывать сайты, музыку, видео, файлы",
+        ["mouse"] = "Скорость курсора, кнопки, прокрутка и жесты на сенсорной панели",
+        ["defaultapps"] = "Чем открывать сайты, музыку, видео и файлы",
         ["windowsupdate"] = "Проверка и пауза обновлений Windows",
-        ["privacy"] = "Что приложениям разрешено знать о вас",
-        ["gamemode"] = "Игровой режим Windows",
-        ["graphics"] = "Какая видеокарта запускает какую игру",
-        ["display-adv"] = "Частота обновления монитора (Гц)",
-        ["storage"] = "Что занимает место и автоочистка",
-        ["startupapps"] = "Программы, которые стартуют с Windows",
-        ["defender"] = "Антивирус и защита от угроз",
-        ["recovery"] = "Сброс компьютера и дополнительные варианты запуска",
+        ["privacy"] = "Какие сведения и устройства доступны приложениям: камера, микрофон, местоположение и другое",
+        ["gamemode"] = "Включение игрового режима: Windows отдаёт игре приоритет и меньше мешают фоновые задачи",
+        ["graphics"] = "Выбор видеокарты для отдельных игр и приложений",
+        ["display-adv"] = "Частота обновления экрана в герцах (Гц): выше — обычно плавнее",
+        ["storage"] = "Автоматическая очистка диска и временных файлов",
+        ["startupapps"] = "Приложения, которые запускаются при входе в Windows. Здесь их можно отключить",
+        ["defender"] = "Центр безопасности Windows: вирусная защита, брандмауэр и другие разделы",
+        ["recovery"] = "Сброс компьютера, возврат к предыдущей версии и дополнительные варианты загрузки (состав зависит от версии)",
         ["activation"] = "Состояние активации Windows",
         ["about"] = "Версия Windows, процессор, объём памяти",
         ["nightlight"] = "Тёплые тона экрана вечером",
-        ["mic"] = "Какие приложения слышат микрофон",
+        ["mic"] = "Каким приложениям разрешено использовать микрофон. Здесь можно отключить доступ для отдельных приложений",
     };
 
     /// <summary>Свой значок у каждого окна — по нему пункт находится глазами быстрее, чем по названию.</summary>
@@ -232,7 +281,7 @@ public partial class MainWindow
         catch (Exception ex) { Log.Warn($"Не удалось открыть «{name}»: {ex.Message}"); SetStatus($"Не удалось открыть «{name}»"); }
     }
 
-    private sealed record QuickItem(string Name, string? Info, string Glyph, ImageSource? Img, string File, string? Args, (string Text, Action Act, string? Done)[] Menu, bool PreferGlyph = false, string? IconSpec = null);
+    private sealed record QuickItem(string Name, string? Info, string Glyph, ImageSource? Img, string File, string? Args, (string Text, Action Act, string? Done)[] Menu, bool PreferGlyph = false, string? IconSpec = null, string? DetailTip = null);
 
     private string? _quickCat;   // null = "Все", otherwise "Мои" / "Система" / "Инструменты" / "Параметры"
     private bool _quickUiWired;
@@ -282,10 +331,13 @@ public partial class MainWindow
 
     private Button CreateQuickTile(QuickItem it)
     {
+        var tip = !string.IsNullOrWhiteSpace(it.DetailTip)
+            ? it.DetailTip
+            : string.IsNullOrWhiteSpace(it.Info) ? it.Name : $"{it.Name}\n{it.Info}";
         var tile = new Button
         {
             Style = (Style)PageQuick.FindResource("QuickTile"),
-            ToolTip = string.IsNullOrWhiteSpace(it.Info) ? it.Name : $"{it.Name}\n{it.Info}"
+            ToolTip = tip
         };
 
         var g = new Grid();
@@ -307,7 +359,7 @@ public partial class MainWindow
         }
         Grid.SetColumn(icon, 0);
 
-        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), ClipToBounds = true };
         Grid.SetColumn(sp, 1);
         sp.Children.Add(new TextBlock
         {
@@ -315,8 +367,7 @@ public partial class MainWindow
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text"),
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            TextWrapping = TextWrapping.NoWrap
+            TextWrapping = TextWrapping.Wrap
         });
         if (!string.IsNullOrWhiteSpace(it.Info))
         {
@@ -325,10 +376,9 @@ public partial class MainWindow
                 Text = Typo.Nbsp(it.Info),
                 FontSize = 12,
                 Foreground = B("Sub"),
-                Opacity = 0.85,
-                Margin = new Thickness(0, 2, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.NoWrap
+                Opacity = 0.82,
+                Margin = new Thickness(0, 1, 0, 0),
+                TextWrapping = TextWrapping.Wrap
             });
         }
 
@@ -364,7 +414,7 @@ public partial class MainWindow
             Style = (Style)PageQuick.FindResource("GhostCompact"),
             Margin = new Thickness(2, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Ещё"
+            ToolTip = "Действия с плиткой"
         };
         Grid.SetColumn(more, 3);
         if (menu.Items.Count > 0)
@@ -514,7 +564,7 @@ public partial class MainWindow
         int shown = 0;
         void AddGroup(string title, IEnumerable<QuickItem> source, bool showHeader)
         {
-            var list = source.Where(x => Match(x.Name, x.Info)).ToList();
+            var list = source.Where(x => Match(x.Name, x.Info, x.DetailTip)).ToList();
             if (list.Count == 0) return;
             shown += list.Count;
             if (showHeader)
@@ -554,6 +604,20 @@ public partial class MainWindow
                 string cName = c.Name ?? "", cTarget = c.Target ?? "";
                 var kind = QuickKind(cTarget);
                 string path = TrustedPaths.ExpandUserText(cTarget.Trim().Trim('"'));
+                string ext = Path.GetExtension(path);
+                string kindLabel = kind switch
+                {
+                    "web" => "Сайт",
+                    "dir" => "Папка",
+                    "uri" => "Ссылка",
+                    _ => ext.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+                         || ext.Equals(".com", StringComparison.OrdinalIgnoreCase)
+                         || ext.Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+                         || ext.Equals(".bat", StringComparison.OrdinalIgnoreCase)
+                         || ext.Equals(".cmd", StringComparison.OrdinalIgnoreCase)
+                        ? "Программа"
+                        : "Файл"
+                };
                 var glyph = kind switch { "web" => "\uE774", "dir" => "\uE8B7", "uri" => "\uE71B", _ => "\uE8E5" };
                 ImageSource? img = null;
                 var menu = new List<(string, Action, string?)>();
@@ -570,7 +634,8 @@ public partial class MainWindow
                     }, null));
                 menu.Add(("Убрать из списка", () => _settings.QuickCustom = (_settings.QuickCustom ?? new()).Where(x => !(x.Name == item.Name && x.Target == item.Target)).ToList(),
                           $"Убрано из списка: «{cName}»"));
-                return new QuickItem(cName, cTarget, glyph, img, cTarget, null, menu.ToArray());
+                string detailTip = $"{cName} ({kindLabel.ToLowerInvariant()})\n{cTarget}";
+                return new QuickItem(cName, kindLabel, glyph, img, cTarget, null, menu.ToArray(), DetailTip: detailTip);
             }), showGroupHeaders);
         }
 
@@ -580,9 +645,11 @@ public partial class MainWindow
             AddGroup(grp.Key, grp.Select(p =>
             {
                 var id = p.Id;
+                var tip = QuickTip.GetValueOrDefault(id);
                 return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
                     new (string, Action, string?)[] { ("Убрать из списка", () => _settings.QuickPanels = QuickChosen().Where(x => x != id).ToList(), $"Убрано из списка: «{p.Name}»") },
-                    PreferGlyph: false, IconSpec: WinIconSpec.GetValueOrDefault(id));
+                    PreferGlyph: false, IconSpec: WinIconSpec.GetValueOrDefault(id),
+                    DetailTip: string.IsNullOrWhiteSpace(tip) ? null : $"{p.Name}\n{tip}");
             }), showGroupHeaders);
         }
 
@@ -595,9 +662,11 @@ public partial class MainWindow
                 AddGroup("Нет в вашем списке · " + grp.Key, grp.Select(p =>
                 {
                     var id = p.Id;
+                    var tip = QuickTip.GetValueOrDefault(id);
                     return new QuickItem(p.Name, QuickInfo.GetValueOrDefault(id), QuickGlyphs.GetValueOrDefault(id) ?? QuickGlyph(p.Group), null, p.File, p.Args,
                         new (string, Action, string?)[] { ("Добавить в список", () => _settings.QuickPanels = QuickChosen().Append(id).Distinct().ToList(), $"Добавлено в список: «{p.Name}»") },
-                        PreferGlyph: false, IconSpec: WinIconSpec.GetValueOrDefault(id));
+                        PreferGlyph: false, IconSpec: WinIconSpec.GetValueOrDefault(id),
+                        DetailTip: string.IsNullOrWhiteSpace(tip) ? null : $"{p.Name}\n{tip}");
                 }), showHeader: true);
             }
 
@@ -606,7 +675,7 @@ public partial class MainWindow
                 if (_quickCat != null)
                 {
                     int otherMatches = custom.Count(c => Match(c.Name, c.Target))
-                        + QuickCatalog.Count(p => Match(p.Name, QuickInfo.GetValueOrDefault(p.Id)));
+                        + QuickCatalog.Count(p => Match(p.Name, QuickInfo.GetValueOrDefault(p.Id), QuickTip.GetValueOrDefault(p.Id)));
                     if (otherMatches > 0)
                     {
                         QuickAdvList.Children.Add(BuildQuickEmptyState(
@@ -673,7 +742,7 @@ public partial class MainWindow
             if (!QuickAddValidate() || t.Length == 0) return;
             var n = QuickAddName.Text.Trim();
             if (n.Length == 0) n = QuickAutoName(t);
-            (_settings.QuickCustom ??= new()).Add(new QuickCustom { Name = n.Length > 40 ? n[..40] : n, Target = t });
+            (_settings.QuickCustom ??= new()).Add(new QuickCustom { Name = n, Target = t });
             QuickKindCache.TryRemove(t, out _);
             _settings.Save();
             _quickNameAuto = true; QuickAddTarget.Text = ""; QuickAddName.Text = "";
@@ -754,8 +823,8 @@ public partial class MainWindow
             foreach (var p in grp)
             {
                 var cb = new CheckBox { Style = checkStyle, IsChecked = chosen.Contains(p.Id), Width = 270, Margin = new Thickness(0, 4, 8, 4),
-                                        Content = new TextBlock { Text = p.Name, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis },
-                                        ToolTip = QuickInfo.GetValueOrDefault(p.Id) };
+                                        Content = new TextBlock { Text = p.Name, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap },
+                                        ToolTip = QuickTip.GetValueOrDefault(p.Id) ?? QuickInfo.GetValueOrDefault(p.Id) };
                 checks.Add((cb, p)); wrap.Children.Add(cb);
             }
             list.Children.Add(wrap);

@@ -606,9 +606,9 @@ public static class Uninstall
     // Магазин, App Installer, Калькулятор, Фотографии, Терминал, Блокнот, Ножницы, Параметры, Безопасность и фреймворки сюда не входят никогда.
     public static readonly BuiltinApp[] Builtin =
     {
-        new() { Pkgs = new[] { "Microsoft.549981C3F5F10" }, IconStoreId = "9NFFX4SZZ23L", Name = "Cortana", Desc = "Старый голосовой помощник. В России почти не работает." },
+        new() { Pkgs = new[] { "Microsoft.549981C3F5F10" }, IconStoreId = "9NFFX4SZZ23L", Name = "Cortana", Desc = "Устаревший голосовой помощник Microsoft; обычно больше не используется." },
         new() { Pkgs = new[] { "Microsoft.Copilot", "Microsoft.Windows.Ai.Copilot.Provider" }, Name = "Copilot", Desc = "Чат-помощник с ИИ от Microsoft." },
-        new() { Pkgs = new[] { "Microsoft.GamingApp", "Microsoft.XboxApp" }, Name = "Xbox", Desc = "Без него не запустятся игры из Game Pass." },
+        new() { Pkgs = new[] { "Microsoft.GamingApp", "Microsoft.XboxApp" }, Name = "Xbox", Desc = "Приложение Xbox и Game Pass для компьютера (нужно для игр из Game Pass)." },
         new() { Pkgs = new[] { "Microsoft.XboxGamingOverlay", "Microsoft.XboxGameOverlay" }, Name = "Xbox Game Bar", Desc = "Панель по Win+G: запись экрана и счётчик кадров." },
         new() { Pkgs = new[] { "Microsoft.XboxSpeechToTextOverlay" }, IconStoreId = "9MV0B5HZVK9Z", Name = "Xbox: голос в текст", Desc = "Субтитры голосового чата в играх Xbox." },
         new() { Pkgs = new[] { "Microsoft.BingNews" }, Name = "Новости", Desc = "Лента новостей Microsoft Start." },
@@ -618,34 +618,34 @@ public static class Uninstall
         new() { Pkgs = new[] { "Microsoft.WindowsFeedbackHub" }, Name = "Центр отзывов", Desc = "Отправка отзывов и ошибок в Microsoft." },
         new() { Pkgs = new[] { "Microsoft.MixedReality.Portal" }, IconStoreId = "9NG1H8B3ZC7M", Name = "Портал смешанной реальности", Desc = "Нужен только для очков виртуальной реальности." },
         new() { Pkgs = new[] { "Microsoft.People" }, IconStoreId = "9NBLGGH10PG8", Name = "Люди", Desc = "Старая адресная книга Windows." },
-        new() { Pkgs = new[] { "Microsoft.WindowsMaps" }, Name = "Карты", Desc = "Карты Microsoft (Bing)." },
-        new() { Pkgs = new[] { "Microsoft.MicrosoftSolitaireCollection" }, Name = "Пасьянсы", Desc = "Солитер, Паук и другие пасьянсы с рекламой." },
-        new() { Pkgs = new[] { "Clipchamp.Clipchamp" }, Name = "Clipchamp", Desc = "Онлайн-видеоредактор Microsoft." },
+        new() { Pkgs = new[] { "Microsoft.WindowsMaps" }, Name = "Карты", Desc = "Карты Microsoft с возможностью загрузки для работы без интернета." },
+        new() { Pkgs = new[] { "Microsoft.MicrosoftSolitaireCollection" }, Name = "Пасьянсы", Desc = "Набор пасьянсов (Косынка, Паук, Свободная ячейка и другие); может показывать рекламу." },
+        new() { Pkgs = new[] { "Clipchamp.Clipchamp" }, Name = "Clipchamp", Desc = "Видеоредактор Microsoft." },
         new() { Pkgs = new[] { "microsoft.windowscommunicationsapps" }, IconStoreId = "9WZDNCRFHVQM", Name = "Почта и Календарь", Desc = "Старые приложения «Почта» и «Календарь»." },
-        new() { Pkgs = new[] { "Microsoft.SkypeApp" }, IconStoreId = "9WZDNCRFJ364", Name = "Skype", Desc = "Мессенджер Skype (Microsoft его закрыла)." },
-        new() { Pkgs = new[] { "Microsoft.YourPhone" }, Name = "Связь с телефоном", Desc = "Уведомления и звонки с телефона на компьютере." },
+        new() { Pkgs = new[] { "Microsoft.SkypeApp" }, IconStoreId = "9WZDNCRFJ364", Name = "Skype", Desc = "Устаревший мессенджер Skype." },
+        new() { Pkgs = new[] { "Microsoft.YourPhone" }, Name = "Связь с телефоном", Desc = "Звонки, сообщения и фото с телефона на компьютере." },
         new() { Pkgs = new[] { "Microsoft.Microsoft3DViewer" }, IconStoreId = "9NBLGGH42THS", Name = "Средство 3D-просмотра", Desc = "Просмотр 3D-моделей." },
         new() { Pkgs = new[] { "Microsoft.MSPaint" }, IconStoreId = "9NBLGGH5FV99", Name = "Paint 3D", Desc = "Редактор 3D-рисунков. Обычный Paint остаётся." },
         new() { Pkgs = new[] { "Microsoft.Office.OneNote" }, IconStoreId = "9WZDNCRFHVJL", Name = "OneNote для Windows 10", Desc = "Старая версия заметок OneNote." },
         new() { Pkgs = new[] { "MicrosoftTeams", "MSTeams" }, Name = "Teams", Desc = "Чат и звонки Microsoft Teams." },
-        new() { Pkgs = new[] { "Microsoft.OutlookForWindows" }, Name = "Outlook (новый)", Desc = "Почта Microsoft. Если пользуетесь почтой в браузере или другой программе, это приложение не нужно." },
+        new() { Pkgs = new[] { "Microsoft.OutlookForWindows" }, Name = "Outlook (новый)", Desc = "Почтовый клиент Microsoft. Если вы пользуетесь почтой в браузере или другой программе, это приложение можно удалить." },
         new() { Pkgs = new[] { "Microsoft.Todos" }, Name = "Microsoft To Do", Desc = "Списки дел Microsoft." },
         new() { Pkgs = new[] { "Microsoft.MicrosoftStickyNotes" }, Name = "Записки", Desc = "Заметки-стикеры на рабочем столе." },
         new() { Pkgs = new[] { "Microsoft.WindowsAlarms" }, Name = "Часы", Desc = "Будильник, таймер и секундомер." },
         new() { Pkgs = new[] { "Microsoft.WindowsSoundRecorder" }, Name = "Звукозапись", Desc = "Запись звука с микрофона." },
-        new() { Pkgs = new[] { "MicrosoftCorporationII.QuickAssist" }, Name = "Быстрая помощь", Desc = "Удалённая помощь через интернет. Ею часто пользуются мошенники." },
+        new() { Pkgs = new[] { "MicrosoftCorporationII.QuickAssist" }, Name = "Быстрая помощь", Desc = "Удалённая помощь: подключение к экрану другого человека. Предоставляйте доступ только тем, кому доверяете: удалённым доступом пользуются и мошенники." },
         new() { Pkgs = new[] { "Microsoft.GetHelp" }, Name = "Техническая поддержка", Desc = "Чат поддержки Microsoft." },
         new() { Pkgs = new[] { "MicrosoftCorporationII.MicrosoftFamily" }, IconStoreId = "9PDJDJS743XF", Name = "Семья Microsoft", Desc = "Родительский контроль через учётную запись Microsoft." },
         new() { Pkgs = new[] { "Microsoft.Windows.DevHome" }, IconStoreId = "9NZCC27PR6N6", Name = "Dev Home", Desc = "Панель для программистов." },
         new() { Pkgs = new[] { "Microsoft.MicrosoftJournal" }, Name = "Журнал Microsoft", Desc = "Рукописные заметки для пера." },
         new() { Pkgs = new[] { "Microsoft.BingFinance", "Microsoft.BingSports" }, IconStoreId = "9WZDNCRFHV4V", Name = "Финансы и Спорт", Desc = "Старые приложения MSN." },
-        new() { Pkgs = new[] { "Microsoft.Wallet" }, IconStoreId = "9NBLGGGZLM1P", Name = "Кошелёк Microsoft", Desc = "Платежи Microsoft. В России не работает." },
-        new() { Pkgs = new[] { "Microsoft.ZuneMusic" }, Name = "Groove / Медиаплеер", Desc = "Музыкальный плеер Microsoft. Видео и музыку можно открывать другим плеером." },
+        new() { Pkgs = new[] { "Microsoft.Wallet" }, IconStoreId = "9NBLGGGZLM1P", Name = "Кошелёк Microsoft", Desc = "Сервис платежей Microsoft (доступность зависит от региона)." },
+        new() { Pkgs = new[] { "Microsoft.ZuneMusic" }, Name = "Groove / Медиаплеер", Desc = "Стандартный проигрыватель музыки и видео Windows. Файлы можно открывать и в другом плеере." },
         new() { Pkgs = new[] { "Microsoft.ZuneVideo" }, Name = "Кино и ТВ", Desc = "Старый видеоплеер Microsoft." },
-        new() { Pkgs = new[] { "Microsoft.MicrosoftOfficeHub" }, Name = "Microsoft 365 (Office)", Desc = "Реклама подписки Office. Сам Office останется." },
-        new() { Pkgs = new[] { "Microsoft.PowerAutomateDesktop" }, Name = "Power Automate", Desc = "Автоматизация для опытных. Обычно не нужна." },
-        new() { TweakId = "edge_remove", RestoreWingetId = "Microsoft.Edge", IconUrl = "https://www.microsoft.com/edge", Name = "Microsoft Edge", Desc = "Браузер Microsoft. Пароли и закладки заранее перенесите в новый браузер.",
-                Danger = "Могут перестать работать виджеты, новый Outlook и Teams. Сначала поставьте другой браузер. Вернуть Edge можно с сайта microsoft.com/edge." },
+        new() { Pkgs = new[] { "Microsoft.MicrosoftOfficeHub" }, Name = "Microsoft 365 (Office)", Desc = "Единое окно для запуска Word, Excel и других приложений Office. Сами установленные приложения Office останутся." },
+        new() { Pkgs = new[] { "Microsoft.PowerAutomateDesktop" }, Name = "Power Automate", Desc = "Автоматизация повторяющихся задач в Windows (в основном для опытных пользователей)." },
+        new() { TweakId = "edge_remove", RestoreWingetId = "Microsoft.Edge", IconUrl = "https://www.microsoft.com/edge", Name = "Microsoft Edge", Desc = "Браузер Microsoft. Пароли и закладки заранее перенесите в другой браузер.",
+                Danger = "Могут перестать работать виджеты, новый Outlook и Teams. Сначала установите другой браузер. При необходимости Edge можно снова скачать на официальном сайте Microsoft." },
         new() { TweakId = "onedrive", RestoreWingetId = "Microsoft.OneDrive", IconStoreId = "9WZDNCRFJ1P3", Name = "OneDrive", Desc = "Облачное хранилище Microsoft.",
                 Danger = "Файлы, которые лежат только в облаке, станут недоступны с этого компьютера. Сначала скачайте нужные." },
     };
@@ -1017,7 +1017,7 @@ public static class Uninstall
     {
         // «.» или «..» вместо кода вывели бы удаление на папку выше (вся WinGet\Packages или WinGet)
         if (!System.Text.RegularExpressions.Regex.IsMatch(productCode ?? "", @"^[A-Za-z0-9][\w.\-]*$") || productCode!.Contains(".."))
-            return (false, $"Не удалось удалить {name}: странная запись в списке программ. Удалите её через «Параметры» → «Приложения».");
+            return (false, $"Не удалось удалить «{name}»: запись программы повреждена или некорректна. Удалите её через «Параметры» → «Приложения».");
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string packages = Path.Combine(local, @"Microsoft\WinGet\Packages");
         string pkg = Path.Combine(packages, productCode);
@@ -1025,7 +1025,7 @@ public static class Uninstall
         // запись из HKCU может написать любая программа пользователя: winget (от администратора) запускаем только
         // для пакета, который правда лежит в профиле, и только в области пользователя — иначе так удалили бы чужую программу
         if (perUser && !Directory.Exists(pkg))
-            return (false, $"Не удалось удалить {name}: странная запись в списке программ. Удалите её через «Параметры» → «Приложения».");
+            return (false, $"Не удалось удалить «{name}»: запись программы повреждена или некорректна. Удалите её через «Параметры» → «Приложения».");
         int wingetCode = -1;
         try
         {
@@ -1285,12 +1285,12 @@ public static class Uninstall
                 {
                     // текст ошибки Windows бывает на английском: в журнал, человеку — понятное сообщение
                     Log.Warn($"{a.Name}: {o[(o.IndexOf("ERR:") + 4)..].Trim()}");
-                    return (false, "Windows не дала удалить приложение. Попробуйте через «Параметры» → «Приложения».");
+                    return (false, "Windows не разрешила удалить приложение. Попробуйте через «Параметры» → «Приложения».");
                 }
                 if (code != 0 || !o.Split('\n').Any(l => l.Trim() == "OK"))
                 {
                     Log.Warn($"{a.Name}: код {code}: {o}");
-                    return (false, "Windows не дала удалить приложение. Попробуйте через «Параметры» → «Приложения».");
+                    return (false, "Windows не разрешила удалить приложение. Попробуйте через «Параметры» → «Приложения».");
                 }
                 return ConfirmAppxRemoval(StillInstalled(a));
             }
@@ -1392,7 +1392,7 @@ public static class Uninstall
                 NotifyMutated();
                 return new(true, null, false);
             }
-            return new(false, "Merno передал удаление в Steam. Если окно Steam спросило подтверждение, подтвердите его, затем нажмите «Обновить».", false);
+            return new(false, "Команда удаления передана в Steam. Если окно Steam запросит подтверждение, подтвердите его, затем нажмите «Обновить».", false);
         }
         if (quiet)
         {
@@ -1411,14 +1411,14 @@ public static class Uninstall
             {
                 Log.Warn($"{a.Name}: запуск без повышения не удался ({err}).");
                 if (err == Unelevated.ErrorElevationRequired)
-                    return new(false, "Установщик этой программы требует прав администратора, но находится в папке, где Merno не запускает его от имени администратора. Удалите программу через «Параметры» → «Приложения».", false);
+                    return new(false, "Установщик этой программы требует прав администратора, но находится в пользовательской папке — Merno не запускает такие файлы с повышенными правами. Удалите программу через «Параметры» → «Приложения».", false);
                 return new(false, "Не удалось запустить удаление без прав администратора. Удалите программу через «Параметры» → «Приложения».", false);
             }
         }
         else
         {
             using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true });
-            if (p == null || !p.WaitForExit(60 * 60_000)) return new(false, "Окно удаления открыто уже больше часа. Закройте его и попробуйте ещё раз.", false);
+            if (p == null || !p.WaitForExit(60 * 60_000)) return new(false, "Окно удаления открыто больше часа. Закройте его и попробуйте ещё раз.", false);
         }
         // Программы удаления Inno Setup (unins000) и NSIS копируют себя во временную папку и сразу завершаются —
         // ждём и эту копию, иначе при удалении нескольких программ окна открываются все разом (MSI — ошибка 1618).

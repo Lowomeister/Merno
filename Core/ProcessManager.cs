@@ -243,11 +243,12 @@ public static class ProcessManager
         }
         catch (Win32Exception)
         {
-            return (false, "Нет прав для завершения этого процесса (попробуйте режим администратора).");
+            return (false, "Недостаточно прав для завершения этого процесса. Попробуйте перезапустить Merno от имени администратора.");
         }
         catch (Exception ex)
         {
-            return (false, "Не удалось завершить процесс: " + ex.Message);
+            Log.Warn($"Завершение процесса {pid}: {ex.Message}");
+            return (false, "Не удалось завершить процесс. Подробности записаны в журнал.");
         }
     }
 
@@ -274,11 +275,12 @@ public static class ProcessManager
         }
         catch (Win32Exception)
         {
-            return (false, "Нет прав для изменения приоритета этого процесса.");
+            return (false, "Недостаточно прав для изменения приоритета этого процесса. Попробуйте перезапустить Merno от имени администратора.");
         }
         catch (Exception ex)
         {
-            return (false, "Не удалось изменить приоритет: " + ex.Message);
+            Log.Warn($"Приоритет процесса {pid}: {ex.Message}");
+            return (false, "Не удалось изменить приоритет процесса. Подробности записаны в журнал.");
         }
     }
 
@@ -302,16 +304,20 @@ public static class ProcessManager
         }
         catch (Exception ex)
         {
-            return (false, "Не удалось получить доступ к процессу: " + ex.Message);
+            Log.Warn($"Доступ к процессу {pid}: {ex.Message}");
+            return (false, "Не удалось получить доступ к процессу. Подробности записаны в журнал.");
         }
 
         using var hProc = OpenProcess(ProcessSuspendResume, false, unchecked((uint)pid));
         if (hProc.IsInvalid)
-            return (false, "Нет прав для управления этим процессом (попробуйте режим администратора).");
+            return (false, "Недостаточно прав для управления этим процессом. Попробуйте перезапустить Merno от имени администратора.");
 
         int nt = suspend ? NtSuspendProcess(hProc) : NtResumeProcess(hProc);
         if (nt != 0)
-            return (false, $"Не удалось {(suspend ? "приостановить" : "возобновить")} процесс (0x{nt:X8}).");
+        {
+            Log.Warn($"Не удалось {(suspend ? "приостановить" : "возобновить")} процесс {name} (PID {pid}): 0x{nt:X8}");
+            return (false, $"Не удалось {(suspend ? "приостановить" : "возобновить")} процесс. Подробности записаны в журнал.");
+        }
 
         Log.Ok(suspend ? $"Процесс приостановлен: {name} (PID {pid})" : $"Процесс возобновлён: {name} (PID {pid})");
         return (true, null);

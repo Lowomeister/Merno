@@ -837,7 +837,7 @@ public static class Drivers
             ? $"Код ошибки pnputil: {code}."
             : $"Ответ pnputil (код {code}): {details.Replace('\r', ' ').Replace('\n', ' ').Trim()}";
         if (shortReason.Length > 260) shortReason = shortReason[..260] + "…";
-        return $"Windows не дала удалить драйвер. {shortReason} Попробуйте в безопасном режиме («Обслуживание»).";
+        return $"Windows не разрешила удалить драйвер. {shortReason} Попробуйте повторить в безопасном режиме («Инструменты»).";
     }
 
     /// <summary>Поиск обновлений драйверов в Центре обновления Windows (может занять 1–3 минуты).</summary>
@@ -852,7 +852,7 @@ public static class Drivers
       Size = [math]::Round($_.MaxDownloadSize / 1MB, 1) } }) | ConvertTo-Json -Compress
 } catch { 'ERR:' + $_.Exception.Message }", 300_000);
         if (o.StartsWith("ERR:")) return (new(), o[4..].Trim());
-        if (code != 0 || (o.Length > 0 && o[0] != '[' && o[0] != '{')) return (new(), o == Sh.TimedOut ? "Windows долго не отвечает. Попробуйте позже" : (o.Length > 0 ? o : "Не удалось найти драйверы. Попробуйте позже"));
+        if (code != 0 || (o.Length > 0 && o[0] != '[' && o[0] != '{')) return (new(), o == Sh.TimedOut ? "Windows долго не отвечает. Попробуйте позже." : (o.Length > 0 ? o : "Не удалось найти обновления драйверов. Попробуйте позже."));
         var list = Json(o).Select(e => new DriverUpdate
         {
             Id = Str(e, "Id"), Raw = Str(e, "Title"), Title = NiceUpdateTitle(Str(e, "Title"), Str(e, "Class")), Class = Str(e, "Class"), Date = Str(e, "Date"),
@@ -895,13 +895,13 @@ public static class Drivers
         if (n == 0)
         {
             Log.Warn($"Драйверы: установлено 0 из {total} (ResultCode={overallRc}, itemCodes={badCodes})");
-            return (0, reboot, "Не получилось установить драйверы. Проверьте интернет и попробуйте позже");
+            return (0, reboot, "Не удалось установить драйверы. Проверьте подключение к интернету и попробуйте позже.");
         }
 
         if (n < total || overallRc != 2 || !string.IsNullOrEmpty(badCodes))
         {
             Log.Warn($"Драйверы: установлено {n} из {total} (ResultCode={overallRc}, itemCodes={badCodes})");
-            return (n, reboot, $"Установлено драйверов: {n} из {total}, остальные не установились");
+            return (n, reboot, $"Установлено драйверов: {n} из {total}. Остальные не установились.");
         }
 
         Log.Ok($"Установлено драйверов: {n}" + (reboot ? ", нужна перезагрузка" : ""));
@@ -918,7 +918,7 @@ public static class Drivers
                              .Where(i => Guid.TryParseExact(i, "D", out _))
                              .Distinct(StringComparer.OrdinalIgnoreCase)
                              .ToList();
-        if (validIds.Count == 0) return (0, false, "Не выбрано ни одного корректного драйвера");
+        if (validIds.Count == 0) return (0, false, "Не выбрано ни одного драйвера для установки.");
         using var operation = SystemOperation.TryEnter();
         if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
         var idList = string.Join(",", validIds.Select(i => "'" + i + "'"));
@@ -977,8 +977,8 @@ public static class Drivers
         public HashSet<string> NvGood = new(StringComparer.OrdinalIgnoreCase) { NvNew, NvLegacyLast, "581.80", "581.94", "591.86", "596.36", "610.88" };
         public List<BadDriver> NvBad = new()
         {
-            new("621.01", @"RTX\s*50\d\d", "С RTX 50 этот драйвер даёт чёрный экран и зависания видео. NVIDIA признала ошибку. Поставьте другой из списка ниже."),
-            new("595.59", null, "NVIDIA отозвала этот драйвер из-за ошибок. Поставьте другой из списка ниже."),
+            new("621.01", @"RTX\s*50\d\d", "По сведениям каталога Merno, на видеокартах RTX 50 с этой версией встречались чёрный экран и зависания видео. Попробуйте другую версию из списка ниже."),
+            new("595.59", null, "По сведениям каталога Merno, эта версия могла быть отозвана из-за ошибок. Попробуйте другую версию из списка ниже."),
         };
         public List<GamingPick> NvGaming = new();
         public HashSet<string> AmdGood = new(StringComparer.OrdinalIgnoreCase) { "26.8.1", "26.3.1", "25.12.1" };
@@ -1337,8 +1337,8 @@ public static class Drivers
     {
         if (current != Catalog.Fps) return null;
         var nw = LatestFor(gpu ?? "");
-        return "Драйвер декабря 2024 года: с тех пор для него нет исправлений безопасности, а новые игры и программы (например, свежие версии OBS) " +
-               $"могут с ним не работать. Если ставили его ради FPS в CS2 или Dota 2 и всё устраивает, его можно оставить. Иначе обновитесь до {nw.Version}.";
+        return "Драйвер декабря 2024 года: для него нет более поздних исправлений безопасности, а новые игры и программы (например, свежие версии OBS) " +
+               $"могут с ним не работать. Если всё устраивает, эту версию можно оставить. Иначе рассмотрите обновление до {nw.Version}.";
     }
 
     /// <summary>
@@ -1359,18 +1359,18 @@ public static class Drivers
         bool isModern = false;
         if (M(@"RTX\s*50\d\d"))
         {   // RTX 50 вышли позже 566.36 — со старым драйвером не работают
-            res.Add(new GameDriver(nw.Version, "Рекомендуем: свежий стабильный", $"Свежий драйвер NVIDIA{(when != "" ? " от " + when : "")}: поддерживает новые игры и программы.", nwUrl));
+            res.Add(new GameDriver(nw.Version, "Рекомендуемая Merno версия", $"Выпуск NVIDIA{(when != "" ? " от " + when : "")} из подборки Merno. Результат в играх зависит от видеокарты, игр и системы.", nwUrl));
             isModern = true;
         }
         else if (M(@"RTX\s*[234]0\d\d|GTX\s*16\d\d|TITAN\s*RTX"))
         {
-            res.Add(new GameDriver(nw.Version, "Рекомендуем: свежий стабильный", $"Свежий драйвер NVIDIA{(when != "" ? " от " + when : "")}: поддерживает новые игры и программы, есть исправления безопасности.", nwUrl));
+            res.Add(new GameDriver(nw.Version, "Рекомендуемая Merno версия", $"Выпуск NVIDIA{(when != "" ? " от " + when : "")} из подборки Merno. Результат в играх зависит от видеокарты, игр и системы.", nwUrl));
             isModern = true;
         }
         else if (M(@"GTX\s*(9[5-8]0|10[5-8]0)|GT\s*10[13]0|TITAN\s*X|TITAN\s*V\b|GTX\s*745|GTX\s*750"))
         {
-            res.Add(new GameDriver(cat.LegacyLast, "Рекомендуем: самый свежий для вашей видеокарты",
-                "NVIDIA больше не выпускает игровые драйверы для GTX 900 и GTX 10, только исправления безопасности. Это самый свежий из них, с которым запускаются новые игры.", NvUrl(cat.LegacyLast, laptop)));
+            res.Add(new GameDriver(cat.LegacyLast, "Версия для вашей видеокарты (подборка Merno)",
+                "Последняя поддерживаемая ветка из каталога Merno для GTX 900 и GTX 10 (актуальность поддержки уточняйте на сайте NVIDIA).", NvUrl(cat.LegacyLast, laptop)));
             isModern = true;
         }
 

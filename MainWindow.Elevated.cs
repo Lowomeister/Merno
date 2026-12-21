@@ -118,7 +118,7 @@ public partial class MainWindow
         }
         if (result == null)
         {
-            Warn("Повышенный процесс не вернул результат.");
+            Warn("Не удалось выполнить действие. Попробуйте ещё раз.");
             return null;
         }
         if (!result.Ok)
@@ -129,12 +129,12 @@ public partial class MainWindow
                     result.Message.Contains("Повышение прав", StringComparison.OrdinalIgnoreCase))
                 {
                     if (Ask($"{result.Message}\n\nПерезапустить Merno в режиме администратора?",
-                            "Режим администратора", MessageBoxImage.Question, "Войти в режим админа", "Отмена"))
+                            "Режим администратора", MessageBoxImage.Question, "Войти в режим администратора", "Отмена"))
                         Elevation.RestartAsAdmin();
                 }
                 else
                 {
-                    Warn(result.Message ?? "Повышенный процесс завершился с ошибкой.");
+                    Warn(result.Message ?? "Не удалось выполнить действие. Попробуйте ещё раз.");
                 }
                 return null;
             }

@@ -139,7 +139,7 @@ public class UpdatesBatchCleanFixTests
         Assert.Equal((0, false, (string?)null), empty);
 
         var invalid = Drivers.Install(new[] { "not-a-guid" });
-        Assert.Equal((0, false, "Не выбрано ни одного корректного драйвера"), invalid);
+        Assert.Equal((0, false, "Не выбрано ни одного драйвера для установки."), invalid);
 
         var busy = Drivers.Install(new[] { "12345678-1234-1234-1234-123456789012" });
         Assert.Equal((0, false, "Очистка или другая установка ещё выполняется. Повторите позже."), busy);

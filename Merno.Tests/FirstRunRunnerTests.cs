@@ -170,7 +170,7 @@ public class FirstRunRunnerTests
         {
             "Точка восстановления создана",
             "Оптимизация: применено настроек 1 из 1",
-            "Внешний вид и лишние приложения: выполнено 2 из 2",
+            "Внешний вид и очистка: выполнено 2 из 2",
             "Базовые компоненты: установлено 1 из 1",
             "Программы: установлено 2 из 2",
             "Драйверы из Windows Update: установлено 1",
@@ -282,7 +282,7 @@ public class FirstRunRunnerTests
         Assert.True(result.NeedsReboot);
 
         Assert.Contains("Оптимизация: применено настроек 1 из 2", result.DoneLines);
-        Assert.Contains("Внешний вид и лишние приложения: выполнено 1 из 1", result.DoneLines);
+        Assert.Contains("Внешний вид и очистка: выполнено 1 из 1", result.DoneLines);
         Assert.Contains("Базовые компоненты: установлено 1 из 1", result.DoneLines);
         Assert.Contains("Программы: установлено 1 из 2", result.DoneLines);
 
@@ -335,9 +335,9 @@ public class FirstRunRunnerTests
         Assert.Equal(FirstRunStageState.Fail, finalStages["rt"]);
         Assert.Equal(FirstRunStageState.Fail, finalStages["apps"]);
 
-        Assert.Contains(queueEvents, e => e.Index == 0 && e.State == FirstRunQueueState.Fail && e.Note == "Нет winget");
-        Assert.Contains(queueEvents, e => e.Index == 1 && e.State == FirstRunQueueState.Fail && e.Note == "Нет winget");
-        Assert.Contains(queueEvents, e => e.Index == 2 && e.State == FirstRunQueueState.Fail && e.Note == "Нет winget");
+        Assert.Contains(queueEvents, e => e.Index == 0 && e.State == FirstRunQueueState.Fail && e.Note == "Нет установщика программ");
+        Assert.Contains(queueEvents, e => e.Index == 1 && e.State == FirstRunQueueState.Fail && e.Note == "Нет установщика программ");
+        Assert.Contains(queueEvents, e => e.Index == 2 && e.State == FirstRunQueueState.Fail && e.Note == "Нет установщика программ");
 
         Assert.Single(result.Errors);
         Assert.Contains("Microsoft Store", result.Errors[0]);
@@ -493,7 +493,7 @@ public class FirstRunRunnerTests
 
         var layout = FirstRunRunner.BuildQueueLayout(plan);
 
-        Assert.Equal(new[] { "Внешний вид и лишнее", "7-Zip", "Звук видеокарты" }, layout.Items);
+        Assert.Equal(new[] { "Внешний вид и очистка", "7-Zip", "Звук видеокарты" }, layout.Items);
         Assert.Equal(-1, layout.Rp);
         Assert.Equal(-1, layout.Opt);
         Assert.Equal(0, layout.Look);

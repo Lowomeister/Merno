@@ -72,9 +72,9 @@ public class TaskMgrCoreTests
         // Prefix wildcards
         Assert.Equal(ServiceAdviceKind.Optional, ServiceManager.LookupAdvice("CDPUserSvc_12345").Advice);
         Assert.Equal(ServiceAdviceKind.Optional, ServiceManager.LookupAdvice("BluetoothUserService_9a2f").Advice);
-        Assert.Equal(ServiceAdviceKind.SafeToDisable, ServiceManager.LookupAdvice("GoogleUpdaterService123").Advice);
-        Assert.Equal(ServiceAdviceKind.SafeToDisable, ServiceManager.LookupAdvice("edgeupdate").Advice);
-        Assert.Equal(ServiceAdviceKind.SafeToDisable, ServiceManager.LookupAdvice("edgeupdatem123").Advice);
+        Assert.Equal(ServiceAdviceKind.Optional, ServiceManager.LookupAdvice("GoogleUpdaterService123").Advice);
+        Assert.Equal(ServiceAdviceKind.Optional, ServiceManager.LookupAdvice("edgeupdate").Advice);
+        Assert.Equal(ServiceAdviceKind.Optional, ServiceManager.LookupAdvice("edgeupdatem123").Advice);
         Assert.Equal(ServiceAdviceKind.SafeToDisable, ServiceManager.LookupAdvice("NvTelemetryContainer").Advice);
 
         // Unknown service
@@ -96,7 +96,7 @@ public class TaskMgrCoreTests
         Assert.Equal("Работает", ServiceManager.FormatState(ServiceRunState.Running));
         Assert.Equal("Остановлена", ServiceManager.FormatState(ServiceRunState.Stopped));
         Assert.Equal("Отключена", ServiceManager.FormatStartupType(ServiceStartupType.Disabled));
-        Assert.Equal("Можно отключить", ServiceManager.FormatAdvice(ServiceAdviceKind.SafeToDisable));
+        Assert.Equal("Обычно можно отключить", ServiceManager.FormatAdvice(ServiceAdviceKind.SafeToDisable));
         Assert.Equal("Защищена", ServiceManager.FormatAdvice(ServiceAdviceKind.Critical));
     }
 

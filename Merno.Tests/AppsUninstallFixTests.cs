@@ -91,7 +91,7 @@ public class AppsUninstallFixTests
         Assert.Equal(1, noWinget.MissingRecommended);
         Assert.False(noWinget.CanAutoInstall);
         Assert.False(noWinget.ButtonEnabled);
-        Assert.Equal("Нужен winget", noWinget.ButtonText);
+        Assert.Equal("Установка недоступна", noWinget.ButtonText);
         Assert.Contains("Не хватает 1 компонента", noWinget.NoteText);
         Assert.Contains("winget", noWinget.NoteText, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("Всё нужное уже установлено", noWinget.NoteText);
@@ -100,7 +100,7 @@ public class AppsUninstallFixTests
         Assert.Equal(1, withWinget.MissingRecommended);
         Assert.True(withWinget.CanAutoInstall);
         Assert.True(withWinget.ButtonEnabled);
-        Assert.Equal("Установить всё нужное", withWinget.ButtonText);
+        Assert.Equal("Установить рекомендованные", withWinget.ButtonText);
     }
 
     [Fact]
@@ -115,8 +115,8 @@ public class AppsUninstallFixTests
         var summary = Apps.SummarizeRuntime(runtime, installed, wingetOk: false);
         Assert.Equal(0, summary.MissingRecommended);
         Assert.False(summary.ButtonEnabled);
-        Assert.Equal("Всё установлено", summary.ButtonText);
-        Assert.Equal("Всё нужное уже установлено.", summary.NoteText);
+        Assert.Equal("Рекомендованные установлены", summary.ButtonText);
+        Assert.Equal("Все рекомендованные компоненты уже установлены.", summary.NoteText);
     }
 
     [Theory]
