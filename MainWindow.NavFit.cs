@@ -9,7 +9,7 @@ using System.Windows.Threading;
 
 namespace Merno;
 
-// Responsive sizing for the H2 single-row 5-Hub header, sliding active hub indicator, and page transition micro-animations.
+// Responsive sizing for the H2 single-row 5-Hub header and sliding active hub indicator.
 public partial class MainWindow
 {
     private bool _navFitBusy;
@@ -18,8 +18,9 @@ public partial class MainWindow
     private bool _hubIndicatorPlaced;
     private bool _hubIndicatorPending;
     private bool _hubIndicatorPendingAnimate;
-    private FrameworkElement? _animatingPage;
-    private int _pageTransitionGen;
+    private bool _subNavPillPlaced;
+    private bool _subNavPillPending;
+    private bool _subNavPillPendingAnimate;
 
     private bool NavAnimationsEnabled => ShotDir == null && _settings.SmoothAnimations;
 
@@ -35,6 +36,7 @@ public partial class MainWindow
         {
             UpdateNavFit();
             UpdateHubIndicator(animate: false);
+            UpdateSubNavIndicator(animate: false);
         };
     }
 
@@ -78,6 +80,7 @@ public partial class MainWindow
             }
             RefreshHubSubNavForMode();
             UpdateHubIndicator(animate: false);
+            UpdateSubNavIndicator(animate: false);
         }
         finally { _navFitBusy = false; }
     }
@@ -160,92 +163,96 @@ public partial class MainWindow
             HandoffBehavior.SnapshotAndReplace);
     }
 
-    private int GetHubIndex(FrameworkElement? page)
+    private RadioButton? GetActiveSubNavButton()
     {
-        if (page == null) return -1;
-        if (page == PageHome || page == PageFirstRun) return 0;
-        var pageAppUpdates = FindName("PageAppUpdates") as FrameworkElement;
-        if (page == PageApps || (pageAppUpdates != null && page == pageAppUpdates)
-            || page == PageRuntime || page == PageUninstall || page == PageStore) return 1;
-        if (page == PageClean) return 2;
-        if (page == PageSystem || page == PageStartup || page == PageDrivers
-            || page == PageTweaks || page == PageMenu) return 3;
-        if (page == PageTools || page == PageTaskMgr || page == PageQuick
-            || page == PageRollback || page == PageLog) return 4;
-        return -1;
+        foreach (var (_, btn) in _subNavButtons)
+            if (btn.IsChecked == true) return btn;
+        return null;
     }
 
-    private void ResetPageTransition(FrameworkElement page)
+    private void ResetSubNavIndicator()
     {
-        _pageTransitionGen++;
-        page.BeginAnimation(OpacityProperty, null);
-        page.Opacity = 1;
-        if (page.RenderTransform is TranslateTransform tt)
+        _subNavPillPlaced = false;
+        _subNavPillPending = false;
+        _subNavPillPendingAnimate = false;
+        if (SubNavActivePill == null || SubNavActivePillTranslate == null) return;
+        SubNavActivePillTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+        SubNavActivePill.BeginAnimation(OpacityProperty, null);
+        SubNavActivePill.Opacity = 1;
+        SubNavActivePill.Visibility = Visibility.Collapsed;
+    }
+
+    private void QueueSubNavIndicatorUpdate(bool animate)
+    {
+        if (SubNavActivePill == null || HubSubNavHost == null) return;
+        bool wantAnimate = animate && _subNavPillPlaced && NavAnimationsEnabled && HubSubNavHost.IsLoaded;
+        var active = GetActiveSubNavButton();
+        // Snap synchronously only if already laid out and no animation is needed.
+        if (!wantAnimate && active != null && active.IsVisible && active.ActualHeight > 0 && HubSubNavHost.ActualHeight > 0)
         {
-            tt.BeginAnimation(TranslateTransform.XProperty, null);
-            tt.BeginAnimation(TranslateTransform.YProperty, null);
-            tt.X = 0;
-            tt.Y = 0;
+            UpdateSubNavIndicator(animate: false);
+            return;
         }
-        if (_animatingPage == page)
-            _animatingPage = null;
+        _subNavPillPendingAnimate |= wantAnimate;
+        if (_subNavPillPending) return;
+        _subNavPillPending = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, () =>
+        {
+            bool shouldAnimate = _subNavPillPendingAnimate;
+            _subNavPillPending = false;
+            _subNavPillPendingAnimate = false;
+            UpdateSubNavIndicator(shouldAnimate);
+        });
     }
 
-    private void PlayPageTransition(FrameworkElement page, FrameworkElement? fromPage = null)
+    private void UpdateSubNavIndicator(bool animate)
     {
-        if (_animatingPage != null && _animatingPage != page)
-            ResetPageTransition(_animatingPage);
-
-        ResetPageTransition(page);
-        if (!NavAnimationsEnabled) return;
-
-        int fromHub = GetHubIndex(fromPage);
-        int toHub = GetHubIndex(page);
-        double slideX = (fromHub >= 0 && toHub >= 0 && fromHub != toHub)
-            ? (toHub > fromHub ? 18.0 : -18.0)
-            : 0.0;
-
-        if (page.RenderTransform is not TranslateTransform tt)
-            page.RenderTransform = tt = new TranslateTransform();
-        tt.X = slideX;
-        tt.Y = 0;
-        page.Opacity = 0;
-        _animatingPage = page;
-        int gen = _pageTransitionGen;
-
-        // Start on Render priority right after ShowPage finishes so layout doesn't eat the animation frames.
-        Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
+        if (SubNavActivePill == null || SubNavActivePillTranslate == null || HubSubNavHost == null) return;
+        var active = GetActiveSubNavButton();
+        if (HubSubNav?.Visibility != Visibility.Visible || active == null || !active.IsVisible || active.ActualHeight <= 0 || HubSubNavHost.ActualHeight <= 0)
         {
-            if (gen != _pageTransitionGen || page.Visibility != Visibility.Visible)
-                return;
-            if (!NavAnimationsEnabled)
-            {
-                ResetPageTransition(page);
-                return;
-            }
+            SubNavActivePillTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            SubNavActivePill.BeginAnimation(OpacityProperty, null);
+            SubNavActivePill.Opacity = 1;
+            SubNavActivePill.Visibility = Visibility.Collapsed;
+            _subNavPillPlaced = false;
+            return;
+        }
 
-            if (slideX != 0)
-            {
-                var slideEase = new QuarticEase { EasingMode = EasingMode.EaseOut };
-                tt.BeginAnimation(
-                    TranslateTransform.XProperty,
-                    new DoubleAnimation(slideX, 0, TimeSpan.FromMilliseconds(220)) { EasingFunction = slideEase },
-                    HandoffBehavior.SnapshotAndReplace);
-            }
+        double targetY = active.TranslatePoint(new Point(0, 0), HubSubNavHost).Y;
+        double targetHeight = active.ActualHeight;
+        if (Math.Abs(SubNavActivePill.Height - targetHeight) > 0.5)
+            SubNavActivePill.Height = targetHeight;
 
-            var fadeEase = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var fadeDur = TimeSpan.FromMilliseconds(slideX != 0 ? 200 : 180);
-            var opacityAnim = new DoubleAnimation(0, 1, fadeDur) { EasingFunction = fadeEase };
-            opacityAnim.Completed += (_, _) =>
-            {
-                if (gen == _pageTransitionGen)
-                    ResetPageTransition(page);
-            };
-            page.BeginAnimation(
-                OpacityProperty,
-                opacityAnim,
-                HandoffBehavior.SnapshotAndReplace);
-        });
+        bool shouldAnimate = animate && _subNavPillPlaced && NavAnimationsEnabled;
+        SubNavActivePill.Visibility = Visibility.Visible;
+
+        if (!shouldAnimate)
+        {
+            SubNavActivePillTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+            SubNavActivePill.BeginAnimation(OpacityProperty, null);
+            SubNavActivePillTranslate.Y = targetY;
+            SubNavActivePill.Opacity = 1;
+            _subNavPillPlaced = true;
+            return;
+        }
+
+        double fromY = SubNavActivePillTranslate.Y;
+        if (Math.Abs(fromY - targetY) < 0.5)
+            return;
+
+        var slideDuration = TimeSpan.FromMilliseconds(240);
+        var slideEase = new QuarticEase { EasingMode = EasingMode.EaseOut };
+        SubNavActivePillTranslate.BeginAnimation(
+            TranslateTransform.YProperty,
+            new DoubleAnimation(fromY, targetY, slideDuration) { EasingFunction = slideEase },
+            HandoffBehavior.SnapshotAndReplace);
+
+        var fade = new DoubleAnimationUsingKeyFrames();
+        fade.KeyFrames.Add(new DiscreteDoubleKeyFrame(SubNavActivePill.Opacity, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        fade.KeyFrames.Add(new EasingDoubleKeyFrame(0.45, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(75)), new QuadraticEase { EasingMode = EasingMode.EaseOut }));
+        fade.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(slideDuration), new CubicEase { EasingMode = EasingMode.EaseOut }));
+        SubNavActivePill.BeginAnimation(OpacityProperty, fade, HandoffBehavior.SnapshotAndReplace);
     }
 
     /// <summary>Status string for --shot logs.</summary>

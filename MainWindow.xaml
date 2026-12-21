@@ -198,7 +198,17 @@
                 <Border x:Name="HubSubNav" Grid.Column="0" Width="220" Background="{StaticResource Side}"
                         BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Padding="14,20,14,20"
                         Visibility="Collapsed" SnapsToDevicePixels="True">
-                    <StackPanel x:Name="HubSubNavList"/>
+                    <Grid x:Name="HubSubNavHost">
+                        <Border x:Name="SubNavActivePill" Background="{StaticResource AccentSoft}"
+                                CornerRadius="6" Height="36"
+                                HorizontalAlignment="Stretch" VerticalAlignment="Top"
+                                IsHitTestVisible="False" Visibility="Collapsed" SnapsToDevicePixels="True">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="SubNavActivePillTranslate"/>
+                            </Border.RenderTransform>
+                        </Border>
+                        <StackPanel x:Name="HubSubNavList"/>
+                    </Grid>
                 </Border>
 
                 <Grid x:Name="PageHost" Grid.Column="1">
@@ -246,20 +256,6 @@
                                                Text="Советов нет · нажмите «Проверить», чтобы оценить систему."/>
                                 </StackPanel>
                             </DockPanel>
-                            <Border x:Name="HomeScanBeam" IsHitTestVisible="False" Visibility="Collapsed"
-                                    Width="160" HorizontalAlignment="Left" VerticalAlignment="Stretch"
-                                    Opacity="0" Panel.ZIndex="1">
-                                <Border.RenderTransform>
-                                    <TranslateTransform x:Name="HomeScanBeamTx" X="-180"/>
-                                </Border.RenderTransform>
-                            </Border>
-                            <Border x:Name="HomeScanLine" IsHitTestVisible="False" Visibility="Collapsed"
-                                    Height="2" Width="160" HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                                    Opacity="0" Panel.ZIndex="2" CornerRadius="1">
-                                <Border.RenderTransform>
-                                    <TranslateTransform x:Name="HomeScanLineTx" X="-180"/>
-                                </Border.RenderTransform>
-                            </Border>
                         </Grid>
 
                         <Border Style="{StaticResource Divider}" Margin="0,0,0,20"/>

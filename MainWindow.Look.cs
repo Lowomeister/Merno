@@ -66,8 +66,14 @@ public partial class MainWindow
         BtnLookRestart.Click += (_, _) => RestartMerno();
     }
 
-    private static readonly Brush[] SnowFadeBrushes = CreateFadeBrushes(240, 250, 255);
-    private static readonly Brush[] SnowGlowBrushes = CreateFadeBrushes(185, 228, 255, maxAlpha: 96);
+    private static readonly Brush[] SnowFadeBrushes = CreateFadeBrushes(240, 250, 255, maxAlpha: 228);
+    private static readonly Brush[] SnowGlowBrushes = CreateFadeBrushes(175, 224, 255, maxAlpha: 84);
+    private static readonly Pen[] SnowCrystalPens = CreateFadePens(232, 246, 255, maxAlpha: 196, thickness: 0.95);
+    private static readonly Pen FrostRimePen = CreateFrostRimePen();
+    private static readonly Brush FrostCornerLeftBrush = CreateFrostCornerBrush(new Point(0, 0));
+    private static readonly Brush FrostCornerRightBrush = CreateFrostCornerBrush(new Point(1, 0));
+    private static readonly DrawingImage CrystalSprite = CreateCrystalSprite();
+    private static readonly DrawingImage FluffySprite = CreateFluffySprite();
 
     private static Brush[] CreateFadeBrushes(byte r, byte g, byte b, byte maxAlpha = 224)
     {
@@ -82,18 +88,149 @@ public partial class MainWindow
         return arr;
     }
 
+    private static Pen[] CreateFadePens(byte r, byte g, byte b, byte maxAlpha, double thickness)
+    {
+        var arr = new Pen[8];
+        for (int i = 0; i < arr.Length; i++)
+        {
+            byte a = (byte)(14 + (maxAlpha - 14) * i / (arr.Length - 1));
+            var br = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            br.Freeze();
+            var pen = new Pen(br, thickness)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round
+            };
+            pen.Freeze();
+            arr[i] = pen;
+        }
+        return arr;
+    }
+
+    private static Pen CreateFrostRimePen()
+    {
+        var br = new SolidColorBrush(Color.FromArgb(26, 214, 238, 255));
+        br.Freeze();
+        var pen = new Pen(br, 1.1)
+        {
+            StartLineCap = PenLineCap.Round,
+            EndLineCap = PenLineCap.Round
+        };
+        pen.Freeze();
+        return pen;
+    }
+
+    private static Brush CreateFrostCornerBrush(Point origin)
+    {
+        var grad = new RadialGradientBrush
+        {
+            Center = origin,
+            GradientOrigin = origin,
+            RadiusX = 1.0,
+            RadiusY = 1.0
+        };
+        grad.GradientStops.Add(new GradientStop(Color.FromArgb(34, 198, 232, 255), 0.0));
+        grad.GradientStops.Add(new GradientStop(Color.FromArgb(14, 174, 218, 248), 0.45));
+        grad.GradientStops.Add(new GradientStop(Color.FromArgb(0, 174, 218, 248), 1.0));
+        grad.Freeze();
+        return grad;
+    }
+
+    private static DrawingImage CreateFluffySprite()
+    {
+        var group = new DrawingGroup();
+        using (var dc = group.Open())
+        {
+            dc.DrawEllipse(SnowGlowBrushes[4], null, new Point(0, 0), 2.15, 2.15);
+            dc.DrawEllipse(SnowFadeBrushes[6], null, new Point(0, 0), 1.0, 1.0);
+        }
+        group.Freeze();
+        var img = new DrawingImage(group);
+        img.Freeze();
+        return img;
+    }
+
+    private static DrawingImage CreateCrystalSprite()
+    {
+        var group = new DrawingGroup();
+        using (var dc = group.Open())
+        {
+            dc.DrawEllipse(SnowGlowBrushes[4], null, new Point(0, 0), 9.5, 9.5);
+            DrawCrystal(dc, SnowCrystalPens[6], new Point(0, 0), 5.6, 0, withBranches: true);
+        }
+        group.Freeze();
+        var img = new DrawingImage(group);
+        img.Freeze();
+        return img;
+    }
+
+    private static void DrawCrystal(DrawingContext dc, Pen pen, Point center, double r, double angle, bool withBranches)
+    {
+        for (int arm = 0; arm < 3; arm++)
+        {
+            double a = angle + arm * (Math.PI / 3.0);
+            double dx = Math.Cos(a) * r;
+            double dy = Math.Sin(a) * r;
+            dc.DrawLine(pen, new Point(center.X - dx, center.Y - dy), new Point(center.X + dx, center.Y + dy));
+
+            if (withBranches)
+            {
+                double bx = Math.Cos(a) * r * 0.58;
+                double by = Math.Sin(a) * r * 0.58;
+                double bl = r * 0.30;
+                double a1 = a + 0.65;
+                double a2 = a - 0.65;
+                double s1x = Math.Cos(a1) * bl;
+                double s1y = Math.Sin(a1) * bl;
+                double s2x = Math.Cos(a2) * bl;
+                double s2y = Math.Sin(a2) * bl;
+
+                dc.DrawLine(pen, new Point(center.X + bx, center.Y + by), new Point(center.X + bx + s1x, center.Y + by + s1y));
+                dc.DrawLine(pen, new Point(center.X + bx, center.Y + by), new Point(center.X + bx + s2x, center.Y + by + s2y));
+                dc.DrawLine(pen, new Point(center.X - bx, center.Y - by), new Point(center.X - bx - s1x, center.Y - by - s1y));
+                dc.DrawLine(pen, new Point(center.X - bx, center.Y - by), new Point(center.X - bx - s2x, center.Y - by - s2y));
+            }
+        }
+    }
+
+    private struct AppSnowFlake
+    {
+        public TranslateTransform Tx;
+        public RotateTransform? Rot;
+        public double XRatio;
+        public double Y;
+        public double SpeedY;
+        public double DriftPhase;
+        public double DriftFreq;
+        public double DriftAmp;
+        public double SpinSpeed;
+        public double WindFactor;
+    }
+
     private System.Windows.Threading.DispatcherTimer? _appSnowTimer;
     private long _appSnowLastTs;
+    private double _appSnowWindTime;
+    private int _appSnowRespawnSeed = 17;
     private int _appSnowBurstSeed;
+    private FrostCornerOverlay? _frostCornerOverlay;
     private SnowBurstOverlay? _snowBurstOverlay;
-    private readonly List<(System.Windows.Shapes.Ellipse Flake, TranslateTransform Tx, double XRatio, double Y, double SpeedY, double DriftPhase, double DriftAmp)> _appSnow = new();
+    private readonly List<AppSnowFlake> _appSnow = new(44);
     private bool _appSnowClickHooked;
+
+    private static double SnowHash01(int seed)
+    {
+        uint h = (uint)(seed * 73856093 ^ 0x9E3779B9);
+        h ^= h >> 13;
+        h *= 1274126177u;
+        return (h & 0xFFFF) / 65535.0;
+    }
 
     private void InitAppSnow()
     {
         if (AppSnowLayer == null) return;
         StopAppSnowRendering();
         _appSnow.Clear();
+        _frostCornerOverlay = null;
         _snowBurstOverlay = null;
         AppSnowLayer.Children.Clear();
 
@@ -102,6 +239,7 @@ public partial class MainWindow
             _appSnowClickHooked = true;
             AddHandler(PreviewMouseLeftButtonDownEvent, new System.Windows.Input.MouseButtonEventHandler(OnWindowMouseDownSnowBurst), handledEventsToo: true);
             EventManager.RegisterClassHandler(typeof(Button), FrameworkElement.LoadedEvent, new RoutedEventHandler(OnButtonLoadedSnowCap));
+            AppSnowLayer.SizeChanged += OnAppSnowLayerSizeChanged;
             Closed += (_, _) => StopAppSnowRendering();
         }
 
@@ -112,36 +250,167 @@ public partial class MainWindow
         }
 
         AppSnowLayer.Visibility = Visibility.Visible;
+        double initW = Math.Max(0, AppSnowLayer.ActualWidth);
+        double initH = Math.Max(0, AppSnowLayer.ActualHeight);
 
-        for (int i = 0; i < 24; i++)
+        // Static cached frost corners — rendered once (never redrawn on tick)
+        _frostCornerOverlay = new FrostCornerOverlay
         {
-            double sz = 2.2 + (i % 4) * 0.7;
-            var tx = new TranslateTransform(0, -10);
-            var el = new System.Windows.Shapes.Ellipse
+            Width = initW,
+            Height = initH
+        };
+        AppSnowLayer.Children.Add(_frostCornerOverlay);
+
+        // 3-layer retained snowfall: 18 far + 16 mid + 10 near (6 fluffy + 4 crystals) = 44 flakes
+        // Moves via TranslateTransform/RotateTransform only — zero OnRender/InvalidateVisual per frame
+        for (int i = 0; i < 44; i++)
+        {
+            double r1 = SnowHash01(i * 17 + 3);
+            double r2 = SnowHash01(i * 31 + 11);
+            double r3 = SnowHash01(i * 53 + 29);
+
+            var tx = new TranslateTransform(0, -16);
+            RotateTransform? rot = null;
+            FrameworkElement el;
+            double speedY, driftFreq, driftAmp, windFactor, spinSpeed = 0;
+
+            if (i < 18)
             {
-                Width = sz,
-                Height = sz,
-                Fill = SnowFadeBrushes[6],
-                Opacity = 0.28 + (i % 5) * 0.08,
-                RenderTransform = tx
-            };
-            double xRatio = ((i * 73 + 19) % 100) / 100.0;
-            double y = (i * 47) % 700;
-            double speedY = 28.0 + (i % 5) * 9.0;
+                double sz = 1.9 + r3 * 1.0;
+                el = new System.Windows.Shapes.Ellipse
+                {
+                    Width = sz,
+                    Height = sz,
+                    Fill = SnowFadeBrushes[(r1 > 0.55) ? 2 : 1],
+                    RenderTransform = tx,
+                    IsHitTestVisible = false
+                };
+                speedY = 14.0 + r2 * 8.0;
+                driftFreq = 0.65 + r1 * 0.35;
+                driftAmp = 4.0 + r3 * 5.0;
+                windFactor = 0.25;
+            }
+            else if (i < 34)
+            {
+                bool glow = (i % 2 == 0);
+                double sz = glow ? (6.4 + r3 * 2.2) : (2.9 + r3 * 1.4);
+                el = glow
+                    ? new Image
+                    {
+                        Width = sz,
+                        Height = sz,
+                        Source = FluffySprite,
+                        Opacity = 0.62 + r2 * 0.22,
+                        RenderTransform = tx,
+                        IsHitTestVisible = false
+                    }
+                    : new System.Windows.Shapes.Ellipse
+                    {
+                        Width = sz,
+                        Height = sz,
+                        Fill = SnowFadeBrushes[(r2 > 0.45) ? 4 : 3],
+                        RenderTransform = tx,
+                        IsHitTestVisible = false
+                    };
+                speedY = 26.0 + r2 * 12.0;
+                driftFreq = 0.9 + r1 * 0.4;
+                driftAmp = 7.0 + r3 * 8.0;
+                windFactor = 0.6;
+            }
+            else
+            {
+                bool crystal = (i >= 40);
+                if (crystal)
+                {
+                    double sz = 14.0 + r3 * 4.5;
+                    rot = new RotateTransform(r2 * 360.0);
+                    var grp = new TransformGroup();
+                    grp.Children.Add(rot);
+                    grp.Children.Add(tx);
+                    el = new Image
+                    {
+                        Width = sz,
+                        Height = sz,
+                        Source = CrystalSprite,
+                        Opacity = 0.72 + r1 * 0.22,
+                        RenderTransformOrigin = new Point(0.5, 0.5),
+                        RenderTransform = grp,
+                        IsHitTestVisible = false
+                    };
+                    speedY = 32.0 + r2 * 14.0;
+                    driftFreq = 0.75 + r1 * 0.35;
+                    driftAmp = 10.0 + r3 * 9.0;
+                    windFactor = 0.85;
+                    spinSpeed = (i % 2 == 0 ? 1.0 : -1.0) * (18.0 + r1 * 20.0);
+                }
+                else
+                {
+                    double sz = 9.5 + r3 * 3.5;
+                    el = new Image
+                    {
+                        Width = sz,
+                        Height = sz,
+                        Source = FluffySprite,
+                        Opacity = 0.78 + r1 * 0.18,
+                        RenderTransform = tx,
+                        IsHitTestVisible = false
+                    };
+                    speedY = 40.0 + r2 * 16.0;
+                    driftFreq = 1.05 + r1 * 0.45;
+                    driftAmp = 11.0 + r3 * 10.0;
+                    windFactor = 1.0;
+                }
+            }
+
             AppSnowLayer.Children.Add(el);
-            _appSnow.Add((el, tx, xRatio, y, speedY, i * 0.9, 8.0 + (i % 3) * 5.0));
+            _appSnow.Add(new AppSnowFlake
+            {
+                Tx = tx,
+                Rot = rot,
+                XRatio = r1,
+                Y = -20.0 + r2 * Math.Max(700.0, initH),
+                SpeedY = speedY,
+                DriftPhase = r3 * Math.PI * 2.0,
+                DriftFreq = driftFreq,
+                DriftAmp = driftAmp,
+                SpinSpeed = spinSpeed,
+                WindFactor = windFactor
+            });
         }
 
-        _snowBurstOverlay = new SnowBurstOverlay();
+        // Click burst overlay — idle zero-cost when no particles are active
+        _snowBurstOverlay = new SnowBurstOverlay
+        {
+            Width = initW,
+            Height = initH
+        };
         AppSnowLayer.Children.Add(_snowBurstOverlay);
 
         _appSnowLastTs = System.Diagnostics.Stopwatch.GetTimestamp();
-        _appSnowTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
+        // Background priority (below Input) so mouse/keyboard stay instantly responsive
+        _appSnowTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background)
         {
-            Interval = TimeSpan.FromMilliseconds(24) // ~42 FPS без нагрузки на UI-поток
+            Interval = TimeSpan.FromMilliseconds(33) // ~30 FPS, плавно и без нагрузки на UI
         };
         _appSnowTimer.Tick += OnAppSnowTick;
         _appSnowTimer.Start();
+    }
+
+    private void OnAppSnowLayerSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double w = Math.Max(0, e.NewSize.Width);
+        double h = Math.Max(0, e.NewSize.Height);
+        if (_frostCornerOverlay != null)
+        {
+            _frostCornerOverlay.Width = w;
+            _frostCornerOverlay.Height = h;
+            _frostCornerOverlay.InvalidateVisual();
+        }
+        if (_snowBurstOverlay != null)
+        {
+            _snowBurstOverlay.Width = w;
+            _snowBurstOverlay.Height = h;
+        }
     }
 
     private void StopAppSnowRendering()
@@ -152,7 +421,8 @@ public partial class MainWindow
 
     private void OnAppSnowTick(object? sender, EventArgs e)
     {
-        if (WindowState == WindowState.Minimized || AppSnowLayer == null || AppSnowLayer.ActualWidth <= 0 || AppSnowLayer.ActualHeight <= 0) return;
+        if (WindowState == WindowState.Minimized || AppSnowLayer == null ||
+            AppSnowLayer.ActualWidth <= 0 || AppSnowLayer.ActualHeight <= 0) return;
 
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         double dt = Math.Min(0.05, (now - _appSnowLastTs) / (double)System.Diagnostics.Stopwatch.Frequency);
@@ -161,18 +431,35 @@ public partial class MainWindow
 
         double w = AppSnowLayer.ActualWidth;
         double h = AppSnowLayer.ActualHeight;
+        double invW = 1.0 / w;
+
+        _appSnowWindTime += dt;
+        double wind = Math.Sin(_appSnowWindTime * 0.33) * 14.0 + Math.Sin(_appSnowWindTime * 0.87 + 1.4) * 6.5;
+
         for (int i = 0; i < _appSnow.Count; i++)
         {
             var f = _appSnow[i];
             f.Y += f.SpeedY * dt;
-            f.DriftPhase += dt * 1.4;
-            if (f.Y > h + 6) f.Y = -6;
+            f.DriftPhase += dt * f.DriftFreq;
+            f.XRatio += wind * f.WindFactor * dt * invW;
+            if (f.XRatio > 1.04) f.XRatio -= 1.08;
+            else if (f.XRatio < -0.04) f.XRatio += 1.08;
+
+            if (f.Y > h + 16.0)
+            {
+                f.Y = -16.0;
+                f.XRatio = SnowHash01(++_appSnowRespawnSeed + i * 13);
+            }
+
             f.Tx.X = f.XRatio * w + Math.Sin(f.DriftPhase) * f.DriftAmp;
             f.Tx.Y = f.Y;
+            if (f.Rot != null)
+                f.Rot.Angle = (f.Rot.Angle + f.SpinSpeed * dt) % 360.0;
+
             _appSnow[i] = f;
         }
 
-        _snowBurstOverlay?.Step(dt);
+        _snowBurstOverlay?.Step(dt, wind);
     }
 
     private void OnWindowMouseDownSnowBurst(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -185,16 +472,73 @@ public partial class MainWindow
         _snowBurstOverlay.Spawn(origin.X, origin.Y, ++_appSnowBurstSeed);
     }
 
+    private sealed class FrostCornerOverlay : FrameworkElement
+    {
+        private double _cachedW;
+        private double _cachedH;
+        private StreamGeometry? _leftGeom;
+        private StreamGeometry? _rightGeom;
+
+        public FrostCornerOverlay()
+        {
+            IsHitTestVisible = false;
+            CacheMode = new BitmapCache();
+        }
+
+        private static StreamGeometry BuildCornerFrost(double originX, double dirX, double fw, double fh)
+        {
+            var g = new StreamGeometry();
+            using (var ctx = g.Open())
+            {
+                AddTendril(ctx, originX, 0, originX + dirX * fw * 0.50, fh * 0.16, originX + dirX * fw * 0.22, fh * 0.04);
+                AddTendril(ctx, originX + dirX * fw * 0.18, fh * 0.06, originX + dirX * fw * 0.29, fh * 0.22, originX + dirX * fw * 0.21, fh * 0.15);
+                AddTendril(ctx, originX, 0, originX + dirX * fw * 0.24, fh * 0.42, originX + dirX * fw * 0.08, fh * 0.22);
+                AddTendril(ctx, originX + dirX * fw * 0.09, fh * 0.20, originX + dirX * fw * 0.21, fh * 0.31, originX + dirX * fw * 0.14, fh * 0.27);
+                AddTendril(ctx, originX, fh * 0.12, originX + dirX * fw * 0.12, fh * 0.52, originX + dirX * fw * 0.03, fh * 0.34);
+            }
+            g.Freeze();
+            return g;
+        }
+
+        private static void AddTendril(StreamGeometryContext ctx, double x0, double y0, double x1, double y1, double cx, double cy)
+        {
+            ctx.BeginFigure(new Point(x0, y0), false, false);
+            ctx.QuadraticBezierTo(new Point(cx, cy), new Point(x1, y1), true, false);
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            double w = RenderSize.Width;
+            double h = RenderSize.Height;
+            if (w <= 0 || h <= 0) return;
+
+            double fw = Math.Min(340.0, w * 0.40);
+            double fh = Math.Min(195.0, h * 0.32);
+            if (_leftGeom == null || Math.Abs(_cachedW - w) > 1.0 || Math.Abs(_cachedH - h) > 1.0)
+            {
+                _cachedW = w;
+                _cachedH = h;
+                _leftGeom = BuildCornerFrost(0, 1, fw, fh);
+                _rightGeom = BuildCornerFrost(w, -1, fw, fh);
+            }
+
+            dc.DrawRectangle(FrostCornerLeftBrush, null, new Rect(0, 0, fw, fh));
+            dc.DrawRectangle(FrostCornerRightBrush, null, new Rect(w - fw, 0, fw, fh));
+            if (_leftGeom != null) dc.DrawGeometry(null, FrostRimePen, _leftGeom);
+            if (_rightGeom != null) dc.DrawGeometry(null, FrostRimePen, _rightGeom);
+        }
+    }
+
     private sealed class SnowBurstOverlay : FrameworkElement
     {
         private struct Particle
         {
             public bool Active;
-            public bool Fluffy;
-            public double X, Y, Vx, Vy, Size, Age, Life, Phase;
+            public byte Kind; // 0 = dust, 1 = fluffy glow, 2 = mini crystal
+            public double X, Y, Vx, Vy, Size, Age, Life, Phase, Angle, Spin;
         }
 
-        private readonly Particle[] _pool = new Particle[72];
+        private readonly Particle[] _pool = new Particle[48];
         private int _cursor;
         private bool _hasActive;
 
@@ -206,59 +550,62 @@ public partial class MainWindow
         public void Spawn(double x, double y, int seed)
         {
             _hasActive = true;
-            const int count = 12;
+            const int count = 10;
             double baseAngle = (seed * 0.73) % (Math.PI * 2.0);
             for (int i = 0; i < count; i++)
             {
-                // Deterministic pseudo-random per flake (zero allocations)
                 uint h = (uint)(seed * 73856093 ^ i * 19349663 ^ 0x9E3779B9);
                 h ^= h >> 13;
                 h *= 1274126177u;
                 double r1 = (h & 0xFFFF) / 65535.0;
                 double r2 = ((h >> 16) & 0xFFFF) / 65535.0;
 
-                double angle = baseAngle + (i * (Math.PI * 2.0 / count)) + (r1 - 0.5) * 0.42;
-                double speed = 28.0 + r2 * 52.0;
-                double spawnRadius = 1.5 + r1 * 4.5;
-                bool fluffy = (i % 3 == 0);
+                double angle = baseAngle + (i * (Math.PI * 2.0 / count)) + (r1 - 0.5) * 0.46;
+                double speed = 22.0 + r2 * 40.0;
+                double spawnRadius = 1.5 + r1 * 4.0;
+                byte kind = (byte)(i % 4 == 0 ? 2 : (i % 3 == 0 ? 1 : 0));
 
                 _pool[_cursor] = new Particle
                 {
                     Active = true,
-                    Fluffy = fluffy,
+                    Kind = kind,
                     X = x + Math.Cos(angle) * spawnRadius,
                     Y = y + Math.Sin(angle) * spawnRadius,
                     Vx = Math.Cos(angle) * speed,
-                    Vy = Math.Sin(angle) * speed - (18.0 + r1 * 22.0),
-                    Size = fluffy ? (2.1 + r2 * 1.1) : (1.2 + r2 * 0.9),
+                    Vy = Math.Sin(angle) * speed - (15.0 + r1 * 18.0),
+                    Size = kind == 2 ? (3.0 + r2 * 1.2) : (kind == 1 ? (2.0 + r2 * 0.9) : (1.1 + r2 * 0.7)),
                     Age = 0,
-                    Life = 0.46 + r1 * 0.34,
-                    Phase = r2 * Math.PI * 2.0
+                    Life = (kind == 2 ? 0.62 : 0.48) + r1 * 0.30,
+                    Phase = r2 * Math.PI * 2.0,
+                    Angle = r1 * Math.PI * 2.0,
+                    Spin = (i % 2 == 0 ? 1.0 : -1.0) * (1.2 + r2 * 1.4)
                 };
                 _cursor = (_cursor + 1) % _pool.Length;
             }
             InvalidateVisual();
         }
 
-        public void Step(double dt)
+        public void Step(double dt, double wind)
         {
             if (!_hasActive) return;
             bool any = false;
-            double drag = Math.Max(0.0, 1.0 - 2.3 * dt);
+            double drag = Math.Max(0.0, 1.0 - 2.6 * dt);
             for (int i = 0; i < _pool.Length; i++)
             {
-                if (!_pool[i].Active) continue;
-                _pool[i].Age += dt;
-                if (_pool[i].Age >= _pool[i].Life)
+                ref var p = ref _pool[i];
+                if (!p.Active) continue;
+                p.Age += dt;
+                if (p.Age >= p.Life)
                 {
-                    _pool[i].Active = false;
+                    p.Active = false;
                     continue;
                 }
                 any = true;
-                _pool[i].Vx *= drag;
-                _pool[i].Vy = Math.Min(85.0, _pool[i].Vy + 115.0 * dt);
-                _pool[i].X += (_pool[i].Vx + Math.Sin(_pool[i].Age * 8.5 + _pool[i].Phase) * 14.0) * dt;
-                _pool[i].Y += _pool[i].Vy * dt;
+                p.Vx *= drag;
+                p.Vy = Math.Min(72.0, p.Vy + (p.Kind == 2 ? 78.0 : 102.0) * dt);
+                p.X += (p.Vx + wind * 0.25 + Math.Sin(p.Age * 7.2 + p.Phase) * 11.0) * dt;
+                p.Y += p.Vy * dt;
+                if (p.Kind == 2) p.Angle += p.Spin * dt;
             }
             _hasActive = any;
             InvalidateVisual();
@@ -269,16 +616,25 @@ public partial class MainWindow
             if (!_hasActive) return;
             for (int i = 0; i < _pool.Length; i++)
             {
-                var p = _pool[i];
+                ref readonly var p = ref _pool[i];
                 if (!p.Active) continue;
                 double progress = p.Age / p.Life;
                 double fade = 1.0 - progress * progress;
                 int level = Math.Clamp((int)(fade * 7.99), 0, 7);
-                double r = p.Size * (1.0 - progress * 0.25);
+                double r = p.Size * (1.0 - progress * 0.28);
                 var pt = new Point(p.X, p.Y);
-                if (p.Fluffy)
-                    dc.DrawEllipse(SnowGlowBrushes[level], null, pt, r * 1.9, r * 1.9);
-                dc.DrawEllipse(SnowFadeBrushes[level], null, pt, r, r);
+
+                if (p.Kind == 2)
+                {
+                    dc.DrawEllipse(SnowGlowBrushes[Math.Max(0, level - 2)], null, pt, r * 1.55, r * 1.55);
+                    DrawCrystal(dc, SnowCrystalPens[level], pt, r, p.Angle, withBranches: false);
+                }
+                else
+                {
+                    if (p.Kind == 1)
+                        dc.DrawEllipse(SnowGlowBrushes[level], null, pt, r * 1.9, r * 1.9);
+                    dc.DrawEllipse(SnowFadeBrushes[level], null, pt, r, r);
+                }
             }
         }
     }
@@ -827,7 +1183,7 @@ public partial class MainWindow
     private void ChooseTheme(string id)
     {
         if (id == ActiveTheme.Id) { SetStatus("Это текущая тема"); return; }
-        if (_busy) { SetStatus("Подождите, Merno ещё занят. Сменить тему можно после завершения текущего действия"); return; }
+        if (_busy || _externalJobActive) { EnqueueOrRun($"Смена темы: {Theme.Get(id).Name}", () => { ChooseTheme(id); return Task.CompletedTask; }, "look:theme"); return; }
         // смена темы пересоздаёт окно: новое не знало бы о фоновой установке и не показало бы её ход
         if (BlockedByWinInstall("Смените тему")) return;
         _settings.Theme = id;
@@ -877,7 +1233,7 @@ public partial class MainWindow
     /// <summary>Перезапуск Merno: новая копия дождётся, пока закроется эта (Program.cs, --restart &lt;pid&gt;).</summary>
     private void RestartMerno()
     {
-        if (_busy) { SetStatus("Подождите, Merno ещё занят"); return; }
+        if (HasPendingOrActiveTasks) { SetStatus("Сначала дождитесь завершения текущих и отложенных задач"); return; }
         if (BlockedByWinInstall("Перезапустите Merno")) return;
         try
         {

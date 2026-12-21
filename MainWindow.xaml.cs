@@ -250,17 +250,16 @@ public partial class MainWindow : Window
         {
             _settings.SmoothAnimations = true;
             _settings.Save();
-            if (_homeScanning) StartHomeScanBeam();
         };
         SetSmoothAnimations.Unchecked += (_, _) =>
         {
             _settings.SmoothAnimations = false;
             _settings.Save();
-            StopHomeScanBeam(keepFlag: true);
             CancelHomeAdviceAnimations();
             StopCleanAnimations();
             CancelAllMenuPreviewRowTimers();
             UpdateHubIndicator(animate: false);
+            UpdateSubNavIndicator(animate: false);
         };
         SetAdvanced.Checked += (_, _) =>
         {
@@ -569,6 +568,14 @@ public partial class MainWindow : Window
         bool keepPending = _pendingReminder;   // напоминание «осталось доделать» переживает переход в другой раздел
         ClearHint();   // подсказка «где исправить» живёт до перехода в другой раздел
         if (keepPending && page != PageHome) ShowPendingHint(_pendingLead);
+        // плавная смена: раздел проявляется и чуть выезжает — справа, если идём вниз по меню, слева — если вверх
+        if (from >= 0 && from != to && ShotDir == null && _settings.SmoothAnimations)
+        {
+            if (page.RenderTransform is not TranslateTransform tt) page.RenderTransform = tt = new TranslateTransform();
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            tt.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(to > from ? 20 : -20, 0, TimeSpan.FromMilliseconds(250)) { EasingFunction = ease }, HandoffBehavior.SnapshotAndReplace);
+            page.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease }, HandoffBehavior.SnapshotAndReplace);
+        }
         // «Откат» и «Журнал» — часть «Настроек»: подсвечиваем их в меню
         if ((page == PageRollback || page == PageLog) && NavSettings.IsChecked != true)
         { _navSync = true; try { NavSettings.IsChecked = true; } finally { _navSync = false; } }
@@ -601,8 +608,6 @@ public partial class MainWindow : Window
         if (page == PageHome) Fire(RefreshPendingAsync, "Что осталось сделать");
         if (page == PageStartup && (_ready || !_startupBuilt)) { _startupBuilt = true; BuildStartup(); }
         SyncHubState(page);
-        if (from >= 0 && from != to)
-            PlayPageTransition(page, pages[from]);
     }
 
     private const int LogKeep = 1500;

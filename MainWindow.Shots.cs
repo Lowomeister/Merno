@@ -120,14 +120,14 @@ public partial class MainWindow
     private async Task SaveShotAsync(string dir, string name, int w, int h)
     {
         var root = (FrameworkElement)Content;
-        if (_animatingPage != null) ResetPageTransition(_animatingPage);
         UpdateHubIndicator(animate: false);
+        UpdateSubNavIndicator(animate: false);
         root.Measure(new Size(w, h));
         root.Arrange(new Rect(0, 0, w, h));
         root.UpdateLayout();
         await Task.Delay(300);
-        if (_animatingPage != null) ResetPageTransition(_animatingPage);
         UpdateHubIndicator(animate: false);
+        UpdateSubNavIndicator(animate: false);
         root.Measure(new Size(w, h));
         root.Arrange(new Rect(0, 0, w, h));
         var dv = new DrawingVisual();

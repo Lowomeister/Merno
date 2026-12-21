@@ -55,18 +55,8 @@ public partial class MainWindow
         };
 
         // Keep HubSubNav active item synced when switching internal Drivers / Windows Update tabs
-        DrvTabDrv.Checked += (_, _) =>
-        {
-            if (PageDrivers.Visibility != Visibility.Visible) return;
-            SyncHubState(PageDrivers);
-            PlayPageTransition(PageDrivers);
-        };
-        DrvTabWin.Checked += (_, _) =>
-        {
-            if (PageDrivers.Visibility != Visibility.Visible) return;
-            SyncHubState(PageDrivers);
-            PlayPageTransition(PageDrivers);
-        };
+        DrvTabDrv.Checked += (_, _) => { if (PageDrivers.Visibility == Visibility.Visible) SyncHubState(PageDrivers); };
+        DrvTabWin.Checked += (_, _) => { if (PageDrivers.Visibility == Visibility.Visible) SyncHubState(PageDrivers); };
 
         SyncHubState(PageHome);
     }
@@ -164,6 +154,7 @@ public partial class MainWindow
         if (isOverview || isDisk || (!isApps && !isSystem && !isTools))
         {
             HubSubNav.Visibility = Visibility.Collapsed;
+            ResetSubNavIndicator();
             return;
         }
 
@@ -174,6 +165,7 @@ public partial class MainWindow
             foreach (var (checkActive, btn) in _subNavButtons)
                 btn.IsChecked = checkActive(page);
             if (isApps) ApplyHubUpdatesBadge();
+            QueueSubNavIndicatorUpdate(animate: _subNavPillPlaced);
             return;
         }
 
@@ -181,6 +173,7 @@ public partial class MainWindow
         _builtSubNavAdvanced = _settings.Advanced;
         _subNavButtons.Clear();
         HubSubNavList.Children.Clear();
+        ResetSubNavIndicator();
         _hubUpdatesBadge = null;
         _hubUpdatesBadgeText = null;
 
@@ -225,6 +218,8 @@ public partial class MainWindow
             AddSubNavItem("Откат изменений", p => p == PageRollback, page, () => ShowPage(PageRollback));
             AddSubNavItem("Журнал", p => p == PageLog, page, () => ShowPage(PageLog));
         }
+
+        QueueSubNavIndicatorUpdate(animate: false);
     }
 
     private void AddSubNavItem(string label, Func<FrameworkElement, bool> isActive, FrameworkElement currentPage, Action onSelect, bool withUpdatesBadge = false)

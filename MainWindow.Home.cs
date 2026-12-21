@@ -12,7 +12,6 @@ namespace Merno;
 // Главная: проверка, оптимизация, советы, «О компьютере», последние действия
 public partial class MainWindow
 {
-    private bool _homeScanning;
     private bool _homeAnimHooked;
     private int _homeAdviceAnimGen;
     private readonly List<(string Key, DockPanel Row, Border? Divider)> _adviceRows = new();
@@ -26,92 +25,8 @@ public partial class MainWindow
         PageHome.IsVisibleChanged += (_, _) =>
         {
             if (!PageHome.IsVisible)
-            {
-                StopHomeScanBeam(keepFlag: true);
                 CancelHomeAdviceAnimations();
-            }
-            else if (_homeScanning)
-            {
-                StartHomeScanBeam();
-            }
         };
-    }
-
-    private void StartHomeScanBeam()
-    {
-        EnsureHomeAnimHooks();
-        StopHomeScanBeam(keepFlag: false);
-        _homeScanning = true;
-        if (!HomeAnimationsEnabled || HomeStatusHeader == null || HomeScanBeam == null || HomeScanLine == null || !PageHome.IsVisible)
-            return;
-
-        Color accent = B("Accent") is SolidColorBrush sb ? sb.Color : Color.FromRgb(0x4F, 0x8C, 0xF7);
-        Color transparent = Color.FromArgb(0, accent.R, accent.G, accent.B);
-        HomeScanBeam.Background = new LinearGradientBrush(
-            new GradientStopCollection
-            {
-                new(transparent, 0.0),
-                new(Color.FromArgb(34, accent.R, accent.G, accent.B), 0.5),
-                new(transparent, 1.0)
-            },
-            new Point(0, 0.5), new Point(1, 0.5));
-        HomeScanLine.Background = new LinearGradientBrush(
-            new GradientStopCollection
-            {
-                new(transparent, 0.0),
-                new(Color.FromArgb(165, accent.R, accent.G, accent.B), 0.5),
-                new(transparent, 1.0)
-            },
-            new Point(0, 0.5), new Point(1, 0.5));
-
-        const double beamW = 160;
-        double width = HomeStatusHeader.ActualWidth > 0 ? HomeStatusHeader.ActualWidth : 600;
-        HomeScanBeam.Width = beamW;
-        HomeScanLine.Width = beamW;
-        HomeScanBeam.Visibility = Visibility.Visible;
-        HomeScanLine.Visibility = Visibility.Visible;
-
-        var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        var sweep = new DoubleAnimation(-beamW, width + 20, TimeSpan.FromMilliseconds(1200))
-        {
-            RepeatBehavior = RepeatBehavior.Forever,
-            EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-        };
-
-        HomeScanBeam.BeginAnimation(OpacityProperty, fadeIn, HandoffBehavior.SnapshotAndReplace);
-        HomeScanLine.BeginAnimation(OpacityProperty, fadeIn, HandoffBehavior.SnapshotAndReplace);
-        HomeScanBeamTx.BeginAnimation(TranslateTransform.XProperty, sweep, HandoffBehavior.SnapshotAndReplace);
-        HomeScanLineTx.BeginAnimation(TranslateTransform.XProperty, sweep, HandoffBehavior.SnapshotAndReplace);
-    }
-
-    private void StopHomeScanBeam(bool keepFlag = false)
-    {
-        if (!keepFlag) _homeScanning = false;
-        if (HomeScanBeam != null)
-        {
-            HomeScanBeam.BeginAnimation(OpacityProperty, null);
-            HomeScanBeam.Opacity = 0;
-            HomeScanBeam.Visibility = Visibility.Collapsed;
-        }
-        if (HomeScanLine != null)
-        {
-            HomeScanLine.BeginAnimation(OpacityProperty, null);
-            HomeScanLine.Opacity = 0;
-            HomeScanLine.Visibility = Visibility.Collapsed;
-        }
-        if (HomeScanBeamTx != null)
-        {
-            HomeScanBeamTx.BeginAnimation(TranslateTransform.XProperty, null);
-            HomeScanBeamTx.X = -180;
-        }
-        if (HomeScanLineTx != null)
-        {
-            HomeScanLineTx.BeginAnimation(TranslateTransform.XProperty, null);
-            HomeScanLineTx.X = -180;
-        }
     }
 
     private void CancelHomeAdviceAnimations()
@@ -400,7 +315,7 @@ public partial class MainWindow
         List<StartupItem> startup = new();
         Dictionary<string, (bool ok, bool applied)>? checkedState = null;
         SysInfo? s = null;
-        StartHomeScanBeam();
+        BtnCheck.Content = "Проверяю…";
         try
         {
             if (!await Busy("Проверяю компьютер…", () =>
@@ -469,7 +384,7 @@ public partial class MainWindow
         }
         finally
         {
-            StopHomeScanBeam();
+            BtnCheck.Content = "Проверить";
         }
         if (s == null) { Warn("Не получилось проверить компьютер. Попробуйте ещё раз."); return; }
         _ctx.S = s;
