@@ -74,4 +74,38 @@ public class DriverListTests
     [InlineData("https://evil.example/driver.exe", false)]
     public void Проверка_доверенных_ссылок_драйверов(string url, bool expected) =>
         Assert.Equal(expected, Drivers.IsTrustedDriverUrl(url));
+
+    [Theory]
+    [InlineData(@"PCI\VEN_10DE&DEV_2684&SUBSYS_123410DE&REV_A1\4&1234&0&0008", "Display", "Microsoft Basic Display Adapter", true)]
+    [InlineData(@"PCI\VEN_1002&DEV_744C&SUBSYS_00001002&REV_C8\6&1234&0&00000008", "", "Video Controller (VGA Compatible)", true)]
+    [InlineData(@"PCI\VEN_10DE&DEV_2484&SUBSYS_00000000&REV_A1\4&1234&0&0008", "", "Видеоконтроллер (VGA-совместимый)", true)]
+    [InlineData(@"ROOT\BASICDISPLAY\0000", "Display", "Microsoft Basic Display Adapter", false)]
+    [InlineData(@"PCI\VEN_10DE&DEV_2684&SUBSYS_123410DE&REV_A1\4&1234&0&0008", "Display", "Parsec Virtual Display Adapter", false)]
+    [InlineData(@"PCI\VEN_10DE&DEV_22BA&SUBSYS_123410DE&REV_A1\4&1234&0&0009", "System", "High Definition Audio Controller", false)]
+    public void Определение_физической_видеокарты_после_DDU(string deviceId, string pnpClass, string name, bool expected) =>
+        Assert.Equal(expected, Drivers.IsPhysicalDisplayDevice(deviceId, pnpClass, name));
+
+    [Theory]
+    [InlineData("Microsoft Basic Display Adapter", "", true)]
+    [InlineData("Базовый видеоадаптер (Майкрософт)", "", true)]
+    [InlineData("Видеоконтроллер (VGA-совместимый)", "BasicDisplay", true)]
+    [InlineData("Видеоконтроллер (VGA-совместимый)", "", false)]
+    public void Определение_базового_видеодрайвера(string name, string service, bool expected) =>
+        Assert.Equal(expected, Drivers.IsBasicDisplayAdapter(name, service));
+
+    [Fact]
+    public void Производитель_и_имя_видеокарты_определяются_по_DeviceId_без_драйвера()
+    {
+        const string nvId = @"PCI\VEN_10DE&DEV_2684&SUBSYS_00000000&REV_A1\4&1234&0&0008";
+        const string amdId = @"PCI\VEN_1002&DEV_744C&SUBSYS_00000000&REV_C8\6&1234&0&00000008";
+        const string intelId = @"PCI\VEN_8086&DEV_56A0&SUBSYS_00000000&REV_08\4&1234&0&0008";
+
+        Assert.Equal("NVIDIA (без драйвера)", Drivers.FormatFallbackGpuName("Видеоконтроллер (VGA-совместимый)", nvId, false));
+        Assert.Equal("AMD (базовый драйвер)", Drivers.FormatFallbackGpuName("Microsoft Basic Display Adapter", amdId, true));
+        Assert.Equal("Intel (без драйвера)", Drivers.FormatFallbackGpuName("Video Controller", intelId, false));
+
+        Assert.Equal("NVIDIA", Drivers.GpuVendor("Видеоконтроллер (VGA-совместимый)", nvId).Vendor);
+        Assert.Equal("AMD", Drivers.GpuVendor("Microsoft Basic Display Adapter", amdId).Vendor);
+        Assert.Equal("Intel", Drivers.GpuVendor("", intelId).Vendor);
+    }
 }

@@ -201,7 +201,7 @@ public partial class MainWindow
     /// <summary>Hero-панель видеокарты: иконка, название, крупная версия в MonoFont, галочка «Оставить» и плитки версий NVIDIA / защита AMD.</summary>
     private Border BuildGpuHeroCard(DriverInfo g, bool singleGpu, out Action refreshRecommendations)
     {
-        var (vendor, url) = Drivers.GpuVendor(g.Device + " " + g.Provider);
+        var (vendor, url) = Drivers.GpuVendor(g.Device + " " + g.Provider, g.DeviceId);
         var nv = Drivers.NvidiaVersion(g.Version);
         var ver = vendor == "NVIDIA" && nv != null ? nv : g.Version;
         string date = _ctx.S?.GpuDriverDate is DateTime gd && singleGpu ? gd.ToString("dd.MM.yyyy") : g.Date;
@@ -348,6 +348,18 @@ public partial class MainWindow
     {
         host.Children.Clear();
         var items = new StackPanel();
+        bool missingVendorDriver = string.IsNullOrWhiteSpace(g.Version);
+
+        if (missingVendorDriver)
+        {
+            string warnTitle = (g.Device ?? "").Contains("базовый драйвер", StringComparison.OrdinalIgnoreCase)
+                ? "Работает базовый драйвер Windows"
+                : "Драйвер видеокарты не установлен";
+            string warnText = vendor != null
+                ? $"Скачайте и установите официальный драйвер с сайта {vendor} (кнопка справа)."
+                : "Скачайте и установите официальный драйвер производителя видеокарты.";
+            items.Children.Add(BuildGpuWarnStrip(warnTitle, warnText));
+        }
 
         if (vendor == "NVIDIA")
         {
@@ -1384,7 +1396,9 @@ public partial class MainWindow
                     try { RegisterName("DrvCardGpu", firstGpuCard); } catch { }
                 }
 
-                bool hasNvidia = gpus.Any(d => (d.Device ?? "").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase));
+                bool hasNvidia = gpus.Any(d =>
+                    (d.Device ?? "").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Drivers.GpuVendor(d.Device + " " + d.Provider, d.DeviceId).Vendor, "NVIDIA", StringComparison.OrdinalIgnoreCase));
                 _ = Task.Run(() =>
                 {
                     bool catChanged = Drivers.RefreshCatalogChanged();

@@ -248,32 +248,73 @@ public class SysInfo
             // Видеокарты и мониторы
             () =>
             {
+                var foundGpu = false;
                 Query("SELECT Name, PNPDeviceID, DriverVersion, DriverDate, CurrentRefreshRate, CurrentHorizontalResolution, CurrentVerticalResolution FROM Win32_VideoController", rawGpus =>
                 {
                     var gpus = rawGpus
                         .Where(g => !System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Basic Display|Remote|Virtual|Parsec|Meta|Mirage|DisplayLink|Indirect", System.Text.RegularExpressions.RegexOptions.IgnoreCase)).ToList();
-                    s.Gpu = string.Join(" + ", gpus.Select(g => S(g, "Name")));
-                    s.GpuDriverStates = gpus.Select(g => new GpuDriverState
+                    if (gpus.Count > 0)
                     {
-                        DeviceId = S(g, "PNPDeviceID"),
-                        Name = S(g, "Name"),
-                        Version = S(g, "DriverVersion"),
-                        Date = D(g, "DriverDate")
-                    }).ToList();
-                    s.GpuDriver = string.Join("; ", gpus.Select(g => $"{S(g, "Name")}: {VendorDriver(S(g, "Name"), S(g, "DriverVersion"))} от {D(g, "DriverDate")?.ToString("dd.MM.yyyy") ?? "?"}"));
-                    s.GpuNvVersions = gpus.Where(g => S(g, "Name").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase))
-                                          .Select(g => Drivers.NvidiaVersion(S(g, "DriverVersion"))).Where(v => v != null).Select(v => v!).ToList();
-                    s.GpuDriverDate = gpus.Select(g => D(g, "DriverDate")).Where(d => d.HasValue).OrderBy(d => d).FirstOrDefault();
+                        foundGpu = true;
+                        s.Gpu = string.Join(" + ", gpus.Select(g => S(g, "Name")));
+                        s.GpuDriverStates = gpus.Select(g => new GpuDriverState
+                        {
+                            DeviceId = S(g, "PNPDeviceID"),
+                            Name = S(g, "Name"),
+                            Version = S(g, "DriverVersion"),
+                            Date = D(g, "DriverDate")
+                        }).ToList();
+                        s.GpuDriver = string.Join("; ", gpus.Select(g => $"{S(g, "Name")}: {VendorDriver(S(g, "Name"), S(g, "DriverVersion"))} от {D(g, "DriverDate")?.ToString("dd.MM.yyyy") ?? "?"}"));
+                        s.GpuNvVersions = gpus.Where(g => S(g, "Name").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase))
+                                              .Select(g => Drivers.NvidiaVersion(S(g, "DriverVersion"))).Where(v => v != null).Select(v => v!).ToList();
+                        s.GpuDriverDate = gpus.Select(g => D(g, "DriverDate")).Where(d => d.HasValue).OrderBy(d => d).FirstOrDefault();
+                        s.IsNvidia = gpus.Any(g => S(g, "Name").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase));
+                        s.IsAmd = gpus.Any(g => System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Radeon RX|Radeon Pro|Radeon (HD|R[579]) ", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+                        s.HasDGpu = s.IsNvidia || s.IsAmd || gpus.Any(g => System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Arc A|Arc B", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+                    }
                     // видеокарта сообщает только один режим, даже если мониторов два, — берём каждый монитор отдельно
                     var mons = Display.Monitors();
                     s.Screens = mons.Count > 0
                         ? string.Join("; ", mons.Select(m => $"{m.Width}×{m.Height} @ {m.Now}\u00A0Гц" + (m.Primary && mons.Count > 1 ? " (основной)" : "")))
                         : string.Join("; ", gpus.Where(g => L(g, "CurrentRefreshRate") > 0)
                             .Select(g => $"{L(g, "CurrentHorizontalResolution")}×{L(g, "CurrentVerticalResolution")} @ {L(g, "CurrentRefreshRate")}\u00A0Гц"));
-                    s.IsNvidia = gpus.Any(g => S(g, "Name").Contains("NVIDIA", StringComparison.OrdinalIgnoreCase));
-                    s.IsAmd = gpus.Any(g => System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Radeon RX|Radeon Pro|Radeon (HD|R[579]) ", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
-                    s.HasDGpu = s.IsNvidia || s.IsAmd || gpus.Any(g => System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Arc A|Arc B", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
                 });
+                if (!foundGpu)
+                {
+                    // После DDU драйвера ещё нет (или стоит только базовый адаптер Microsoft) —
+                    // Win32_VideoController либо пуст, либо отфильтрован. Берём физические PCI-видеокарты из PnP.
+                    var fallback = new List<(string DeviceId, string Name, bool IsBasic, string Maker)>();
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    Query("SELECT Name, DeviceID, PNPClass, Service FROM Win32_PnPEntity WHERE DeviceID LIKE 'PCI\\\\%'", pnp =>
+                    {
+                        foreach (var row in pnp)
+                        {
+                            string devId = S(row, "DeviceID");
+                            if (string.IsNullOrWhiteSpace(devId) || !seen.Add(devId)) continue;
+                            string name = S(row, "Name");
+                            string cls = S(row, "PNPClass");
+                            if (!Drivers.IsPhysicalDisplayDevice(devId, cls, name)) continue;
+                            bool isBasic = Drivers.IsBasicDisplayAdapter(name, S(row, "Service"));
+                            var (_, maker) = Drivers.HwId(devId);
+                            fallback.Add((devId, Drivers.FormatFallbackGpuName(name, devId, isBasic), isBasic, maker));
+                        }
+                    });
+                    if (fallback.Count > 0)
+                    {
+                        s.Gpu = string.Join(" + ", fallback.Select(f => f.Name));
+                        s.GpuDriver = string.Join("; ", fallback.Select(f => $"{f.Name}: {(f.IsBasic ? "базовый драйвер Windows" : "драйвер не установлен")}"));
+                        s.GpuDriverStates = fallback.Select(f => new GpuDriverState { DeviceId = f.DeviceId, Name = f.Name }).ToList();
+                        s.IsNvidia = fallback.Any(f => string.Equals(f.Maker, "NVIDIA", StringComparison.OrdinalIgnoreCase));
+                        s.IsAmd = fallback.Any(f => string.Equals(f.Maker, "AMD", StringComparison.OrdinalIgnoreCase));
+                        s.HasDGpu = s.IsNvidia;
+                    }
+                    if (string.IsNullOrEmpty(s.Screens))
+                    {
+                        var mons = Display.Monitors();
+                        if (mons.Count > 0)
+                            s.Screens = string.Join("; ", mons.Select(m => $"{m.Width}×{m.Height} @ {m.Now}\u00A0Гц" + (m.Primary && mons.Count > 1 ? " (основной)" : "")));
+                    }
+                }
             },
             // Диски и тома
             () =>

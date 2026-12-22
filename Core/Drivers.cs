@@ -303,7 +303,73 @@ public static class Drivers
             });
         });
         if (!ok) return null;
+        AppendMissingDisplayAdapters(list);
         return list.OrderBy(d => d.Class, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.Device, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    static readonly Regex VirtualDisplayRx = new(
+        "Remote|Virtual|Parsec|Meta|Mirage|DisplayLink|Indirect",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    static readonly Regex UnboundDisplayNameRx = new(
+        @"Basic Display|Базовый видеоадаптер|Video Controller|Видеоконтроллер|VGA|Display Adapter",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    /// <summary>True when a PnP entry represents a physical PCI display controller (even without a vendor driver).</summary>
+    internal static bool IsPhysicalDisplayDevice(string? deviceId, string? pnpClass, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId)) return false;
+        if (!deviceId.StartsWith(@"PCI\", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrEmpty(name) && VirtualDisplayRx.IsMatch(name)) return false;
+        if (string.Equals(pnpClass, "Display", StringComparison.OrdinalIgnoreCase)) return true;
+        return !string.IsNullOrEmpty(name) && UnboundDisplayNameRx.IsMatch(name);
+    }
+
+    /// <summary>True when the GPU is currently running on Microsoft's fallback basic display driver.</summary>
+    internal static bool IsBasicDisplayAdapter(string? name, string? service = null) =>
+        (!string.IsNullOrEmpty(service) && string.Equals(service, "BasicDisplay", StringComparison.OrdinalIgnoreCase))
+        || (!string.IsNullOrEmpty(name) && Regex.IsMatch(name, "Basic Display|Базовый видеоадаптер", RegexOptions.IgnoreCase));
+
+    /// <summary>Human-readable fallback GPU name when Windows has no vendor driver (after DDU or before driver install).</summary>
+    internal static string FormatFallbackGpuName(string? name, string? deviceId, bool isBasicDisplay)
+    {
+        string suffix = isBasicDisplay ? "базовый драйвер" : "без драйвера";
+        var (_, maker) = HwId(deviceId ?? "");
+        if (!string.IsNullOrEmpty(maker)) return $"{maker} ({suffix})";
+        if (!string.IsNullOrWhiteSpace(name) && !IsTechName(name)) return $"{name.Trim()} ({suffix})";
+        return $"Видеокарта ({suffix})";
+    }
+
+    /// <summary>Appends PCI display adapters missing from Win32_PnPSignedDriver (no driver after DDU, or Microsoft Basic Display Adapter).</summary>
+    internal static void AppendMissingDisplayAdapters(List<DriverInfo> list)
+    {
+        var existingIds = new HashSet<string>(
+            list.Where(d => d.Class == "Видеокарта" && !string.IsNullOrWhiteSpace(d.DeviceId)).Select(d => d.DeviceId),
+            StringComparer.OrdinalIgnoreCase);
+
+        Wmi.TryQuery("SELECT Name, DeviceID, PNPClass, Service, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE DeviceID LIKE 'PCI\\\\%'", row =>
+        {
+            string deviceId = Wmi.Str(row, "DeviceID");
+            if (string.IsNullOrWhiteSpace(deviceId) || existingIds.Contains(deviceId)) return;
+            string pnpClass = Wmi.Str(row, "PNPClass");
+            string name = Wmi.Str(row, "Name");
+            if (!IsPhysicalDisplayDevice(deviceId, pnpClass, name)) return;
+
+            string service = Wmi.Str(row, "Service");
+            bool isBasic = IsBasicDisplayAdapter(name, service);
+            var (_, maker) = HwId(deviceId);
+            existingIds.Add(deviceId);
+            list.Add(new DriverInfo
+            {
+                Device = FormatFallbackGpuName(name, deviceId, isBasic),
+                DeviceId = deviceId,
+                Class = "Видеокарта",
+                Version = "",
+                Date = "",
+                Provider = maker,
+                Inf = ""
+            });
+        });
     }
 
     /// <summary>Материнская плата (или модель ноутбука) и ссылка на поиск драйверов на сайте производителя.</summary>
@@ -942,14 +1008,18 @@ public static class Drivers
         return ParseInstallOutput(o, psCode, validIds.Count);
     }
 
-    /// <summary>Сайт драйверов производителя видеокарты.</summary>
-    public static (string? Vendor, string? Url) GpuVendor(string? gpu)
+    /// <summary>Сайт драйверов производителя видеокарты (по имени или по VEN_xxxx из DeviceID).</summary>
+    public static (string? Vendor, string? Url) GpuVendor(string? gpu, string? deviceId = null)
     {
         gpu ??= "";
         if (gpu.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)) return ("NVIDIA", "https://www.nvidia.com/ru-ru/drivers/");
         if (gpu.Contains("AMD", StringComparison.OrdinalIgnoreCase) || gpu.Contains("Radeon", StringComparison.OrdinalIgnoreCase))
             return ("AMD", "https://www.amd.com/en/support/download/drivers.html");
         if (gpu.Contains("Intel", StringComparison.OrdinalIgnoreCase)) return ("Intel", "https://www.intel.com/content/www/us/en/support/detect.html");
+        var (_, maker) = HwId(deviceId ?? "");
+        if (string.Equals(maker, "NVIDIA", StringComparison.OrdinalIgnoreCase)) return ("NVIDIA", "https://www.nvidia.com/ru-ru/drivers/");
+        if (string.Equals(maker, "AMD", StringComparison.OrdinalIgnoreCase)) return ("AMD", "https://www.amd.com/en/support/download/drivers.html");
+        if (string.Equals(maker, "Intel", StringComparison.OrdinalIgnoreCase)) return ("Intel", "https://www.intel.com/content/www/us/en/support/detect.html");
         return (null, null);
     }
 
