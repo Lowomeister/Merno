@@ -1905,7 +1905,6 @@ public partial class MainWindow
             BorderBrush = B("Line"),
             BorderThickness = new Thickness(0, 0, 0, showBottomBorder ? 1 : 0),
             Padding = new Thickness(14, 9, 14, 9),
-            Cursor = System.Windows.Input.Cursors.Hand,
             SnapsToDevicePixels = true
         };
         if (hint.Length > 0) row.ToolTip = Typo.Nbsp(hint) ?? hint;
@@ -1958,11 +1957,6 @@ public partial class MainWindow
         g.Children.Add(box);
         g.Children.Add(previewBtn);
         row.Child = g;
-        row.MouseLeftButtonUp += (_, e) =>
-        {
-            if (e.OriginalSource is FrameworkElement fe && (IsInside(fe, cb) || IsInside(fe, previewBtn))) return;
-            ToggleCleanPreview(c);
-        };
 
         _cleanChecks[c.Id] = cb; _cleanSizes[c.Id] = size; _cleanSizeBox[c.Id] = box;
         SetCleanSize(c);

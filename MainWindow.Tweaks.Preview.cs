@@ -23,9 +23,7 @@ public partial class MainWindow
     private string? _hoverCandidateId;
     private bool _previewAfter = true;
     private bool _previewModeGuard;
-    private bool _previewDemoRunning;
     private DispatcherTimer? _previewHoverTimer;
-    private DispatcherTimer? _previewDemoTimer;
     private Action<bool, bool>? _currentSceneApplyState;
     private TextBlock? _stageFooterCaption;
     private Border? _stageFooterBadge;
@@ -46,7 +44,6 @@ public partial class MainWindow
             if (!PageTweaks.IsVisible)
             {
                 CancelTweakHoverTimer();
-                StopTweakPreviewDemo();
             }
             else
             {
@@ -56,24 +53,18 @@ public partial class MainWindow
         Closed += (_, _) =>
         {
             CancelTweakHoverTimer();
-            StopTweakPreviewDemo();
         };
 
         TweakPreviewBtnBefore.Checked += (_, _) =>
         {
             if (_previewModeGuard) return;
-            StopTweakPreviewDemo();
             SetTweakPreviewPhase(after: false, animate: true);
         };
         TweakPreviewBtnAfter.Checked += (_, _) =>
         {
             if (_previewModeGuard) return;
-            StopTweakPreviewDemo();
             SetTweakPreviewPhase(after: true, animate: true);
         };
-        BtnTweakPreviewDemo.Click += (_, _) => ToggleTweakPreviewDemo();
-
-        UpdateDemoButtonVisual();
     }
 
     /// <summary>Переключает рабочую зону страницы «Настройки Windows» между 2 колонками и стеком при ширине меньше 860 px.</summary>
@@ -160,14 +151,12 @@ public partial class MainWindow
     private void OnTweakRowToggled(string tweakId, bool targetAfter)
     {
         CancelTweakHoverTimer();
-        StopTweakPreviewDemo();
         ShowTweakPreview(tweakId, preferAfter: targetAfter, animate: true);
     }
 
     private void PinTweakPreview(string tweakId, bool showAfter)
     {
         CancelTweakHoverTimer();
-        StopTweakPreviewDemo();
         ShowTweakPreview(tweakId, preferAfter: showAfter, animate: true);
     }
 
@@ -217,7 +206,6 @@ public partial class MainWindow
 
     private void RenderEmptyTweakPreview()
     {
-        StopTweakPreviewDemo();
         HighlightPreviewRow(null);
         _previewTweakId = null;
         _currentPreviewSpec = null;
@@ -395,53 +383,6 @@ public partial class MainWindow
         }
 
         _currentSceneApplyState?.Invoke(after, animate);
-    }
-
-    private void ToggleTweakPreviewDemo()
-    {
-        if (_previewDemoRunning)
-        {
-            StopTweakPreviewDemo();
-            return;
-        }
-        if (_previewTweakId == null) return;
-
-        _previewDemoRunning = true;
-        UpdateDemoButtonVisual();
-        SetTweakPreviewPhase(!_previewAfter, animate: true);
-
-        if (_previewDemoTimer == null)
-        {
-            _previewDemoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2200) };
-            _previewDemoTimer.Tick += (_, _) =>
-            {
-                if (!_previewDemoRunning || !PageTweaks.IsVisible || _previewTweakId == null)
-                {
-                    StopTweakPreviewDemo();
-                    return;
-                }
-                SetTweakPreviewPhase(!_previewAfter, animate: true);
-            };
-        }
-        _previewDemoTimer.Stop();
-        _previewDemoTimer.Start();
-    }
-
-    private void StopTweakPreviewDemo()
-    {
-        _previewDemoTimer?.Stop();
-        if (!_previewDemoRunning) return;
-        _previewDemoRunning = false;
-        UpdateDemoButtonVisual();
-    }
-
-    private void UpdateDemoButtonVisual()
-    {
-        BtnTweakPreviewDemo.Content = _previewDemoRunning ? "■ Стоп" : "▶ Демо";
-        BtnTweakPreviewDemo.Style = (Style)FindResource(_previewDemoRunning ? "Outline" : "Ghost");
-        BtnTweakPreviewDemo.MinHeight = 26;
-        BtnTweakPreviewDemo.Padding = new Thickness(8, 0, 8, 0);
-        BtnTweakPreviewDemo.FontSize = 11;
     }
 
     private void MountTweakScene(TweakPreviewSpec spec)

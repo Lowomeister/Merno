@@ -46,28 +46,23 @@ public partial class MainWindow
         }
         UiScaleAuto.Checked += (_, _) => Set(0);
         UiScaleAuto.Unchecked += (_, _) => Set((int)Math.Round(WantedScale() * 100));
-        // Мышь обрабатываем сами: ползунок берётся в любом месте дорожки (не только за кружок) и тянется.
-        // Пока левая кнопка зажата — меняется только подпись «… %»; размер интерфейса — когда кнопку отпустили.
-        // Иначе каждый щелчок по дорожке сразу менял бы масштаб, и всё прыгало бы под мышью.
+        // Smooth mouse dragging at 1% precision: during drag only Value and the tabular percentage label update.
+        // ApplyUiScale and settings persistence run once on release, LostMouseCapture, or window deactivation (Alt+Tab).
         bool pressing = false;
         int ValueAt(MouseEventArgs e)
         {
             var track = UiScaleSlider.Template?.FindName("PART_Track", UiScaleSlider) as System.Windows.Controls.Primitives.Track;
-            if (track == null || track.ActualWidth <= 0) return (int)UiScaleSlider.Value;
-            double v = track.ValueFromPoint(e.GetPosition(track));
-            double step = UiScaleSlider.TickFrequency > 0 ? UiScaleSlider.TickFrequency : 25;
-            v = UiScaleSlider.Minimum + Math.Round((v - UiScaleSlider.Minimum) / step) * step;
+            if (track == null || track.ActualWidth <= 0) return (int)Math.Round(UiScaleSlider.Value);
+            double v = Math.Round(track.ValueFromPoint(e.GetPosition(track)));
             return (int)Math.Clamp(v, UiScaleSlider.Minimum, UiScaleSlider.Maximum);
         }
-        // применить, только если левая кнопка действительно отпущена; иначе — проверим ещё раз чуть позже
-        void ApplyWhenReleased()
+        void CommitDrag()
         {
-            if (Mouse.LeftButton == MouseButtonState.Pressed)
-            {
-                Dispatcher.BeginInvoke(new Action(ApplyWhenReleased), System.Windows.Threading.DispatcherPriority.Background);
-                return;
-            }
-            Set((int)UiScaleSlider.Value);
+            if (!pressing) return;
+            pressing = false;
+            if (UiScaleSlider.IsMouseCaptured) UiScaleSlider.ReleaseMouseCapture();
+            int pct = (int)Math.Clamp(Math.Round(UiScaleSlider.Value), UiScaleSlider.Minimum, UiScaleSlider.Maximum);
+            Set(pct);
         }
         UiScaleSlider.PreviewMouseLeftButtonDown += (_, e) =>
         {
@@ -76,28 +71,51 @@ public partial class MainWindow
             UiScaleSlider.Focus();
             UiScaleSlider.CaptureMouse();
             UiScaleSlider.Value = ValueAt(e);
-            e.Handled = true;   // кружок и кнопки дорожки сами ничего не делают — всё здесь
+            e.Handled = true;
         };
         UiScaleSlider.PreviewMouseMove += (_, e) =>
         {
-            if (pressing && e.LeftButton == MouseButtonState.Pressed) UiScaleSlider.Value = ValueAt(e);
+            if (!pressing) return;
+            if (e.LeftButton == MouseButtonState.Pressed)
+                UiScaleSlider.Value = ValueAt(e);
+            else
+                CommitDrag();
         };
         UiScaleSlider.PreviewMouseLeftButtonUp += (_, e) =>
         {
             if (!pressing) return;
-            pressing = false;
-            UiScaleSlider.ReleaseMouseCapture();
+            UiScaleSlider.Value = ValueAt(e);
             e.Handled = true;
-            ApplyWhenReleased();
+            CommitDrag();
         };
-        // захват мыши потерян (Alt+Tab, окно свернули) — считаем, что кнопку отпустили
-        UiScaleSlider.LostMouseCapture += (_, _) => { if (pressing) { pressing = false; ApplyWhenReleased(); } };
+        UiScaleSlider.LostMouseCapture += (_, _) => CommitDrag();
+        Deactivated += (_, _) => CommitDrag();
+        UiScaleSlider.PreviewKeyDown += (_, e) =>
+        {
+            if (!UiScaleSlider.IsEnabled) return;
+            int cur = (int)Math.Round(UiScaleSlider.Value);
+            int? next = e.Key switch
+            {
+                Key.Left or Key.Down => cur - 5,
+                Key.Right or Key.Up => cur + 5,
+                Key.PageDown => cur - 25,
+                Key.PageUp => cur + 25,
+                Key.Home => (int)UiScaleSlider.Minimum,
+                Key.End => (int)UiScaleSlider.Maximum,
+                _ => null
+            };
+            if (next == null) return;
+            int clamped = (int)Math.Clamp(next.Value, UiScaleSlider.Minimum, UiScaleSlider.Maximum);
+            e.Handled = true;
+            UiScaleSlider.Value = clamped;
+            Set(clamped);
+        };
         UiScaleSlider.ValueChanged += (_, e) =>
         {
             if (_uiScaleGuard) return;
-            UiScaleVal.Text = $"{(int)e.NewValue} %";
-            // стрелки клавиатуры — сразу; мышь — только после отпускания кнопки
-            if (!pressing && Mouse.LeftButton == MouseButtonState.Released) Set((int)e.NewValue);
+            int pct = (int)Math.Clamp(Math.Round(e.NewValue), UiScaleSlider.Minimum, UiScaleSlider.Maximum);
+            UiScaleVal.Text = $"{pct} %";
+            if (!pressing && Mouse.LeftButton == MouseButtonState.Released) Set(pct);
         };
         Show();
         // окно перенесли на другой монитор или поменяли масштаб Windows — «Авто» пересчитывается

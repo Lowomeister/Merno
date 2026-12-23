@@ -22,9 +22,22 @@ public partial class MainWindow
 {
     private enum QState { Wait, Now, Done, Fail }
     private sealed class QItem { public string Name = ""; public QState State; public string? Note; }
+    private sealed class InstPopRowHandle
+    {
+        public required DockPanel Row { get; init; }
+        public required TextBlock Icon { get; init; }
+        public required TextBlock Text { get; init; }
+        public required System.Windows.Documents.Run NameRun { get; init; }
+        public required System.Windows.Documents.Run TailRun { get; init; }
+        public QState State { get; set; }
+        public string Name { get; set; } = "";
+        public string? Note { get; set; }
+    }
     private readonly record struct QueueProgressView(double Percent, TimeSpan? Eta, int Processed, int Failed, int Waiting, int CurrentIndex);
 
     private List<QItem>? _q;
+    private readonly List<InstPopRowHandle> _instPopRows = new();
+    private int _instPopGen = -1;
     private string _qTitle = "";
     private bool _qRunning, _qStop, _qWired, _qCard;   // _qCard — очередь программ: есть карточка в «Программах»
     private string _qDetail = "";
@@ -238,7 +251,8 @@ public partial class MainWindow
     {
         if (!_qRunning || _q == null) return text;
         var eta = BuildQueueProgress().Eta;
-        return eta == null ? text : text + " · " + StatusProgressMath.FormatEta(eta);
+        string etaText = StatusProgressMath.FormatEta(eta);
+        return etaText.Length == 0 ? text : text + " · " + etaText;
     }
 
     private void RenderInstAll()
@@ -320,6 +334,7 @@ public partial class MainWindow
             return;
         }
         RenderStatusProgress();
+        if (InstPop != null && InstPop.IsOpen) RenderInstPop();
     }
 
     private QueueProgressView BuildQueueProgress()
@@ -383,15 +398,15 @@ public partial class MainWindow
         InstPercent.Visibility = estimating ? Visibility.Collapsed : Visibility.Visible;
         if (estimating)
         {
-            // Пока нет ни одного замера, честнее показать бегущую полосу, чем пустую дорожку с 0 %.
             TimeSpan waited = DateTime.UtcNow - _qStartedUtc;
-            InstEta.Text = "· " + (waited.TotalSeconds < 8 ? "Оцениваю время…" : $"идёт {StatusProgressMath.FormatElapsed(waited)}");
+            InstEta.Text = "· " + StatusProgressMath.FormatEtaOrElapsed(null, waited);
             InstProgressBar.GoTo(0, animate: false);
         }
         else
         {
             InstPercent.Text = StatusProgressMath.FormatPercent(view.Percent, running);
-            InstEta.Text = "· " + (running ? StatusProgressMath.FormatEta(view.Eta) : QueueOutcomeText(view));
+            TimeSpan waited = DateTime.UtcNow - _qStartedUtc;
+            InstEta.Text = "· " + (running ? StatusProgressMath.FormatEtaOrElapsed(view.Eta, waited) : QueueOutcomeText(view));
             InstProgressBar.GoTo(view.Percent, animate: true);
         }
 
@@ -494,19 +509,18 @@ public partial class MainWindow
         if (_activityKnownPercent is double known)
         {
             percent = Math.Clamp(known, 0, 100);
-            etaText = StatusProgressMath.FormatEta(StatusProgressMath.RemainingByRate(percent, 100, elapsed));
+            etaText = StatusProgressMath.FormatEtaOrElapsed(StatusProgressMath.RemainingByRate(percent, 100, elapsed), elapsed);
         }
         else if (_activityExpectedSeconds is double expected && expected > 0 && elapsed.TotalSeconds <= expected * 1.5)
         {
-            // По прошлой длительности доходим максимум до 97 %. Если оценка явно устарела,
-            // ниже возвращаемся к бегущей полосе и секундомеру вместо вечного «почти готово».
+            // By past duration, cap at 97%. If estimate is clearly exceeded, fall back to indeterminate bar + stopwatch below.
             percent = Math.Min(97, elapsed.TotalSeconds / expected * 100);
-            etaText = StatusProgressMath.FormatEta(TimeSpan.FromSeconds(Math.Max(0, expected - elapsed.TotalSeconds)));
+            etaText = StatusProgressMath.FormatEtaOrElapsed(TimeSpan.FromSeconds(Math.Max(0, expected - elapsed.TotalSeconds)), elapsed);
         }
         else
         {
             indeterminate = true;
-            etaText = elapsed.TotalSeconds < 2 ? "Оцениваю время…" : $"идёт {StatusProgressMath.FormatElapsed(elapsed)}";
+            etaText = StatusProgressMath.FormatEtaOrElapsed(null, elapsed);
         }
 
         InstProgressBar.IsIndeterminate = indeterminate;
@@ -533,12 +547,18 @@ public partial class MainWindow
             {
                 InstPopTitle.Text = string.IsNullOrWhiteSpace(_busyText) ? "Выполняется" : _busyText;
                 if (InstBar.ActualWidth > 0) InstPop.HorizontalOffset = InstBar.ActualWidth - InstPopCard.Width;
-                InstPopMeta.Text = "сейчас";
+                TimeSpan elapsed = _activityStartedUtc == default ? TimeSpan.Zero : DateTime.UtcNow - _activityStartedUtc;
+                InstPopMeta.Text = _busy ? StatusProgressMath.FormatEtaOrElapsed(null, elapsed) : "сейчас";
                 InstPopBar.ClearValue(Control.ForegroundProperty);
                 InstPopBar.IsIndeterminate = true;
                 InstPopBar.IsActive = false;
                 InstPopBar.GoTo(0, animate: false);
-                InstPopList.Children.Clear();
+                if (_instPopRows.Count > 0 || InstPopList.Children.Count > 0)
+                {
+                    _instPopRows.Clear();
+                    InstPopList.Children.Clear();
+                    _instPopGen = -1;
+                }
                 BtnInstPopStop.Visibility = Visibility.Collapsed;
                 RenderPendingQueuePopup();
             }
@@ -546,14 +566,18 @@ public partial class MainWindow
         }
         var view = BuildQueueProgress();
         InstPopTitle.Text = _qTitle;
-        // Popup с выравниванием по левому краю цели; сдвигаем его так, чтобы правый край
-        // списка совпал с правым краем блока прогресса, а не вылезал за окно.
+        // Align popup right edge with the status progress block so it never overflows the window.
         if (InstBar.ActualWidth > 0) InstPop.HorizontalOffset = InstBar.ActualWidth - InstPopCard.Width;
         if (_qRunning)
-            InstPopMeta.Text = $"{(view.CurrentIndex >= 0 ? view.CurrentIndex + 1 : view.Processed)} из {_q.Count} · {StatusProgressMath.FormatEta(view.Eta)}";
+        {
+            TimeSpan waited = DateTime.UtcNow - _qStartedUtc;
+            InstPopMeta.Text = $"{(view.CurrentIndex >= 0 ? view.CurrentIndex + 1 : view.Processed)} из {_q.Count} · {StatusProgressMath.FormatEtaOrElapsed(view.Eta, waited)}";
+        }
         else
+        {
             InstPopMeta.Text = (view.Failed + view.Waiting == 0 ? $"готово {view.Processed} из {_q.Count}" : $"обработано {view.Processed} из {_q.Count}") +
                                " · " + QueueOutcomeText(view);
+        }
 
         InstPopBar.ClearValue(Control.ForegroundProperty);
         bool estimating = _qRunning && _qAvgStepSeconds is not > 0;
@@ -566,8 +590,7 @@ public partial class MainWindow
         }
         InstPopBar.GoTo(estimating ? 0 : view.Percent, animate: !estimating);
 
-        InstPopList.Children.Clear();
-        foreach (var it in _q) InstPopList.Children.Add(QRow(it));
+        SyncInstPopRows(_q);
         bool canStop = _qRunning && _q.Count > 1;
         BtnInstPopStop.Visibility = canStop ? Visibility.Visible : Visibility.Collapsed;
         if (canStop)
@@ -576,6 +599,76 @@ public partial class MainWindow
             BtnInstPopStop.IsEnabled = !_qStop;
         }
         RenderPendingQueuePopup();
+    }
+
+    private void SyncInstPopRows(List<QItem> items)
+    {
+        if (_instPopGen != _qGen || _instPopRows.Count != items.Count)
+        {
+            _instPopGen = _qGen;
+            _instPopRows.Clear();
+            InstPopList.Children.Clear();
+            foreach (var it in items)
+            {
+                var handle = CreateInstPopRow(it);
+                _instPopRows.Add(handle);
+                InstPopList.Children.Add(handle.Row);
+            }
+            return;
+        }
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            var it = items[i];
+            var h = _instPopRows[i];
+            if (h.State == it.State && string.Equals(h.Name, it.Name, StringComparison.Ordinal) && string.Equals(h.Note, it.Note, StringComparison.Ordinal))
+                continue;
+            UpdateInstPopRow(h, it);
+        }
+    }
+
+    private InstPopRowHandle CreateInstPopRow(QItem it)
+    {
+        var dp = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
+        var ic = new TextBlock { FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12, Width = 18, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        DockPanel.SetDock(ic, Dock.Left);
+        dp.Children.Add(ic);
+        var nameRun = new System.Windows.Documents.Run();
+        var tailRun = new System.Windows.Documents.Run { Foreground = B("Sub"), FontWeight = FontWeights.Normal };
+        var tb = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        tb.Inlines.Add(nameRun);
+        tb.Inlines.Add(tailRun);
+        dp.Children.Add(tb);
+
+        var handle = new InstPopRowHandle
+        {
+            Row = dp,
+            Icon = ic,
+            Text = tb,
+            NameRun = nameRun,
+            TailRun = tailRun
+        };
+        UpdateInstPopRow(handle, it);
+        return handle;
+    }
+
+    private void UpdateInstPopRow(InstPopRowHandle h, QItem it)
+    {
+        var (glyph, brush) = it.State switch
+        {
+            QState.Done => (Glyph.Check, "Ok"), QState.Fail => (Glyph.Warn, "Bad"), QState.Now => ("\uE895", "Accent"), _ => ("\uEA3A", "Sub")
+        };
+        string tail = it.State switch { QState.Done => "готово", QState.Fail => "не получилось", QState.Now => "сейчас", _ => "в очереди" };
+        h.Icon.Text = glyph;
+        h.Icon.Foreground = B(brush);
+        h.NameRun.Text = it.Name;
+        h.TailRun.Text = ": " + tail;
+        h.Text.Foreground = it.State == QState.Now ? B("Text") : B("Sub");
+        h.Text.FontWeight = it.State == QState.Now ? FontWeights.SemiBold : FontWeights.Normal;
+        h.Text.ToolTip = string.IsNullOrEmpty(it.Note) ? null : it.Note;
+        h.State = it.State;
+        h.Name = it.Name;
+        h.Note = it.Note;
     }
 
     // ---------- А: карточка в «Программах» ----------

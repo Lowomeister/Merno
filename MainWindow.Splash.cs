@@ -59,7 +59,7 @@ public partial class MainWindow
     private byte[]? _splashFrozenBasePixels;
     private DispatcherTimer? _splashWaterTimer;
     private DispatcherTimer? _splashDelayTimer;
-    private DispatcherTimer? _splashSantaTimer;
+    private EventHandler? _splashSantaRenderHandler;
     private Canvas? _splashSantaRoot;
     private TranslateTransform? _splashSantaTx;
     private RotateTransform? _splashSantaRot;
@@ -70,6 +70,7 @@ public partial class MainWindow
     private readonly List<(Canvas Deer, RotateTransform BodyRot, RotateTransform FrontL, RotateTransform FrontR, RotateTransform BackL, RotateTransform BackR, double BaseY, double PhaseOffset)> _splashReindeer = new();
     private readonly List<(Ellipse Dot, double Age, double Life, double Vx, double Vy)> _splashSparkles = new();
     private long _splashSantaStartTs;
+    private long _splashSantaLastTs;
     private Ellipse? _splashMoonGlow;
     private ScaleTransform? _splashMoonGlowScale;
     private Ellipse? _splashMoonCoreGlow;
@@ -543,8 +544,11 @@ public partial class MainWindow
         _splashWaterTimer?.Stop();
         _splashWaterTimer = null;
 
-        _splashSantaTimer?.Stop();
-        _splashSantaTimer = null;
+        if (_splashSantaRenderHandler != null)
+        {
+            CompositionTarget.Rendering -= _splashSantaRenderHandler;
+            _splashSantaRenderHandler = null;
+        }
         _splashReindeer.Clear();
         _splashSparkles.Clear();
         _splashSantaRoot = null;
@@ -1092,22 +1096,27 @@ public partial class MainWindow
         }
 
         _splashSantaStartTs = Stopwatch.GetTimestamp();
-        _splashSantaTimer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = TimeSpan.FromMilliseconds(26) // ~38 FPS плавный цикличный полёт
-        };
+        _splashSantaLastTs = _splashSantaStartTs;
         int sparkIdx = 0;
-        int tickCount = 0;
-        _splashSantaTimer.Tick += (_, _) =>
+        double sparkAccum = 0.0;
+        if (_splashSantaRenderHandler != null)
+        {
+            CompositionTarget.Rendering -= _splashSantaRenderHandler;
+            _splashSantaRenderHandler = null;
+        }
+        _splashSantaRenderHandler = (_, _) =>
         {
             if (_splashSantaRoot == null || _splashSantaTx == null || _splashSantaRot == null || _splashSantaScale == null) return;
 
-            double sec = (Stopwatch.GetTimestamp() - _splashSantaStartTs) / (double)Stopwatch.Frequency;
-            const double cycleSec = 5.8; // медленный, плавный пролёт через весь экран и за границы
+            long nowTs = Stopwatch.GetTimestamp();
+            double dt = Math.Clamp((nowTs - _splashSantaLastTs) / (double)Stopwatch.Frequency, 0.0, 0.05);
+            _splashSantaLastTs = nowTs;
+            double sec = (nowTs - _splashSantaStartTs) / (double)Stopwatch.Frequency;
+            const double cycleSec = 5.8;
             double t = (sec % cycleSec) / cycleSec;
             double u = 1.0 - t;
 
-            // Кубическая кривая Безье: заходит далеко за левой границей (-260) -> через луну (511.5, 167) -> улетает за правую границу (+1280)
+            // Cubic Bezier flight arc: offscreen left (-260) -> across the moon -> offscreen right (+1280)
             const double p0x = -260, p0y = 260;
             const double p1x = 240, p1y = 148;
             const double p2x = 760, p2y = 104;
@@ -1116,25 +1125,25 @@ public partial class MainWindow
             double x = u * u * u * p0x + 3 * u * u * t * p1x + 3 * u * t * t * p2x + t * t * t * p3x;
             double y = u * u * u * p0y + 3 * u * u * t * p1y + 3 * u * t * t * p2y + t * t * t * p3y;
 
-            // Производная Безье для естественного угла наклона вдоль траектории
+            // Bezier tangent is used only to orient the sparkle trail behind the runners
             double dx = 3 * u * u * (p1x - p0x) + 6 * u * t * (p2x - p1x) + 3 * t * t * (p3x - p2x);
             double dy = 3 * u * u * (p1y - p0y) + 6 * u * t * (p2y - p1y) + 3 * t * t * (p3y - p2y);
-            double angle = Math.Atan2(dy, dx) * (180.0 / Math.PI);
+            double flightAngle = Math.Atan2(dy, dx) * (180.0 / Math.PI);
 
             _splashSantaTx.X = x - 110;
             _splashSantaTx.Y = y - 34;
-            _splashSantaRot.Angle = angle;
+            _splashSantaRot.Angle = ComputeSantaSleighTiltAngle(sec);
             double sc = 1.10 - 0.30 * t;
             _splashSantaScale.ScaleX = sc;
             _splashSantaScale.ScaleY = sc;
 
-            // Живые движения Санты: плавные взмахи согнутой руки с вожжами, лёгкое покачивание корпуса и колпака
+            // Subtle Santa body, reins arm, and hat motion
             double gallop = sec * 8.2;
             if (_splashSantaBodyRot != null) _splashSantaBodyRot.Angle = Math.Sin(gallop * 0.5) * 3.5;
             if (_splashSantaArmRot != null) _splashSantaArmRot.Angle = -8.0 + Math.Sin(gallop * 0.65) * 14.0;
             if (_splashSantaHatRot != null) _splashSantaHatRot.Angle = Math.Sin(gallop * 1.15) * 9.0;
 
-            // Органичный галоп оленей: питч корпуса + 4 раздельные ноги со сдвигом фазы
+            // Organic reindeer gallop: torso pitch + 4 phase-shifted legs
             foreach (var (deer, bodyRot, fl, fr, bl, br, baseY, ph) in _splashReindeer)
             {
                 double p = gallop + ph;
@@ -1146,11 +1155,14 @@ public partial class MainWindow
                 Canvas.SetTop(deer, baseY + Math.Cos(p) * 3.2);
             }
 
-            // Шлейф волшебных искр за полозьями саней
-            if (tickCount++ % 2 == 0)
+            // Frame-rate-independent magic sparkle trail behind the sleigh runners
+            sparkAccum += dt;
+            const double sparkInterval = 0.052;
+            if (sparkAccum >= sparkInterval)
             {
+                sparkAccum %= sparkInterval;
                 var (dot, _, _, _, _) = _splashSparkles[sparkIdx];
-                double rad = angle * Math.PI / 180.0;
+                double rad = flightAngle * Math.PI / 180.0;
                 double tailX = x - Math.Cos(rad) * 88 * sc;
                 double tailY = y - Math.Sin(rad) * 88 * sc + ((sparkIdx % 5) - 2) * 3.2;
                 Canvas.SetLeft(dot, tailX);
@@ -1163,15 +1175,22 @@ public partial class MainWindow
             {
                 var sp = _splashSparkles[i];
                 if (sp.Age >= sp.Life) continue;
-                sp.Age += 0.026;
+                sp.Age += dt;
                 double k = Math.Clamp(1.0 - sp.Age / sp.Life, 0.0, 1.0);
                 sp.Dot.Opacity = k * 0.88;
-                Canvas.SetLeft(sp.Dot, Canvas.GetLeft(sp.Dot) + sp.Vx * 0.026);
-                Canvas.SetTop(sp.Dot, Canvas.GetTop(sp.Dot) + sp.Vy * 0.026);
+                Canvas.SetLeft(sp.Dot, Canvas.GetLeft(sp.Dot) + sp.Vx * dt);
+                Canvas.SetTop(sp.Dot, Canvas.GetTop(sp.Dot) + sp.Vy * dt);
                 _splashSparkles[i] = sp;
             }
         };
-        _splashSantaTimer.Start();
+        CompositionTarget.Rendering += _splashSantaRenderHandler;
+    }
+
+    /// <summary>Gentle sleigh bobbing angle in degrees (strictly within ±2° across the entire cycle).</summary>
+    internal static double ComputeSantaSleighTiltAngle(double seconds)
+    {
+        if (double.IsNaN(seconds) || double.IsInfinity(seconds)) return 0.0;
+        return Math.Clamp(Math.Sin(seconds * 2.2) * 1.6, -2.0, 2.0);
     }
 
     private static void AddSplashSnow(Canvas fxCanvas)

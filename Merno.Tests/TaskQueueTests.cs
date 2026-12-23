@@ -93,4 +93,35 @@ public class TaskQueueTests
         Assert.Equal(0, q.Count);
         Assert.Empty(q.Snapshot());
     }
+
+    [Fact]
+    public void SnapshotSignature_ChangesOnlyWhenQueueMembershipChanges()
+    {
+        var q = new TaskQueue();
+        Assert.Equal("", q.SnapshotSignature());
+
+        var r1 = q.Enqueue("Clean temp", () => Task.CompletedTask, "clean");
+        string sig1 = q.SnapshotSignature();
+        Assert.NotEmpty(sig1);
+        Assert.Equal(sig1, q.SnapshotSignature());
+
+        // Duplicate enqueue does not alter signature
+        q.Enqueue("Clean temp dup", () => Task.CompletedTask, "CLEAN");
+        Assert.Equal(sig1, q.SnapshotSignature());
+
+        var r2 = q.Enqueue("Apply tweaks", () => Task.CompletedTask, "tweaks");
+        string sig2 = q.SnapshotSignature();
+        Assert.NotEqual(sig1, sig2);
+        Assert.Contains($"{r1.Id}\tClean temp", sig2);
+        Assert.Contains($"{r2.Id}\tApply tweaks", sig2);
+
+        Assert.True(q.Remove(r1.Id, out _));
+        string sig3 = q.SnapshotSignature();
+        Assert.NotEqual(sig2, sig3);
+        Assert.DoesNotContain("Clean temp", sig3);
+        Assert.Contains($"{r2.Id}\tApply tweaks", sig3);
+
+        q.Clear();
+        Assert.Equal("", q.SnapshotSignature());
+    }
 }

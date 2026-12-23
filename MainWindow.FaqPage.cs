@@ -207,7 +207,15 @@ public partial class MainWindow
             exp.Expanded += (_, _) => preview.Visibility = Visibility.Collapsed;
             exp.Collapsed += (_, _) => preview.Visibility = Visibility.Visible;
             // раскрывается нажатием на всю плашку, а не только на текст вопроса; высота — по содержимому, без пустоты снизу
-            var row = new Border { Style = (Style)FindResource("Row"), Child = exp, Cursor = System.Windows.Input.Cursors.Hand, MinHeight = 0 };
+            var row = new Border
+            {
+                Style = (Style)FindResource("Row"),
+                Child = exp,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                MinHeight = 0,
+                Focusable = true,
+                FocusVisualStyle = (Style)FindResource("FocusRingInset")
+            };
             row.MouseLeftButtonUp += (_, e) =>
             {
                 if (e.OriginalSource is System.Windows.ContentElement) return;   // ссылка в ответе
@@ -215,12 +223,78 @@ public partial class MainWindow
                     if (d is System.Windows.Controls.Primitives.ToggleButton || d == answer) return;   // заголовок раскрывает сам; текст ответа — не сворачивать
                 exp.IsExpanded = !exp.IsExpanded;
             };
+            row.KeyDown += (_, e) =>
+            {
+                if (!ReferenceEquals(e.OriginalSource, row)) return;
+                if (e.Key == System.Windows.Input.Key.Enter || e.Key == System.Windows.Input.Key.Space)
+                {
+                    exp.IsExpanded = !exp.IsExpanded;
+                    e.Handled = true;
+                }
+            };
             row.Tag = q + " " + a;   // по этому тексту ищет поле поиска
             stack.Children.Add(row);
         }
         ApplyFilter(FaqFilter, FaqFilterHint, stack);
         UpdateGroupDividers(stack);
         FaqBox.Children.Add(surface);
+    }
+
+    /// <summary>Populates the "УПРАВЛЕНИЕ С КЛАВИАТУРЫ" section in Help.</summary>
+    private void BuildKeyboardHelp()
+    {
+        if (HelpKeys == null) return;
+        HelpKeys.Children.Clear();
+        var shortcuts = new (string Keys, string Title, string Desc)[]
+        {
+            ("Alt+1…5", "Переключение хабов", "Обзор, Программы, Диск, Система, Инструменты."),
+            ("Ctrl+K / Ctrl+F", "Глобальный поиск", "Открыть поиск по разделам, настройкам, программам и окнам Windows."),
+            ("F1", "Справка", "Открыть страницу справки и частых вопросов."),
+            ("F6 / Shift+F6", "Переход между зонами", "Шапка → левое подменю → содержимое раздела → поиск."),
+            ("↑ / ↓", "Навигация по элементам", "Перемещение по фокусируемым элементам раздела и меню."),
+            ("Enter / Пробел", "Действие", "Нажать кнопку, переключить галочку, вкладку или раскрыть блок."),
+            ("Esc", "Закрыть или вернуться", "Закрыть всплывающий список, очистить поле ввода, вернуться назад или перейти к шапке."),
+            ("Alt+← / Alt+→", "История разделов", "Назад и вперёд по открытым разделам."),
+            ("PageUp / PageDown / Home / End", "Прокрутка страницы", "Быстрая прокрутка активного раздела (если фокус не в поле ввода)."),
+        };
+
+        for (int i = 0; i < shortcuts.Length; i++)
+        {
+            var (keys, title, desc) = shortcuts[i];
+            var dp = new DockPanel();
+            var badge = new Border
+            {
+                Background = B("Panel"),
+                BorderBrush = B("Line"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 14, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = keys,
+                    FontFamily = MonoFont,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = B("Accent")
+                }
+            };
+            DockPanel.SetDock(badge, Dock.Left);
+            dp.Children.Add(badge);
+
+            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            sp.Children.Add(new TextBlock { Style = (Style)FindResource("RowTitle"), Text = title });
+            sp.Children.Add(new TextBlock { Style = (Style)FindResource("RowSub"), Text = Typo.Nbsp(desc) });
+            dp.Children.Add(sp);
+
+            HelpKeys.Children.Add(new Border
+            {
+                Style = (Style)FindResource("RowStatic"),
+                BorderThickness = new Thickness(0, 0, 0, i == shortcuts.Length - 1 ? 0 : 1),
+                Child = dp
+            });
+        }
     }
 
 }

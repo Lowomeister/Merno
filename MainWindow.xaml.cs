@@ -274,12 +274,13 @@ public partial class MainWindow : Window
         }
 
         _actionButtons.AddRange(new[] { BtnCheck, BtnGo, BtnApply, BtnStartApply, BtnMenuApply, BtnClean, BtnScan, BtnRollback, BtnStartRefresh,
-                                        BtnRuntimeAll, BtnMenuJunk, BtnMenuReset, BtnMenuExplorer, BtnAppSearch, BtnDrvRefresh, BtnWinRefresh, BtnStartAdd, BtnUnRefresh });
+                                        BtnRuntimeAll, BtnMenuReset, BtnMenuExplorer, BtnAppSearch, BtnDrvRefresh, BtnWinRefresh, BtnStartAdd, BtnUnRefresh });
         SetOwn(BtnRuntimeAll, false);   // доступны после проверки
 
         BtnCheck.Click += (_, _) => Fire(CheckAsync, "Проверка");
         InitHubs();     // H2 5-Hub header & Concept 3 HubSubNav (MainWindow.Hubs.cs)
         InitNavFit();   // адаптивная ширина шапки и HubSubNav (MainWindow.NavFit.cs)
+        InitKeyboard(); // keyboard navigation (MainWindow.Keyboard.cs)
         // узкий баннер: картинка меньше, кнопка «Проверить» уходит под текст
         HomeStateCard.SizeChanged += (_, e) =>
         {
@@ -2161,7 +2162,9 @@ public partial class MainWindow : Window
             HelpPanel.Children.Add(HelpRow(g, s.Title, s.Sub, "Открыть", () => OpenFeature(pg, tg)));
         }
 
-        foreach (var h in new[] { HelpStartHead, HelpSecHead, HelpHead })
+        BuildKeyboardHelp();
+
+        foreach (var h in new[] { HelpStartHead, HelpFaqHead, HelpSecHead, HelpKeysHead, HelpHead })
             HelpJump.Children.Add(SideJump(h.Text, h, out _));
     }
 

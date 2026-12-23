@@ -84,15 +84,15 @@ internal static class StatusProgressMath
         return hours > 0 ? $"{hours}:{minutes:00}:{seconds:00}" : $"{minutes}:{seconds:00}";
     }
 
-    /// <summary>Человеческий ETA: секунды до минуты, минуты с секундами до 10 минут, дальше без секунд.</summary>
+    /// <summary>Human-readable ETA, or empty string when no estimate is available.</summary>
     internal static string FormatEta(TimeSpan? eta)
     {
-        if (eta == null) return "Оцениваю время…";
+        if (eta == null) return "";
         double seconds = eta.Value.TotalSeconds;
-        if (double.IsNaN(seconds) || seconds < 0 || double.IsInfinity(seconds)) return "Оцениваю время…";
+        if (double.IsNaN(seconds) || seconds < 0 || double.IsInfinity(seconds)) return "";
         if (seconds <= 5) return "почти готово";
 
-        // Шаг 5 секунд убирает дрожание цифр на каждом тике таймера.
+        // 5-second step avoids digit jitter on each timer tick.
         long rounded = (long)Math.Ceiling(seconds / 5.0) * 5;
         if (rounded < 60) return $"осталось ~{rounded} с";
 
@@ -117,5 +117,12 @@ internal static class StatusProgressMath
 
         long days = rounded / 86_400;
         return days == 1 ? "осталось ~1 день" : $"осталось ~{days} дн.";
+    }
+
+    /// <summary>Returns formatted ETA when available, otherwise an elapsed stopwatch string ("идёт 0:07").</summary>
+    internal static string FormatEtaOrElapsed(TimeSpan? eta, TimeSpan elapsed)
+    {
+        string formatted = FormatEta(eta);
+        return formatted.Length > 0 ? formatted : $"идёт {FormatElapsed(elapsed)}";
     }
 }

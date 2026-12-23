@@ -145,6 +145,24 @@ public sealed class TaskQueue
         }
     }
 
+    /// <summary>Stable signature of current queue membership (id + title in order) to avoid rebuilding UI rows on timer ticks.</summary>
+    public string SnapshotSignature()
+    {
+        lock (_lock)
+        {
+            if (_items.Count == 0) return "";
+            var sb = new System.Text.StringBuilder(_items.Count * 24);
+            for (int i = 0; i < _items.Count; i++)
+            {
+                if (i > 0) sb.Append('\n');
+                sb.Append(_items[i].Id);
+                sb.Append('\t');
+                sb.Append(_items[i].Title);
+            }
+            return sb.ToString();
+        }
+    }
+
     private static string NormalizeKey(string? key, string fallbackTitle)
     {
         string raw = string.IsNullOrWhiteSpace(key) ? fallbackTitle : key;

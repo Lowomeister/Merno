@@ -51,13 +51,10 @@ public partial class MainWindow
 
     private bool _menuPreviewAfter = true;
     private bool _menuPreviewPhaseGuard;
-    private bool _menuPreviewDemoRunning;
-    private bool _menuPreviewSimulateClean;
-    private DispatcherTimer? _menuPreviewDemoTimer;
     private MenuScope? _menuPreviewMountedScope;
     private bool? _menuPreviewMountedClassic;
     private bool _menuPreviewMountedShowHidden;
-    private int _menuBarAnimGen, _menuFooterAnimGen;
+    private int _menuFooterAnimGen;
     private readonly Dictionary<MenuItemInfo, MenuPreviewRowHandle> _menuPreviewRowHandles = new();
     private Border? _menuPreviewTopLiveSeparator;
     private TextBlock? _menuPreviewEmptyLabel;
@@ -73,7 +70,6 @@ public partial class MainWindow
         {
             if (!PageMenu.IsVisible)
             {
-                StopMenuPreviewDemo(restoreView: false);
                 CancelAllMenuPreviewRowTimers();
             }
             else
@@ -83,15 +79,12 @@ public partial class MainWindow
         };
         Closed += (_, _) =>
         {
-            StopMenuPreviewDemo(restoreView: false);
             CancelAllMenuPreviewRowTimers();
         };
 
         BtnMenuApply.Click += (_, _) => Fire(ApplyMenuAsync, "Контекстное меню");
         BtnMenuSelNone.Click += (_, _) =>
         {
-            StopMenuPreviewDemo(restoreView: false);
-            _menuPreviewSimulateClean = false;
             SetMenuPreviewPhaseFlag(after: true);
             _menuBatchGuard = true;
             try
@@ -103,7 +96,6 @@ public partial class MainWindow
             UpdateMenuSummary();
         };
         SetOwn(BtnMenuApply, false);
-        BtnMenuJunk.Click += (_, _) => Fire(MenuJunkAsync, "Контекстное меню");
         BtnMenuReset.Click += (_, _) => EnqueueOrRun("Сброс контекстного меню", async () =>
         {
             if (!Ask("Вернуть все скрытые пункты? Открытые папки закроются.", "Merno", MessageBoxImage.Question, "Вернуть все пункты")) return;
@@ -123,8 +115,6 @@ public partial class MainWindow
             rb.Checked += (_, _) => OnMenuScopeChanged();
         BtnMenuPreviewHidden.Click += (_, _) =>
         {
-            StopMenuPreviewDemo(restoreView: false);
-            _menuPreviewSimulateClean = false;
             SetMenuPreviewPhaseFlag(after: true);
             _menuPreviewShowHidden = !_menuPreviewShowHidden;
             UpdateMenuPreview(MenuPreviewRefreshReason.Reset);
@@ -132,18 +122,13 @@ public partial class MainWindow
         MenuPreviewBtnBefore.Checked += (_, _) =>
         {
             if (_menuPreviewPhaseGuard) return;
-            StopMenuPreviewDemo(restoreView: false);
-            if (!HasMenuPendingInCurrentScope()) _menuPreviewSimulateClean = true;
             SetMenuPreviewPhase(after: false, animate: true);
         };
         MenuPreviewBtnAfter.Checked += (_, _) =>
         {
             if (_menuPreviewPhaseGuard) return;
-            StopMenuPreviewDemo(restoreView: false);
             SetMenuPreviewPhase(after: true, animate: true);
         };
-        BtnMenuPreviewDemo.Click += (_, _) => ToggleMenuPreviewDemo();
-        UpdateMenuDemoButtonVisual();
 
         NarrowToolbar(MenuFilter);
         // классическое меню Windows 10 — общая настройка, а не пункт меню; есть только в Windows 11
@@ -207,8 +192,6 @@ public partial class MainWindow
     private void OnMenuScopeChanged()
     {
         if (MenuPreviewScroll == null || MenuPreviewList == null) return;
-        StopMenuPreviewDemo(restoreView: false);
-        _menuPreviewSimulateClean = false;
         SetMenuPreviewPhaseFlag(after: true);
         MenuPreviewScroll.ScrollToTop();
         UpdateMenuSummary(MenuPreviewRefreshReason.ScopeChanged);
@@ -263,15 +246,12 @@ public partial class MainWindow
         {
             MenuList.Children.Clear(); _menuRows.Clear(); _menuGroups.Clear();
             _menuSel.Clear(); _menuChecks.Clear(); _menuCheckMap.Clear(); _menuEmpty = null;
-            StopMenuPreviewDemo(restoreView: false);
-            _menuPreviewSimulateClean = false;
             SetMenuPreviewPhaseFlag(after: true);
             CancelAllMenuPreviewRowTimers();
             _menuPreviewRowHandles.Clear();
             _menuPreviewMountedScope = null;
             _menuPreviewMountedClassic = null;
             MenuList.Children.Add(new TextBlock { Text = "Читаю пункты меню…", Foreground = B("Sub"), Margin = new Thickness(4, 4, 0, 0) });
-            MenuJunkCount.Text = "…";
             MenuPreviewSub.Text = "Загружаю предпросмотр…";
             MenuPreviewFooterCaption.Text = "Загружаю предпросмотр…";
             MenuPreviewList.Children.Clear();
@@ -340,23 +320,6 @@ public partial class MainWindow
         MenuScopeDesktop.Content = $"Рабочий стол · {MenuPreviewBuilder.FilterByScope(_menuItems, MenuScope.Desktop).Count}";
         MenuScopeDrives.Content = $"Диски · {MenuPreviewBuilder.FilterByScope(_menuItems, MenuScope.Drives).Count}";
 
-        int junk = _menuItems.Count(i => i.Junk && !i.Hidden);
-        if (junk > 0)
-        {
-            MenuJunkLabel.Visibility = Visibility.Visible;
-            MenuJunkCount.Text = junk.ToString(); MenuJunkCount.FontSize = 24; MenuJunkCount.Foreground = B("Text");
-            BtnMenuJunk.Style = (Style)FindResource("Outline");   // залитая на странице одна — «Применить»
-            BtnMenuJunk.Content = $"Скрыть отмеченные ({junk})";
-        }
-        else
-        {
-            MenuJunkLabel.Visibility = Visibility.Collapsed;
-            MenuJunkCount.Text = "Отмеченных нет"; MenuJunkCount.FontSize = 18; MenuJunkCount.Foreground = B("Ok");
-            BtnMenuJunk.Style = (Style)FindResource("Outline");
-            BtnMenuJunk.Content = "Отмеченных нет";
-        }
-        BtnMenuJunk.Padding = new Thickness(14, 9, 14, 9);
-        SetOwn(BtnMenuJunk, junk > 0);
         var restart = _menuNeedsRestart ? Visibility.Visible : Visibility.Collapsed;
         MenuRestartNote.Visibility = restart; BtnMenuExplorer.Visibility = restart;
         foreach (var (_, _, _, cnt, g) in _menuGroups)
@@ -445,64 +408,7 @@ public partial class MainWindow
         UpdateMenuPreview(animate ? MenuPreviewRefreshReason.Diff : MenuPreviewRefreshReason.Reset);
     }
 
-    private void ToggleMenuPreviewDemo()
-    {
-        if (_menuPreviewDemoRunning)
-        {
-            StopMenuPreviewDemo(restoreView: true);
-            return;
-        }
-        if (_menuItems.Count == 0) return;
-
-        _menuPreviewDemoRunning = true;
-        bool wasShowingClean = _menuPreviewAfter && (_menuPreviewSimulateClean || HasMenuPendingInCurrentScope());
-        _menuPreviewSimulateClean = true;
-        UpdateMenuDemoButtonVisual();
-
-        // Если на экране уже захламлённое меню, сразу показываем сжатие в «После»; если уже чистое — откатываем в «До»
-        SetMenuPreviewPhase(after: !wasShowingClean, animate: true);
-
-        if (_menuPreviewDemoTimer == null)
-        {
-            _menuPreviewDemoTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2200) };
-            _menuPreviewDemoTimer.Tick += (_, _) =>
-            {
-                if (!_menuPreviewDemoRunning || !PageMenu.IsVisible || _menuItems.Count == 0)
-                {
-                    StopMenuPreviewDemo(restoreView: false);
-                    return;
-                }
-                SetMenuPreviewPhase(!_menuPreviewAfter, animate: true);
-            };
-        }
-        _menuPreviewDemoTimer.Stop();
-        _menuPreviewDemoTimer.Start();
-    }
-
-    private void StopMenuPreviewDemo(bool restoreView)
-    {
-        _menuPreviewDemoTimer?.Stop();
-        if (!_menuPreviewDemoRunning) return;
-        _menuPreviewDemoRunning = false;
-        UpdateMenuDemoButtonVisual();
-        if (restoreView)
-        {
-            _menuPreviewSimulateClean = false;
-            SetMenuPreviewPhase(after: true, animate: true);
-        }
-    }
-
-    private void UpdateMenuDemoButtonVisual()
-    {
-        if (BtnMenuPreviewDemo == null) return;
-        BtnMenuPreviewDemo.Content = _menuPreviewDemoRunning ? "■ Стоп" : "▶ Демо";
-        BtnMenuPreviewDemo.Style = (Style)FindResource(_menuPreviewDemoRunning ? "Outline" : "Ghost");
-        BtnMenuPreviewDemo.MinHeight = 26;
-        BtnMenuPreviewDemo.Padding = new Thickness(8, 0, 8, 0);
-        BtnMenuPreviewDemo.FontSize = 11;
-    }
-
-    /// <summary>1. Плавное раскрытие меню при смене области + короткая вспышка «клика» на объекте сцены.</summary>
+    /// <summary>1. Smooth menu reveal on scope change + subtle click ripple on the scene target.</summary>
     private void PlayMenuScopeOpenAnimation(bool isDesktop)
     {
         if (!MenuPreviewCanAnimate)
@@ -548,10 +454,9 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>2. Плавный морфинг панели быстрых иконок и строки «Показать дополнительные параметры» (Win 11 ↔ Win 10).</summary>
-    private void AnimateWin11Chrome(bool showQuickBar, bool showFooter, bool animate)
+    /// <summary>2. Smooth morphing of the Windows 11 footer ("Show more options") when switching Win 11 ↔ Win 10.</summary>
+    private void AnimateWin11Chrome(bool showFooter, bool animate)
     {
-        AnimateCollapsibleSection(MenuPreviewWin11Bar, MenuWin11BarScale, showQuickBar, animate, ref _menuBarAnimGen);
         AnimateCollapsibleSection(MenuPreviewWin11Footer, MenuWin11FooterScale, showFooter, animate, ref _menuFooterAnimGen);
     }
 
@@ -636,10 +541,9 @@ public partial class MainWindow
         MenuPreviewPopupShadow.CornerRadius = corner;
 
         bool animateChrome = reason == MenuPreviewRefreshReason.ModeChanged;
-        AnimateWin11Chrome(model.ShowWin11QuickBar, model.ShowWin11MoreOptions, animate: animateChrome);
+        AnimateWin11Chrome(model.ShowWin11MoreOptions, animate: animateChrome);
 
         bool hasPendingInScope = model.PendingHideCount > 0 || model.PendingShowCount > 0;
-        bool simulateClean = _menuPreviewSimulateClean || _menuPreviewDemoRunning;
         bool needRebuild = reason != MenuPreviewRefreshReason.Diff
             || _menuPreviewMountedScope != model.Scope
             || _menuPreviewMountedClassic != model.IsClassicMode
@@ -649,7 +553,7 @@ public partial class MainWindow
         int visibleItemCount;
         if (needRebuild)
         {
-            visibleItemCount = MountMenuPreviewEntries(model, _menuPreviewAfter, simulateClean, hasPendingInScope);
+            visibleItemCount = MountMenuPreviewEntries(model, _menuPreviewAfter, hasPendingInScope);
             _menuPreviewMountedScope = model.Scope;
             _menuPreviewMountedClassic = model.IsClassicMode;
             _menuPreviewMountedShowHidden = _menuPreviewShowHidden;
@@ -661,10 +565,10 @@ public partial class MainWindow
         }
         else
         {
-            visibleItemCount = DiffMenuPreviewRows(model, _menuPreviewAfter, simulateClean, hasPendingInScope, animate: true);
+            visibleItemCount = DiffMenuPreviewRows(model, _menuPreviewAfter, hasPendingInScope, animate: true);
         }
 
-        UpdateMenuPreviewFooter(model, _menuPreviewAfter, simulateClean, visibleItemCount);
+        UpdateMenuPreviewFooter(model, _menuPreviewAfter, visibleItemCount);
 
         MenuPreviewHint.Visibility = model.TotalMatchingCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (model.AlreadyHiddenCount > 0)
@@ -680,16 +584,16 @@ public partial class MainWindow
         }
     }
 
-    private void UpdateMenuPreviewFooter(MenuPreviewModel model, bool showAfter, bool simulateClean, int visibleCount)
+    private void UpdateMenuPreviewFooter(MenuPreviewModel model, bool showAfter, int visibleCount)
     {
         MenuPreviewFooterBadgeText.Text = showAfter ? "ПОСЛЕ" : "ДО";
         MenuPreviewFooterBadgeText.Foreground = showAfter ? B("Accent") : B("Sub");
         MenuPreviewFooterBadge.Background = showAfter ? B("AccentSoft") : B("Panel");
         MenuPreviewFooterBadge.BorderBrush = showAfter ? TintBrush("Accent", 0x80) : B("Line");
-        MenuPreviewFooterCaption.Text = MenuPreviewBuilder.FormatPhaseCaption(model, showAfter, simulateClean, visibleCount);
+        MenuPreviewFooterCaption.Text = MenuPreviewBuilder.FormatPhaseCaption(model, showAfter, simulateCleanJunk: false, visibleCount);
     }
 
-    private int MountMenuPreviewEntries(MenuPreviewModel model, bool showAfter, bool simulateClean, bool hasPendingInScope)
+    private int MountMenuPreviewEntries(MenuPreviewModel model, bool showAfter, bool hasPendingInScope)
     {
         CancelAllMenuPreviewRowTimers();
         _menuPreviewRowHandles.Clear();
@@ -697,7 +601,7 @@ public partial class MainWindow
         _menuPreviewTopLiveSeparator = null;
         _menuPreviewEmptyLabel = null;
 
-        // Строим полный набор строк области (включая скрытые), чтобы при клике/До-После/Демо плавно схлопывать и раскрывать без пересборки
+        // Build full row set for the scope (including hidden items) so clicks and Before/After animate collapse/expand cleanly
         var fullModel = MenuPreviewBuilder.Build(_menuItems, model.Scope, _menuSel, showAlreadyHidden: true, isClassic: model.IsClassicMode);
         var rowStyle = (Style)PageMenu.FindResource(model.IsClassicMode ? "MenuPreviewRowBtnClassic" : "MenuPreviewRowBtn");
 
@@ -733,7 +637,7 @@ public partial class MainWindow
             addedLiveSection = true;
 
             bool vis = MenuPreviewBuilder.IsItemVisibleInPhase(
-                entry.Source, entry.State, showAfter, simulateClean, hasPendingInScope, _menuPreviewShowHidden);
+                entry.Source, entry.State, showAfter, simulateCleanJunk: false, hasPendingInScope, _menuPreviewShowHidden);
             var displayState = showAfter ? entry.State : MenuPreviewItemState.Visible;
 
             var handle = BuildInteractivePreviewRowHandle(entry, displayState, rowStyle, vis);
@@ -761,7 +665,7 @@ public partial class MainWindow
         return visibleCount;
     }
 
-    private int DiffMenuPreviewRows(MenuPreviewModel model, bool showAfter, bool simulateClean, bool hasPendingInScope, bool animate)
+    private int DiffMenuPreviewRows(MenuPreviewModel model, bool showAfter, bool hasPendingInScope, bool animate)
     {
         int visibleCount = 0;
 
@@ -769,7 +673,7 @@ public partial class MainWindow
         {
             var realState = MenuPreviewBuilder.GetItemState(item, _menuSel);
             bool targetVisible = MenuPreviewBuilder.IsItemVisibleInPhase(
-                item, realState, showAfter, simulateClean, hasPendingInScope, _menuPreviewShowHidden);
+                item, realState, showAfter, simulateCleanJunk: false, hasPendingInScope, _menuPreviewShowHidden);
             var displayState = showAfter ? realState : MenuPreviewItemState.Visible;
             handle.Entry = handle.Entry with { State = realState };
 
@@ -1061,7 +965,6 @@ public partial class MainWindow
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(6, 0, 0, 0)
             },
-            MenuPreviewItemState.Visible when entry.IsJunk => PreviewJunkChip(),
             MenuPreviewItemState.Visible when entry.HasSubmenu => PreviewSubmenuChevron(),
             _ => null
         };
@@ -1093,7 +996,6 @@ public partial class MainWindow
 
         var tipParts = new List<string> { entry.Label };
         if (!string.IsNullOrWhiteSpace(entry.Source?.Where)) tipParts.Add($"Где: {entry.Source.Where}");
-        if (entry.IsJunk) tipParts.Add("Отмечено как часто не используемое");
         tipParts.Add(state switch
         {
             MenuPreviewItemState.PendingHide => "Отмечено к скрытию. Нажмите, чтобы оставить в меню.",
@@ -1102,20 +1004,6 @@ public partial class MainWindow
             _ => "Нажмите, чтобы убрать из меню."
         });
         handle.Button.ToolTip = string.Join("\n", tipParts);
-    }
-
-    private Border PreviewJunkChip()
-    {
-        var warn = (SolidColorBrush)B("Warn");
-        return new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(0x24, warn.Color.R, warn.Color.G, warn.Color.B)),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(5, 1, 5, 1),
-            Margin = new Thickness(6, 0, 0, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = "Отмечено", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = warn }
-        };
     }
 
     /// <summary>Поиск по названию, месту и пояснению + фильтр по области и «Все / Включены / Выключены». Пустая группа прячется.</summary>
@@ -1157,54 +1045,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task MenuJunkAsync()
-    {
-        if (_busy) { EnqueueOrRun("Скрыть отмеченные пункты меню", MenuJunkAsync, "menu:junk"); return; }
-        var todo = _menuItems.Where(i => i.Junk && !i.Hidden).ToList();
-        if (todo.Count == 0) { SetStatus("Отмеченных пунктов нет"); return; }
-        if (!Ask($"Скрыть отмеченные пункты меню ({todo.Count})?\n\n" + string.Join("\n", todo.Select(i => "• " + i.Name)) +
-                 "\n\nПроводник перезапустится, открытые окна папок закроются. Любой пункт можно вернуть.",
-                 "Merno", MessageBoxImage.Question, "Скрыть пункты")) return;
-
-        // Показываем живое перечёркивание и схлопывание убираемых лишних пунктов в предпросмотре
-        StopMenuPreviewDemo(restoreView: false);
-        bool animatedAnyJunk = false;
-        foreach (var it in todo)
-        {
-            if (_menuPreviewRowHandles.TryGetValue(it, out var handle) && handle.IsVisible)
-            {
-                AnimateRowCollapse(handle, animate: true);
-                animatedAnyJunk = true;
-            }
-        }
-        if (animatedAnyJunk && MenuPreviewCanAnimate)
-            await Task.Delay(340);
-        int fail = 0;
-        string? firstErr = null;
-        if (!await Busy("Скрываю отмеченные пункты меню…", () =>
-        {
-            foreach (var it in todo)
-            {
-                try
-                {
-                    var (ok, err) = ShellMenu.SetHidden(it, true);
-                    if (!ok) { fail++; firstErr ??= err; }
-                }
-                catch (Exception ex) { fail++; firstErr ??= ex.Message; Log.Warn($"«{it.Name}»: {ex.Message}"); }
-            }
-            if (fail < todo.Count) ShellMenu.RestartExplorer();
-        })) return;
-        _menuNeedsRestart = false;   // Проводник уже перезапущен
-        await BuildMenuAsync();
-        if (fail > 0)
-        {
-            SetStatus($"Скрыто {todo.Count - fail} из {todo.Count}");
-            Warn(firstErr ?? $"Не удалось скрыть {fail} из {todo.Count} пунктов меню.", "Контекстное меню");
-        }
-        else SetStatus($"Скрыто пунктов: {todo.Count}");
-    }
-
-    /// <summary>Компактная 1-строчная строка пункта меню: [CheckBox] Название [Лишнее] | Область справа, описание в ToolTip.</summary>
+    /// <summary>Compact context-menu item row: [CheckBox] Title | Scope on right, description in ToolTip.</summary>
     private Border MenuRow(MenuItemInfo it)
     {
         var title = new TextBlock
@@ -1215,9 +1056,7 @@ public partial class MainWindow
             Foreground = B("Text"),
             TextWrapping = TextWrapping.Wrap
         };
-        UIElement left = it.Junk && !it.Hidden
-            ? new TitleLine(title, TagChip("Отмечено", "Warn", "Отмечено как часто не используемое"))
-            : title;
+        UIElement left = title;
 
         UIElement? scopeLabel = !string.IsNullOrWhiteSpace(it.Where)
             ? new TextBlock
@@ -1230,13 +1069,11 @@ public partial class MainWindow
             }
             : null;
 
-        // галочка = пункт есть в меню; изменение — кнопкой «Применить»
+        // Checkbox reflects whether item is shown; changes apply on "Применить"
         var cb = new CheckBox { IsChecked = !it.Hidden };
         void Changed()
         {
             if (_menuBatchGuard) return;
-            StopMenuPreviewDemo(restoreView: false);
-            _menuPreviewSimulateClean = false;
             SetMenuPreviewPhaseFlag(after: true);
             if ((cb.IsChecked == true) == it.Hidden) _menuSel.Add(it); else _menuSel.Remove(it);
             UpdateMenuSummary(MenuPreviewRefreshReason.Diff);
@@ -1251,7 +1088,6 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(it.Where)) tipParts.Add($"Где: {it.Where}");
         string? desc = !string.IsNullOrEmpty(it.Desc) ? it.Desc : it.System ? null : "Добавила сторонняя программа.";
         if (!string.IsNullOrWhiteSpace(desc)) tipParts.Add(Typo.Nbsp(desc)!);
-        if (it.Junk) tipParts.Add("Отмечено как часто не используемое.");
 
         return CompactSelRow(cb, left, icon: null, rightMeta: scopeLabel, more: null, minHeight: 42, rowTip: string.Join("\n", tipParts));
     }

@@ -271,7 +271,9 @@ public partial class MainWindow
             Style = (Style)FindResource("Row"),
             Padding = new Thickness(14, 9, 14, 9),
             MinHeight = minHeight,
-            ToolTip = rowTip
+            ToolTip = rowTip,
+            Focusable = true,
+            FocusVisualStyle = (Style)FindResource("FocusRingInset")
         };
         var g = new Grid();
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -321,6 +323,14 @@ public partial class MainWindow
             if (!cb.IsEnabled) return;
             if (e.OriginalSource is DependencyObject d && (IsInside(d, cb) || (more != null && IsInside(d, more)))) return;
             cb.IsChecked = cb.IsChecked != true;
+        };
+        row.KeyDown += (_, e) =>
+        {
+            if (!ReferenceEquals(e.OriginalSource, row)) return;
+            if (e.Key != System.Windows.Input.Key.Enter && e.Key != System.Windows.Input.Key.Space) return;
+            if (!cb.IsEnabled) return;
+            cb.IsChecked = cb.IsChecked != true;
+            e.Handled = true;
         };
         return row;
     }
@@ -493,91 +503,25 @@ public partial class MainWindow
         }
         row.MouseEnter += (_, _) => OnTweakRowMouseEnter(t.Id);
         row.MouseLeave += (_, _) => OnTweakRowMouseLeave(t.Id);
+        row.GotKeyboardFocus += (_, _) => PinTweakPreview(t.Id, showAfter: cb.IsChecked == true);
         row.MouseLeftButtonUp += (_, e) =>
         {
             if (cb.IsEnabled) return;
             if (e.OriginalSource is DependencyObject d && (IsInside(d, cb) || IsInside(d, more))) return;
             PinTweakPreview(t.Id, showAfter: applied);
         };
-        if (_settings.Advanced && row.Child is Grid baseRowGrid)
+        row.KeyDown += (_, e) =>
         {
-            var expander = BuildTweakTechExpander(t);
-            var wrapper = new StackPanel();
-            row.Child = null;
-            wrapper.Children.Add(baseRowGrid);
-            wrapper.Children.Add(expander);
-            row.Child = wrapper;
-            expander.MouseLeftButtonUp += (_, e) => e.Handled = true;
-        }
+            if (!ReferenceEquals(e.OriginalSource, row) || cb.IsEnabled) return;
+            if (e.Key == System.Windows.Input.Key.Enter || e.Key == System.Windows.Input.Key.Space)
+            {
+                PinTweakPreview(t.Id, showAfter: applied);
+                e.Handled = true;
+            }
+        };
         if (!ok) row.Opacity = 0.5;
         _tweakChecks[t.Id] = cb; _tweakRows[t.Id] = row;
         return row;
-    }
-
-    private Expander BuildTweakTechExpander(Tweak t)
-    {
-        var body = new StackPanel { Margin = new Thickness(32, 6, 4, 2) };
-        var expander = new Expander
-        {
-            Header = new TextBlock
-            {
-                Text = "Технические детали",
-                FontSize = 12,
-                Foreground = B("Sub"),
-                VerticalAlignment = VerticalAlignment.Center
-            },
-            Content = body,
-            Margin = new Thickness(0, 4, 0, 0),
-            Foreground = B("Sub"),
-            IsExpanded = false
-        };
-        bool loaded = false;
-        expander.Expanded += (_, _) =>
-        {
-            if (loaded) return;
-            loaded = true;
-            body.Children.Clear();
-            body.Children.Add(new TextBlock
-            {
-                Text = "Читаю текущие значения...",
-                FontSize = 11,
-                Foreground = B("Sub"),
-                FontFamily = MonoFont
-            });
-            var sys = _ctx.S;
-            _ = Task.Run(() => TweakTechnicalDetails.BuildLive(t, sys)).ContinueWith(task =>
-            {
-                var entries = task.IsCompletedSuccessfully
-                    ? task.Result
-                    : new List<TweakDetailEntry> { new("Ошибка", t.Id, "Не удалось прочитать технические детали") };
-                Dispatcher.BeginInvoke(() =>
-                {
-                    body.Children.Clear();
-                    foreach (var entry in entries)
-                    {
-                        var itemPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 5) };
-                        itemPanel.Children.Add(new TextBlock
-                        {
-                            Text = $"[{entry.Kind}] {entry.Target}",
-                            FontFamily = MonoFont,
-                            FontSize = 11,
-                            Foreground = B("Text"),
-                            TextWrapping = TextWrapping.Wrap
-                        });
-                        itemPanel.Children.Add(new TextBlock
-                        {
-                            Text = "  " + entry.Change,
-                            FontFamily = MonoFont,
-                            FontSize = 11,
-                            Foreground = B("Sub"),
-                            TextWrapping = TextWrapping.Wrap
-                        });
-                        body.Children.Add(itemPanel);
-                    }
-                });
-            });
-        };
-        return expander;
     }
 
     /// <summary>Текст для «Подробнее»: только то, чего нет в строке. Описание, «не подходит» и плашка «Осторожно»

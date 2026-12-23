@@ -83,7 +83,7 @@
                 <DockPanel Margin="16,0,16,0" LastChildFill="True">
                     <!-- Левая группа: логотип + Назад/Вперёд + разделитель + 5 хабов -->
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="BtnLogo" Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand" ToolTip="Открыть «Обзор»" VerticalAlignment="Center">
+                        <Button x:Name="BtnLogo" Background="Transparent" BorderThickness="0" Padding="0" Cursor="Hand" FocusVisualStyle="{StaticResource FocusRing}" ToolTip="Открыть «Обзор»" VerticalAlignment="Center">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button"><ContentPresenter/></ControlTemplate>
                             </Button.Template>
@@ -97,17 +97,17 @@
                             </StackPanel>
                         </Button>
                         <Button x:Name="BtnBack" Width="24" Height="24" Margin="10,0,2,0" IsEnabled="False" Cursor="Hand"
-                                ToolTip="Назад (Alt+←)" FocusVisualStyle="{x:Null}" Content="&#xE72B;" Template="{StaticResource NavArrowTpl}"/>
+                                ToolTip="Назад (Alt+←)" FocusVisualStyle="{StaticResource FocusRing}" Content="&#xE72B;" Template="{StaticResource NavArrowTpl}"/>
                         <Button x:Name="BtnForward" Width="24" Height="24" IsEnabled="False" Cursor="Hand"
-                                ToolTip="Вперёд (Alt+→)" FocusVisualStyle="{x:Null}" Content="&#xE72A;" Template="{StaticResource NavArrowTpl}"/>
+                                ToolTip="Вперёд (Alt+→)" FocusVisualStyle="{StaticResource FocusRing}" Content="&#xE72A;" Template="{StaticResource NavArrowTpl}"/>
                         <Border Width="1" Height="18" Background="{StaticResource Line}" Margin="10,0,12,0" VerticalAlignment="Center" SnapsToDevicePixels="True"/>
                         <Grid x:Name="HubTabsHost" VerticalAlignment="Center">
                             <StackPanel x:Name="HubTabsStrip" Orientation="Horizontal" VerticalAlignment="Center">
-                                <RadioButton x:Name="HubOverview" Style="{StaticResource HubTopTab}" Content="Обзор" ToolTip="Обзор состояния компьютера и быстрая настройка" IsChecked="True"/>
-                                <RadioButton x:Name="HubApps" Style="{StaticResource HubTopTab}" Content="Программы" ToolTip="Каталог программ, обновления, компоненты, установленные и приложения Windows"/>
-                                <RadioButton x:Name="HubDisk" Style="{StaticResource HubTopTab}" Content="Диск" ToolTip="Очистка временных файлов, кэша и освобождение места"/>
-                                <RadioButton x:Name="HubSystem" Style="{StaticResource HubTopTab}" Content="Система" ToolTip="Автозагрузка, драйверы, обновления Windows и системные настройки"/>
-                                <RadioButton x:Name="HubTools" Style="{StaticResource HubTopTab}" Content="Инструменты" ToolTip="Быстрые действия, память, таймер, быстрый доступ, откат и журнал"/>
+                                <RadioButton x:Name="HubOverview" Style="{StaticResource HubTopTab}" Content="Обзор" ToolTip="Обзор состояния компьютера и быстрая настройка (Alt+1)" IsChecked="True"/>
+                                <RadioButton x:Name="HubApps" Style="{StaticResource HubTopTab}" Content="Программы" ToolTip="Каталог программ, обновления, компоненты, установленные и приложения Windows (Alt+2)"/>
+                                <RadioButton x:Name="HubDisk" Style="{StaticResource HubTopTab}" Content="Диск" ToolTip="Очистка временных файлов, кэша и освобождение места (Alt+3)"/>
+                                <RadioButton x:Name="HubSystem" Style="{StaticResource HubTopTab}" Content="Система" ToolTip="Автозагрузка, драйверы, обновления Windows и системные настройки (Alt+4)"/>
+                                <RadioButton x:Name="HubTools" Style="{StaticResource HubTopTab}" Content="Инструменты" ToolTip="Быстрые действия, таймер, быстрый доступ, откат и журнал (Alt+5)"/>
                             </StackPanel>
                             <Border x:Name="HubActiveIndicator" Height="2" Width="1" HorizontalAlignment="Left" VerticalAlignment="Bottom"
                                     Background="{StaticResource Accent}" IsHitTestVisible="False"
@@ -128,7 +128,7 @@
                                      Tag="&#xE721;" Content="Поиск" Width="210" MinWidth="136" Height="30" Margin="0,0,6,0"
                                      ToolTip="Найти раздел, настройку, программу или окно Windows (Ctrl+K / Ctrl+F)"/>
                         <RadioButton x:Name="NavHelp" Style="{StaticResource TopUtil}" Template="{StaticResource TopIconUtilTpl}"
-                                     Tag="&#xE897;" Width="32" Height="30" Padding="0" Margin="0,0,2,0" ToolTip="Справка"/>
+                                     Tag="&#xE897;" Width="32" Height="30" Padding="0" Margin="0,0,2,0" ToolTip="Справка (F1)"/>
                         <RadioButton x:Name="NavSettings" Style="{StaticResource TopUtil}" Template="{StaticResource TopIconUtilTpl}"
                                      Tag="&#xE713;" Width="32" Height="30" Padding="0" Margin="0" ToolTip="Настройки"/>
                     </StackPanel>
@@ -510,7 +510,7 @@
                                                    Foreground="{StaticResource Text}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                                         <StackPanel x:Name="TweakPreviewChips" Orientation="Horizontal" Margin="0,6,0,0"/>
 
-                                        <!-- Сцена предпросмотра: мини-окно Windows + переключатель «До / После» + «▶ Демо» -->
+                                        <!-- Сцена предпросмотра: мини-окно Windows + переключатель «До / После» -->
                                         <Border x:Name="TweakPreviewStage" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
                                                 CornerRadius="8" Margin="0,10,0,0" ClipToBounds="True">
                                             <StackPanel>
@@ -525,9 +525,6 @@
                                                                                  Content="После" FontSize="11" Padding="8,2" IsChecked="True"/>
                                                                 </StackPanel>
                                                             </Border>
-                                                            <Button x:Name="BtnTweakPreviewDemo" Content="▶ Демо" Style="{StaticResource Ghost}"
-                                                                    FontSize="11" MinHeight="26" Padding="8,0" Margin="6,0,0,0" VerticalAlignment="Center"
-                                                                    ToolTip="Автоматически переключать состояние «До» и «После»"/>
                                                         </StackPanel>
                                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                             <TextBlock x:Name="TweakPreviewSceneGlyph" Text="&#xE7F4;" FontFamily="{StaticResource Icons}" FontSize="11"
@@ -1678,6 +1675,10 @@
                         <Border Style="{StaticResource GroupedSurface}" Margin="0,0,0,18">
                             <StackPanel x:Name="HelpSections"/>
                         </Border>
+                        <TextBlock x:Name="HelpKeysHead" Text="УПРАВЛЕНИЕ С КЛАВИАТУРЫ" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
+                        <Border Style="{StaticResource GroupedSurface}" Margin="0,0,0,18">
+                            <StackPanel x:Name="HelpKeys"/>
+                        </Border>
                         <TextBlock x:Name="HelpHead" Text="ЕСЛИ ЧТО-ТО ПОШЛО НЕ ТАК" Style="{StaticResource RailSecTitle}" Margin="2,0,0,8"/>
                         <Border Style="{StaticResource GroupedSurface}">
                             <StackPanel x:Name="HelpPanel"/>
@@ -2019,17 +2020,6 @@
                             </Setter.Value>
                         </Setter>
                     </Style>
-                    <Style x:Key="MenuWin11QuickTile" TargetType="Border">
-                        <Setter Property="Background" Value="Transparent"/>
-                        <Setter Property="CornerRadius" Value="5"/>
-                        <Setter Property="Height" Value="28"/>
-                        <Setter Property="Margin" Value="1,0"/>
-                        <Style.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="{StaticResource CardHover}"/>
-                            </Trigger>
-                        </Style.Triggers>
-                    </Style>
                 </local:PageShell.Resources>
                 <Border local:PageShell.Part="Header" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,10">
                     <WrapPanel x:Name="MenuScopeBar" Orientation="Horizontal">
@@ -2110,7 +2100,7 @@
                                             <Border x:Name="MenuPreviewStage" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
                                                     CornerRadius="8" Margin="0,10,0,0" ClipToBounds="True">
                                                 <StackPanel>
-                                                    <!-- Верхняя полоска Проводника / Рабочего стола + «До / После» + «▶ Демо» -->
+                                                    <!-- Верхняя полоска Проводника / Рабочего стола + «До / После» -->
                                                     <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,6">
                                                         <DockPanel>
                                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
@@ -2122,9 +2112,6 @@
                                                                                      Content="После" FontSize="11" Padding="8,2" IsChecked="True"/>
                                                                     </StackPanel>
                                                                 </Border>
-                                                                <Button x:Name="BtnMenuPreviewDemo" Content="▶ Демо" Style="{StaticResource Ghost}"
-                                                                        FontSize="11" MinHeight="26" Padding="8,0" Margin="6,0,0,0" VerticalAlignment="Center"
-                                                                        ToolTip="Показать сжатие захламлённого меню в чистое"/>
                                                             </StackPanel>
                                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                                 <TextBlock x:Name="MenuPreviewStageGlyph" Text="&#xE8B7;" FontFamily="{StaticResource Icons}" FontSize="11"
@@ -2207,31 +2194,6 @@
                                                                     <Border x:Name="MenuPreviewPopup" Margin="14,6,8,0" Background="{StaticResource Surface2}"
                                                                             BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="5">
                                                                         <StackPanel>
-                                                                            <!-- Верхняя панель быстрых действий Windows 11 -->
-                                                                            <StackPanel x:Name="MenuPreviewWin11Bar" ClipToBounds="True">
-                                                                                <StackPanel.LayoutTransform>
-                                                                                    <ScaleTransform x:Name="MenuWin11BarScale" ScaleY="1"/>
-                                                                                </StackPanel.LayoutTransform>
-                                                                                <UniformGrid Columns="5" Margin="2,1,2,2">
-                                                                                    <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Вырезать">
-                                                                                        <TextBlock Text="&#xE8C6;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                                    </Border>
-                                                                                    <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Копировать">
-                                                                                        <TextBlock Text="&#xE8C8;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                                    </Border>
-                                                                                    <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Переименовать">
-                                                                                        <TextBlock Text="&#xE8AC;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                                    </Border>
-                                                                                    <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Поделиться">
-                                                                                        <TextBlock Text="&#xE72D;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                                    </Border>
-                                                                                    <Border Style="{StaticResource MenuWin11QuickTile}" ToolTip="Удалить">
-                                                                                        <TextBlock Text="&#xE74D;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Text}" Opacity="0.88" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                                    </Border>
-                                                                                </UniformGrid>
-                                                                                <Border Height="1" Background="{StaticResource Line}" Margin="6,2,6,3"/>
-                                                                            </StackPanel>
-
                                                                             <!-- Пункты контекстного меню -->
                                                                             <ScrollViewer x:Name="MenuPreviewScroll" MaxHeight="320" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                                                                 <StackPanel x:Name="MenuPreviewList" Margin="0,0,3,0"/>
@@ -2313,22 +2275,6 @@
                                         </DockPanel>
                                         <TextBlock x:Name="MenuSelCount" Style="{StaticResource SubText}" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap"/>
                                         <Button x:Name="BtnMenuSelNone" Content="Отменить изменения" Style="{StaticResource Link}" FontSize="12" HorizontalAlignment="Left" Margin="0,5,0,0" Visibility="Collapsed"/>
-                                    </StackPanel>
-
-                                    <Border Style="{StaticResource RailDivider}" Margin="0,14,0,14"/>
-
-                                    <!-- 3. Редко используемые пункты -->
-                                    <StackPanel>
-                                        <TextBlock Text="РЕДКО ИСПОЛЬЗУЕМЫЕ ПУНКТЫ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
-                                        <DockPanel>
-                                            <Button x:Name="BtnMenuJunk" DockPanel.Dock="Right" Content="Скрыть отмеченные" Style="{StaticResource Primary}" Padding="12,7" VerticalAlignment="Center" Margin="10,0,0,0"
-                                                    ToolTip="Скроет отмеченные пункты контекстного меню Windows. Список можно посмотреть перед применением."/>
-                                            <StackPanel VerticalAlignment="Center">
-                                                <TextBlock x:Name="MenuJunkLabel" Text="Отмечено пунктов" Style="{StaticResource SubText}" FontSize="11.5"/>
-                                                <TextBlock x:Name="MenuJunkCount" FontFamily="{DynamicResource Display}" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource Text}" Margin="0,1,0,0"/>
-                                            </StackPanel>
-                                        </DockPanel>
-                                        <TextBlock x:Name="MenuNote" Style="{StaticResource SubText}" FontSize="11.5" Margin="0,6,0,0" Text="Пункты сторонних программ не затрагиваются."/>
                                         <TextBlock x:Name="MenuRestartNote" Style="{StaticResource SubText}" Foreground="{StaticResource Warn}" FontSize="12" Margin="0,10,0,0" Visibility="Collapsed"
                                                    Text="Чтобы изменения стали видны, перезапустите Проводник. Открытые папки закроются."/>
                                         <Button x:Name="BtnMenuExplorer" Content="Перезапустить Проводник" Style="{StaticResource Outline}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Visibility="Collapsed"/>
@@ -2336,7 +2282,7 @@
 
                                     <Border Style="{StaticResource RailDivider}" Margin="0,14,0,14"/>
 
-                                    <!-- 4. Вид меню (Windows 11 / 10) -->
+                                    <!-- 3. Вид меню (Windows 11 / 10) -->
                                     <Border x:Name="MenuClassicCard">
                                         <StackPanel>
                                             <TextBlock Text="ВИД МЕНЮ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
@@ -2546,8 +2492,8 @@
                                             <TextBlock Style="{StaticResource RowSub}" Text="На экранах 2K и 4K интерфейс может выглядеть мелким. «Авто» подбирает масштаб автоматически."/>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,10,0,0">
                                                 <CheckBox x:Name="UiScaleAuto" Style="{StaticResource Check}" Content="Авто" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                                                <Slider x:Name="UiScaleSlider" Style="{StaticResource Range}" Minimum="50" Maximum="200" TickFrequency="25" IsSnapToTickEnabled="True"
-                                                        SmallChange="25" LargeChange="25" Width="160" VerticalAlignment="Center"/>
+                                                <Slider x:Name="UiScaleSlider" Style="{StaticResource Range}" Minimum="50" Maximum="200" TickFrequency="1" IsSnapToTickEnabled="False"
+                                                        SmallChange="5" LargeChange="25" Width="160" VerticalAlignment="Center"/>
                                                 <TextBlock x:Name="UiScaleVal" Width="56" MinWidth="56" TextAlignment="Right" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="14" Typography.NumeralAlignment="Tabular"/>
                                             </StackPanel>
                                         </StackPanel>
@@ -2744,12 +2690,16 @@
                                          RenderTransformOrigin="0.5,0.5" IsHitTestVisible="False">
                                     <Ellipse.RenderTransform><ScaleTransform ScaleX="0.78" ScaleY="0.78"/></Ellipse.RenderTransform>
                                 </Ellipse>
-                                <TextBlock x:Name="BusyIcon" Text="&#xE895;" FontFamily="{StaticResource Icons}" FontSize="13"
-                                           Width="18" Height="18" LineHeight="18" LineStackingStrategy="BlockLineHeight" TextAlignment="Center"
-                                           Foreground="{StaticResource Accent}" Visibility="Collapsed" HorizontalAlignment="Center"
-                                           VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
-                                    <TextBlock.RenderTransform><RotateTransform/></TextBlock.RenderTransform>
-                                </TextBlock>
+                                <Canvas x:Name="BusyIcon" Width="18" Height="18" Visibility="Collapsed"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5"
+                                        IsHitTestVisible="False">
+                                    <Canvas.RenderTransform><RotateTransform/></Canvas.RenderTransform>
+                                    <Ellipse Width="13" Height="13" Canvas.Left="2.5" Canvas.Top="2.5"
+                                             Stroke="{StaticResource Accent}" StrokeThickness="1.8" Opacity="0.22"/>
+                                    <Path Data="M 9,2.5 A 6.5,6.5 0 1 1 2.5,9"
+                                          Stroke="{StaticResource Accent}" StrokeThickness="1.9"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                </Canvas>
                                 <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="{StaticResource Ok}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Grid>
                             <TextBlock x:Name="Status" Text="Готово к работе" Foreground="{StaticResource Sub}" FontSize="13"

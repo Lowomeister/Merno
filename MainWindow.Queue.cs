@@ -19,6 +19,7 @@ public partial class MainWindow
     private readonly TaskQueue _requestQueue = new();
     private bool _drainingQueue;
     private bool _queueUiWired;
+    private string _renderedPendingQueueSig = "";
 
     private void InitRequestQueue()
     {
@@ -137,7 +138,8 @@ public partial class MainWindow
         {
             QueueBadge.Visibility = Visibility.Collapsed;
             PendingQueuePanel.Visibility = Visibility.Collapsed;
-            PendingQueueList.Children.Clear();
+            if (PendingQueueList.Children.Count > 0) PendingQueueList.Children.Clear();
+            _renderedPendingQueueSig = "";
         }
 
         RenderStatusProgress();
@@ -147,14 +149,24 @@ public partial class MainWindow
     private void RenderPendingQueuePopup()
     {
         if (PendingQueuePanel == null || PendingQueueList == null || PendingQueueTitle == null) return;
-        var items = _requestQueue.Snapshot();
-        if (items.Count == 0)
+        string sig = _requestQueue.SnapshotSignature();
+        if (sig.Length == 0)
         {
             PendingQueuePanel.Visibility = Visibility.Collapsed;
-            PendingQueueList.Children.Clear();
+            if (PendingQueueList.Children.Count > 0) PendingQueueList.Children.Clear();
+            _renderedPendingQueueSig = "";
             return;
         }
 
+        if (string.Equals(sig, _renderedPendingQueueSig, StringComparison.Ordinal)
+            && PendingQueuePanel.Visibility == Visibility.Visible
+            && PendingQueueList.Children.Count > 0)
+        {
+            return;
+        }
+
+        var items = _requestQueue.Snapshot();
+        _renderedPendingQueueSig = sig;
         PendingQueuePanel.Visibility = Visibility.Visible;
         PendingQueueTitle.Text = $"В очереди ({items.Count})";
         PendingQueueList.Children.Clear();

@@ -93,7 +93,7 @@ public class StatusProgressMathTests
     }
 
     [Theory]
-    [InlineData(-1, "Оцениваю время…")]
+    [InlineData(-1, "")]
     [InlineData(0, "почти готово")]
     [InlineData(5, "почти готово")]
     [InlineData(7, "осталось ~10 с")]
@@ -110,5 +110,13 @@ public class StatusProgressMathTests
     {
         TimeSpan? eta = seconds < 0 ? null : TimeSpan.FromSeconds(seconds);
         Assert.Equal(expected, StatusProgressMath.FormatEta(eta));
+    }
+
+    [Fact]
+    public void FormatEtaOrElapsed_FallsBackToStopwatchWithoutEstimate()
+    {
+        Assert.Equal("идёт 0:07", StatusProgressMath.FormatEtaOrElapsed(null, TimeSpan.FromSeconds(7)));
+        Assert.Equal("идёт 0:00", StatusProgressMath.FormatEtaOrElapsed(TimeSpan.FromSeconds(-2), TimeSpan.Zero));
+        Assert.Equal("осталось ~10 с", StatusProgressMath.FormatEtaOrElapsed(TimeSpan.FromSeconds(7), TimeSpan.FromSeconds(30)));
     }
 }
