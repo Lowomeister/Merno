@@ -61,7 +61,7 @@ public partial class MainWindow : Window
          "Установка и обновление программ, а также компоненты для игр в подменю слева."),
         ("Инструменты",
          "Откройте «Инструменты» — быстрые действия и обслуживание собраны в одном месте.",
-         "Быстрые действия, очистка памяти (ОЗУ) и таймер выключения. В подменю есть «Быстрый доступ», «Откат изменений» и «Журнал»."),
+         "Быстрые действия и таймер выключения. В подменю есть «Быстрый доступ», «Откат изменений» и «Журнал»."),
         ("Быстрый поиск",
          "Нажмите сюда или Ctrl+K, чтобы найти любой раздел, настройку или окно Windows.",
          "Попробуйте ввести, например: частота, автозагрузка или Chrome."),
@@ -273,11 +273,12 @@ public partial class MainWindow : Window
             }
         }
 
-        _actionButtons.AddRange(new[] { BtnCheck, BtnGo, BtnApply, BtnStartApply, BtnMenuApply, BtnClean, BtnScan, BtnRollback, BtnStartRefresh,
+        _actionButtons.AddRange(new[] { BtnCheck, BtnWhySlow, BtnGo, BtnApply, BtnStartApply, BtnMenuApply, BtnClean, BtnScan, BtnRollback, BtnStartRefresh,
                                         BtnRuntimeAll, BtnMenuReset, BtnMenuExplorer, BtnAppSearch, BtnDrvRefresh, BtnWinRefresh, BtnStartAdd, BtnUnRefresh });
         SetOwn(BtnRuntimeAll, false);   // доступны после проверки
 
         BtnCheck.Click += (_, _) => Fire(CheckAsync, "Проверка");
+        InitWhySlow();  // "Почему тормозит" diagnostic card on PageHome (MainWindow.WhySlow.cs)
         InitHubs();     // H2 5-Hub header & Concept 3 HubSubNav (MainWindow.Hubs.cs)
         InitNavFit();   // адаптивная ширина шапки и HubSubNav (MainWindow.NavFit.cs)
         InitKeyboard(); // keyboard navigation (MainWindow.Keyboard.cs)
@@ -1067,7 +1068,6 @@ public partial class MainWindow : Window
         if (!on && (NavTweaks.IsChecked == true || NavMenu.IsChecked == true)) NavHome.IsChecked = true;
         if (!on && (PageTweaks.Visibility == Visibility.Visible || PageMenu.Visibility == Visibility.Visible || PageTaskMgr.Visibility == Visibility.Visible))
             ShowPage(PageHome);
-        OnAdvancedModeChangedForRamAutoClean();
         UpdateNavFit();
         if (save) _settings.Save();
     }
@@ -2149,7 +2149,7 @@ public partial class MainWindow : Window
             ("", "Система: Обновления Windows", "Обновления системы и драйверов от Windows. Показывает состояние активации Windows.", "Windows", null),
             ("", "Система: Настройки Windows", "Для опытных: каждая настройка по отдельности. Нужен «Расширенный режим».", "PageTweaks", null),
             ("", "Система: Контекстное меню", "Для опытных: скрытие неиспользуемых пунктов меню правой кнопки мыши. Нужен «Расширенный режим».", "PageMenu", null),
-            ("", "Инструменты: Обслуживание", "Быстрые действия, очистка памяти (ОЗУ) и таймер выключения.", "PageTools", null),
+            ("", "Инструменты: Обслуживание", "Быстрые действия и таймер выключения.", "PageTools", null),
             ("", "Инструменты: Быстрый доступ", "Окна Windows и ваши программы, папки и сайты в одном месте.", "PageQuick", null),
             ("", "Инструменты: Откат изменений", "Вернуть сохранённые настройки и изменения, которые можно отменить.", "PageRollback", "BakList"),
             ("", "Инструменты: Журнал", "Подробная запись действий Merno по шагам.", "PageLog", null),

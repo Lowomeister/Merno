@@ -315,6 +315,7 @@ public partial class MainWindow
         List<StartupItem> startup = new();
         Dictionary<string, (bool ok, bool applied)>? checkedState = null;
         SysInfo? s = null;
+        WhySlowReport? whySlowReport = null;
         BtnCheck.Content = "Проверяю…";
         try
         {
@@ -379,6 +380,7 @@ public partial class MainWindow
                     gameTodo = _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && checkedState[t.Id].ok && !checkedState[t.Id].applied).Select(t => t.Id).ToList();
                     if (chosen) { todo.Clear(); gameTodo.Clear(); }   // уже выбирал сам — остальное не навязываем
                 }
+                try { whySlowReport = WhySlow.Collect(startup); } catch (Exception ex) { Log.Skip("WhySlow: " + ex.Message); }
                 Log.Skip($"Профиль проверки: {totalSw.ElapsedMilliseconds} мс (система {sysMs}, Appx {appxMs}, очистка {cleanMs}, автозагрузка {startMs})");
             })) return;
         }
@@ -396,6 +398,7 @@ public partial class MainWindow
         _startup = startup; _startupLoaded = true; _startupDirty = false;
         _settings.CheckDismissed = false;
         RenderCheckAdvice(animate: true);
+        if (whySlowReport != null) ApplyWhySlowReport(whySlowReport);
         BuildSystem();
         BuildCleanList();
         _settings.CheckDismissed = false; _settings.Save();   // новая проверка — советы снова актуальны

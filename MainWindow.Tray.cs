@@ -232,7 +232,6 @@ public partial class MainWindow
         menu.Items.Add(new Separator());
         Item("Очистить корзину", TrayRecycle, true);
         Item("Очистить временные файлы и кэш обновлений", TrayQuickClean, true);
-        Item("Освободить память, занятую кэшем", TrayCleanRam, true);
         Item("Очистить кэш DNS", () => TrayRun("Кэш DNS", "Очищаю кэш DNS…", () =>
         {
             var (code, _) = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000);
@@ -306,23 +305,6 @@ public partial class MainWindow
         const string title = "Очистка временных файлов";
         if (_busy) { EnqueueOrRunSync(title, TrayQuickClean, "tray:quickclean", showBalloon: true); return; }
         TrayRun(title, "Очищаю временные файлы и кэш обновлений…", QuickClean);
-    }
-
-    private void TrayCleanRam()
-    {
-        if (_busy) { EnqueueOrRunSync("Очистка ОЗУ", TrayCleanRam, "tray:cleanram", showBalloon: true); return; }
-        var areas = MemoryCleaner.SanitizeAreas(_settings.RamCleanMask);
-        TrayRun("Очистка памяти", "Освобождаю память, занятую кэшем…", () =>
-        {
-            var mr = MemoryCleaner.Clean(areas);
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (mr.Ok) MarkRamCleanedNow(mr.FreedBytes, isAuto: false);
-                RefreshToolsRamSnapshot();
-            });
-            if (!mr.Ok) return mr.Error ?? "Не удалось освободить память.";
-            return MemoryCleaner.FormatResultMessage(mr.FreedBytes);
-        });
     }
 
     /// <summary>Безопасные пункты очистки по умолчанию — без корзины, долгой очистки компонентов Windows и остатков программ (их лучше видеть в «Очистке»).</summary>

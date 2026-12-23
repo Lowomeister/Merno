@@ -225,8 +225,13 @@
                         <!-- Открытый блок статуса (без рамки) -->
                         <Grid x:Name="HomeStatusHeader" Margin="0,0,0,20" ClipToBounds="True">
                             <DockPanel>
-                                <Button x:Name="BtnCheck" DockPanel.Dock="Right" Content="Проверить" Style="{StaticResource Outline}"
-                                        VerticalAlignment="Center" Padding="16,7" ToolTip="Только проверяет. Ничего не меняет."/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="BtnWhySlow" Content="Почему тормозит" Style="{StaticResource Ghost}"
+                                            VerticalAlignment="Center" Padding="12,7" Margin="0,0,8,0"
+                                            ToolTip="Только диагностика: память и кэш, нагрузка CPU/диска, системный диск и автозагрузка. Ничего не меняет."/>
+                                    <Button x:Name="BtnCheck" Content="Проверить" Style="{StaticResource Outline}"
+                                            VerticalAlignment="Center" Padding="16,7" ToolTip="Только проверяет. Ничего не меняет."/>
+                                </StackPanel>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <DockPanel VerticalAlignment="Center">
                                         <Ellipse x:Name="HomeStateDot" DockPanel.Dock="Left" Width="8" Height="8" Fill="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,2,10,0"/>
@@ -253,6 +258,34 @@
                                 <TextBlock x:Name="HomeTipsEmpty" Style="{StaticResource SubText}" TextWrapping="Wrap"
                                            Text="Нажмите «Проверить», чтобы оценить временные файлы, автозагрузку и настройки Windows."/>
                                 <StackPanel x:Name="CheckResults" Visibility="Collapsed"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- ПОЧЕМУ ТОРМОЗИТ (диагностика без изменений системы, MainWindow.WhySlow.cs) -->
+                        <TextBlock x:Name="WhySlowHeader" Text="ПОЧЕМУ ТОРМОЗИТ" Style="{StaticResource RailSecTitle}" Visibility="Collapsed"/>
+                        <Border x:Name="WhySlowCard" Style="{StaticResource CardBorder}" Padding="18,14" Margin="0,0,0,24" Visibility="Collapsed">
+                            <StackPanel>
+                                <DockPanel VerticalAlignment="Center">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                        <TextBlock x:Name="WhySlowTime" FontSize="11.5" Foreground="{StaticResource Sub}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <Button x:Name="BtnWhySlowRefresh" Content="Обновить" Style="{StaticResource Ghost}" Padding="8,3" FontSize="12" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <Ellipse x:Name="WhySlowDot" DockPanel.Dock="Left" Width="8" Height="8" Fill="{StaticResource Ok}" VerticalAlignment="Center" Margin="0,1,9,0"/>
+                                    <TextBlock x:Name="WhySlowVerdict" FontSize="14.5" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock x:Name="WhySlowDetails" Style="{StaticResource SubText}" FontSize="12.5" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                                <Border Height="1" Background="{StaticResource Line}" Margin="0,12,0,12"/>
+                                <UniformGrid x:Name="WhySlowGrid" Columns="3" Margin="0,0,-14,0">
+                                    <Border Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,14,10" VerticalAlignment="Stretch">
+                                        <StackPanel x:Name="WhySlowColRam"/>
+                                    </Border>
+                                    <Border Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,14,10" VerticalAlignment="Stretch">
+                                        <StackPanel x:Name="WhySlowColLoad"/>
+                                    </Border>
+                                    <Border Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,14,10" VerticalAlignment="Stretch">
+                                        <StackPanel x:Name="WhySlowColDisk"/>
+                                    </Border>
+                                </UniformGrid>
                             </StackPanel>
                         </Border>
 
@@ -334,7 +367,7 @@
                                     </StackPanel>
                                 </Grid>
                             </Button>
-                            <Button x:Name="QaTools" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Открыть раздел «Обслуживание» в Merno: быстрые действия, очистка памяти и таймер выключения.">
+                            <Button x:Name="QaTools" Style="{StaticResource CompactTile}" Margin="0,0,10,10" ToolTip="Открыть раздел «Обслуживание» в Merno: быстрые действия и таймер выключения.">
                                 <Grid VerticalAlignment="Center">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
@@ -1026,7 +1059,7 @@
             <local:PageShell x:Name="PageTools" Visibility="Collapsed" SideHidden="True">
                 <TextBlock local:PageShell.Part="Header" Margin="2,0,0,10" FontSize="13" Foreground="{StaticResource Sub}"
                            TextWrapping="Wrap"
-                           Text="Быстрые действия, очистка памяти, занятой кэшем, и таймер выключения."/>
+                           Text="Быстрые действия и таймер выключения."/>
                 <ScrollViewer local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
                     <StackPanel Margin="0,0,0,24">
                         <TextBlock Text="БЫСТРЫЕ ДЕЙСТВИЯ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,10"/>
@@ -1093,101 +1126,10 @@
                             </Button>
                         </UniformGrid>
 
-                        <TextBlock Text="ПАМЯТЬ И ПИТАНИЕ" Style="{StaticResource RailSecTitle}" Margin="0,24,0,10"/>
-                        <!-- 2-колоночная пара равной компактной высоты, стек в 1 колонку при < 700 px -->
+                        <TextBlock Text="ПИТАНИЕ" Style="{StaticResource RailSecTitle}" Margin="0,24,0,10"/>
                         <Grid x:Name="ToolsWorkbench">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition x:Name="ToolsWorkbenchCol1" Width="*" MinWidth="260"/>
-                                <ColumnDefinition x:Name="ToolsWorkbenchGap" Width="12"/>
-                                <ColumnDefinition x:Name="ToolsWorkbenchCol2" Width="*" MinWidth="260"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-
-                            <!-- Левая карточка: Очистка ОЗУ (7 областей под раскрываемым блоком) -->
-                            <Border x:Name="ToolsRamPanel" Grid.Row="0" Grid.Column="0" VerticalAlignment="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14">
-                                <StackPanel>
-                                    <DockPanel VerticalAlignment="Center">
-                                        <Button x:Name="BtnToolsCleanRam" DockPanel.Dock="Right" Content="Освободить память"
-                                                ToolTip="Освободить память, занятую кэшем. Это не ускоряет компьютер: Windows позже снова использует часть свободной памяти под кэш."
-                                                Style="{StaticResource Primary}" Padding="14,7" Margin="12,0,0,0" VerticalAlignment="Center"/>
-                                        <TextBlock DockPanel.Dock="Left" Text="&#xE964;" FontFamily="{StaticResource Icons}" FontSize="18"
-                                                   Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock x:Name="ToolsRamUsage" Text="Оперативная память (ОЗУ)" FontSize="14" FontWeight="SemiBold"
-                                                       Foreground="{StaticResource Text}" TextWrapping="Wrap"/>
-                                            <TextBlock x:Name="ToolsRamDetail" Text="Считываю состояние памяти…" FontSize="12"
-                                                       Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                    </DockPanel>
-
-                                    <Grid x:Name="ToolsRamBarHost" Height="6" Margin="0,10,0,0">
-                                        <Border Background="{StaticResource Surface2}" CornerRadius="3"/>
-                                        <Border x:Name="ToolsRamBarFill" Background="{StaticResource Accent}" CornerRadius="3"
-                                                HorizontalAlignment="Left" Width="0"/>
-                                    </Grid>
-
-                                    <TextBlock x:Name="ToolsRamResult" Style="{StaticResource SubText}" FontSize="12" Margin="0,6,0,0"
-                                               TextWrapping="Wrap" Visibility="Collapsed"/>
-
-                                    <Button x:Name="BtnToolsRamAreasToggle" Content="Дополнительно для опытных ▾" Style="{StaticResource Ghost}"
-                                            HorizontalAlignment="Left" Padding="4,3" Margin="-4,6,0,0" FontSize="12" Foreground="{StaticResource Accent}"/>
-
-                                    <Border x:Name="ToolsRamAreasWrap" Visibility="Collapsed" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,8,0,0">
-                                        <UniformGrid x:Name="ToolsRamAreasGrid" Columns="2" Margin="0,0,-12,-6">
-                                            <CheckBox x:Name="ChkRamWorkingSets" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
-                                                      Content="Неиспользуемая память программ"
-                                                      ToolTip="Выгружает неиспользуемую память запущенных программ (Working Set)."/>
-                                            <CheckBox x:Name="ChkRamSystemCache" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
-                                                      Content="Кэш файлов Windows"
-                                                      ToolTip="Очищает кэш файловой системы Windows (System File Cache)."/>
-                                            <CheckBox x:Name="ChkRamStandbyLow" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
-                                                      Content="Кэш низкого приоритета"
-                                                      ToolTip="Очищает кэшированные страницы с низким приоритетом (Priority-0 Standby). Обычно не вызывает заметных пауз."/>
-                                            <CheckBox x:Name="ChkRamRegistryCache" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
-                                                      Content="Кэш реестра"
-                                                      ToolTip="Сбрасывает кэш реестра Windows (Windows 8.1 и новее). Обычно не вызывает заметных пауз."/>
-                                            <CheckBox x:Name="ChkRamCombine" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
-                                                      Content="Объединение одинаковых страниц"
-                                                      ToolTip="Объединяет одинаковые страницы в памяти (Windows 10/11)."/>
-                                            <CheckBox x:Name="ChkRamStandby" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
-                                                      Content="Весь резервный кэш*"
-                                                      ToolTip="Полная очистка резервного кэша (Standby). Может вызвать кратковременное замедление системы, поэтому не входит в автоматическую очистку."/>
-                                            <CheckBox x:Name="ChkRamModified" Style="{StaticResource Check}" FontSize="12.5" Margin="0,0,12,6"
-                                                      Content="Изменённые страницы*"
-                                                      ToolTip="Сбрасывает изменённые страницы памяти на диск (Modified Page List). Может вызвать кратковременное замедление системы, поэтому не входит в автоматическую очистку."/>
-                                        </UniformGrid>
-                                    </Border>
-
-                                    <Border x:Name="ToolsRamAutoWrap" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Margin="0,6,0,0" Padding="0,8,0,0">
-                                        <StackPanel>
-                                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,-4">
-                                                <CheckBox x:Name="ChkRamAutoClean" Style="{StaticResource Check}" FontSize="12.5"
-                                                          Content="Автоочистка" VerticalAlignment="Center" Margin="0,0,10,4"
-                                                          ToolTip="Автоматически освобождать память, занятую кэшем, пока работает Merno. Области, способные вызвать замедление, не очищаются."/>
-                                                <Button x:Name="BtnRamAutoInterval" Content="Каждые 30 мин ▾" Style="{StaticResource Outline}"
-                                                        Padding="9,3" FontSize="12" Margin="0,0,6,4" VerticalAlignment="Center"
-                                                        ToolTip="Как часто выполнять автоматическую очистку памяти"/>
-                                                <Button x:Name="BtnRamAutoThreshold" Content="Порог ≥ 80% ▾" Style="{StaticResource Outline}"
-                                                        Padding="9,3" FontSize="12" Margin="0,0,0,4" VerticalAlignment="Center"
-                                                        ToolTip="Запускать, когда занято не меньше указанного процента памяти (повторно не чаще раза в 2 минуты)"/>
-                                            </WrapPanel>
-                                            <TextBlock x:Name="ToolsRamAutoStatus" Style="{StaticResource SubText}" FontSize="11.5"
-                                                       Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-                            </Border>
-
-                            <GridSplitter x:Name="ToolsWorkbenchSplitter" Grid.Row="0" Grid.Column="1" Style="{StaticResource PanelSplitter}"
-                                          Width="12" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                                          ShowsPreview="False" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
-                                          ToolTip="Потяните, чтобы изменить ширину панелей"/>
-
-                            <!-- Правая карточка: Таймер выключения ПК -->
-                            <Border x:Name="ToolsShutdownPanel" Grid.Row="0" Grid.Column="2" VerticalAlignment="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14">
+                            <!-- Карточка: Таймер выключения ПК -->
+                            <Border x:Name="ToolsShutdownPanel" VerticalAlignment="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14">
                                 <StackPanel>
                                     <DockPanel VerticalAlignment="Center">
                                         <TextBlock DockPanel.Dock="Left" Text="&#xE916;" FontFamily="{StaticResource Icons}" FontSize="18"
