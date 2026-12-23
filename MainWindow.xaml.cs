@@ -367,7 +367,6 @@ public partial class MainWindow : Window
         BuildHelp();
         BuildTools();
         InitToolsPage();   // MainWindow.Tools.cs: таймер выключения и быстрые системные утилиты
-        InitTaskMgrPage(); // MainWindow.TaskMgr.cs: процессы и службы Windows (для опытных)
         // боковые переходы страниц на каркасе PageShell
         BtnToolsRollback.Click += (_, _) => NavRollback.IsChecked = true;
         BtnToolsContact.Click += (_, _) => NavContact.IsChecked = true;
@@ -496,7 +495,7 @@ public partial class MainWindow : Window
     private readonly List<string> _forward = new();
     private bool _goingBack, _goingForward;
 
-    private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageStartup", "PageApps", "PageAppUpdates", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTaskMgr", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
+    private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageStartup", "PageApps", "PageAppUpdates", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
 
     /// <summary>Имя открытого раздела в том же виде, что в истории («Windows» — «Обновления Windows»).</summary>
     private string? CurrentPageName()
@@ -543,7 +542,7 @@ public partial class MainWindow : Window
             UnViewBuiltin.IsChecked = true;
             page = PageUninstall;
         }
-        var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTaskMgr, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
+        var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
         int from = Array.FindIndex(pages, p => p.Visibility == Visibility.Visible), to = Array.IndexOf(pages, page);
         // история для «Назад»
         if (from >= 0 && from != to && !_goingBack)
@@ -1041,7 +1040,7 @@ public partial class MainWindow : Window
             "В расширенном режиме появятся разделы:\n" +
             "• «Настройки Windows» — ручное изменение параметров системы и интерфейса.\n" +
             "• «Контекстное меню» — скрытие неиспользуемых пунктов в меню правой кнопки мыши.\n" +
-            "• «Процессы и службы», а также расширенные вкладки драйверов — для опытных пользователей.\n\n" +
+            "• Расширенные вкладки драйверов — для опытных пользователей.\n\n" +
             "Большинство изменений можно вернуть в разделе «Откат изменений». Настройки, которые снижают защиту или удаляют встроенные приложения, отмечены отдельным предупреждением.",
             "Расширенный режим", "Включить", "Отмена", true);
     }
@@ -1066,7 +1065,7 @@ public partial class MainWindow : Window
         _settings.Advanced = on;
         if (SetAdvanced.IsChecked != on) SetAdvanced.IsChecked = on;
         if (!on && (NavTweaks.IsChecked == true || NavMenu.IsChecked == true)) NavHome.IsChecked = true;
-        if (!on && (PageTweaks.Visibility == Visibility.Visible || PageMenu.Visibility == Visibility.Visible || PageTaskMgr.Visibility == Visibility.Visible))
+        if (!on && (PageTweaks.Visibility == Visibility.Visible || PageMenu.Visibility == Visibility.Visible))
             ShowPage(PageHome);
         UpdateNavFit();
         if (save) _settings.Save();

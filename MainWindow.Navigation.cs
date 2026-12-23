@@ -43,9 +43,10 @@ public partial class MainWindow
         if (tab != null) { n = "PageSettings"; tab.IsChecked = true; }
         else if (n.Equals("PageSettings", StringComparison.OrdinalIgnoreCase) || n.Equals("Settings", StringComparison.OrdinalIgnoreCase)) SetTabMain.IsChecked = true;
         if (!n.StartsWith("Page", StringComparison.Ordinal)) n = "Page" + n;
+        if (n.Equals("PageTaskMgr", StringComparison.OrdinalIgnoreCase)) return;
         if (FindName(n) is not FrameworkElement page) { Log.Warn("Нет раздела " + name); return; }
         // разделы «для опытных» видны только в расширенном режиме
-        if ((page == PageTweaks || page == PageMenu || page == PageTaskMgr) && !_settings.Advanced) { SetStatus("Сначала включите «Расширенный режим» в настройках"); page = PageSettings; }
+        if ((page == PageTweaks || page == PageMenu) && !_settings.Advanced) { SetStatus("Сначала включите «Расширенный режим» в настройках"); page = PageSettings; }
         RadioButton? nav =
             page == PageHome || page == PageSystem || page == PageFirstRun ? NavHome :
             page == PageApps || page == PageUninstall || page == PageStore ? NavApps :
@@ -53,7 +54,7 @@ public partial class MainWindow
             page == PageSettings ? NavSettings :
             page == PageRollback ? NavRollback : page == PageLog ? NavLog :
             page == PageClean ? NavClean : page == PageStartup ? NavStartup : page == PageRuntime ? NavRuntime :
-            page == PageDrivers ? (DrvTabWin.IsChecked == true ? NavUpdates : NavDrivers) : page == PageTools || page == PageTaskMgr ? NavTools : page == PageTweaks ? NavTweaks :
+            page == PageDrivers ? (DrvTabWin.IsChecked == true ? NavUpdates : NavDrivers) : page == PageTools ? NavTools : page == PageTweaks ? NavTweaks :
             page == PageMenu ? NavMenu : page == PageQuick ? NavQuick : page == PageHelp ? NavHelp : page == PageSearch ? NavSearch : null;
         if (nav != null && nav.IsChecked != true) { _navSync = true; try { nav.IsChecked = true; } finally { _navSync = false; } }
         if (page.Visibility != Visibility.Visible) ShowPage(page);
