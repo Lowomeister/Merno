@@ -66,7 +66,8 @@ static int trusted_acl_reason(const WCHAR *path, int require_protected, const WC
         }
     }
     for(DWORD i=0;ok && i<acl->AceCount;i++) {
-        ACE_HEADER *header=NULL; GetAce(acl,i,(void**)&header);
+        ACE_HEADER *header=NULL;
+        if(!GetAce(acl,i,(void**)&header) || !header) { ok=0; why=L"не удалось прочитать запись в правах доступа (ACL)"; break; }
         if(header->AceFlags&INHERIT_ONLY_ACE) continue;
         if(header->AceType==ACCESS_ALLOWED_ACE_TYPE) {
             ACCESS_ALLOWED_ACE *ace=(ACCESS_ALLOWED_ACE*)header;
@@ -182,7 +183,16 @@ static void strip_trailing_slashes(WCHAR *s) {
 }
 static int is_valid_local_dir(const WCHAR *s) {
     size_t len=wcslen(s);
-    return len>3 && iswalpha(s[0]) && s[1]==L':' && s[2]==L'\\';
+    if(len<=3 || !iswalpha(s[0]) || s[1]!=L':' || s[2]!=L'\\') return 0;
+    if(wcschr(s+3,L':')!=NULL) return 0;
+    for(const WCHAR *p=s+3; *p; ) {
+        if(*p==L'\\' || *p==L'/') { p++; continue; }
+        const WCHAR *start=p;
+        while(*p && *p!=L'\\' && *p!=L'/') p++;
+        size_t seg=(size_t)(p-start);
+        if((seg==1 && start[0]==L'.') || (seg==2 && start[0]==L'.' && start[1]==L'.')) return 0;
+    }
+    return 1;
 }
 static int resolve_install_root(WCHAR *out, WCHAR *programFilesOut, int *underPf) {
     if(FAILED(SHGetFolderPathW(NULL,CSIDL_PROGRAM_FILES,NULL,SHGFP_TYPE_CURRENT,programFilesOut))) return 0;

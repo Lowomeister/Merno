@@ -278,16 +278,43 @@ public static class Updater
 
     internal static void ExtractKit(string archive, string destination)
     {
+        const long maxTotal = 1024L * 1024 * 1024;
+        string root = Path.GetFullPath(destination).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         using var zip = System.IO.Compression.ZipFile.OpenRead(archive);
-        long total = 0;
+        long declaredTotal = 0;
         foreach (var entry in zip.Entries)
         {
             if (entry.FullName.Contains('\\') || entry.FullName.StartsWith('/') || entry.FullName.Split('/').Any(p => p is "." or "..") || entry.FullName.Contains(':'))
                 throw new InvalidDataException("Небезопасный путь в комплекте.");
-            total = checked(total + entry.Length);
-            if (total > 1024L * 1024 * 1024) throw new InvalidDataException("Комплект слишком большой.");
+            string target = Path.GetFullPath(Path.Combine(destination, entry.FullName));
+            if (!target.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Небезопасный путь в комплекте.");
+            declaredTotal = checked(declaredTotal + entry.Length);
+            if (declaredTotal > maxTotal) throw new InvalidDataException("Комплект слишком большой.");
         }
-        zip.ExtractToDirectory(destination);
+        Directory.CreateDirectory(destination);
+        long total = 0;
+        var buffer = new byte[81920];
+        foreach (var entry in zip.Entries)
+        {
+            string target = Path.GetFullPath(Path.Combine(destination, entry.FullName));
+            if (string.IsNullOrEmpty(entry.Name))
+            {
+                Directory.CreateDirectory(target);
+                continue;
+            }
+            string? dir = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            using var src = entry.Open();
+            using var dst = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            int read;
+            while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                total = checked(total + read);
+                if (total > maxTotal) throw new InvalidDataException("Комплект слишком большой.");
+                dst.Write(buffer, 0, read);
+            }
+        }
         if (!File.Exists(Path.Combine(destination, "Merno.Setup.exe"))) throw new InvalidDataException("В комплекте нет установщика.");
     }
 

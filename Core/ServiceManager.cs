@@ -538,7 +538,7 @@ public static class ServiceManager
             using var svc = OpenServiceW(scm, serviceName, ServiceChangeConfig);
             if (!svc.IsInvalid)
             {
-                ChangeServiceConfigW(
+                if (!ChangeServiceConfigW(
                     svc,
                     ServiceNoChange,
                     (uint)startValue,
@@ -549,7 +549,10 @@ public static class ServiceManager
                     null,
                     null,
                     null,
-                    null);
+                    null))
+                {
+                    Log.Warn($"Служба {serviceName}: ChangeServiceConfigW вернул ошибку {Marshal.GetLastWin32Error()}.");
+                }
 
                 if (target is ServiceStartupType.Automatic or ServiceStartupType.AutomaticDelayed)
                 {
@@ -557,7 +560,8 @@ public static class ServiceManager
                     {
                         fDelayedAutostart = target == ServiceStartupType.AutomaticDelayed
                     };
-                    ChangeServiceConfig2W(svc, ServiceConfigDelayedAutoStartInfo, ref delayedInfo);
+                    if (!ChangeServiceConfig2W(svc, ServiceConfigDelayedAutoStartInfo, ref delayedInfo))
+                        Log.Warn($"Служба {serviceName}: ChangeServiceConfig2W вернул ошибку {Marshal.GetLastWin32Error()}.");
                 }
             }
         }
@@ -640,9 +644,11 @@ public static class ServiceManager
 
     internal static bool IsValidServiceName(string? name) =>
         !string.IsNullOrWhiteSpace(name)
+        && name.Length <= 256
         && name.IndexOf('\\') < 0
         && name.IndexOf('/') < 0
-        && !name.Contains("..", StringComparison.Ordinal);
+        && !name.Contains("..", StringComparison.Ordinal)
+        && !name.Any(char.IsControl);
 
     private static void ReadServiceDetails(
         SafeScHandle scm,
