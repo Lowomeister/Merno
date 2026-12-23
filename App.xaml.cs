@@ -11,7 +11,7 @@ namespace Merno;
 
 public partial class App : Application
 {
-    public const string Version = "2.2.1";
+    public const string Version = "2.3.0";
     /// <summary>Запуск с --tray (автозапуск): окно не показываем, только значок в трее.</summary>
     public static bool StartInTray;
     /// <summary>Программа действительно закрывается (выход из трея, обновление, выход из Windows) — окно не прячем в трей.</summary>
