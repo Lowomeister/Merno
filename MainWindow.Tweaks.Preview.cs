@@ -1951,6 +1951,176 @@ public partial class MainWindow
             });
         }
 
+        if (id == "mouse_speed_default")
+        {
+            var card = new Border
+            {
+                Background = B("Panel"),
+                BorderBrush = B("Line"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(14, 12, 14, 12)
+            };
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var pill = ScenePill("10 / 20 · 1:1", "Accent", fontSize: 10);
+            DockPanel.SetDock(pill, Dock.Right);
+            head.Children.Add(pill);
+            head.Children.Add(new TextBlock
+            {
+                Text = "Скорость указателя",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = B("Text"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            stack.Children.Add(head);
+
+            var trackHost = new Canvas { Width = 240, Height = 30, HorizontalAlignment = HorizontalAlignment.Center };
+            trackHost.Children.Add(new Line { X1 = 10, Y1 = 15, X2 = 230, Y2 = 15, Stroke = B("Line"), StrokeThickness = 3, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round });
+            for (int tick = 0; tick <= 10; tick++)
+            {
+                double tx = 10 + tick * 22;
+                bool mid = tick == 5;
+                trackHost.Children.Add(new Line
+                {
+                    X1 = tx, Y1 = mid ? 6 : 11,
+                    X2 = tx, Y2 = mid ? 24 : 19,
+                    Stroke = mid ? B("Accent") : B("Line"),
+                    StrokeThickness = mid ? 2 : 1
+                });
+            }
+            var knobTx = new TranslateTransform(0, 0);
+            var knob = new Ellipse
+            {
+                Width = 14, Height = 14,
+                Fill = B("Accent"),
+                Stroke = B("Bg"),
+                StrokeThickness = 2,
+                RenderTransform = knobTx
+            };
+            Canvas.SetLeft(knob, 113); // center at x = 120 (6th notch = 10/20)
+            Canvas.SetTop(knob, 8);
+            trackHost.Children.Add(knob);
+            stack.Children.Add(trackHost);
+
+            var sub = new TextBlock
+            {
+                Text = "6-е деление: без программного масштабирования",
+                FontSize = 10.5,
+                Foreground = B("Sub"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 6, 0, 0)
+            };
+            stack.Children.Add(sub);
+            card.Child = stack;
+            root.Children.Add(card);
+
+            return (root, (after, animate) =>
+            {
+                AnimDouble(knobTx, TranslateTransform.XProperty, after ? 0 : 66, animate, 260);
+                knob.Fill = after ? B("Accent") : B("Warn");
+                if (pill.Child is TextBlock tb)
+                {
+                    tb.Text = after ? "10 / 20 · 1:1" : "16 / 20 · смещено";
+                    tb.Foreground = after ? B("Accent") : B("Warn");
+                }
+                pill.Background = TintBrush(after ? "Accent" : "Warn", 0x26);
+                pill.BorderBrush = TintBrush(after ? "Accent" : "Warn", 0x77);
+                sub.Text = after ? "6-е деление: 1:1 без масштабирования" : "Смещённая скорость (пропуск пикселей)";
+            });
+        }
+
+        if (id == "mouse_no_snap")
+        {
+            var card = new Border
+            {
+                Background = B("Panel"),
+                BorderBrush = B("Line"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(12, 10, 12, 10)
+            };
+            var canvas = new Canvas { Width = 250, Height = 96, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+
+            // Mini dialog window
+            var dlg = new Border
+            {
+                Width = 166, Height = 72,
+                Background = B("Side"),
+                BorderBrush = B("Line"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 8, 10, 8)
+            };
+            var dlgStack = new StackPanel();
+            dlgStack.Children.Add(new TextBlock { Text = "Подтвердите действие", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text") });
+            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
+            btnRow.Children.Add(new Border
+            {
+                Background = B("Panel"), BorderBrush = B("Line"), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(0, 0, 6, 0),
+                Child = new TextBlock { Text = "Отмена", FontSize = 9.5, Foreground = B("Sub") }
+            });
+            btnRow.Children.Add(new Border
+            {
+                Background = B("AccentSoft"), BorderBrush = B("Accent"), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4), Padding = new Thickness(10, 2, 10, 2),
+                Child = new TextBlock { Text = "ОК", FontSize = 9.5, FontWeight = FontWeights.SemiBold, Foreground = B("Accent") }
+            });
+            dlgStack.Children.Add(btnRow);
+            dlg.Child = dlgStack;
+            Canvas.SetLeft(dlg, 72);
+            Canvas.SetTop(dlg, 10);
+            canvas.Children.Add(dlg);
+
+            // Jump trajectory dashed arc (visible in Before)
+            var jumpArc = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 26,40 Q 112,4 198,60"),
+                Stroke = B("Warn"),
+                StrokeThickness = 1.6,
+                StrokeDashArray = new DoubleCollection { 4, 3 }
+            };
+            canvas.Children.Add(jumpArc);
+
+            // Vector cursor
+            var curTx = new TranslateTransform(0, 0);
+            var cursor = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 0,0 L 0,14 L 3.5,11 L 6,16 L 8,15 L 5.5,10 L 10,10 Z"),
+                Fill = B("Text"),
+                Stroke = B("Bg"),
+                StrokeThickness = 1.1,
+                RenderTransform = curTx
+            };
+            Canvas.SetLeft(cursor, 24);
+            Canvas.SetTop(cursor, 34);
+            canvas.Children.Add(cursor);
+
+            var pill = ScenePill("Курсор на месте", "Accent", fontSize: 10);
+            Canvas.SetLeft(pill, 4);
+            Canvas.SetTop(pill, 72);
+            canvas.Children.Add(pill);
+
+            card.Child = canvas;
+            root.Children.Add(card);
+
+            return (root, (after, animate) =>
+            {
+                AnimDouble(curTx, TranslateTransform.XProperty, after ? 0 : 174, animate, 280);
+                AnimDouble(curTx, TranslateTransform.YProperty, after ? 0 : 24, animate, 280);
+                AnimDouble(jumpArc, UIElement.OpacityProperty, after ? 0.0 : 0.9, animate, 240);
+                if (pill.Child is TextBlock tb)
+                {
+                    tb.Text = after ? "Курсор на месте" : "Прыгает на «ОК»";
+                    tb.Foreground = after ? B("Accent") : B("Warn");
+                }
+                pill.Background = TintBrush(after ? "Accent" : "Warn", 0x26);
+                pill.BorderBrush = TintBrush(after ? "Accent" : "Warn", 0x77);
+            });
+        }
+
         if (id == "sticky_keys")
         {
             var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };

@@ -929,21 +929,19 @@ public partial class MainWindow
         {
             string msg = $"Удалить выбранные пакеты драйверов ({targets.Count})?\n\n" +
                          $"Активных драйверов среди выбранных: {activeCount}. Может пропасть изображение, звук или сеть, пока Windows не поставит замену." +
-                         backupTip +
-                         (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : "");
+                         backupTip;
             if (!ConfirmActiveDriverDelete(msg, "Удалить активные драйверы?", "Удалить"))
                 return;
         }
         else if (!MernoDialog(
                 $"Удалить выбранные пакеты драйверов ({targets.Count})?" +
-                backupTip +
-                (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
+                backupTip,
                 "Удалить драйверы?", "Удалить", "Отмена", true, B("Bad")))
             return;
 
         if (needsRp)
         {
-            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            var (proceed, _) = await EnsureRestorePointAdminAsync("Удаление пакетов драйверов", askUser: true);
             if (!proceed) return;
         }
         int removed = 0;
@@ -1141,17 +1139,15 @@ public partial class MainWindow
                 if (status.IsActive)
                 {
                     string msg = $"Удалить активный драйвер «{drv.Device}» ({drv.Provider} {drv.Version})?\n\n" +
-                                 "Может пропасть изображение, звук или сеть, пока устройство не вернётся к стандартному драйверу Windows." +
-                                 (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : "");
+                                 "Может пропасть изображение, звук или сеть, пока устройство не вернётся к стандартному драйверу Windows.";
                     if (!ConfirmActiveDriverDelete(msg, "Удалить активный драйвер?", "Удалить")) return;
                 }
                 else if (!MernoDialog($"Удалить драйвер «{drv.Device}» ({drv.Provider} {drv.Version})?\n\n" +
-                                      "Устройство переключится на стандартный драйвер Windows и может работать хуже, пока вы снова не установите драйвер производителя." +
-                                      (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
+                                      "Устройство переключится на стандартный драйвер Windows и может работать хуже, пока вы снова не установите драйвер производителя.",
                                       "Удалить драйвер?", "Удалить", "Отмена", true, B("Bad"))) return;
                 if (needsRp)
                 {
-                    var (proceed, _) = await EnsureRestorePointAdminAsync();
+                    var (proceed, _) = await EnsureRestorePointAdminAsync($"Удаление драйвера «{drv.Device}»", askUser: true);
                     if (!proceed) return;
                 }
                 string? error = null;

@@ -478,9 +478,35 @@ public static class Backup
             else if (!Reg.SetNoBackup(op.Hive, op.Path, op.Name, value, op.Kind))
                 return (false, "Не получилось вернуть значение Windows по умолчанию. Попробуйте ещё раз.");
         }
-        if (t.IsApplied(c)) return (false, "Не получилось вернуть значение Windows по умолчанию. Попробуйте ещё раз.");
+        if (!VerifyDefaultPlanWritten(plan, (hive, path, name) => Reg.Get(hive, path, name)))
+            return (false, "Не получилось вернуть значение Windows по умолчанию. Попробуйте ещё раз.");
         Log.Ok($"Откат: настройка «{t.Name}» возвращена к значению Windows по умолчанию (копии не было)");
         return (true, "Настройка возвращена к значению Windows по умолчанию.");
+    }
+
+    /// <summary>
+    /// Verifies that every registry entry in a default-reset plan matches the expected Windows default value.
+    /// Needed for tweaks whose applied value equals the Windows default (e.g. reset-to-default mouse settings),
+    /// where checking !t.IsApplied(c) would produce a false failure.
+    /// </summary>
+    internal static bool VerifyDefaultPlanWritten(
+        IReadOnlyList<(RegOp Op, object? Value)> plan,
+        Func<string, string, string, object?> readValue)
+    {
+        if (plan == null || plan.Count == 0) return false;
+        foreach (var (op, expected) in plan)
+        {
+            var actual = readValue(op.Hive, op.Path, op.Name);
+            if (ReferenceEquals(expected, Catalog.Absent))
+            {
+                if (actual != null) return false;
+            }
+            else
+            {
+                if (!Reg.Equal(actual, expected)) return false;
+            }
+        }
+        return true;
     }
 
     public static (bool Found, string Name, DateTime When) LastRestorePoint()
@@ -759,38 +785,227 @@ public static class Backup
         return data;
     }
 
-    public static bool CreateRestorePoint()
+    public const long RestorePointMinFreeBytes = 1024L * 1024 * 1024;
+    internal const int RestorePointProbeTimeoutMs = 20_000;
+    internal const int RestorePointEnableTimeoutMs = 60_000;
+    internal const int RestorePointCreateTimeoutMs = 150_000;
+
+    /// <summary>Last user-facing failure reason from <see cref="CreateRestorePoint(Action{string}?)"/>, or null on success.</summary>
+    public static string? LastRestorePointError { get; private set; }
+
+    /// <summary>Pure preflight check: ensures at least 1 GB free on system drive and required services are not disabled (Start=4).</summary>
+    internal static string? CheckRestorePointPreflight(long freeBytes, int? vssStart, int? sdrsvcStart, int? swprvStart)
     {
-        Log.Write("Создание точки восстановления…");
-        const string SR = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore", FREQ = "SystemRestorePointCreationFrequency";
-        var prevFreq = Reg.Get("HKLM", SR, FREQ);
-        Reg.SetNoBackup("HKLM", SR, FREQ, 0);
-        (int, string) res;
+        if (freeBytes >= 0 && freeBytes < RestorePointMinFreeBytes)
+        {
+            return $"На системном диске меньше 1 ГБ свободного места ({Sh.Size(freeBytes)}). Освободите место и повторите попытку.";
+        }
+
+        var disabled = new List<string>();
+        if (vssStart == 4) disabled.Add("VSS (Теневое копирование томов)");
+        if (sdrsvcStart == 4) disabled.Add("SDRSVC (Архивация Windows)");
+        if (swprvStart == 4) disabled.Add("swprv (Поставщик теневого копирования)");
+
+        if (disabled.Count > 0)
+        {
+            return $"Отключена системная служба (Start=4): {string.Join(", ", disabled)}. Включите её в services.msc.";
+        }
+
+        return null;
+    }
+
+    /// <summary>Returns true when Enable-ComputerRestore must be executed (protection not confirmed enabled).</summary>
+    internal static bool ShouldEnableSystemRestore(bool? protectionEnabled) => protectionEnabled != true;
+
+    /// <summary>Returns true when SystemRestorePointCreationFrequency needs to be temporarily set to 0.</summary>
+    internal static bool ShouldOverrideRestoreFrequency(object? currentFreq)
+    {
+        if (currentFreq is int i && i == 0) return false;
+        if (currentFreq is long l && l == 0) return false;
+        if (currentFreq is string s && s.Trim() == "0") return false;
+        return true;
+    }
+
+    /// <summary>Pure parser for restore-point stage errors: timeout, disabled service, low space, HRESULT 0x…, or missing point.</summary>
+    internal static string ClassifyRestorePointError(int exitCode, string? output, bool timedOut, string stageName, bool verifiedMissing = false)
+    {
+        if (timedOut)
+            return $"Превышено время ожидания на этапе «{stageName}». Служба теневого копирования Windows (VSS) отвечает слишком долго.";
+
+        if (verifiedMissing)
+            return "Команда завершилась, но новая точка восстановления не появилась в списке Windows.";
+
+        string text = (output ?? "").Trim();
+        var hexMatch = System.Text.RegularExpressions.Regex.Match(text, @"0x[0-9a-fA-F]{8}");
+        string? code = hexMatch.Success ? hexMatch.Value.ToUpperInvariant() : null;
+
+        if (code != null)
+        {
+            return code switch
+            {
+                "0X80070422" => $"Служба восстановления или VSS отключена (код {code}).",
+                "0X80070070" or "0X8004230F" or "0X8004231F" => $"Недостаточно свободного места для теневой копии (код {code}).",
+                "0X80070005" => $"Отказано в доступе при создании точки восстановления (код {code}).",
+                "0X80042302" or "0X80042306" or "0X8004230C" => $"Ошибка службы теневого копирования томов VSS (код {code}).",
+                "0X81000203" => $"Защита системы на системном диске отключена (код {code}).",
+                _ => $"Ошибка Windows ({code}) на этапе «{stageName}»."
+            };
+        }
+
+        string lower = text.ToLowerInvariant();
+        if (lower.Contains("1058") || lower.Contains("disabled") || lower.Contains("отключ"))
+            return "Защита системы или служба теневого копирования (VSS) отключена.";
+        if (lower.Contains("space") || lower.Contains("места") || lower.Contains("disk full"))
+            return "Недостаточно свободного места на системном диске для создания точки восстановления.";
+        if (lower.Contains("1440") || lower.Contains("frequency") || lower.Contains("24"))
+            return "Windows ограничила частоту создания точек восстановления (не чаще 1 раза в сутки).";
+        if (exitCode != 0 && text.Length > 0 && text.Length <= 180 && text.Any(c => c is >= 'А' and <= 'я' or 'Ё' or 'ё'))
+            return text;
+
+        return "Не удалось создать точку восстановления Windows. Проверьте защиту системы: Пуск → «Создание точки восстановления».";
+    }
+
+    private static int? ReadServiceStart(string serviceName)
+    {
+        var v = Reg.Get("HKLM", $@"SYSTEM\CurrentControlSet\Services\{serviceName}", "Start");
+        return v is int i ? i : v is long l ? (int)l : null;
+    }
+
+    private static long SystemDriveFreeBytes()
+    {
         try
         {
-            res = Sh.PS($"Enable-ComputerRestore -Drive \"$env:SystemDrive\\\" -ErrorAction SilentlyContinue; " +
-                                 $"Checkpoint-Computer -Description 'Merno {DateTime.Now:yyyy-MM-dd HH:mm}' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop; 'OK'", 300_000);
+            string root = System.IO.Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
+            return new DriveInfo(root).AvailableFreeSpace;
+        }
+        catch { return -1; }
+    }
+
+    private static bool? ProbeSystemRestoreEnabled()
+    {
+        const string probeScript =
+            "$d = $env:SystemDrive.TrimEnd('\\'); $on = $false; " +
+            "try { " +
+            "  $cfg = Get-CimInstance -Namespace root\\default -ClassName SystemRestoreConfig -ErrorAction Stop; " +
+            "  if ($cfg -and $cfg.RPSessionInterval -gt 0) { " +
+            "    $clients = (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SPP\\Clients' -ErrorAction SilentlyContinue).'{09F7EDC5-294E-4180-AF6A-FB0F6A5D7006}'; " +
+            "    if ($clients) { " +
+            "      $dl = $d.TrimEnd(':'); " +
+            "      foreach ($e in $clients) { " +
+            "        if ($e -and ($e -match ([regex]::Escape($d)) -or $e -match ($dl + '%3A'))) { $on = $true; break } " +
+            "      } " +
+            "    } " +
+            "  } " +
+            "} catch { 'UNKNOWN'; return }; " +
+            "if ($on) { 'ENABLED' } else { 'DISABLED' }";
+
+        var (code, output) = Sh.PS(probeScript, RestorePointProbeTimeoutMs);
+        if (code != 0 || string.IsNullOrWhiteSpace(output)) return null;
+        string trimmed = output.Trim();
+        if (trimmed.Contains("ENABLED", StringComparison.OrdinalIgnoreCase)) return true;
+        if (trimmed.Contains("DISABLED", StringComparison.OrdinalIgnoreCase)) return false;
+        return null;
+    }
+
+    public static bool CreateRestorePoint() => CreateRestorePoint(null);
+
+    public static bool CreateRestorePoint(Action<string>? onStage)
+    {
+        LastRestorePointError = null;
+        var totalSw = System.Diagnostics.Stopwatch.StartNew();
+        Log.Write("Создание точки восстановления…");
+
+        // Stage 1: Fast preflight (free space, VSS/SDRSVC/swprv services, protection probe)
+        const string stage1 = "Проверяю защиту системы, службы и свободное место…";
+        onStage?.Invoke(stage1);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        long freeBytes = SystemDriveFreeBytes();
+        int? vssStart = ReadServiceStart("VSS");
+        int? sdrsvcStart = ReadServiceStart("SDRSVC");
+        int? swprvStart = ReadServiceStart("swprv");
+        string? preflightErr = CheckRestorePointPreflight(freeBytes, vssStart, sdrsvcStart, swprvStart);
+        if (preflightErr != null)
+        {
+            LastRestorePointError = preflightErr;
+            Log.Warn($"Точка восстановления: предпроверка не пройдена ({sw.ElapsedMilliseconds} мс) — {preflightErr}");
+            return false;
+        }
+
+        bool? protectionEnabled = ProbeSystemRestoreEnabled();
+        Log.Skip($"Точка восстановления: предпроверка {sw.ElapsedMilliseconds} мс (свободно {(freeBytes >= 0 ? Sh.Size(freeBytes) : "?")}, защита={protectionEnabled?.ToString() ?? "неизвестно"})");
+
+        // Stage 2: Enable System Restore only if not confirmed enabled
+        if (ShouldEnableSystemRestore(protectionEnabled))
+        {
+            const string stage2 = "Включаю защиту системы…";
+            onStage?.Invoke(stage2);
+            sw.Restart();
+            var (enCode, enOut) = Sh.PS("Enable-ComputerRestore -Drive \"$env:SystemDrive\\\" -ErrorAction Stop; 'OK'", RestorePointEnableTimeoutMs);
+            bool enTimedOut = enCode == -1 && string.Equals(enOut, Sh.TimedOut, StringComparison.Ordinal);
+            Log.Skip($"Точка восстановления: включение защиты {sw.ElapsedMilliseconds} мс (код {enCode})");
+            if (enTimedOut || !(enOut ?? "").Split('\n').Any(l => l.Trim() == "OK"))
+            {
+                string err = ClassifyRestorePointError(enCode, enOut, enTimedOut, "включение защиты системы");
+                LastRestorePointError = err;
+                Log.Warn($"Точка восстановления: {err} (всего {totalSw.ElapsedMilliseconds} мс)");
+                return false;
+            }
+        }
+        else
+        {
+            Log.Skip("Точка восстановления: защита системы уже включена, шаг Enable-ComputerRestore пропущен");
+        }
+
+        // Stage 3: Temporarily lift 24h frequency limit only if not already 0, then run Checkpoint-Computer
+        const string SR = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore", FREQ = "SystemRestorePointCreationFrequency";
+        var prevFreq = Reg.Get("HKLM", SR, FREQ);
+        bool changedFreq = ShouldOverrideRestoreFrequency(prevFreq);
+        if (changedFreq) Reg.SetNoBackup("HKLM", SR, FREQ, 0);
+
+        const string stage3 = "Windows создаёт точку восстановления…";
+        onStage?.Invoke(stage3);
+        sw.Restart();
+        (int code, string outp) res;
+        try
+        {
+            res = Sh.PS($"Checkpoint-Computer -Description 'Merno {DateTime.Now:yyyy-MM-dd HH:mm}' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop; 'OK'", RestorePointCreateTimeoutMs);
         }
         finally
         {
-            // возвращаем прежнее ограничение частоты (по умолчанию значения нет — 1 точка в сутки)
-            if (prevFreq == null) Reg.Delete("HKLM", SR, FREQ);
-            else Reg.SetNoBackup("HKLM", SR, FREQ, prevFreq, prevFreq is int ? RegistryValueKind.DWord : RegistryValueKind.String);
-        }
-        var (code, outp) = res;
-        outp ??= "";
-        if (outp.Split('\n').Any(l => l.Trim() == "OK"))
-        {
-            var (found, name, when) = LastRestorePoint();
-            if (found && name.StartsWith("Merno", StringComparison.OrdinalIgnoreCase) && (DateTime.Now - when).TotalMinutes < 10)
+            if (changedFreq)
             {
-                Log.Ok($"Точка восстановления «{name}» создана в {when:HH:mm}");
-                return true;
+                if (prevFreq == null) Reg.Delete("HKLM", SR, FREQ);
+                else Reg.SetNoBackup("HKLM", SR, FREQ, prevFreq, prevFreq is int ? RegistryValueKind.DWord : RegistryValueKind.String);
             }
-            Log.Warn("Точка восстановления не появилась. Возможно, Windows создаёт не больше одной в день");
+        }
+        long createMs = sw.ElapsedMilliseconds;
+        bool createTimedOut = res.code == -1 && string.Equals(res.outp, Sh.TimedOut, StringComparison.Ordinal);
+        string outp = res.outp ?? "";
+        Log.Skip($"Точка восстановления: Checkpoint-Computer {createMs} мс (код {res.code})");
+
+        if (createTimedOut || !outp.Split('\n').Any(l => l.Trim() == "OK"))
+        {
+            string err = ClassifyRestorePointError(res.code, outp, createTimedOut, "создание точки восстановления");
+            LastRestorePointError = err;
+            Log.Warn($"Точка восстановления: {err} (всего {totalSw.ElapsedMilliseconds} мс)");
             return false;
         }
-        Log.Warn("Точку восстановления создать не удалось. Включите защиту системы: Пуск → «Создание точки восстановления»");
+
+        // Stage 4: Verify that the restore point actually appeared in WMI
+        const string stage4 = "Проверяю, что точка восстановления создана…";
+        onStage?.Invoke(stage4);
+        sw.Restart();
+        var (found, name, when) = LastRestorePoint();
+        Log.Skip($"Точка восстановления: проверка WMI {sw.ElapsedMilliseconds} мс (found={found}, name={name})");
+        if (found && name.StartsWith("Merno", StringComparison.OrdinalIgnoreCase) && (DateTime.Now - when).TotalMinutes < 10)
+        {
+            LastRestorePointError = null;
+            Log.Ok($"Точка восстановления «{name}» создана в {when:HH:mm} ({totalSw.Elapsed.TotalSeconds:0.0} с)");
+            return true;
+        }
+
+        LastRestorePointError = ClassifyRestorePointError(res.code, outp, timedOut: false, "проверка точки восстановления", verifiedMissing: true);
+        Log.Warn($"Точка восстановления: {LastRestorePointError} (всего {totalSw.ElapsedMilliseconds} мс)");
         return false;
     }
 }

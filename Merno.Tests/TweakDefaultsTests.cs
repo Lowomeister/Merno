@@ -49,4 +49,20 @@ public class TweakDefaultsTests
     [Fact]
     public void Настройки_со_своим_действием_так_не_откатываются() =>
         Assert.All(Catalog.All().Where(t => t.Do != null), t => Assert.Null(Catalog.DefaultsPlan(t, null)));
+
+    [Fact]
+    public void MouseResetTweaksHaveDefaultsPlanAndVerifyWrittenValues()
+    {
+        var speedPlan = Catalog.DefaultsPlan(Get("mouse_speed_default"), null);
+        Assert.NotNull(speedPlan);
+        Assert.Contains(speedPlan, p => p.Op.Name == "MouseSensitivity" && Equals(p.Value, "10"));
+        Assert.True(Backup.VerifyDefaultPlanWritten(speedPlan, (_, _, _) => "10"));
+        Assert.False(Backup.VerifyDefaultPlanWritten(speedPlan, (_, _, _) => "16"));
+
+        var snapPlan = Catalog.DefaultsPlan(Get("mouse_no_snap"), null);
+        Assert.NotNull(snapPlan);
+        Assert.Contains(snapPlan, p => p.Op.Name == "SnapToDefaultButton" && Equals(p.Value, "0"));
+        Assert.True(Backup.VerifyDefaultPlanWritten(snapPlan, (_, _, _) => "0"));
+        Assert.False(Backup.VerifyDefaultPlanWritten(snapPlan, (_, _, _) => "1"));
+    }
 }

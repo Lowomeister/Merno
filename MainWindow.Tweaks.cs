@@ -838,7 +838,7 @@ public partial class MainWindow
         if (rp && !Ask($"Применить выбранные настройки ({sel.Count + undo.Count})?\n\n{RestorePointPolicy.ConfirmNotice}", "Настройки Windows", MessageBoxImage.Question, "Применить")) return;
         if (rp)
         {
-            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            var (proceed, _) = await EnsureRestorePointAdminAsync(askUser: false);
             if (!proceed) return;
         }
         var applied = new List<Tweak>(); var reverted = new List<string>();

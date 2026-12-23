@@ -1016,13 +1016,12 @@ public partial class MainWindow
         if (ids.Count == 0) { SetStatus("Не отмечено ни одного драйвера"); return; }
         bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverUpdate);
         if (!Ask($"Установить драйверы ({ids.Count})?\n\nЭкран может мигнуть, а интернет может ненадолго пропасть. " +
-                 "Остальными разделами Merno можно пользоваться." +
-                 (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
+                 "Остальными разделами Merno можно пользоваться.",
                  "Обновления драйверов", MessageBoxImage.Question, "Установить драйверы")) return;
 
         if (needsRp)
         {
-            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            var (proceed, _) = await EnsureRestorePointAdminAsync("Обновление драйверов", askUser: true);
             if (!proceed) return;
         }
 

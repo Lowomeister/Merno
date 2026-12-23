@@ -52,4 +52,29 @@ public class TweakCatalogTests
         var missing = Catalog.All().Where(t => t.Risk == 2 && t.CanRevert && string.IsNullOrWhiteSpace(t.Confirm)).Select(t => t.Id);
         Assert.Empty(missing);
     }
+
+    [Fact]
+    public void InputCategoryContainsSafeMouseTweaksAndKeepsMouseAccelInGamingPreset()
+    {
+        Assert.Contains("Ввод", Catalog.Categories);
+
+        var all = Catalog.All();
+        var accel = all.Single(t => t.Id == "mouse_accel");
+        var speed = all.Single(t => t.Id == "mouse_speed_default");
+        var noSnap = all.Single(t => t.Id == "mouse_no_snap");
+
+        Assert.Equal("Ввод", accel.Cat);
+        Assert.Equal("Отключить ускорение курсора", accel.Name);
+        Assert.Contains("mouse_accel", Catalog.Preset("gaming", all));
+
+        Assert.Equal("Ввод", speed.Cat);
+        Assert.Equal(0, speed.Risk);
+        Assert.True(speed.CanRevert);
+        Assert.Contains("повторного входа", speed.Desc, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Equal("Ввод", noSnap.Cat);
+        Assert.Equal(0, noSnap.Risk);
+        Assert.True(noSnap.CanRevert);
+        Assert.Contains("повторного входа", noSnap.Desc, StringComparison.OrdinalIgnoreCase);
+    }
 }

@@ -423,16 +423,14 @@ public partial class MainWindow
         bool needsRp = items.Any(b => b.TweakId != null && TweakById(b.TweakId)?.CanRevert == false)
             && RestorePointPolicy.ShouldCreate(RestorePointOperation.IrreversibleBuiltinRemove);
         string text = (items.Count == 1 ? $"Удалить «{items[0].Name}»?" : "Удалить: " + string.Join(", ", items.Select(b => "«" + b.Name + "»")) + "?") +
-                      "\n\nУдаление нельзя отменить в «Откате изменений». Некоторые приложения могут быть недоступны в Microsoft Store." +
-                      (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : "");
+                      "\n\nУдаление нельзя отменить в «Откате изменений». Некоторые приложения могут быть недоступны в Microsoft Store.";
         bool ok = danger.Count > 0
             ? MernoDialog(text, "Удаление приложений", "Удалить", "Отмена", true, B("Bad"), string.Join("\n\n", danger.Select(b => $"{b.Name}: {b.Danger}")))
             : Ask(text, "Удаление приложений", MessageBoxImage.Warning, "Удалить");
         if (!ok) return;
-        // Edge и другое, чего не вернуть «Откатом», — сначала точка восстановления (как в «Настройках Windows»)
         if (needsRp)
         {
-            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            var (proceed, _) = await EnsureRestorePointAdminAsync("Удаление встроенных приложений", askUser: true);
             if (!proceed) return;
         }
         var apps = _unApps.ToList();

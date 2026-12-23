@@ -101,12 +101,12 @@ public partial class MainWindow
                  $"• Программ: {apps.Count} (установленные будут пропущены)\n" +
                  $"• Скрыть пунктов меню: {menu.Count}\n" +
                  "\nОформление, лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа» не переносятся — их нужно настроить отдельно.\n\n" +
-                 (needsRp ? RestorePointPolicy.ConfirmNotice + " " : "") + "Продолжить?",
+                 "Продолжить?",
                  "Перенос", MessageBoxImage.Question, "Перенести")) return;
 
         if (needsRp)
         {
-            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            var (proceed, _) = await EnsureRestorePointAdminAsync("Импорт настроек переноса", askUser: true);
             if (!proceed) return;
         }
 

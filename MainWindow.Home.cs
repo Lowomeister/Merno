@@ -558,7 +558,7 @@ public partial class MainWindow
         bool rpOk = true; string rpLine = "";
         if (doRp)
         {
-            var (proceed, created) = await EnsureRestorePointAdminAsync();
+            var (proceed, created) = await EnsureRestorePointAdminAsync(askUser: false);
             if (!proceed) return;
             rpOk = created;
             if (rpOk) rpLine = RpLine();
@@ -1000,12 +1000,12 @@ public partial class MainWindow
             if (t.Confirm is string confirm && !MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", "Да, включить", "Отмена", true, B("Bad"), confirm)) return;
 
         bool rp = RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, selected);
-        if (rp && !Ask($"Вернуть выбранные настройки ({selected.Count})?\n\n{RestorePointPolicy.ConfirmNotice}", "Слетевшие настройки", MessageBoxImage.Question, "Вернуть")) return;
+        if (!rp && !Ask($"Вернуть выбранные настройки ({selected.Count})?", "Слетевшие настройки", MessageBoxImage.Question, "Вернуть")) return;
 
         string currentBuild = TweakDrift.BuildSnapshot(_ctx.S);
         if (rp)
         {
-            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            var (proceed, _) = await EnsureRestorePointAdminAsync($"Возврат слетевших настроек ({selected.Count})", askUser: true);
             if (!proceed) return;
         }
 

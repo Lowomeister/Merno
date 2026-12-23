@@ -20,8 +20,18 @@ public enum RestorePointOperation
     ForcedUninstall
 }
 
+public enum RestorePointChoice
+{
+    CreateAndContinue,
+    SkipAndContinue,
+    Cancel
+}
+
+public readonly record struct RestorePointDecision(bool Proceed, bool CreateRestorePoint);
+
 /// <summary>
-/// Unified policy deciding which operations require a Windows System Restore Point.
+/// Unified policy deciding which operations recommend a Windows System Restore Point
+/// and how user choice resolves into execution decisions.
 /// </summary>
 public static class RestorePointPolicy
 {
@@ -44,4 +54,27 @@ public static class RestorePointPolicy
         RestorePointOperation.ContextMenuChange => false,
         _ => false
     };
+
+    /// <summary>Pure decision helper: resolves whether to proceed and whether to create a restore point.</summary>
+    public static RestorePointDecision ResolveChoice(bool policyRecommends, RestorePointChoice? userChoice)
+    {
+        if (!policyRecommends)
+            return new RestorePointDecision(Proceed: true, CreateRestorePoint: false);
+
+        return userChoice switch
+        {
+            RestorePointChoice.CreateAndContinue => new RestorePointDecision(Proceed: true, CreateRestorePoint: true),
+            RestorePointChoice.SkipAndContinue => new RestorePointDecision(Proceed: true, CreateRestorePoint: false),
+            _ => new RestorePointDecision(Proceed: false, CreateRestorePoint: false)
+        };
+    }
+
+    /// <summary>Builds a concrete failure prompt mentioning the root cause when available.</summary>
+    public static string BuildFailurePrompt(string? reason)
+    {
+        string clean = (reason ?? "").Trim();
+        return clean.Length > 0
+            ? $"Не удалось создать точку восстановления Windows.\n\nПричина: {clean}\n\nПродолжить без точки восстановления?"
+            : FailedAskText;
+    }
 }

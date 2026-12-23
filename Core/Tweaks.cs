@@ -440,7 +440,7 @@ public static class Catalog
     }
 
     public static readonly string[] Categories =
-        { "Производительность", "Игры", "Конфиденциальность", "Windows AI", "Интерфейс", "Удобство", "Проводник", "Службы", "Обновления", "Приложения", "Защита Windows" };
+        { "Производительность", "Игры", "Ввод", "Конфиденциальность", "Windows AI", "Интерфейс", "Удобство", "Проводник", "Службы", "Обновления", "Приложения", "Защита Windows" };
 
     /// <summary>Windows закрепила VBS в UEFI: реестр её не выключит.</summary>
     static bool VbsLocked() => Reg.Get(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard", "Locked") is int locked && locked == 1;
@@ -722,11 +722,6 @@ foreach ($a in @({list})) {{
                     (cur.Length > 0 ? cur + ";" : "") + "SwapEffectUpgradeEnable=1;", RegistryValueKind.String))
                     throw new IOException("Не удалось сохранить оптимизацию игр в оконном режиме.");
             } },
-        new Tweak { Id="mouse_accel", Cat="Игры", Game=true,
-            Name="Отключить ускорение мыши",
-            Desc="Отключает ускорение курсора: перемещение мыши будет точнее повторяться курсором. Настройка полезна в играх, но не делает любую мышь точнее.",
-            Hint="Заработает после повторного входа в Windows.",
-            Reg = { Str(CU, @"Control Panel\Mouse", "MouseSpeed", "0"), Str(CU, @"Control Panel\Mouse", "MouseThreshold1", "0"), Str(CU, @"Control Panel\Mouse", "MouseThreshold2", "0") } },
         new Tweak { Id="sticky_keys", Cat="Игры", Rec=true, Game=true,
             Name="Отключить вызов залипания и связанных спецвозможностей клавишами",
             Desc="Убирает запуск по сочетаниям клавиш для залипания (5× Shift), фильтрации ввода и озвучивания переключений (Caps, Num, Scroll Lock).",
@@ -736,6 +731,23 @@ foreach ($a in @({list})) {{
             Reg = { Str(CU, @"Control Panel\Accessibility\StickyKeys", "Flags", "506") with { ClearBits = 4 },
                     Str(CU, @"Control Panel\Accessibility\ToggleKeys", "Flags", "58") with { ClearBits = 4 },
                     Str(CU, @"Control Panel\Accessibility\Keyboard Response", "Flags", "122") with { ClearBits = 4 } } },
+
+        // ================= ВВОД =================
+        new Tweak { Id="mouse_accel", Cat="Ввод", Game=true,
+            Name="Отключить ускорение курсора",
+            Desc="Отключает ускорение курсора: перемещение мыши будет точнее повторяться указателем. Эффект проявится после повторного входа в Windows.",
+            Hint="Заработает после повторного входа в Windows.",
+            Reg = { Str(CU, @"Control Panel\Mouse", "MouseSpeed", "0"), Str(CU, @"Control Panel\Mouse", "MouseThreshold1", "0"), Str(CU, @"Control Panel\Mouse", "MouseThreshold2", "0") } },
+        new Tweak { Id="mouse_speed_default", Cat="Ввод",
+            Name="Средняя скорость курсора",
+            Desc="Задаёт стандартную среднюю скорость указателя (значение 10 из 20 — 6-е деление, 1:1 без программного масштабирования). Эффект проявится после повторного входа в Windows.",
+            Hint="Заработает после повторного входа в Windows.",
+            Reg = { Str(CU, @"Control Panel\Mouse", "MouseSensitivity", "10") } },
+        new Tweak { Id="mouse_no_snap", Cat="Ввод",
+            Name="Не переводить курсор на кнопку по умолчанию",
+            Desc="Отключает автоматический перенос курсора на кнопку по умолчанию в диалоговых окнах Windows. Эффект проявится после повторного входа в Windows.",
+            Hint="Заработает после повторного входа в Windows.",
+            Reg = { Str(CU, @"Control Panel\Mouse", "SnapToDefaultButton", "0") } },
 
         // ================= КОНФИДЕНЦИАЛЬНОСТЬ =================
         new Tweak { Id="telemetry", Cat="Конфиденциальность", Rec=true, Game=true, Min=true,
@@ -1115,6 +1127,8 @@ if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path "
         [K(CU, @"Control Panel\Mouse", "MouseSpeed")] = "1",
         [K(CU, @"Control Panel\Mouse", "MouseThreshold1")] = "6",
         [K(CU, @"Control Panel\Mouse", "MouseThreshold2")] = "10",
+        [K(CU, @"Control Panel\Mouse", "MouseSensitivity")] = "10",
+        [K(CU, @"Control Panel\Mouse", "SnapToDefaultButton")] = "0",
         [K(CU, @"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo", "Enabled")] = 1L,
         [K(CU, CDM, "SilentInstalledAppsEnabled")] = 1L,
         [K(CU, CDM, "SystemPaneSuggestionsEnabled")] = 1L,

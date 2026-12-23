@@ -795,14 +795,28 @@ public partial class MainWindow : Window
         return true;
     }
 
-    /// <summary>Creates a restore point with explicit progress and unified failure prompt.</summary>
-    private async Task<(bool Proceed, bool Created)> EnsureRestorePointAdminAsync()
+    /// <summary>Creates a restore point with optional user choice, staged progress, and unified failure prompt.</summary>
+    private async Task<(bool Proceed, bool Created)> EnsureRestorePointAdminAsync(string? operationTitle = null, bool askUser = true)
     {
+        if (askUser)
+        {
+            var choice = AskRestorePointChoice(string.IsNullOrWhiteSpace(operationTitle) ? "Перед изменениями в системе" : operationTitle);
+            var decision = RestorePointPolicy.ResolveChoice(policyRecommends: true, choice);
+            if (!decision.Proceed) return (false, false);
+            if (!decision.CreateRestorePoint)
+            {
+                Log.Write("Точка восстановления пропущена по выбору пользователя");
+                return (true, false);
+            }
+        }
+
         bool created = false;
-        if (!await Busy(RestorePointPolicy.ProgressStepText, () => created = Backup.CreateRestorePoint()))
+        if (!await Busy(RestorePointPolicy.ProgressStepText, () =>
+            created = Backup.CreateRestorePoint(stage => Dispatcher.BeginInvoke(() => StartActivityPhase(stage)))))
             return (false, false);
         if (created) return (true, true);
-        bool proceed = Ask(RestorePointPolicy.FailedAskText, "Точка восстановления", MessageBoxImage.Warning, "Продолжить", "Отмена");
+        string prompt = RestorePointPolicy.BuildFailurePrompt(Backup.LastRestorePointError);
+        bool proceed = Ask(prompt, "Точка восстановления", MessageBoxImage.Warning, "Продолжить", "Отмена");
         return (proceed, false);
     }
 

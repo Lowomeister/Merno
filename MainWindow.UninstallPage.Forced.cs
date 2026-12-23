@@ -46,8 +46,6 @@ public partial class MainWindow
         string confirmText = $"Удалить выбранные элементы ({selected.Count}) для «{name}»?\n\n" +
                              "Ключи реестра перед удалением сохраняются в «Откате». " +
                              "Занятые файлы будут помечены на удаление при следующей перезагрузке Windows.";
-        if (RestorePointPolicy.ShouldCreate(RestorePointOperation.ForcedUninstall))
-            confirmText += "\n\n" + RestorePointPolicy.ConfirmNotice.Replace("—", "-");
 
         if (!Ask(confirmText, "Подтверждение удаления", MessageBoxImage.Warning, "Удалить выбранное", "Отмена"))
             return;
@@ -55,7 +53,7 @@ public partial class MainWindow
         bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.ForcedUninstall);
         if (needsRp)
         {
-            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            var (proceed, _) = await EnsureRestorePointAdminAsync($"Принудительное удаление «{name}»", askUser: true);
             if (!proceed) return;
         }
 

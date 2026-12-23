@@ -35,4 +35,40 @@ public class RestorePointPolicyTests
         Assert.True(RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, new[] { safeTweak, irrevTweak }));
         Assert.False(RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, Array.Empty<Tweak>()));
     }
+
+    [Theory]
+    [InlineData(false, RestorePointChoice.CreateAndContinue, true, false)]
+    [InlineData(false, RestorePointChoice.Cancel, true, false)]
+    [InlineData(true, RestorePointChoice.CreateAndContinue, true, true)]
+    [InlineData(true, RestorePointChoice.SkipAndContinue, true, false)]
+    [InlineData(true, RestorePointChoice.Cancel, false, false)]
+    public void ResolveChoice_ReturnsExpectedProceedAndCreateFlags(
+        bool policyRecommends,
+        RestorePointChoice choice,
+        bool expectedProceed,
+        bool expectedCreate)
+    {
+        var decision = RestorePointPolicy.ResolveChoice(policyRecommends, choice);
+        Assert.Equal(expectedProceed, decision.Proceed);
+        Assert.Equal(expectedCreate, decision.CreateRestorePoint);
+    }
+
+    [Fact]
+    public void ResolveChoice_NullChoiceWhenRecommendedCancels()
+    {
+        var decision = RestorePointPolicy.ResolveChoice(policyRecommends: true, userChoice: null);
+        Assert.False(decision.Proceed);
+        Assert.False(decision.CreateRestorePoint);
+    }
+
+    [Fact]
+    public void BuildFailurePrompt_IncludesSpecificReasonWhenProvided()
+    {
+        string withReason = RestorePointPolicy.BuildFailurePrompt("Отключена служба VSS");
+        Assert.Contains("Отключена служба VSS", withReason);
+        Assert.Contains("Продолжить без точки восстановления?", withReason);
+
+        Assert.Equal(RestorePointPolicy.FailedAskText, RestorePointPolicy.BuildFailurePrompt(null));
+        Assert.Equal(RestorePointPolicy.FailedAskText, RestorePointPolicy.BuildFailurePrompt("   "));
+    }
 }
