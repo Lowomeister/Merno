@@ -46,7 +46,6 @@ public partial class MainWindow : Window
     private bool _tourWaitingForCheck;
     private bool _tourCheckSawBusy;
     private bool _tourSkipConfirming;
-    private bool _adminBannerDismissed;
 
     // Interactive 6-step onboarding tour: each step has an action phase (click through hole) and a result phase (instant "Дальше").
     private static readonly (string Title, string ActionText, string ResultText)[] TourSteps =
@@ -227,17 +226,6 @@ public partial class MainWindow : Window
         TourResumeBtn.Click += (_, _) => HideTourSkipConfirm();
         TourConfirmSkipBtn.Click += (_, _) => EndTour(skipped: true);
         AboutText.Text = $"Merno {App.Version}";
-        Elevation.IsBusyCheck = () => HasPendingOrActiveTasks;
-        System.Windows.Controls.ToolTipService.SetShowOnDisabled(AdminBadge, true);
-        System.Windows.Controls.ToolTipService.SetShowOnDisabled(BtnSettingsAdminToggle, true);
-        AdminBadge.Click += (_, _) => ToggleAdminMode();
-        AdminBannerClose.Click += (_, _) =>
-        {
-            _adminBannerDismissed = true;
-            AdminBanner.Visibility = Visibility.Collapsed;
-        };
-        BtnSettingsAdminToggle.Click += (_, _) => ToggleAdminMode();
-        SyncAdminModeUi();
         BuildLook();   // «Внешний вид» — после загрузки настроек, чтобы отметить выбранную тему
         SetSide(true, false);   // при каждом запуске меню развёрнуто; свернуть можно стрелкой на время работы
         InitUiScale(); Loaded += (_, _) => ApplyUiScale(resize: false);
@@ -667,74 +655,16 @@ public partial class MainWindow : Window
         });
     }
 
-    private bool HasActiveTasks => _busy || _qRunning || _winInstalling || _externalJobActive;
-
-    private void SyncAdminModeUi()
-    {
-        AdminBadge.Visibility = App.IsAdmin ? Visibility.Visible : Visibility.Collapsed;
-        AdminBanner.Visibility = App.ModeSwitched && !_adminBannerDismissed ? Visibility.Visible : Visibility.Collapsed;
-        if (App.IsAdmin)
-        {
-            AdminBannerText.Text = "Merno перезапущен в режиме администратора";
-            BtnSettingsAdminToggle.Content = "Выйти из режима администратора";
-            SetAdminSub.Text = "Merno сейчас запущен с правами администратора. Вы можете вернуться в обычный режим.";
-        }
-        else
-        {
-            AdminBannerText.Text = "Merno перезапущен в обычном режиме";
-            BtnSettingsAdminToggle.Content = "Войти в режим администратора";
-            SetAdminSub.Text = "Merno сейчас работает в обычном режиме. Права администратора можно включить здесь или по кнопке справа.";
-        }
-        UpdateAdminLoginEnabled();
-    }
-
-    private void ToggleAdminMode()
-    {
-        if (HasPendingOrActiveTasks)
-        {
-            SetStatus("Сначала дождитесь завершения текущих и отложенных задач");
-            return;
-        }
-        if (App.IsAdmin)
-        {
-            if (Ask("Перезапустить Merno в обычном режиме (без прав администратора)?",
-                    "Режим администратора", MessageBoxImage.Question, "Выйти из режима администратора", "Отмена"))
-                Elevation.RestartAsUser();
-        }
-        else
-        {
-            if (Ask("Перезапустить Merno с правами администратора?",
-                    "Режим администратора", MessageBoxImage.Question, "Войти в режим администратора", "Отмена"))
-                Elevation.RestartAsAdmin();
-        }
-    }
-
-    private void UpdateAdminLoginEnabled()
-    {
-        bool blocked = HasPendingOrActiveTasks;
-        string? blockedTip = blocked ? "Сначала дождитесь завершения текущих и отложенных задач" : null;
-        if (AdminBadge != null)
-        {
-            AdminBadge.IsEnabled = !blocked;
-            AdminBadge.ToolTip = blockedTip ?? "Merno работает от имени администратора. Нажмите, чтобы вернуться в обычный режим";
-        }
-        if (BtnSettingsAdminToggle != null)
-        {
-            BtnSettingsAdminToggle.IsEnabled = !blocked;
-            BtnSettingsAdminToggle.ToolTip = blockedTip;
-        }
-    }
+    private bool HasActiveTasks => _busy || _qRunning || _winInstalling;
 
     private void SetBusy(bool busy, string? status = null)
     {
         _busy = busy;
         _busyText = busy ? (status ?? "") : "";
-        bool locked = busy || _externalJobActive;
         // Keep action buttons clickable so new requests can be queued instead of blocked.
         foreach (var b in _actionButtons) b.IsEnabled = !_own.TryGetValue(b, out var own) || own;
-        UpdateAdminLoginEnabled();
-        BusyIcon.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
-        StatusDot.Visibility = locked ? Visibility.Collapsed : Visibility.Visible;   // пока работаем — крутится значок, кружок прячем
+        BusyIcon.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        StatusDot.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;   // пока работаем — крутится значок, кружок прячем
         if (busy)
         {
             _error = null;   // новое действие — старая ошибка больше не актуальна
@@ -851,10 +781,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Выполняет работу в фоне, пока окно «занято». false — не запущено: уже идёт другая операция.</summary>
-    private async Task<bool> Busy(string status, Action work, bool adminRequired = true)
+    private async Task<bool> Busy(string status, Action work)
     {
-        if (_busy || _externalJobActive) { SetStatus("Дождитесь завершения текущей операции"); return false; }
-        if (adminRequired && !App.IsAdmin) { Elevation.Ensure(status.TrimEnd('…', ':')); return false; }
+        if (_busy) { SetStatus("Дождитесь завершения текущей операции"); return false; }
         SetBusy(true, status);
         Exception? error = null;
         try { await Task.Run(work); }
@@ -863,6 +792,17 @@ public partial class MainWindow : Window
         // ошибка — не «Готово»: false, и вызывающий не покажет итог успеха (откат, оптимизация, мастер)
         if (error != null) { Warn(ForPerson(error, "Не получилось.") + "\n\nПодробности: «Настройки» → «Журнал»."); return false; }
         return true;
+    }
+
+    /// <summary>Creates a restore point with explicit progress and unified failure prompt.</summary>
+    private async Task<(bool Proceed, bool Created)> EnsureRestorePointAdminAsync()
+    {
+        bool created = false;
+        if (!await Busy(RestorePointPolicy.ProgressStepText, () => created = Backup.CreateRestorePoint()))
+            return (false, false);
+        if (created) return (true, true);
+        bool proceed = Ask(RestorePointPolicy.FailedAskText, "Точка восстановления", MessageBoxImage.Warning, "Продолжить", "Отмена");
+        return (proceed, false);
     }
 
     private void AskReboot(bool direct = false)
@@ -1957,7 +1897,7 @@ public partial class MainWindow : Window
             };
             tile.Click += (_, _) =>
             {
-                if (_busy || _externalJobActive) { EnqueueOrRun(title, act, $"tool:{title}"); return; }
+                if (_busy) { EnqueueOrRun(title, act, $"tool:{title}"); return; }
                 if (confirm != null && !MernoDialog(Typo.Nbsp(confirm) ?? confirm, title, btn, "Отмена", safe: warn)) return;
                 Fire(act, title);
             };
@@ -1965,14 +1905,14 @@ public partial class MainWindow : Window
             ToolList.Children.Insert(insertAt++, tile);
         }
         Tool("", "Проверить и починить Windows", "Ошибки Windows · обычно 10–30 мин", "Запустить",
-             () => RunToolAsync("repair", "Проверка системных файлов… обычно от 10 до 30 минут", async () =>
+             async () =>
              {
                  (bool Ok, string Message) res = (false, "");
                  bool ran = await Busy("Проверка системных файлов… обычно от 10 до 30 минут", () => res = Tools.Repair());
                  if (!ran) return;
                  if (!res.Ok) { Warn(res.Message); SetStatus(res.Message); }
                  else SetStatus(res.Message);
-             }),
+             },
              "Что сделает Merno:\n" +
              "1. Проверит образ Windows и скачает с серверов Microsoft исправные копии повреждённых файлов. Нужен интернет.\n" +
              "2. Проверит системные файлы и заменит испорченные.\n\n" +
@@ -1981,7 +1921,7 @@ public partial class MainWindow : Window
              iconSpec: "imageres.dll,-1022",
              tip: "Помогает при ошибках и сбоях Windows. Обычно занимает от 10 до 30 минут.");
         Tool("", "Починить интернет", "Сброс сети · нужна перезагрузка", "Сбросить",
-             () => RunToolAsync("netreset", "Сброс сетевых настроек…", () => Busy("Сброс сетевых настроек…", Tools.NetReset)),
+             () => Busy("Сброс сетевых настроек…", Tools.NetReset),
              "Что сделает Merno:\n" +
              "1. Очистит сохранённые адреса сайтов. Это может помочь, если сайт переехал, а компьютер «помнит» старый адрес.\n" +
              "2. Сбросит сетевые настройки Windows. Это может помочь, если их изменила программа или вирус.\n\n" +
@@ -1990,7 +1930,7 @@ public partial class MainWindow : Window
              iconSpec: "ncpa.cpl,0",
              tip: "Помогает, если интернет есть, а сайты не открываются. Нужна перезагрузка. VPN и прокси, возможно, придётся настроить заново.");
         Tool("", "Создать точку восстановления", "Сохранить текущее состояние системы", "Создать",
-             () => RunToolAsync("restorepoint", "Создаю точку восстановления…", () => Busy("Создаю точку восстановления…", () => Backup.CreateRestorePoint())),
+             () => Busy("Создаю точку восстановления…", () => Backup.CreateRestorePoint()),
              "Что сделает Merno:\n" +
              "Попросит Windows запомнить текущее состояние системы: настройки, драйверы и системные файлы.\n\n" +
              "Если потом что-то сломается, Windows можно вернуть к этому моменту («Откат изменений» → «Восстановление системы»). Ваши документы, фото и игры точка не сохраняет и при откате не трогает.\n\n" +
@@ -2002,7 +1942,7 @@ public partial class MainWindow : Window
              inSafe ? "Вернуть обычный запуск Windows"
                     : "Запуск только с базовыми службами", "Перезагрузить",
              () => inSafe
-                 ? RunToolAsync("safemode_off", "Готовлю перезагрузку…", () => Busy("Готовлю перезагрузку…", () => Tools.SafeMode(false)))
+                 ? Busy("Готовлю перезагрузку…", () => Tools.SafeMode(false))
                  : EnterSafeModeWithUpdateCheckAsync(),
              inSafe
                  ? "Что сделает Merno:\n• Уберёт отметку «запускаться в безопасном режиме» и перезагрузит компьютер в обычную Windows.\n\nСохраните открытые файлы. Компьютер перезагрузится."
@@ -2021,7 +1961,7 @@ public partial class MainWindow : Window
                  _lastReport = Report.Write(_ctx.S ?? SysInfo.Collect(), null, 0);
                  if (_lastReport != null) Sh.Open(_lastReport);
                  else SetStatus("Отчёт не сохранён. Проверьте, доступен ли рабочий стол и запущен ли Проводник.");
-             }, adminRequired: false),
+             }),
              "Что сделает Merno:\n" +
              "1. Сохранит на рабочий стол текстовый файл со сведениями о компьютере: процессор, видеокарта, память, диски, версии Windows и драйверов, результаты проверок.\n" +
              "2. Откроет его, чтобы вы сразу увидели, что внутри.\n\n" +
@@ -2038,18 +1978,15 @@ public partial class MainWindow : Window
             if (choice == 0) return Task.CompletedTask;
             if (choice == 1)
             {
-                return RunToolAsync("safemode_on", "Ставлю обновления на паузу и готовлю перезагрузку…", () => Busy("Готовлю перезагрузку…", () =>
+                return Busy("Ставлю обновления на паузу и готовлю перезагрузку…", () =>
                 {
-                    if (App.IsAdmin)
-                    {
-                        var (paused, err) = SafeBoot.PauseUpdatesForOneDay();
-                        if (!paused) Log.Warn("Пауза обновлений: " + (err ?? "ошибка"));
-                    }
+                    var (paused, err) = SafeBoot.PauseUpdatesForOneDay();
+                    if (!paused) Log.Warn("Пауза обновлений: " + (err ?? "ошибка"));
                     Tools.SafeMode(true);
-                }));
+                });
             }
         }
-        return RunToolAsync("safemode_on", "Готовлю перезагрузку…", () => Busy("Готовлю перезагрузку…", () => Tools.SafeMode(true)));
+        return Busy("Готовлю перезагрузку…", () => Tools.SafeMode(true));
     }
 
     /// <summary>0 = Отмена, 1 = Пауза на 1 день и перезагрузить, 2 = Перезагрузить без паузы.</summary>
@@ -2144,15 +2081,6 @@ public partial class MainWindow : Window
         if (_busy) return;
         if (BakList.SelectedItem is not ListBoxItem { Tag: string file }) { SetStatus("Выберите запись в списке"); return; }
         if (!Ask("Вернуть сохранённые настройки из выбранной записи?\n\nОчистку файлов и удаление приложений откат не отменяет.", "Откат изменений", MessageBoxImage.Question, "Вернуть как было")) return;
-        if (!App.IsAdmin)
-        {
-            if (await RunElevatedJobAsync(new ElevatedJob { RollbackFile = file }, "Возвращаю как было…") == null) return;
-            BuildBackups();
-            await BuildTweaksAsync();
-            BuildStartup();
-            AskReboot();
-            return;
-        }
         if (!await Busy("Возвращаю как было…", () => Backup.Rollback(file))) return;
         BuildBackups();
         await BuildTweaksAsync();

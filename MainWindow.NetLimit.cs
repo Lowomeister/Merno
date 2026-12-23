@@ -73,7 +73,7 @@ public partial class MainWindow
         NetLimitCustom.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyCustom(); e.Handled = true; } };
         NetLimitCustom.LostKeyboardFocus += (_, _) => ApplyCustom();
         // сохранённый лимит должен действовать и после перезапуска Windows/самой Merno, а не только после клика
-        if (!AppSettings.ReadOnly && App.IsAdmin)
+        if (!AppSettings.ReadOnly)
         {
             int? pending = NetLimit.ConsumePending();
             bool hasPending = false;
@@ -152,51 +152,15 @@ public partial class MainWindow
             NetLimit.Mbps = val;
             return;
         }
-        if (!App.IsAdmin && (_busy || _externalJobActive))
-        {
-            NetLimit.Mbps = val;
-            EnqueueOrRun(
-                val == 0 ? "Снятие ограничения скорости" : $"Ограничение скорости {val} Мбит/с",
-                () => { ApplyNetLimit(val); return Task.CompletedTask; },
-                "netlimit:apply",
-                onCancel: () => { NetLimit.Mbps = old; SelectNetLimit(old); });
-            return;
-        }
         _netLimitApplying = true;
         try
         {
             NetLimit.Result result;
-            if (!App.IsAdmin)
+            try { result = await Task.Run(() => NetLimit.ApplySystem(val, _settings.WingetDoByMerno, _settings.NetLimitByMerno)); }
+            catch (Exception ex)
             {
-                var jr = await RunElevatedJobAsync(
-                    new ElevatedJob
-                    {
-                        NetLimit = new NetLimitCommand
-                        {
-                            Mbps = val,
-                            WingetByMerno = _settings.WingetDoByMerno,
-                            NetLimitByMerno = _settings.NetLimitByMerno
-                        }
-                    },
-                    val == 0 ? "Снимаю ограничение скорости…" : $"Ограничиваю скорость до {val} Мбит/с…");
-                if (jr == null)
-                {
-                    SelectNetLimit(old);
-                    return;
-                }
-                result = new(
-                    jr.Ok && string.IsNullOrWhiteSpace(jr.Message),
-                    jr.NetLimitWingetByMerno ?? _settings.WingetDoByMerno,
-                    jr.NetLimitDoByMerno ?? _settings.NetLimitByMerno);
-            }
-            else
-            {
-                try { result = await Task.Run(() => NetLimit.ApplySystem(val, _settings.WingetDoByMerno, _settings.NetLimitByMerno)); }
-                catch (Exception ex)
-                {
-                    Log.Warn("Ограничение скорости: " + ex.Message);
-                    result = new(false, _settings.WingetDoByMerno, _settings.NetLimitByMerno);
-                }
+                Log.Warn("Ограничение скорости: " + ex.Message);
+                result = new(false, _settings.WingetDoByMerno, _settings.NetLimitByMerno);
             }
             _settings.WingetDoByMerno = result.WingetByMerno;
             _settings.NetLimitByMerno = result.DoByMerno;

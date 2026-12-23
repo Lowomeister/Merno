@@ -5,38 +5,13 @@
 
 using System.Diagnostics;
 using System.IO;
-using System.Text.Json;
 using Merno.Core;
 
 namespace Merno.Tests;
 
-/// <summary>Закрытие запущенных программ при удалении выполняется в повышенном helper-процессе.</summary>
+/// <summary>Закрытие запущенных программ перед удалением.</summary>
 public class UninstallElevationCloseTests
 {
-    [Fact]
-    public void NonAdminUninstallJobClosesRunningAppsInHelper()
-    {
-        var job = Uninstall.BuildUninstallJob(new[] { "Google Chrome", "Spotify", "", "   " });
-
-        Assert.Equal(new[] { "Google Chrome", "Spotify" }, job.UninstallApps);
-        Assert.True(job.CloseAppsBeforeUninstall);
-        Assert.Empty(job.InstallApps);
-        Assert.Empty(job.UninstallAppxPackages);
-    }
-
-    [Fact]
-    public void UninstallJobFlagSurvivesSerializationAndDefaultsOff()
-    {
-        var job = Uninstall.BuildUninstallJob(new[] { "Google Chrome" });
-
-        var copy = ElevatedJobRunner.DeserializeJob(JsonSerializer.Serialize(job));
-        Assert.True(copy.CloseAppsBeforeUninstall);
-        Assert.Equal(job.UninstallApps, copy.UninstallApps);
-
-        var plain = ElevatedJobRunner.DeserializeJob("{\"UninstallApps\":[\"Old App\"]}");
-        Assert.False(plain.CloseAppsBeforeUninstall);
-    }
-
     [Fact]
     public void ProcessNamesAreReadableWithoutDuplicates()
     {

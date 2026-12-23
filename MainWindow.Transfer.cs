@@ -66,7 +66,7 @@ public partial class MainWindow
         {
             try { d = Transfer.Collect(_ctx, tweaks); Transfer.Save(dlg.FileName, d); }
             catch (Exception ex) { err = ex.ToString(); }
-        }, adminRequired: false)) return;
+        })) return;
         if (err != null || d == null) { if (err != null) Log.Warn("Перенос, сохранение: " + err); Warn("Не удалось сохранить файл переноса. Выберите другую папку."); return; }
         Log.Ok("Файл переноса сохранён: " + System.IO.Path.GetFileName(dlg.FileName));
         Info($"Сохранено. Настроек: {d.appliedTweaks.Count}, программ: {d.installedCatalogApps.Count}, пунктов меню: {d.hiddenContextMenu.Count}.\n\n" +
@@ -76,7 +76,7 @@ public partial class MainWindow
 
     private async Task ImportTransferAsync()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun("Загрузка настроек из файла", ImportTransferAsync, "transfer:import"); return; }
+        if (_busy) { EnqueueOrRun("Загрузка настроек из файла", ImportTransferAsync, "transfer:import"); return; }
         if (_ctx.S == null) { SetStatus("Подождите пару секунд, Merno ещё загружается"); return; }
         var dlg = new Microsoft.Win32.OpenFileDialog { Filter = Transfer.Filter };
         if (dlg.ShowDialog(this) != true) return;
@@ -103,25 +103,6 @@ public partial class MainWindow
                  "\nОформление, лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа» не переносятся — их нужно настроить отдельно.\n\n" +
                  (needsRp ? RestorePointPolicy.ConfirmNotice + " " : "") + "Продолжить?",
                  "Перенос", MessageBoxImage.Question, "Перенести")) return;
-
-        if (!App.IsAdmin)
-        {
-            var job = new ElevatedJob
-            {
-                Apply = tweaks.Select(t => t.Id).Distinct().ToList(),
-                InstallApps = apps.Select(a => a.name).ToList(),
-                HideMenu = menu.ToList(),
-                RestorePoint = needsRp
-            };
-            var jr = await RunElevatedJobAsync(job, "Переношу настройки с правами администратора…");
-            if (jr == null) return;
-            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message, "Перенос");
-            else Info($"Применено настроек: {jr.Applied}.\nУстановлено программ: {jr.AppsInstalled}.\nСкрыто пунктов меню: {jr.MenuChanged}.", "Перенос");
-            _appsBuilt = false;
-            await BuildTweaksAsync();
-            UpdatePlan();
-            return;
-        }
 
         if (needsRp)
         {

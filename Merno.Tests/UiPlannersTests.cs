@@ -54,15 +54,5 @@ public class UiPlannersTests
         Assert.False(TweaksPlanner.NeedsRestorePoint(new[] { new Tweak { Id = "a", Risk = 0, CanRevert = true } }));
         Assert.True(TweaksPlanner.NeedsRestorePoint(new[] { new Tweak { Id = "b", Risk = 1, CanRevert = true } }));
         Assert.True(TweaksPlanner.NeedsRestorePoint(new[] { new Tweak { Id = "c", Risk = 0, CanRevert = false } }));
-
-        var job = TweaksPlanner.BuildElevatedJob(
-            new[] { new Tweak { Id = "gamemode" } },
-            new[] { new Tweak { Id = "power_high" } },
-            restorePoint: true,
-            report: false);
-        Assert.Equal(new[] { "gamemode" }, job.Apply);
-        Assert.Equal(new[] { "power_high" }, job.Revert);
-        Assert.True(job.RestorePoint);
-        Assert.False(job.Report);
     }
 }

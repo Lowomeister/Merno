@@ -27,13 +27,4 @@ internal static class TweaksPlanner
 
     public static bool NeedsRestorePoint(IReadOnlyCollection<Tweak> toApply) =>
         toApply.Any(t => t.Risk >= 1 || !t.CanRevert);
-
-    public static ElevatedJob BuildElevatedJob(IReadOnlyCollection<Tweak> toApply, IReadOnlyCollection<Tweak> toRevert, bool restorePoint, bool report) =>
-        new()
-        {
-            Apply = toApply.Select(t => t.Id).ToList(),
-            Revert = toRevert.Select(t => t.Id).ToList(),
-            RestorePoint = restorePoint,
-            Report = report
-        };
 }

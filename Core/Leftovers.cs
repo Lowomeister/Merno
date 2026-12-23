@@ -277,7 +277,7 @@ public static class Leftovers
         return true;
     }
 
-    /// <summary>Повторно читает запись и подтверждает, что она всё ещё является осиротевшей (для ElevatedJob).</summary>
+    /// <summary>Повторно читает запись и подтверждает, что она всё ещё является осиротевшей.</summary>
     internal static LeftoverEntry? TryReadOrphanEntry(string hive, string path)
     {
         if (!IsAllowedUninstallKey(hive, path)) return null;

@@ -37,13 +37,13 @@ public partial class MainWindow
         };
         QaExplorer.Click += (_, _) => Fire(async () =>
         {
-            if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer, adminRequired: false))
+            if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer))
                 SetStatus("Проводник перезапущен. Открытые окна папок закрылись.");
         }, "Проводник");
         QaDns.Click += (_, _) => Fire(async () =>
         {
             int code = -1;
-            if (await Busy("Очищаю кэш DNS…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code, adminRequired: false))
+            if (await Busy("Очищаю кэш DNS…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code))
                 SetStatus(code == 0 ? "Кэш DNS очищен" : "Не получилось очистить кэш DNS");
         }, "Кэш DNS");
         QaDisk.Click += (_, _) =>

@@ -11,45 +11,11 @@ public class Audit20261218FixesTests
     [Fact]
     public void TryGetTrustedLauncher_RejectsUntrustedOrMissingInstall()
     {
-        Assert.Null(Elevation.TryGetTrustedLauncher(@"C:\Program Files\Merno\Merno.exe", _ => false));
-        Assert.Null(Elevation.TryGetTrustedLauncher("", _ => true));
+        Assert.Null(StartupElevation.TryGetTrustedLauncher(@"C:\Program Files\Merno\Merno.exe", _ => false));
+        Assert.Null(StartupElevation.TryGetTrustedLauncher("", _ => true));
         Assert.Equal(
             @"C:\Program Files\Merno\Merno.exe",
-            Elevation.TryGetTrustedLauncher(@"C:\Program Files\Merno\Merno.exe", _ => true));
-    }
-
-    [Fact]
-    public void ElevatedJobRunner_IsForeignInitiatorSid_DetectsMismatch()
-    {
-        Assert.False(ElevatedJobRunner.IsForeignInitiatorSid(null, "S-1-5-21-100-1001"));
-        Assert.False(ElevatedJobRunner.IsForeignInitiatorSid("S-1-5-21-100-1001", "s-1-5-21-100-1001"));
-        Assert.True(ElevatedJobRunner.IsForeignInitiatorSid("S-1-5-21-100-1001", "S-1-5-21-100-500"));
-    }
-
-    [Fact]
-    public void ElevatedJobRunner_Execute_SetsOkFalseOnPartialFailureAndRecordsItems()
-    {
-        var job = new ElevatedJob
-        {
-            Apply = new List<string> { "nonexistent_tweak_id_for_test" }
-        };
-
-        var result = ElevatedJobRunner.Execute(job);
-
-        Assert.False(result.Ok);
-        Assert.NotNull(result.Message);
-        Assert.Contains(result.Items, i => i.Id == "nonexistent_tweak_id_for_test" && i.Status == "Failed");
-    }
-
-    [Fact]
-    public void ElevatedJobRunner_DescribeJobTitle_RecognizesUpgradeApps()
-    {
-        var job = new ElevatedJob
-        {
-            UpgradeApps = new List<WingetUpgradeCommand> { new() { Id = "7zip.7zip", Name = "7-Zip" } }
-        };
-
-        Assert.Equal("Обновление программ", ElevatedJobRunner.DescribeJobTitle(job));
+            StartupElevation.TryGetTrustedLauncher(@"C:\Program Files\Merno\Merno.exe", _ => true));
     }
 
     [Fact]

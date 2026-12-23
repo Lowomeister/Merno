@@ -1,160 +1,83 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.IO;
-using System.IO.Pipes;
-using System.Text.Json;
+using System.Security.Principal;
 using Merno.Core;
 
 namespace Merno.Tests;
 
-/// <summary>Повышенный helper принимает job/result только из временной папки пользователя.</summary>
 public class ElevationTests
 {
     [Fact]
-    public void JobFilesAreAllowedOnlyInTemp()
+    public void BuildArguments_PreservesOriginalFlagsAndAppendsLoopGuard()
     {
-        string temp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp", "merno-job.json");
-        Assert.True(ElevatedJobRunner.AllowedPath(temp));
-        Assert.False(ElevatedJobRunner.AllowedPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "merno-job.json")));
-        Assert.False(ElevatedJobRunner.AllowedPath(@"\\server\share\job.json"));
+        string args = StartupElevation.BuildArguments(new[] { "--tray", "--updated", "4242", "--auto-update" });
+        Assert.Equal("--tray --updated 4242 --auto-update --elevate-attempt", args);
+
+        string fromCmd = StartupElevation.BuildArgumentsFromCommandLine(
+            new[] { @"C:\Program Files\Merno\Merno.exe", "--restart", "777", "--tray" });
+        Assert.Equal("--restart 777 --tray --elevate-attempt", fromCmd);
+
+        // Does not duplicate --elevate-attempt if already present.
+        string noDup = StartupElevation.BuildArguments(new[] { "--tray", "--elevate-attempt" });
+        Assert.Equal("--tray --elevate-attempt", noDup);
+
+        // Empty args still add the loop guard.
+        Assert.Equal("--elevate-attempt", StartupElevation.BuildArguments(Array.Empty<string>()));
     }
 
     [Fact]
-    public void EmptyJobIsRejected()
+    public void BuildArguments_QuotesSpacesAndQuotesPerWin32Rules()
     {
-        var r = ElevatedJobRunner.Execute(null);
-        Assert.False(r.Ok);
+        string args = StartupElevation.BuildArguments(new[] { "--flag", @"C:\My Folder\with space", "say \"hi\"", "" });
+        Assert.Equal("--flag \"C:\\My Folder\\with space\" \"say \\\"hi\\\"\" \"\" --elevate-attempt", args);
+
+        string trailingSlash = StartupElevation.QuoteWin32Arg(@"C:\My Folder\");
+        Assert.Equal("\"C:\\My Folder\\\\\"", trailingSlash);
     }
 
     [Fact]
-    public void JobContractRoundTripsThroughJson()
+    public void HasElevateAttempt_DetectsLoopGuardCaseInsensitively()
     {
-        var job = new ElevatedJob
-        {
-            Apply = new() { "gamemode" },
-            Clean = new() { "tmp_user" },
-            InstallApps = new() { "Google Chrome" },
-            UninstallApps = new() { "Old App" },
-            CloseAppsBeforeUninstall = true,
-            InstallDriverUpdates = true,
-            MuteGpuSound = true,
-            WindowsUpdates = true,
-            WindowsUpdateIds = new() { "12345678-1234-1234-1234-123456789012" },
-            HideMenu = new() { "Поделиться|Файлы" },
-            HideMenuItems = new() { "Создать|Фон папки" },
-            ShowMenuItems = new() { "Открыть|Папки" },
-            HideMenuJunk = true,
-            ClassicMenu = true,
-            RestoreMenu = true,
-            RestartExplorer = true,
-            Tool = "netreset",
-            SoundDevices = new() { new() { Instance = "HDAUDIO\\1", Enabled = false } },
-            SoundParts = new() { new() { Instance = "HDAUDIO\\1", Endpoint = "{1}", Capture = true, Enabled = false } },
-            RemoveStartup = new() { new() { Kind = "Registry", Hive = "HKCU", RunKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run", Name = "Old", Command = "C:\\Old\\old.exe" } },
-            AutostartOn = true,
-            RestorePoint = true
-        };
-
-        var copy = JsonSerializer.Deserialize<ElevatedJob>(JsonSerializer.Serialize(job));
-
-        Assert.NotNull(copy);
-        Assert.Equal(job.Apply, copy.Apply);
-        Assert.Equal(job.Clean, copy.Clean);
-        Assert.Equal(job.InstallApps, copy.InstallApps);
-        Assert.Equal(job.UninstallApps, copy.UninstallApps);
-        Assert.True(copy.CloseAppsBeforeUninstall);
-        Assert.Equal(job.WindowsUpdateIds, copy.WindowsUpdateIds);
-        Assert.Equal(job.HideMenu, copy.HideMenu);
-        Assert.Equal(job.HideMenuItems, copy.HideMenuItems);
-        Assert.Equal(job.ShowMenuItems, copy.ShowMenuItems);
-        Assert.True(copy.HideMenuJunk && copy.RestoreMenu && copy.RestartExplorer);
-        Assert.True(copy.ClassicMenu);
-        Assert.Equal("netreset", copy.Tool);
-        Assert.Equal("HDAUDIO\\1", copy.SoundDevices.Single().Instance);
-        Assert.False(copy.SoundDevices.Single().Enabled);
-        Assert.True(copy.SoundParts.Single().Capture);
-        Assert.Equal("{1}", copy.SoundParts.Single().Endpoint);
-        Assert.Equal("HKCU", copy.RemoveStartup.Single().Hive);
-        Assert.Equal("Old", copy.RemoveStartup.Single().Name);
-        Assert.Equal("C:\\Old\\old.exe", copy.RemoveStartup.Single().Command);
-        Assert.True(copy.InstallDriverUpdates && copy.MuteGpuSound && copy.WindowsUpdates && copy.RestorePoint);
-        Assert.True(copy.AutostartOn);
+        Assert.False(StartupElevation.HasElevateAttempt(null));
+        Assert.False(StartupElevation.HasElevateAttempt(new[] { "Merno.exe", "--tray" }));
+        Assert.True(StartupElevation.HasElevateAttempt(new[] { "Merno.exe", "--elevate-attempt" }));
+        Assert.True(StartupElevation.HasElevateAttempt(new[] { "Merno.exe", "--ELEVATE-ATTEMPT", "--tray" }));
     }
 
     [Fact]
-    public void PipeNameValidationAcceptsOnlyRandomMernoJobNames()
+    public void HelperTryRun_ReturnsFalseWithoutHelperArgOrPipeName()
     {
-        string valid = ElevatedJobRunner.NewPipeName();
-        Assert.True(ElevatedJobRunner.IsValidPipeName(valid));
-        Assert.False(ElevatedJobRunner.IsValidPipeName(""));
-        Assert.False(ElevatedJobRunner.IsValidPipeName("Merno.Job.short"));
-        Assert.False(ElevatedJobRunner.IsValidPipeName(@"..\Merno.Job.0123456789abcdef0123456789abcdef"));
-        Assert.False(ElevatedJobRunner.IsValidPipeName("Other.Pipe.0123456789abcdef0123456789abcdef"));
+        Assert.False(Helper.TryRun(null));
+        Assert.False(Helper.TryRun(Array.Empty<string>()));
+        Assert.False(Helper.TryRun(new[] { "Merno.exe", "--tray" }));
+        Assert.False(Helper.TryRun(new[] { "Merno.exe", "--helper" }));
     }
 
     [Fact]
-    public async Task PipeExchangeStreamsStatusAndResult()
+    public void HelperPipeSecurity_AllowsCurrentUserAdminsSystemAndUsers()
     {
-        string pipeName = ElevatedJobRunner.NewPipeName();
-        var statuses = new List<string>();
-        var job = new ElevatedJob { Apply = new() { "gamemode", "power_high" }, Clean = new() { "tmp_user" } };
+        var security = Helper.CreateHelperPipeSecurity();
+        var rules = security.GetAccessRules(true, false, typeof(SecurityIdentifier))
+            .Cast<System.IO.Pipes.PipeAccessRule>()
+            .Select(r => r.IdentityReference)
+            .ToList();
 
-        using var server = NamedPipeServerStreamAcl.Create(
-            pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 65536, 65536, Elevation.CreatePipeSecurity());
-
-        var clientTask = Task.Run(() =>
-        {
-            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.None);
-            client.Connect(5_000);
-            ElevatedJobRunner.RunPipeSession(client, isPrivileged: true, (received, report) =>
-            {
-                Assert.Equal(job.Apply, received.Apply);
-                Assert.Equal(job.Clean, received.Clean);
-                report?.Invoke("Применяю: Игровой режим…");
-                report?.Invoke("Очищаю: Временные файлы…");
-                return new ElevatedResult { Ok = true, Applied = 2, Freed = 4096 };
-            });
-        });
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await server.WaitForConnectionAsync(cts.Token);
-        var result = Elevation.RunPipeServerExchange(server, job, s => statuses.Add(s), null, cts.Token);
-        await clientTask;
-
-        Assert.True(result.Ok);
-        Assert.Equal(2, result.Applied);
-        Assert.Equal(4096, result.Freed);
-        Assert.Equal(new[] { "Применяю: Игровой режим…", "Очищаю: Временные файлы…" }, statuses);
+        Assert.Contains(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null), rules);
+        Assert.Contains(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null), rules);
+        Assert.Contains(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), rules);
     }
 
     [Fact]
-    public async Task PipeSessionRejectsUnprivilegedClient()
+    public void HelperIsSystemPath_RejectsUserTempAndNetworkPaths()
     {
-        string pipeName = ElevatedJobRunner.NewPipeName();
-        bool executed = false;
-
-        using var server = NamedPipeServerStreamAcl.Create(
-            pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 65536, 65536, Elevation.CreatePipeSecurity());
-
-        var clientTask = Task.Run(() =>
-        {
-            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.None);
-            client.Connect(5_000);
-            ElevatedJobRunner.RunPipeSession(client, isPrivileged: false, (_, _) =>
-            {
-                executed = true;
-                return new ElevatedResult { Ok = true };
-            });
-        });
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await server.WaitForConnectionAsync(cts.Token);
-        var result = Elevation.RunPipeServerExchange(server, new ElevatedJob { Tool = "netreset" }, null, null, cts.Token);
-        await clientTask;
-
-        Assert.False(executed);
-        Assert.False(result.Ok);
-        Assert.Contains("прав", result.Message ?? "", StringComparison.OrdinalIgnoreCase);
+        Assert.False(Helper.IsSystemPath(null));
+        Assert.False(Helper.IsSystemPath(""));
+        Assert.False(Helper.IsSystemPath(@"\\server\share\app.exe"));
+        Assert.False(Helper.IsSystemPath(Path.Combine(Path.GetTempPath(), "user-app.exe")));
+        Assert.True(Helper.IsSystemPath(Path.Combine(Environment.SystemDirectory, "notepad.exe")));
     }
 }

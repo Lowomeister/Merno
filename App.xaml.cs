@@ -12,12 +12,8 @@ namespace Merno;
 public partial class App : Application
 {
     public const string Version = "2.2.1";
-    /// <summary>Запущена ли Merno с правами администратора. UI может работать и без них (только чтение).</summary>
-    public static bool IsAdmin;
     /// <summary>Запуск с --tray (автозапуск): окно не показываем, только значок в трее.</summary>
     public static bool StartInTray;
-    /// <summary>Launch right after toggling admin mode (--mode-switched): show the one-shot restart banner.</summary>
-    public static bool ModeSwitched;
     /// <summary>Программа действительно закрывается (выход из трея, обновление, выход из Windows) — окно не прячем в трей.</summary>
     public static bool ForceExit;
 

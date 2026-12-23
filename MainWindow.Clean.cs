@@ -119,36 +119,30 @@ public partial class MainWindow
         BtnPresetNone.Click += (_, _) => ApplyCleanPreset(_ => false);
         BtnDiskOptimize.Click += (_, _) =>
         {
-            if (_busy || _externalJobActive)
-            {
-                EnqueueOrRun("Оптимизация дисков", () => RunToolAsync("disks", "Оптимизирую диски…", async () =>
-                {
-                    (bool Ok, string Message) res = (false, "");
-                    bool ran = await Busy("Оптимизирую диски…", () => res = Tools.OptimizeDisks());
-                    if (!ran) return;
-                    if (!res.Ok) { Warn(res.Message); SetStatus(res.Message); }
-                    else SetStatus(res.Message);
-                }), "clean:disks");
-                return;
-            }
-            if (!MernoDialog(
-                "Для твердотельного накопителя (SSD) Windows сообщит ему, какие ячейки больше не используются; для жёсткого диска (HDD) упорядочит файлы.\n\n" +
-                "Личные файлы не удаляются. Флешки и внешние диски не затрагиваются.\nОбычно занимает от пары минут до часа — зависит от типа и объёма диска.",
-                "Оптимизировать диски", "Оптимизировать диски", "Отмена", safe: false)) return;
-            Fire(() => RunToolAsync("disks", "Оптимизирую диски…", async () =>
+            async Task RunOptimizeDisksAsync()
             {
                 (bool Ok, string Message) res = (false, "");
                 bool ran = await Busy("Оптимизирую диски…", () => res = Tools.OptimizeDisks());
                 if (!ran) return;
                 if (!res.Ok) { Warn(res.Message); SetStatus(res.Message); }
                 else SetStatus(res.Message);
-            }), "Оптимизация дисков");
+            }
+            if (_busy)
+            {
+                EnqueueOrRun("Оптимизация дисков", RunOptimizeDisksAsync, "clean:disks");
+                return;
+            }
+            if (!MernoDialog(
+                "Для твердотельного накопителя (SSD) Windows сообщит ему, какие ячейки больше не используются; для жёсткого диска (HDD) упорядочит файлы.\n\n" +
+                "Личные файлы не удаляются. Флешки и внешние диски не затрагиваются.\nОбычно занимает от пары минут до часа — зависит от типа и объёма диска.",
+                "Оптимизировать диски", "Оптимизировать диски", "Отмена", safe: false)) return;
+            Fire(RunOptimizeDisksAsync, "Оптимизация дисков");
         };
         BtnDiskWinSxS.Click += (_, _) =>
         {
-            if (_busy || _externalJobActive)
+            if (_busy)
             {
-                EnqueueOrRun("Очистка WinSxS (DISM)", () => RunToolAsync("winsxs", "Глубокая очистка WinSxS (DISM)… 5–30 минут", () => Busy("Глубокая очистка WinSxS (DISM)…", () => Cleaner.CleanWinSxS())), "clean:winsxs");
+                EnqueueOrRun("Очистка WinSxS (DISM)", () => Busy("Глубокая очистка WinSxS (DISM)…", () => Cleaner.CleanWinSxS()), "clean:winsxs");
                 return;
             }
             if (BlockedByWinInstall("Очистите WinSxS")) return;
@@ -157,7 +151,7 @@ public partial class MainWindow
                 "Операция обычно занимает 5–30 минут. Можно продолжать работу, но возможны замедления; не выключайте компьютер до завершения.\n\n" +
                 "Техническое описание: очистка хранилища компонентов WinSxS командой DISM /StartComponentCleanup.",
                 "Глубокая очистка обновлений Windows", "Запустить очистку", "Отмена", safe: true)) return;
-            Fire(() => RunToolAsync("winsxs", "Глубокая очистка обновлений Windows… Обычно 5–30 минут", () => Busy("Глубокая очистка обновлений Windows…", () => Cleaner.CleanWinSxS())), "Глубокая очистка обновлений");
+            Fire(() => Busy("Глубокая очистка обновлений Windows…", () => Cleaner.CleanWinSxS()), "Глубокая очистка обновлений");
         };
         _actionButtons.Add(BtnDiskOptimize);
         _actionButtons.Add(BtnDiskWinSxS);
@@ -2448,56 +2442,13 @@ public partial class MainWindow
     private Task CleanAsync() => CleanSelectedAsync(null);
     private async Task CleanSelectedAsync(CleanTarget? only)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun(only != null ? $"Очистка: {only.Name}" : "Очистка диска", () => CleanSelectedAsync(only), only != null ? $"clean:{only.Id}" : "clean:selected"); return; }
+        if (_busy) { EnqueueOrRun(only != null ? $"Очистка: {only.Name}" : "Очистка диска", () => CleanSelectedAsync(only), only != null ? $"clean:{only.Id}" : "clean:selected"); return; }
         var sel = AdvicePolicy.CleanupSelection(_clean, only, c => _cleanChecks.TryGetValue(c.Id, out var cb) && cb.IsChecked == true).ToList();
         if (sel.Count == 0) { SetStatus("Отметьте хотя бы один пункт для очистки"); return; }
         if (sel.Any(c => c.Recycle) && !Ask("Удалённые из Корзины файлы вернуть нельзя. Очистить Корзину?", "Корзина", MessageBoxImage.Warning, "Очистить Корзину")) return;
         if (sel.Any(c => c.Leftovers) && !Ask("Папки остатков могут содержать настройки и сохранения, в том числе от переносных программ. Удалённые папки нельзя вернуть через откат. Продолжить?",
             "Остатки программ", MessageBoxImage.Warning, "Удалить остатки")) return;
-        if (App.IsAdmin && sel.Any(c => !c.NeedsAdmin) && BlockIfForeignProfile("Очистка профиля")) return;
-        bool needsAdmin = sel.Any(c => c.NeedsAdmin);
-        if (!App.IsAdmin && needsAdmin)
-        {
-            var userTargets = sel.Where(c => !c.NeedsAdmin).ToList();
-            var adminTargets = sel.Where(c => c.NeedsAdmin).ToList();
-            long userFreed = 0;
-            var userErrors = new List<string>();
-            if (userTargets.Count > 0)
-            {
-                await Busy("Чищу файлы профиля…", () =>
-                {
-                    foreach (var uc in userTargets)
-                    {
-                        try
-                        {
-                            var outcome = Cleaner.CleanDetailed(uc);
-                            userFreed += outcome.Freed;
-                            if (outcome.Failed) userErrors.Add($"{uc.Name}: {outcome.Message ?? "ошибка очистки"}");
-                        }
-                        catch (Exception ex) { userErrors.Add($"{uc.Name}: {ex.Message}"); }
-                    }
-                }, adminRequired: false);
-            }
-            var r = await RunElevatedJobAsync(
-                new ElevatedJob { Clean = adminTargets.Select(c => c.Id).ToList() },
-                "Чищу системные файлы с правами администратора…",
-                returnOnPartialFailure: true);
-            if (r == null)
-            {
-                if (userTargets.Count > 0) await FinishCleanAsync(userTargets, userFreed, rebuildList: true, $"Очистка профиля завершена. Освобождено: {Sh.Size(userFreed)}");
-                return;
-            }
-            long totalFreed = userFreed + r.Freed;
-            var allWarnings = new List<string>(userErrors);
-            if (!r.Ok || !string.IsNullOrEmpty(r.Message))
-                allWarnings.Add(string.IsNullOrEmpty(r.Message) ? "Не все системные пункты удалось очистить." : r.Message);
-            string? warning = allWarnings.Count > 0 ? string.Join("; ", allWarnings.Take(6)) : null;
-            string elevatedStatus = warning == null
-                ? $"Очистка завершена. Освобождено: {Sh.Size(totalFreed)}"
-                : $"Очистка завершена с ошибками. Освобождено: {Sh.Size(totalFreed)}";
-            await FinishCleanAsync(sel, totalFreed, rebuildList: true, elevatedStatus, warning);
-            return;
-        }
+        if (sel.Any(c => !c.NeedsAdmin) && BlockIfForeignProfile("Очистка профиля")) return;
         _cleanMeasureGen++; _cleanMeasuring = false;
         try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
         foreach (var c in _clean) if (c.Size == -2) SetCleanSize(c);
@@ -2551,7 +2502,7 @@ public partial class MainWindow
                 }
                 Log.Head($"Всего освобождено: {Sh.Size(freed)}");
                 foreach (var (n, f) in summary) Log.Write($"  {n}: {Sh.Size(f)}");
-            }, adminRequired: needsAdmin);
+            });
         }
         finally { _cleaning = false; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
         if (!started) { foreach (var c in _clean) SetCleanSize(c); HighlightBiggestClean(); UpdateCleanSummary(allowAnimation: false); return; }

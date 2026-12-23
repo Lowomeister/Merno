@@ -78,26 +78,6 @@ public class TweaksFirstRunFixTests
     }
 
     [Fact]
-    public void SummarizeElevatedApplyResult_NeverReportsReadyOnFailureOrZeroApplied()
-    {
-        var failed = MainWindow.SummarizeElevatedApplyResult(2, 0, new ElevatedResult { Ok = false, Message = "Access denied" });
-        Assert.Equal("Access denied", failed.DialogMessage);
-        Assert.DoesNotContain("Готово", failed.StatusText);
-
-        var partial = MainWindow.SummarizeElevatedApplyResult(2, 0, new ElevatedResult { Ok = true, Applied = 1, Message = "Tweak B: err" });
-        Assert.Equal("Tweak B: err", partial.DialogMessage);
-        Assert.DoesNotContain("Готово", partial.StatusText);
-
-        var noneApplied = MainWindow.SummarizeElevatedApplyResult(1, 0, new ElevatedResult { Ok = true, Applied = 0 });
-        Assert.NotNull(noneApplied.DialogMessage);
-        Assert.DoesNotContain("Готово", noneApplied.StatusText);
-
-        var ok = MainWindow.SummarizeElevatedApplyResult(1, 0, new ElevatedResult { Ok = true, Applied = 1 });
-        Assert.Null(ok.DialogMessage);
-        Assert.StartsWith("Готово", ok.StatusText);
-    }
-
-    [Fact]
     public void DisableGpuSoundCore_FailsWhenNoOtherActiveSoundExists()
     {
         var devices = new List<SoundDevice>
@@ -140,32 +120,6 @@ public class TweaksFirstRunFixTests
         Assert.True(okRes.Ok);
         Assert.True(okRes.Reboot);
         Assert.Null(okRes.Error);
-    }
-
-    [Fact]
-    public void EvaluateElevatedGpuSound_DetectsFailuresAndRemainingActiveDevices()
-    {
-        var msgFail = MainWindow.EvaluateElevatedGpuSound(
-            new ElevatedResult { Ok = true, Message = "Звук видеокарты не выключен: другого звука в компьютере нет" },
-            () => false);
-        Assert.False(msgFail.Ok);
-
-        var notOk = MainWindow.EvaluateElevatedGpuSound(
-            new ElevatedResult { Ok = false },
-            () => false);
-        Assert.False(notOk.Ok);
-
-        var stillActive = MainWindow.EvaluateElevatedGpuSound(
-            new ElevatedResult { Ok = true, Reboot = false },
-            () => true);
-        Assert.False(stillActive.Ok);
-        Assert.NotNull(stillActive.ExtraError);
-
-        var okReboot = MainWindow.EvaluateElevatedGpuSound(
-            new ElevatedResult { Ok = true, Reboot = true },
-            () => true);
-        Assert.True(okReboot.Ok);
-        Assert.Null(okReboot.ExtraError);
     }
 
     [Fact]

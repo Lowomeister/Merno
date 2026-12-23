@@ -11,7 +11,7 @@ namespace Merno.Tests;
 /// <summary>
 /// Unit tests for Windows Update hide/unhide and KB uninstall safety:
 /// strict KB validation, strict UpdateID validation, safe wusa/WUA builders,
-/// hidden update parsing, and ElevatedJob serialization/dispatch metadata.
+/// hidden update parsing, and DISM fallback helpers.
 /// </summary>
 public class WinUpdateKbToolsTests
 {
@@ -154,31 +154,6 @@ public class WinUpdateKbToolsTests
         Assert.False(software[0].IsHidden);
         Assert.True(software[1].IsHidden);
         Assert.Empty(drivers);
-    }
-
-    [Fact]
-    public void ElevatedJob_RoundTripsHideAndUninstallKbFields()
-    {
-        var job = new ElevatedJob
-        {
-            SetWinUpdateHidden = new WinUpdateHiddenCommand
-            {
-                UpdateId = "3f2504e0-4f89-41d3-9a0c-0305e82c3301",
-                Hidden = true
-            },
-            UninstallKb = "KB5048667"
-        };
-
-        string json = JsonSerializer.Serialize(job);
-        var restored = ElevatedJobRunner.DeserializeJob(json);
-
-        Assert.NotNull(restored.SetWinUpdateHidden);
-        Assert.Equal("3f2504e0-4f89-41d3-9a0c-0305e82c3301", restored.SetWinUpdateHidden.UpdateId);
-        Assert.True(restored.SetWinUpdateHidden.Hidden);
-        Assert.Equal("KB5048667", restored.UninstallKb);
-        Assert.Equal("Скрытие обновления Windows", ElevatedJobRunner.DescribeJobTitle(new ElevatedJob { SetWinUpdateHidden = new WinUpdateHiddenCommand { Hidden = true } }));
-        Assert.Equal("Возврат обновления Windows", ElevatedJobRunner.DescribeJobTitle(new ElevatedJob { SetWinUpdateHidden = new WinUpdateHiddenCommand { Hidden = false } }));
-        Assert.Equal("Удаление обновления Windows", ElevatedJobRunner.DescribeJobTitle(new ElevatedJob { UninstallKb = "KB5048667" }));
     }
 
     [Theory]

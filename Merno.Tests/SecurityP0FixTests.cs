@@ -17,37 +17,7 @@ public class SecurityP0FixTests
     private static readonly SecurityIdentifier SystemSid = new(WellKnownSidType.LocalSystemSid, null);
     private static readonly SecurityIdentifier Users = new(WellKnownSidType.BuiltinUsersSid, null);
 
-    // #1: Non-admin writable data directory, crash reports, update pending marker, SafeBoot cleanup
-
-    [Fact]
-    public void LogWritableDataDirSplitsByPrivilege()
-    {
-        Assert.Equal(@"C:\ProgramData\Merno", Log.ResolveWritableDataDir(@"C:\ProgramData\Merno", @"C:\Users\Test\AppData\Local\Merno", isPrivileged: true));
-        Assert.Equal(@"C:\Users\Test\AppData\Local\Merno", Log.ResolveWritableDataDir(@"C:\ProgramData\Merno", @"C:\Users\Test\AppData\Local\Merno", isPrivileged: false));
-    }
-
-    [Fact]
-    public void PrepareUserDirectoryCreatesProtectedFolderAndRejectsFileCollision()
-    {
-        string parent = Path.Combine(Path.GetTempPath(), "merno-userdir-test-" + Guid.NewGuid().ToString("N"));
-        string dir = Path.Combine(parent, "user-data");
-        string fileCollision = Path.Combine(parent, "occupied");
-        Directory.CreateDirectory(parent);
-        try
-        {
-            TrustedDataDirectory.PrepareUserDirectory(dir);
-            Assert.True(Directory.Exists(dir));
-            var acl = new DirectoryInfo(dir).GetAccessControl();
-            Assert.True(acl.AreAccessRulesProtected);
-
-            File.WriteAllText(fileCollision, "not a dir");
-            Assert.Throws<IOException>(() => TrustedDataDirectory.PrepareUserDirectory(fileCollision));
-        }
-        finally
-        {
-            try { Directory.Delete(parent, true); } catch { }
-        }
-    }
+    // #1: Crash reports, update pending marker, SafeBoot cleanup
 
     [Fact]
     public void CrashReportWritesReadsDeduplicatesAndDeletesInWritableUserDir()
@@ -166,48 +136,20 @@ public class SecurityP0FixTests
         Assert.Equal(expected, SingleInstance.UpdatedPid(args));
     }
 
-    // #27: ElevatedJob must NOT overwrite rejected resultFile and must reject junctions/reparse points
+    // #27: SafeFs.HasNoReparsePoints validates local paths and rejects empty/invalid inputs
 
     [Fact]
-    public void RejectedResultFileOutsideTempIsNeverOverwritten()
+    public void SafeFsHasNoReparsePoints_AcceptsRegularTempPathAndRejectsEmpty()
     {
-        string outsideDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MernoTestOutside-" + Guid.NewGuid().ToString("N"));
-        string outsideResult = Path.Combine(outsideDir, "precious.txt");
-        string validJob = Path.Combine(Path.GetTempPath(), "merno-valid-job-" + Guid.NewGuid().ToString("N") + ".json");
-        Directory.CreateDirectory(outsideDir);
-        try
-        {
-            File.WriteAllText(outsideResult, "DO_NOT_OVERWRITE");
-            File.WriteAllText(validJob, "{}");
+        Assert.False(SafeFs.HasNoReparsePoints(""));
+        Assert.False(SafeFs.HasNoReparsePoints("   "));
 
-            bool ran = ElevatedJobRunner.TryRunLegacyJobFile(validJob, outsideResult, isPrivileged: true, _ => new ElevatedResult { Ok = true });
-            Assert.False(ran);
-            Assert.Equal("DO_NOT_OVERWRITE", File.ReadAllText(outsideResult));
-        }
-        finally
-        {
-            try { File.Delete(validJob); } catch { }
-            try { Directory.Delete(outsideDir, true); } catch { }
-        }
-    }
-
-    [Fact]
-    public void LegacyJobFileAcceptsValidTempPathsAndWritesResult()
-    {
-        string tempDir = Path.Combine(Path.GetTempPath(), "merno-job-ok-" + Guid.NewGuid().ToString("N"));
+        string tempDir = Path.Combine(Path.GetTempPath(), "merno-reparse-ok-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
-        string jobFile = Path.Combine(tempDir, "job.json");
-        string resultFile = Path.Combine(tempDir, "result.json");
         try
         {
-            File.WriteAllText(jobFile, "{}");
-            bool ran = ElevatedJobRunner.TryRunLegacyJobFile(jobFile, resultFile, isPrivileged: true, _ => new ElevatedResult { Ok = true, Applied = 3 });
-            Assert.True(ran);
-            Assert.True(File.Exists(resultFile));
-            var res = JsonSerializer.Deserialize<ElevatedResult>(File.ReadAllText(resultFile));
-            Assert.NotNull(res);
-            Assert.True(res.Ok);
-            Assert.Equal(3, res.Applied);
+            Assert.True(SafeFs.HasNoReparsePoints(tempDir));
+            Assert.True(SafeFs.HasNoReparsePoints(Path.Combine(tempDir, "future-child.json")));
         }
         finally
         {
@@ -226,56 +168,6 @@ public class SecurityP0FixTests
 
         string expandedText = TrustedPaths.ExpandUserText(@"%TMP%\MyApp\unins.exe");
         Assert.StartsWith(expected + @"\", expandedText, StringComparison.OrdinalIgnoreCase);
-    }
-
-    // #29: ElevatedJob.WindowsUpdateIds null vs empty/invalid
-
-    [Fact]
-    public void WindowsUpdateIdsDistinguishesNullFromEmptyOrInvalid()
-    {
-        var all = ElevatedJobRunner.ResolveWindowsUpdateIds(null);
-        Assert.True(all.Valid);
-        Assert.Null(all.Ids);
-        Assert.Null(all.Error);
-
-        var empty = ElevatedJobRunner.ResolveWindowsUpdateIds(new List<string>());
-        Assert.False(empty.Valid);
-        Assert.Null(empty.Ids);
-        Assert.False(string.IsNullOrWhiteSpace(empty.Error));
-
-        var invalid = ElevatedJobRunner.ResolveWindowsUpdateIds(new List<string> { "not-a-guid", "123", "" });
-        Assert.False(invalid.Valid);
-        Assert.Null(invalid.Ids);
-        Assert.False(string.IsNullOrWhiteSpace(invalid.Error));
-
-        const string validGuid = "12345678-1234-1234-1234-123456789012";
-        var mixed = ElevatedJobRunner.ResolveWindowsUpdateIds(new List<string> { validGuid, "bad" });
-        Assert.True(mixed.Valid);
-        Assert.Equal(new[] { validGuid }, mixed.Ids);
-    }
-
-    [Fact]
-    public void DeserializeJobPreservesNullWindowsUpdateIdsAndNewContractFields()
-    {
-        var emptyJob = ElevatedJobRunner.DeserializeJob("{}");
-        Assert.Null(emptyJob.WindowsUpdateIds);
-        Assert.NotNull(emptyJob.UninstallAppxPackages);
-        Assert.NotNull(emptyJob.ToggleStartup);
-
-        var job = new ElevatedJob
-        {
-            UninstallAppxPackages = new() { "Microsoft.GamingApp", "Microsoft.XboxApp" },
-            ToggleStartup = new() { new() { Kind = "Task", Name = "Updater", TaskPath = @"\Updater", Enabled = false } },
-            WindowsUpdateIds = new() { "invalid-id" }
-        };
-        var roundTrip = ElevatedJobRunner.DeserializeJob(JsonSerializer.Serialize(job));
-        Assert.Equal(new[] { "Microsoft.GamingApp", "Microsoft.XboxApp" }, roundTrip.UninstallAppxPackages);
-        var toggle = Assert.Single(roundTrip.ToggleStartup);
-        Assert.Equal("Task", toggle.Kind);
-        Assert.Equal("Updater", toggle.Name);
-        Assert.False(toggle.Enabled);
-        Assert.NotNull(roundTrip.WindowsUpdateIds);
-        Assert.False(ElevatedJobRunner.ResolveWindowsUpdateIds(roundTrip.WindowsUpdateIds).Valid);
     }
 
     // #30: ProtectedCode.TrustedAcl rejects NULL DACL, empty DACL, unprotected DACL, missing Admins/System ACEs

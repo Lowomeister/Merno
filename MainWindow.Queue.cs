@@ -36,7 +36,7 @@ public partial class MainWindow
     /// </summary>
     private bool EnqueueOrRun(string title, Func<Task> work, string? key = null, Action? onCancel = null, bool showBalloon = false)
     {
-        if (!_busy && !_externalJobActive && !_drainingQueue && _requestQueue.Count == 0)
+        if (!_busy && !_drainingQueue && _requestQueue.Count == 0)
         {
             Fire(work, title);
             return true;
@@ -51,7 +51,6 @@ public partial class MainWindow
             return false;
         }
 
-        UpdateAdminLoginEnabled();
         RenderRequestQueueUi();
         string queuedMsg = $"В очереди (#{result.Position}): {title}";
         if (showBalloon) Balloon(queuedMsg, title);
@@ -72,23 +71,21 @@ public partial class MainWindow
         if (_requestQueue.Count == 0 || _drainingQueue) return;
         Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (!_busy && !_externalJobActive && !_drainingQueue && _requestQueue.Count > 0)
+            if (!_busy && !_drainingQueue && _requestQueue.Count > 0)
                 Fire(DrainNextQueuedTaskAsync, "Очередь задач");
         }), DispatcherPriority.Background);
     }
 
     private async Task DrainNextQueuedTaskAsync()
     {
-        if (_busy || _externalJobActive || _drainingQueue) return;
+        if (_busy || _drainingQueue) return;
         if (!_requestQueue.TryDequeue(out var title, out _, out var work, out _) || work == null)
         {
             RenderRequestQueueUi();
-            UpdateAdminLoginEnabled();
             return;
         }
 
         _drainingQueue = true;
-        UpdateAdminLoginEnabled();
         RenderRequestQueueUi();
         try
         {
@@ -102,9 +99,8 @@ public partial class MainWindow
         finally
         {
             _drainingQueue = false;
-            UpdateAdminLoginEnabled();
             RenderRequestQueueUi();
-            if (!_busy && !_externalJobActive && _requestQueue.Count > 0)
+            if (!_busy && _requestQueue.Count > 0)
                 ScheduleQueueDrain();
         }
     }
@@ -114,7 +110,6 @@ public partial class MainWindow
         if (_requestQueue.Remove(id, out var title))
         {
             SetStatus($"Убрано из очереди: {title}", detectError: false);
-            UpdateAdminLoginEnabled();
             RenderRequestQueueUi();
         }
     }
@@ -125,7 +120,6 @@ public partial class MainWindow
         if (removed > 0)
         {
             SetStatus($"Очередь очищена ({removed})", detectError: false);
-            UpdateAdminLoginEnabled();
             RenderRequestQueueUi();
         }
     }

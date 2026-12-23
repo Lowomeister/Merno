@@ -525,4 +525,28 @@ public static class SafeFs
         catch { }
         return scheduled;
     }
+
+    /// <summary>Rejects any reparse point (junction or symlink) on any existing component of path.</summary>
+    internal static bool HasNoReparsePoints(string path)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            string full = Path.GetFullPath(path);
+            string? root = Path.GetPathRoot(full);
+            if (string.IsNullOrEmpty(root)) return false;
+            string cur = root.TrimEnd('\\') + "\\";
+            foreach (var part in full[root.Length..].Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                cur = Path.Combine(cur, part);
+                if (File.Exists(cur) || Directory.Exists(cur))
+                {
+                    if ((File.GetAttributes(cur) & FileAttributes.ReparsePoint) != 0)
+                        return false;
+                }
+            }
+            return true;
+        }
+        catch { return false; }
+    }
 }

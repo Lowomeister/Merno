@@ -118,7 +118,7 @@ public partial class MainWindow
 
     private async Task RaiseRateAsync(MonitorInfo m, int hz)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Частота монитора {hz} Гц", () => RaiseRateAsync(m, hz), $"monitor:{m.Device}:{hz}"); return; }
+        if (_busy) { EnqueueOrRun($"Частота монитора {hz} Гц", () => RaiseRateAsync(m, hz), $"monitor:{m.Device}:{hz}"); return; }
         if (!Ask($"Включить {hz}\u00A0Гц на мониторе «{m.Name}»?\n\nЭкран может на секунду мигнуть. Если изображение пропадёт, ничего не нажимайте: " +
                  $"через {MonRevertSec} секунд Merno автоматически вернёт {m.Now}\u00A0Гц.", "Частота монитора", MessageBoxImage.Warning, $"Включить {hz}\u00A0Гц")) return;
         int old = m.Now;

@@ -308,7 +308,7 @@ public partial class MainWindow
 
     private async Task CheckAsync()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun("Проверка компьютера", CheckAsync, "home:check"); return; }
+        if (_busy) { EnqueueOrRun("Проверка компьютера", CheckAsync, "home:check"); return; }
         ++_adviceCleanGeneration;
         long junk = 0, recycle = 0; int recTotal = 0; bool chosen = false;
         List<string> todo = new(), gameTodo = new();
@@ -380,7 +380,7 @@ public partial class MainWindow
                     if (chosen) { todo.Clear(); gameTodo.Clear(); }   // уже выбирал сам — остальное не навязываем
                 }
                 Log.Skip($"Профиль проверки: {totalSw.ElapsedMilliseconds} мс (система {sysMs}, Appx {appxMs}, очистка {cleanMs}, автозагрузка {startMs})");
-            }, adminRequired: false)) return;
+            })) return;
         }
         finally
         {
@@ -529,7 +529,7 @@ public partial class MainWindow
     private async Task OptimizeAsync()
     {
         if (_ctx.S == null) { SetStatus("Подождите пару секунд, Merno ещё загружается"); return; }
-        if (_busy || _externalJobActive) { EnqueueOrRun("Оптимизация Windows", OptimizeAsync, "home:optimize"); return; }
+        if (_busy) { EnqueueOrRun("Оптимизация Windows", OptimizeAsync, "home:optimize"); return; }
         string profile = ProfGame.IsChecked == true ? "gaming" : "recommended";
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         // необратимое (удаление приложений: debloat, widgets…) — только вручную, как в мастере первого запуска
@@ -554,49 +554,6 @@ public partial class MainWindow
                  (doRp ? RestorePointPolicy.ConfirmNotice + "\n\n" : "") +
                  "Сохранённые настройки можно вернуть в «Откате изменений». Очистку файлов и удаление приложений отменить нельзя.\nСохраните документы и закройте игры.\n\nОптимизировать?",
                  "Что изменится", MessageBoxImage.Question, "Оптимизировать")) return;
-
-        if (!App.IsAdmin)
-        {
-            var job = new ElevatedJob
-            {
-                Apply = list.Select(t => t.Id).ToList(),
-                Clean = cleanList.Select(c => c.Id).ToList(),
-                RestorePoint = doRp,
-                Report = true
-            };
-            GoDone.Visibility = Visibility.Collapsed;
-            GoProgress.Visibility = Visibility.Visible;
-            var r = await RunElevatedJobAsync(job, "Оптимизирую с правами администратора…", returnOnPartialFailure: true);
-            GoProgress.Visibility = Visibility.Collapsed;
-            if (r == null) return;
-            _lastReport = r.Report;
-            GoDone.Visibility = Visibility.Visible; BuildHomeRecent();
-            bool hasErr = !r.Ok || !string.IsNullOrWhiteSpace(r.Message);
-            GoDoneTitle.Text = hasErr ? "Выполнено с ошибками" : (r.Applied > 0 || r.Freed > 0 ? "Готово" : "Все выбранные настройки уже применены");
-            GoDoneText.Text = $"Применено настроек: {r.Applied}." + (doClean ? $" Освобождено места: {Sh.Size(r.Freed)}." : "") +
-                              (hasErr && !string.IsNullOrWhiteSpace(r.Message) ? $"\nЗамечания: {r.Message}" : "") +
-                              (r.Report != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось.") +
-                              " Перезагрузите компьютер, чтобы всё заработало.";
-            SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
-            if (r.Items.Count > 0)
-            {
-                var failedIds = r.Items.Where(x => string.Equals(x.Status, "Failed", StringComparison.OrdinalIgnoreCase)).Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                TweakDrift.RecordTweakChanges(_settings, list.Select(t => t.Id).Where(id => !failedIds.Contains(id)), null, TweakDrift.BuildSnapshot(_ctx.S));
-                _settings.Save();
-            }
-            else if (r.Ok && r.Applied > 0)
-            {
-                TweakDrift.RecordTweakChanges(_settings, list.Select(t => t.Id), null, TweakDrift.BuildSnapshot(_ctx.S));
-                _settings.Save();
-            }
-            try { await RefreshTweaksSubsetAsync(list); } catch (Exception ex) { Log.Warn("Обновление настроек: " + ex.Message); }
-            RemoveRestoredFromDrift(list.Select(t => t.Id));
-            BuildCleanList();
-            if (doClean) await RefreshCleanupAdviceAsync(cleanList);
-            UpdatePlan();
-            MarkStartupDirty();
-            return;
-        }
 
         bool rpOk = true; string rpLine = "";
         if (doRp)
@@ -1025,7 +982,7 @@ public partial class MainWindow
 
     private async Task ReapplyDriftedTweaksAsync()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun("Возврат настроек", ReapplyDriftedTweaksAsync, "home:reapply-drift"); return; }
+        if (_busy) { EnqueueOrRun("Возврат настроек", ReapplyDriftedTweaksAsync, "home:reapply-drift"); return; }
         var selected = _driftDrifted
             .Where(t => _driftChecks.TryGetValue(t.Id, out var cb) && cb.IsChecked == true)
             .ToList();
@@ -1046,35 +1003,6 @@ public partial class MainWindow
         if (rp && !Ask($"Вернуть выбранные настройки ({selected.Count})?\n\n{RestorePointPolicy.ConfirmNotice}", "Слетевшие настройки", MessageBoxImage.Question, "Вернуть")) return;
 
         string currentBuild = TweakDrift.BuildSnapshot(_ctx.S);
-        if (!App.IsAdmin)
-        {
-            var job = UI.TweaksPlanner.BuildElevatedJob(selected, Array.Empty<Tweak>(), rp, report: false);
-            var r = await RunElevatedJobAsync(job, "Возвращаю выбранные настройки с правами администратора…");
-            if (r == null) return;
-
-            var failedIds = r.Items
-                .Where(x => string.Equals(x.Status, "Failed", StringComparison.OrdinalIgnoreCase))
-                .Select(x => x.Id)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var restoredIds = r.Items.Count > 0
-                ? selected.Select(t => t.Id).Where(id => !failedIds.Contains(id)).ToList()
-                : (r.Ok ? selected.Select(t => t.Id).ToList() : new List<string>());
-
-            if (restoredIds.Count > 0)
-            {
-                TweakDrift.RecordTweakChanges(_settings, restoredIds, null, currentBuild);
-                _settings.Save();
-                RemoveRestoredFromDrift(restoredIds);
-            }
-            if (NeedsAppxRefresh(selected))
-                await Task.Run(() => _ctx.RefreshAppx(force: true));
-            await RefreshTweaksSubsetAsync(selected);
-            var (dlg, status) = SummarizeElevatedApplyResult(selected.Count, 0, r);
-            if (dlg != null) Warn(dlg);
-            SetStatus(status);
-            return;
-        }
-
         if (rp)
         {
             var (proceed, _) = await EnsureRestorePointAdminAsync();

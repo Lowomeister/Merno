@@ -277,7 +277,7 @@ public partial class MainWindow
         if (_searchBox == null) { SetStatus("Подождите, список ещё загружается"); return; }
         if (q.Length == 0) { _searchBox.Children.Clear(); return; }   // пустой запрос + «Найти» = скрыть результаты
         if (q.Length < 2) { SetStatus("Введите хотя бы две буквы"); return; }
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Поиск: {q}", () => SearchAppsAsync(CancellationToken.None), $"apps:search:{q}"); return; }
+        if (_busy) { EnqueueOrRun($"Поиск: {q}", () => SearchAppsAsync(CancellationToken.None), $"apps:search:{q}"); return; }
         int sgen = ++_appsSearchGen;
         _searchBox.Children.Clear();
         var head = new DockPanel { Margin = new Thickness(0, 22, 0, 2) };
@@ -395,18 +395,9 @@ public partial class MainWindow
             DockPanel.SetDock(btn, Dock.Right);
             btn.Click += (_, _) => EnqueueOrRun("Включение установки программ", async () =>
             {
-                if (!App.IsAdmin)
-                {
-                    var jr = await RunElevatedJobAsync(new ElevatedJob { InstallWinget = true }, "Готовлю установку программ…");
-                    if (jr == null) return;
-                    if (!jr.Ok || !string.IsNullOrWhiteSpace(jr.Message)) { Warn(jr.Message ?? "Не удалось включить установку программ."); return; }
-                }
-                else
-                {
-                    (bool Ok, string? Error) r = (false, null);
-                    if (!await Busy("Готовлю установку программ…", () => r = WingetSetup.Install(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s, detectError: false)))))) return;
-                    if (!r.Ok) { Warn(r.Error ?? "Не удалось включить установку программ."); return; }
-                }
+                (bool Ok, string? Error) r = (false, null);
+                if (!await Busy("Готовлю установку программ…", () => r = WingetSetup.Install(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s, detectError: false)))))) return;
+                if (!r.Ok) { Warn(r.Error ?? "Не удалось включить установку программ."); return; }
                 Apps.ResetWinget();
                 SetStatus("Установка программ включена");
                 _appsBuilt = false; _runtimeBuilt = false; _storeBuilt = false;
@@ -838,7 +829,7 @@ public partial class MainWindow
 
     private async Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Обновление программ ({list.Count})", () => RunUpgradesAsync(list), "apps:upgrades"); return; }
+        if (_busy) { EnqueueOrRun($"Обновление программ ({list.Count})", () => RunUpgradesAsync(list), "apps:upgrades"); return; }
         if (BlockedByWinInstall("Обновите программы")) return;
         if (list.Count == 0) return;
         if (list.Count > 1 && !Ask($"Обновить программы ({list.Count})?\n\nЗапущенные программы лучше закрыть, чтобы не потерять несохранённые данные. Это может занять несколько минут.", "Merno", MessageBoxImage.Question, "Обновить")) return;
@@ -856,70 +847,27 @@ public partial class MainWindow
         AppUpdList.Children.Insert(0, _updProgBar);
         _updRunning = true;
         bool ran = false;
-        if (!App.IsAdmin)
+        // полоска внизу — как у всех массовых действий
+        QueueStart("Обновление", list.Select(u => u.Name));
+        try
         {
-            try
+            ran = await Busy(list.Count == 1 ? $"Обновляю {list[0].Name}…" : $"Обновляю программы ({list.Count})…", () =>
             {
-                var job = new ElevatedJob
+                for (int i = 0; i < list.Count; i++)
                 {
-                    UpgradeApps = list.Select(u => new WingetUpgradeCommand { Id = u.Id, Name = u.Name }).ToList()
-                };
-                string label = list.Count == 1 ? $"Обновляю {list[0].Name}…" : $"Обновляю программы ({list.Count})…";
-                var jr = await RunElevatedJobAsync(job, label, returnOnPartialFailure: true);
-                ran = jr != null;
-                if (jr != null && !jr.Ok && jr.Upgraded == 0 && !string.IsNullOrWhiteSpace(jr.Message) &&
-                    (jr.Message.Contains("Повышение прав", StringComparison.OrdinalIgnoreCase) ||
-                     jr.Message.Contains("прав администратора", StringComparison.OrdinalIgnoreCase) ||
-                     jr.Message.Contains("Helper", StringComparison.OrdinalIgnoreCase)))
-                {
-                    if (Ask($"Не удалось обновить программы без прав администратора:\n{jr.Message}\n\nПерезапустить Merno в режиме администратора?",
-                            "Обновление программ", MessageBoxImage.Question, "Войти в режим администратора", "Отмена"))
-                    {
-                        Elevation.RestartAsAdmin();
-                        return;
-                    }
+                    if (_qStop) break;
+                    var u = list[i];
+                    QueueSet(i, QState.Now);
+                    Dispatcher.Invoke(() => { _updStep = list.Count > 1 ? $"{i + 1} из {list.Count}" : ""; _updProgBar.Value = i; _updProgText.Text = (_updStep.Length > 0 ? _updStep + " · " : "") + u.Name + ": начинаю"; });
+                    bool ok = Apps.Upgrade(u);
+                    if (!ok) failed.Add(u.Name);
+                    QueueSet(i, ok ? QState.Done : QState.Fail);
                 }
-                if (jr != null)
-                {
-                    foreach (var u in list)
-                    {
-                        var item = jr.Items.LastOrDefault(x => string.Equals(x.Id, u.Name, StringComparison.OrdinalIgnoreCase) || string.Equals(x.Id, u.Id, StringComparison.OrdinalIgnoreCase));
-                        if (item != null && !string.Equals(item.Status, "Done", StringComparison.OrdinalIgnoreCase))
-                            failed.Add(u.Name);
-                    }
-                    if (!jr.Ok && failed.Count == 0 && jr.Upgraded < list.Count)
-                        failed.AddRange(list.Select(u => u.Name));
-                    _updProgBar.Value = list.Count;
-                    _updProgText.Text = "Проверяю, что обновилось…";
-                    _updLast = await Task.Run(() => Apps.Updates());
-                }
-            }
-            finally { _updRunning = false; _updStep = ""; }
+                Dispatcher.Invoke(() => { _updProgBar.Value = list.Count; _updProgText.Text = "Проверяю, что обновилось…"; });
+                _updLast = Apps.Updates();
+            });
         }
-        else
-        {
-            // полоска внизу — как у всех массовых действий
-            QueueStart("Обновление", list.Select(u => u.Name));
-            try
-            {
-                ran = await Busy(list.Count == 1 ? $"Обновляю {list[0].Name}…" : $"Обновляю программы ({list.Count})…", () =>
-                {
-                    for (int i = 0; i < list.Count; i++)
-                    {
-                        if (_qStop) break;
-                        var u = list[i];
-                        QueueSet(i, QState.Now);
-                        Dispatcher.Invoke(() => { _updStep = list.Count > 1 ? $"{i + 1} из {list.Count}" : ""; _updProgBar.Value = i; _updProgText.Text = (_updStep.Length > 0 ? _updStep + " · " : "") + u.Name + ": начинаю"; });
-                        bool ok = Apps.Upgrade(u);
-                        if (!ok) failed.Add(u.Name);
-                        QueueSet(i, ok ? QState.Done : QState.Fail);
-                    }
-                    Dispatcher.Invoke(() => { _updProgBar.Value = list.Count; _updProgText.Text = "Проверяю, что обновилось…"; });
-                    _updLast = Apps.Updates();
-                }, adminRequired: false);
-            }
-            finally { _updRunning = false; _updStep = ""; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
-        }
+        finally { _updRunning = false; _updStep = ""; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
 
         if (!ran)
         {
@@ -1227,33 +1175,12 @@ public partial class MainWindow
             var del = new Button { Content = "Удалить", Style = (Style)FindResource("ActionRemove"), MinWidth = actionBtnMinWidth, VerticalAlignment = VerticalAlignment.Center };
             del.Click += (_, _) =>
             {
-                bool wasQueued = _busy || _externalJobActive;
+                bool wasQueued = _busy;
                 EnqueueOrRun($"Удаление {a.name}", async () =>
                 {
                     if (BlockedByWinInstall("Удалите программу")) return;
                     if (!wasQueued && !Ask($"Удалить «{a.name}» с компьютера?\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно.\n\nЗапущенные программы могут быть закрыты, а несохранённые данные — потеряны.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
                     if (!await ConfirmCloseRunningAsync(a)) return;
-                    if (!App.IsAdmin)
-                    {
-                        del.IsEnabled = false; del.Content = "Удаляю…";
-                        var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(new[] { a.name }), $"Удаляю {a.name}…", returnOnPartialFailure: true);
-                        if (jr == null) { del.IsEnabled = true; del.Content = "Удалить"; return; }
-                        // Для одного выбранного приложения частичный успех — это всё ещё неудача:
-                        // helper вернёт Ok=false, если хоть один совпавший пакет/запись удалить не получилось.
-                        bool gone = jr.Ok && jr.Removed > 0;
-                        if (!gone) Warn(string.IsNullOrEmpty(jr.Message) ? $"Не получилось удалить {a.name}." : jr.Message);
-                        else
-                        {
-                            Apps.InvalidateAppxCache();
-                            OnAppRowInstalledChanged(a, selectableSet, installed: false, canAuto);
-                            SetStatus($"Удалено: {a.name}");
-                        }
-                        var next = AppRow(a, !gone, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
-                        if (!card) next.BorderThickness = row.BorderThickness;
-                        SwapRow(row, next);
-                        if (gone) await OfferLeftoverScanAsync(a.name, null, null);
-                        return;
-                    }
                     (bool Ok, string? Message) r = (false, null);
                     bool still = true;
                     del.IsEnabled = false; del.Content = "Удаляю…";
@@ -1439,32 +1366,12 @@ public partial class MainWindow
 
     private async Task<bool> RunSingleAppInstallAsync(AppItem a, Button? triggerBtn, string restoreLabel, HashSet<string>? selectableSet = null, bool canAuto = true)
     {
-        if (_busy || _externalJobActive)
+        if (_busy)
         {
             EnqueueOrRun($"Установка {a.name}", () => RunSingleAppInstallAsync(a, triggerBtn, restoreLabel, selectableSet, canAuto), $"apps:install:{a.winget ?? a.name}");
             return false;
         }
         if (BlockedByWinInstall("Установите программу")) return false;
-        if (!App.IsAdmin)
-        {
-            if (triggerBtn != null) { triggerBtn.IsEnabled = false; triggerBtn.Content = "Устанавливаю…"; }
-            var jr = await RunElevatedJobAsync(Apps.BuildNonAdminInstallJob(a), $"Устанавливаю {a.name}…");
-            if (jr == null)
-            {
-                if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
-                return false;
-            }
-            if (jr.Installed > 0)
-            {
-                Apps.InvalidateAppxCache();
-                OnAppRowInstalledChanged(a, selectableSet, installed: true, canAuto: canAuto);
-                if (triggerBtn != null) { triggerBtn.Content = "Установлено"; triggerBtn.IsEnabled = false; }
-                return true;
-            }
-            if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
-            Info(string.IsNullOrEmpty(jr.Message) ? "Не получилось установить программу." : jr.Message);
-            return false;
-        }
         try
         {
             if (triggerBtn != null) { triggerBtn.IsEnabled = false; triggerBtn.Content = "Устанавливаю…"; }

@@ -1391,19 +1391,6 @@ public static class Apps
         return new RuntimeSummary(need, true, $"Не хватает {need} {unit}. Установка может занять несколько минут.", "Установить рекомендованные", true);
     }
 
-    /// <summary>Builds a non-admin elevation job for installing an item from the catalog, topics, or search results.</summary>
-    internal static ElevatedJob BuildNonAdminInstallJob(AppItem a, IEnumerable<AppItem>? catalog = null)
-    {
-        var list = catalog ?? Load();
-        bool inCatalog = list.Any(c =>
-            string.Equals(c.name, a.name, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(c.winget ?? "", a.winget ?? "", StringComparison.OrdinalIgnoreCase));
-        var trimmedId = (a.winget ?? "").Trim();
-        if (!inCatalog && trimmedId.Contains('.') && !trimmedId.Contains(';') && IsWingetId(trimmedId))
-            return new ElevatedJob { InstallWingetIds = new() { trimmedId } };
-        return new ElevatedJob { InstallApps = new() { a.name } };
-    }
-
     /// <summary>True only when the uninstaller reported success and the app is no longer detected.</summary>
     internal static bool IsUninstallConfirmed(bool uninstallOk, bool stillInstalled) => uninstallOk && !stillInstalled;
 

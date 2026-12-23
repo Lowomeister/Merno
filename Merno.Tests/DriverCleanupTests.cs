@@ -212,14 +212,37 @@ public class DriverCleanupTests
     }
 
     [Fact]
-    public void ElevatedJob_ExportDriversMetadataAndDeserialize()
+    public void DriversCachePrefersNewestValidFileAndFallsBackOnCorrupt()
     {
-        var job = ElevatedJobRunner.DeserializeJob("""{"ExportDrivers":["oem1.inf"],"ExportDriversDir":"C:\\Backups\\Drivers"}""");
-        Assert.Single(job.ExportDrivers);
-        Assert.Equal("oem1.inf", job.ExportDrivers[0]);
-        Assert.Equal("C:\\Backups\\Drivers", job.ExportDriversDir);
-        Assert.Equal("Резервная копия драйверов", ElevatedJobRunner.DescribeJobTitle(job));
-        Assert.Contains(ElevatedJobRunner.BuildJobItems(job), item => item.Name == "oem1.inf");
+        string root = Path.Combine(Path.GetTempPath(), "merno-drv-cache-" + Guid.NewGuid().ToString("N"));
+        string dirA = Path.Combine(root, "a");
+        string dirB = Path.Combine(root, "b");
+        Directory.CreateDirectory(dirA);
+        Directory.CreateDirectory(dirB);
+        try
+        {
+            const string file = "drivers-catalog.json";
+            Drivers.SaveCache(dirA, file, """{"nvidia":{"good":["560.94"]}}""");
+            File.SetLastWriteTimeUtc(Path.Combine(dirA, file), DateTime.UtcNow.AddMinutes(-10));
+
+            Drivers.SaveCache(dirB, file, """{"nvidia":{"good":["572.16"]}}""");
+            File.SetLastWriteTimeUtc(Path.Combine(dirB, file), DateTime.UtcNow.AddMinutes(-2));
+
+            var loaded = Drivers.LoadNewestCache(file, Drivers.ParseCatalog, dirB, dirA);
+            Assert.NotNull(loaded);
+            Assert.Contains("572.16", loaded!.NvGood);
+            Assert.DoesNotContain("560.94", loaded.NvGood);
+
+            Drivers.SaveCache(dirB, file, "{not-valid-json");
+            File.SetLastWriteTimeUtc(Path.Combine(dirB, file), DateTime.UtcNow);
+            var fallback = Drivers.LoadNewestCache(file, Drivers.ParseCatalog, dirB, dirA);
+            Assert.NotNull(fallback);
+            Assert.Contains("560.94", fallback!.NvGood);
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
     }
 
     [Fact]

@@ -56,14 +56,14 @@ public partial class MainWindow
         // Быстрые системные действия (1 клик, без UAC)
         BtnToolsExplorer.Click += (_, _) => Fire(async () =>
         {
-            if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer, adminRequired: false))
+            if (await Busy("Перезапускаю Проводник…", ShellMenu.RestartExplorer))
                 SetStatus("Проводник перезапущен. Открытые окна папок закрылись.");
         }, "Проводник");
 
         BtnToolsDns.Click += (_, _) => Fire(async () =>
         {
             int code = -1;
-            if (await Busy("Очищаю кэш адресов сайтов…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code, adminRequired: false))
+            if (await Busy("Очищаю кэш адресов сайтов…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code))
                 SetStatus(code == 0 ? "Кэш DNS очищен. Это не сбрасывает адаптеры и VPN." : "Не удалось очистить кэш DNS. Попробуйте ещё раз.");
         }, "Кэш DNS");
 
@@ -372,7 +372,7 @@ public partial class MainWindow
             _settings.RamLastCleanAuto,
             DateTime.Now,
             enabled,
-            App.IsAdmin,
+            isAdmin: true,
             interval,
             _ramAutoIntervalBaseUtc,
             thresholdPercent: threshold);
@@ -389,15 +389,6 @@ public partial class MainWindow
             {
                 ToolsRamAutoStatus.Visibility = Visibility.Collapsed;
             }
-            return;
-        }
-
-        if (!App.IsAdmin)
-        {
-            string warn = "Чтобы фоновая автоочистка работала, запустите программу от имени администратора. В фоне права администратора не запрашиваются.";
-            ToolsRamAutoStatus.Text = hasHistory ? $"{warn}\n{statusLine}" : warn;
-            ToolsRamAutoStatus.Foreground = B("Warn");
-            ToolsRamAutoStatus.Visibility = Visibility.Visible;
             return;
         }
 
@@ -432,7 +423,6 @@ public partial class MainWindow
         int interval = MemoryCleaner.SanitizeAutoCleanInterval(_settings.RamAutoCleanIntervalMinutes, allowDevInterval: _settings.Advanced);
         int threshold = MemoryCleaner.SanitizeAutoCleanThreshold(_settings.RamAutoCleanThresholdPercent);
         bool shouldRun = _settings.RamAutoCleanEnabled
-            && App.IsAdmin
             && (interval > 0 || threshold > 0);
 
         _ramAutoCleanTimer.Interval = interval == MemoryCleaner.AutoCleanDevIntervalMinutes
@@ -463,7 +453,7 @@ public partial class MainWindow
 
     private async Task OnRamAutoCleanTickAsync()
     {
-        if (_ramAutoRunning || _busy || _externalJobActive || !_settings.RamAutoCleanEnabled || !App.IsAdmin) return;
+        if (_ramAutoRunning || _busy || !_settings.RamAutoCleanEnabled) return;
 
         var selectedAreas = ReadSelectedRamAreas();
         var areas = MemoryCleaner.GetAutoCleanAreas(selectedAreas);
@@ -650,41 +640,24 @@ public partial class MainWindow
         }
 
         var before = MemoryCleaner.GetSnapshot();
-        long freed;
-        string? partialWarn = null;
-
-        if (App.IsAdmin)
+        MemoryCleanResult? res = null;
+        bool ran = await Busy("Освобождаю память, занятую кэшем…", () => res = MemoryCleaner.Clean(areas));
+        if (!ran || res == null) return;
+        if (!res.Ok)
         {
-            MemoryCleanResult? res = null;
-            bool ran = await Busy("Освобождаю память, занятую кэшем…", () => res = MemoryCleaner.Clean(areas), adminRequired: true);
-            if (!ran || res == null) return;
-            if (!res.Ok)
-            {
-                Warn(res.Error ?? "Не удалось освободить память. Подробности записаны в журнал.");
-                RefreshToolsRamSnapshot();
-                return;
-            }
-            freed = res.FreedBytes;
+            Warn(res.Error ?? "Не удалось освободить память. Подробности записаны в журнал.");
+            RefreshToolsRamSnapshot();
+            return;
         }
-        else
-        {
-            var jr = await RunElevatedJobAsync(
-                new ElevatedJob { CleanMemoryMask = (int)areas },
-                "Освобождаю память, занятую кэшем…");
-            if (jr == null) return;
-            freed = jr.Freed;
-            if (!string.IsNullOrWhiteSpace(jr.Message)) partialWarn = jr.Message;
-        }
+        long freed = res.FreedBytes;
 
         MarkRamCleanedNow(freed, isAuto: false);
         RefreshToolsRamSnapshot();
         var after = _toolsRamLast;
         string summary = MemoryCleaner.FormatResultMessage(freed);
         string compact = FormatCompactRamCleanResult(freed, before, after);
-        SetStatus(partialWarn ?? summary);
-        ShowToolsRamResult(
-            string.IsNullOrEmpty(partialWarn) ? compact : $"{compact} {partialWarn}",
-            !string.IsNullOrEmpty(partialWarn) ? B("Warn") : freed > 0 ? B("Ok") : B("Sub"));
+        SetStatus(summary);
+        ShowToolsRamResult(compact, freed > 0 ? B("Ok") : B("Sub"));
         UpdateRamCleanButtonState();
     }
 

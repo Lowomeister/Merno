@@ -727,31 +727,6 @@ public static class Uninstall
         return PackagesOf(b, removable).Count > 0;
     }
 
-    /// <summary>Builds a non-admin elevation job for removing builtin Windows apps (tweaks and all Appx package names).</summary>
-    internal static ElevatedJob BuildRemoveBuiltinJob(IEnumerable<BuiltinApp>? items, Func<string, bool>? needsRestorePoint = null)
-    {
-        var list = (items ?? Enumerable.Empty<BuiltinApp>()).ToList();
-        return new ElevatedJob
-        {
-            RestorePoint = list.Any(b => b.TweakId != null && (needsRestorePoint?.Invoke(b.TweakId) ?? false)),
-            Apply = list.Select(b => b.TweakId).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            UninstallAppxPackages = list
-                .Where(b => b.TweakId == null && b.Pkgs != null)
-                .SelectMany(b => b.Pkgs)
-                .Where(p => !string.IsNullOrWhiteSpace(p))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList()
-        };
-    }
-
-    /// <summary>Задание повышенному helper-процессу: удалить программы и закрыть их запущенные процессы уже с правами
-    /// администратора. UI вызывает его только после того, как человек подтвердил закрытие найденных программ.</summary>
-    internal static ElevatedJob BuildUninstallJob(IEnumerable<string>? names) => new()
-    {
-        UninstallApps = (names ?? Enumerable.Empty<string>()).Where(n => !string.IsNullOrWhiteSpace(n)).ToList(),
-        CloseAppsBeforeUninstall = true
-    };
-
     /// <summary>Удаляет встроенное приложение для текущего пользователя (все его пакеты).</summary>
     public static (bool Ok, string? Error) RemoveBuiltin(BuiltinApp b, IEnumerable<InstalledApp> installed) =>
         RemoveBuiltinPackages(PackagesOf(b, installed), a => Remove(a));
@@ -2103,6 +2078,16 @@ public static class Uninstall
         }
         catch { }
     }
+}
+
+public sealed class StartupRemoveCommand
+{
+    public string? Kind { get; set; }
+    public string? Hive { get; set; }
+    public string? RunKey { get; set; }
+    public string? Name { get; set; }
+    public string? Command { get; set; }
+    public string? TaskPath { get; set; }
 }
 
 public sealed class ForcedUninstallRegistryTarget

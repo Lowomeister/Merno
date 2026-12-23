@@ -495,7 +495,7 @@ public partial class MainWindow
             {
                 try
                 {
-                    if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }, adminRequired: false))
+                    if (!await Busy(on ? "Включаю меню правой кнопки как в Windows 10…" : "Включаю меню Windows 11…", () => { ShellMenu.SetClassic(on); ShellMenu.RestartExplorer(); }))
                     { RevertSwitch(on); return; }
                     SetStatus(on ? "Меню правой кнопки как в Windows 10 включено" : "Меню Windows 11 включено");
                 }
@@ -504,7 +504,7 @@ public partial class MainWindow
             void Apply(bool on)
             {
                 if (guard) return;
-                if (_busy || _externalJobActive)
+                if (_busy)
                 {
                     EnqueueOrRun(
                         on ? "Классическое меню (Windows 10)" : "Меню Windows 11",
@@ -581,43 +581,6 @@ public partial class MainWindow
         }
 
         bool showGroupHeaders = _quickCat == null || q.Length > 0;
-
-        if (Environment.IsPrivilegedProcess)
-        {
-            var notice = new Border
-            {
-                Background = B("AccentSoft"),
-                BorderBrush = B("Accent"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12, 9, 12, 9),
-                Margin = new Thickness(0, first ? 2 : 10, 0, 10)
-            };
-            var ndp = new DockPanel();
-            var nIcon = new TextBlock
-            {
-                Text = "\uE72E",
-                FontFamily = (FontFamily)FindResource("Icons"),
-                FontSize = 14,
-                Foreground = B("Accent"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 10, 0)
-            };
-            DockPanel.SetDock(nIcon, Dock.Left);
-            ndp.Children.Add(nIcon);
-            ndp.Children.Add(new TextBlock
-            {
-                Text = "Ваши плитки скрыты в режиме администратора из соображений безопасности. Перезапустите Merno в обычном режиме, чтобы ими пользоваться.",
-                FontSize = 12.5,
-                FontWeight = FontWeights.Medium,
-                Foreground = B("Text"),
-                TextWrapping = TextWrapping.Wrap,
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            notice.Child = ndp;
-            QuickAdvList.Children.Add(notice);
-            first = false;
-        }
 
         // Свои — первой группой: их добавили сами, они нужнее всего
         if (CategoryVisible("Мои"))

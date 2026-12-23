@@ -667,9 +667,9 @@ public static class Drivers
             .Where(s => s != null && s.IsSuperseded && !s.IsActive && IsOemInf(s.Driver?.Inf))
             .ToList();
 
-    /// <summary>Default timestamped backup folder inside Merno writable data directory.</summary>
+    /// <summary>Default timestamped backup folder inside Merno data directory.</summary>
     public static string DefaultDriverBackupDir() =>
-        Path.Combine(Log.WritableDataDir, "driver-backups", DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture));
+        Path.Combine(Log.DataDir, "driver-backups", DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss", CultureInfo.InvariantCulture));
 
     /// <summary>
     /// Validates a driver export target folder: must be a local absolute path without traversal,
@@ -721,7 +721,7 @@ public static class Drivers
                 return (false, null, "Нельзя сохранять резервную копию в системную папку Windows.");
         }
 
-        var checkReparse = noReparseCheck ?? ElevatedJobRunner.HasNoReparsePoints;
+        var checkReparse = noReparseCheck ?? SafeFs.HasNoReparsePoints;
         if (!checkReparse(full))
             return (false, null, "Путь содержит ссылку (symlink или junction). Выберите обычную папку.");
         if (noReparseCheck == null && Directory.Exists(full) && !SafeFs.IsLocalNoLinks(full))
@@ -853,7 +853,7 @@ public static class Drivers
         try
         {
             Directory.CreateDirectory(fullPath);
-            if (!ElevatedJobRunner.HasNoReparsePoints(fullPath) || !SafeFs.IsLocalNoLinks(fullPath))
+            if (!SafeFs.HasNoReparsePoints(fullPath) || !SafeFs.IsLocalNoLinks(fullPath))
                 return (0, "Папка резервной копии содержит ссылку. Операция остановлена.");
         }
         catch (Exception ex)
@@ -1112,7 +1112,7 @@ public static class Drivers
 
     static DriverCatalogData LoadInitialCatalog()
     {
-        var cached = LoadNewestCache("drivers-catalog.json", ParseCatalog, Log.WritableDataDir, Log.UserDataDir, Log.DataDir);
+        var cached = LoadNewestCache("drivers-catalog.json", ParseCatalog, Log.DataDir);
         if (cached != null) return cached;
         try
         {
@@ -1250,7 +1250,7 @@ public static class Drivers
             if (_nvLatest == null && !_nvDiskLoaded)
             {
                 _nvDiskLoaded = true;
-                var cached = LoadNewestCache("nvidia-drivers.json", j => { var l = ParseNv(j); return l.Count > 0 ? l : null; }, Log.WritableDataDir, Log.UserDataDir, Log.DataDir);
+                var cached = LoadNewestCache("nvidia-drivers.json", j => { var l = ParseNv(j); return l.Count > 0 ? l : null; }, Log.DataDir);
                 if (cached != null) _nvLatest = cached;
             }
         }
@@ -1271,7 +1271,7 @@ public static class Drivers
             {
                 lock (_catLock) _catalog = parsed;
                 _catAt = DateTime.Now;
-                try { SaveCache(Log.WritableDataDir, "drivers-catalog.json", json); } catch { }
+                try { SaveCache(Log.DataDir, "drivers-catalog.json", json); } catch { }
                 Log.Skip($"Каталог драйверов обновлён (NVIDIA good: {parsed.NvGood.Count}, bad: {parsed.NvBad.Count}, AMD gaming: {parsed.AmdGaming.Count})");
                 return true;
             }
@@ -1333,13 +1333,13 @@ public static class Drivers
                     _nvAt = DateTime.Now;
                     _nvDiskLoaded = true;
                 }
-                try { SaveCache(Log.WritableDataDir, "nvidia-drivers.json", json); } catch { }
+                try { SaveCache(Log.DataDir, "nvidia-drivers.json", json); } catch { }
                 Log.Skip($"Драйверы NVIDIA: самый свежий {list[0].Version} от {list[0].Date:dd.MM.yyyy}");
                 return changed;
             }
         }
         catch (Exception ex) { lock (_nvLock) _nvFailAt = DateTime.Now; Log.Skip("Драйверы NVIDIA: сайт не ответил: " + ex.Message); }
-        var cached = LoadNewestCache("nvidia-drivers.json", j => { var l = ParseNv(j); return l.Count > 0 ? l : null; }, Log.WritableDataDir, Log.UserDataDir, Log.DataDir);
+        var cached = LoadNewestCache("nvidia-drivers.json", j => { var l = ParseNv(j); return l.Count > 0 ? l : null; }, Log.DataDir);
         if (cached != null)
         {
             bool changed;

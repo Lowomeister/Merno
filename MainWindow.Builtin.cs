@@ -188,16 +188,7 @@ public partial class MainWindow
                 if (BlockedByWinInstall("Восстановите Microsoft Store")) return;
                 restoreBtn.IsEnabled = false; restoreBtn.Content = "Восстанавливаю…";
                 bool ok = false;
-                if (!App.IsAdmin)
-                {
-                    var jr = await RunElevatedJobAsync(new ElevatedJob { InstallStore = true }, "Восстанавливаю Microsoft Store…");
-                    ok = jr != null && jr.Installed > 0;
-                    if (jr != null && !ok && !string.IsNullOrEmpty(jr.Message)) Info(jr.Message);
-                }
-                else
-                {
-                    await Busy("Восстанавливаю Microsoft Store…", () => ok = Apps.InstallStore());
-                }
+                await Busy("Восстанавливаю Microsoft Store…", () => ok = Apps.InstallStore());
                 if (ok) { _winStorePresent = true; await BuildUninstallAsync(force: true); }
                 else { restoreBtn.IsEnabled = true; restoreBtn.Content = "Восстановить Microsoft Store"; Info("Не удалось восстановить Microsoft Store. Попробуйте после перезагрузки."); }
             }, "Восстановление Microsoft Store");
@@ -303,16 +294,7 @@ public partial class MainWindow
                         if (BlockedByWinInstall("Установите приложение")) return;
                         ret.IsEnabled = false; ret.Content = "Возвращаю…";
                         bool ok = false; string? msg = null;
-                        if (!App.IsAdmin)
-                        {
-                            var jr = await RunElevatedJobAsync(new ElevatedJob { InstallApps = new() { item.StoreApp.name } }, $"Возвращаю «{item.Name}»…");
-                            ok = jr != null && jr.Installed > 0;
-                            msg = jr?.Message;
-                        }
-                        else
-                        {
-                            await Busy($"Возвращаю «{item.Name}»…", () => (ok, msg) = Apps.Install(item.StoreApp));
-                        }
+                        await Busy($"Возвращаю «{item.Name}»…", () => (ok, msg) = Apps.Install(item.StoreApp));
                         if (ok) { InvalidateProgramCaches(); Apps.InvalidateAppxCache(); await BuildUninstallAsync(force: true); SetStatus($"«{item.Name}» возвращено"); }
                         else { ret.IsEnabled = true; ret.Content = "Вернуть"; if (!string.IsNullOrEmpty(msg)) Warn(msg); }
                     }, "Возврат приложения Windows");
@@ -434,7 +416,7 @@ public partial class MainWindow
 
     private async Task RemoveBuiltinAsync(List<BuiltinApp> items)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление встроенных ({items.Count})", () => RemoveBuiltinAsync(items), "builtin:remove:" + string.Join(",", items.Select(x => x.Name))); return; }
+        if (_busy) { EnqueueOrRun($"Удаление встроенных ({items.Count})", () => RemoveBuiltinAsync(items), "builtin:remove:" + string.Join(",", items.Select(x => x.Name))); return; }
         if (BlockedByWinInstall("Удалите приложение")) return;
         if (items == null || items.Count == 0) return;
         var danger = items.Where(b => b.Danger != null).ToList();
@@ -447,19 +429,6 @@ public partial class MainWindow
             ? MernoDialog(text, "Удаление приложений", "Удалить", "Отмена", true, B("Bad"), string.Join("\n\n", danger.Select(b => $"{b.Name}: {b.Danger}")))
             : Ask(text, "Удаление приложений", MessageBoxImage.Warning, "Удалить");
         if (!ok) return;
-        if (!App.IsAdmin)
-        {
-            var job = Uninstall.BuildRemoveBuiltinJob(items, id => TweakById(id)?.CanRevert == false);
-            job.RestorePoint = needsRp;
-            var jr = await RunElevatedJobAsync(job, "Удаляю приложения с правами администратора…", returnOnPartialFailure: true);
-            if (jr == null) return;
-            InvalidateProgramCaches();
-            if (jr.Removed > 0 || jr.Applied > 0) Apps.InvalidateAppxCache();
-            await BuildUninstallAsync();
-            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-            else SetStatus(items.Count == 1 ? $"«{items[0].Name}» удалено" : $"Удалено приложений: {items.Count}");
-            return;
-        }
         // Edge и другое, чего не вернуть «Откатом», — сначала точка восстановления (как в «Настройках Windows»)
         if (needsRp)
         {
@@ -493,21 +462,9 @@ public partial class MainWindow
     /// Штатный путь Apps.Uninstall умеет и обычные, и защищённые пакеты (например, Калькулятор), не подменяя их встроенными.</summary>
     private async Task RemoveStoreAppAsync(AppItem app, string name)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление «{name}»", () => RemoveStoreAppAsync(app, name), $"store:remove:{app.name}"); return; }
+        if (_busy) { EnqueueOrRun($"Удаление «{name}»", () => RemoveStoreAppAsync(app, name), $"store:remove:{app.name}"); return; }
         if (BlockedByWinInstall("Удалите приложение")) return;
         if (!Ask($"Удалить «{name}»?\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные».", "Удаление приложения", MessageBoxImage.Warning, "Удалить")) return;
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(new ElevatedJob { UninstallApps = new() { app.name } }, $"Удаляю «{name}» с правами администратора…", returnOnPartialFailure: true);
-            if (jr == null) return;
-            InvalidateProgramCaches();
-            if (jr.Removed > 0) Apps.InvalidateAppxCache();
-            await BuildUninstallAsync(force: true);
-            if (jr.Removed > 0 && !StoreAppInstalled(app)) SetStatus($"«{name}» удалено");
-            else if (jr.Removed > 0) Warn($"Windows сообщила об удалении, но «{name}» всё ещё установлено. Попробуйте удалить его в «Параметры» → «Приложения».");
-            else Warn(!string.IsNullOrEmpty(jr.Message) ? jr.Message : $"Не удалось удалить «{name}».");
-            return;
-        }
         bool ok = false;
         string? message = null;
         await Busy($"Удаляю «{name}»…", () => (ok, message) = Apps.Uninstall(app));
@@ -523,23 +480,14 @@ public partial class MainWindow
     /// что приложение действительно появилось. Раньше такие строки показывали «Удалено» без единой кнопки.</summary>
     private async Task RestoreBuiltinAsync(BuiltinApp builtin, Button ret)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Возврат «{builtin.Name}»", () => RestoreBuiltinAsync(builtin, ret), $"builtin:restore:{builtin.Name}"); return; }
+        if (_busy) { EnqueueOrRun($"Возврат «{builtin.Name}»", () => RestoreBuiltinAsync(builtin, ret), $"builtin:restore:{builtin.Name}"); return; }
         string? id = builtin.RestoreWingetId;
         if (string.IsNullOrWhiteSpace(id)) return;
         if (BlockedByWinInstall("Установите приложение")) return;
         ret.IsEnabled = false; ret.Content = "Возвращаю…";
         bool ok = false;
         string? message = null;
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(new ElevatedJob { InstallWingetIds = new() { id } }, $"Возвращаю «{builtin.Name}»…");
-            ok = jr != null && jr.Installed > 0;
-            message = jr?.Message;
-        }
-        else
-        {
-            await Busy($"Возвращаю «{builtin.Name}»…", () => (ok, message) = Apps.Install(new AppItem { name = builtin.Name, winget = id }));
-        }
+        await Busy($"Возвращаю «{builtin.Name}»…", () => (ok, message) = Apps.Install(new AppItem { name = builtin.Name, winget = id }));
         if (ok)
         {
             InvalidateProgramCaches();

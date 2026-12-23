@@ -11,115 +11,128 @@ namespace Merno.Tests;
 public class AppSettingsUserTests
 {
     [Fact]
-    public void UserUiSettingsPersistAndOverrideStaleSystemSettings()
+    public void OneTimeMigration_CreatesSystemSettingsFromLegacyUserUiSettingsAndRenamesSource()
     {
-        string root = Path.Combine(Path.GetTempPath(), "merno-test-ui-settings-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
+        string root = Path.Combine(Path.GetTempPath(), "merno-test-migrate-" + Guid.NewGuid().ToString("N"));
+        string legacyDir = Path.Combine(root, "legacy");
+        Directory.CreateDirectory(legacyDir);
         try
         {
             string sysPath = Path.Combine(root, "settings.json");
-            string userPath = Path.Combine(root, "ui-settings.json");
-
-            var system = new AppSettings
-            {
-                Theme = "teal",
-                UiScale = 100,
-                DownloadLimitMbps = 50,
-                Autostart = true,
-                UiUpdatedUtc = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc)
-            };
-            system.SaveTo(sysPath);
-
-            var user = new AppSettings
+            string legacyUiPath = Path.Combine(legacyDir, "ui-settings.json");
+            File.WriteAllText(legacyUiPath, JsonSerializer.Serialize(new
             {
                 Theme = "ocean",
                 UiScale = 125,
                 SideOpen = true,
                 Advanced = true,
-                DownloadLimitMbps = 999, // must not be persisted in user ui-settings.json
-                Autostart = false,       // must not be persisted in user ui-settings.json
-                QuickCustom = new() { new QuickCustom { Name = "Custom", Target = @"C:\Tools\app.exe" } },
+                DownloadLimitMbps = 999, // system fields must never be imported from legacy user file
+                Autostart = true,
+                QuickCustom = new[] { new QuickCustom { Name = "Notes", Target = @"C:\Tools\notes.exe" } },
                 UiUpdatedUtc = new DateTime(2026, 12, 2, 10, 0, 0, DateTimeKind.Utc)
-            };
-            user.SaveUserTo(userPath);
+            }));
 
-            // Non-privileged UI gets user theme, scale, custom quick panels, and inherits system DownloadLimitMbps/Autostart.
-            var nonAdmin = AppSettings.LoadMerged(sysPath, userPath, isPrivileged: false, warning: m => throw new Exception(m));
-            Assert.Equal("ocean", nonAdmin.Theme);
-            Assert.Equal(125, nonAdmin.UiScale);
-            Assert.True(nonAdmin.SideOpen);
-            Assert.True(nonAdmin.Advanced);
-            Assert.Equal(50, nonAdmin.DownloadLimitMbps);
-            Assert.True(nonAdmin.Autostart);
-            Assert.Single(nonAdmin.QuickCustom);
+            bool migrated = AppSettings.TryMigrateLegacyUserSettings(sysPath, legacyDir);
+            Assert.True(migrated);
+            Assert.True(File.Exists(sysPath));
+            Assert.False(File.Exists(legacyUiPath));
+            Assert.True(File.Exists(legacyUiPath + ".migrated"));
 
-            // Privileged process takes safe visual prefs (theme/scale) but NEVER imports QuickCustom or system flags from user file.
-            var admin = AppSettings.LoadMerged(sysPath, userPath, isPrivileged: true, warning: m => throw new Exception(m));
-            Assert.Equal("ocean", admin.Theme);
-            Assert.Equal(125, admin.UiScale);
-            Assert.Equal(50, admin.DownloadLimitMbps);
-            Assert.True(admin.Autostart);
-            Assert.Empty(admin.QuickCustom);
+            var loaded = AppSettings.LoadFrom(sysPath, m => throw new Exception(m));
+            Assert.Equal("ocean", loaded.Theme);
+            Assert.Equal(125, loaded.UiScale);
+            Assert.True(loaded.SideOpen);
+            Assert.True(loaded.Advanced);
+            Assert.Equal(0, loaded.DownloadLimitMbps);
+            Assert.False(loaded.Autostart);
+            Assert.Single(loaded.QuickCustom);
+            Assert.Equal("Notes", loaded.QuickCustom[0].Name);
+
+            // Second call is a no-op because legacy file was renamed.
+            Assert.False(AppSettings.TryMigrateLegacyUserSettings(sysPath, legacyDir));
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
 
     [Fact]
-    public void NewerSystemSettingsWinOverOlderUserUiSettings()
+    public void OneTimeMigration_MergesNewerLegacyUiSettingsWhilePreservingSystemFields()
     {
-        string root = Path.Combine(Path.GetTempPath(), "merno-test-ui-settings-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
+        string root = Path.Combine(Path.GetTempPath(), "merno-test-migrate-merge-" + Guid.NewGuid().ToString("N"));
+        string legacyDir = Path.Combine(root, "legacy");
+        Directory.CreateDirectory(legacyDir);
         try
         {
             string sysPath = Path.Combine(root, "settings.json");
-            string userPath = Path.Combine(root, "ui-settings.json");
+            string legacyUiPath = Path.Combine(legacyDir, "ui-settings.json");
 
-            var user = new AppSettings
+            new AppSettings
+            {
+                Theme = "teal",
+                UiScale = 100,
+                DownloadLimitMbps = 50,
+                Autostart = true,
+                WingetDoByMerno = true,
+                NetLimitByMerno = true,
+                UiUpdatedUtc = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc)
+            }.SaveTo(sysPath);
+
+            File.WriteAllText(legacyUiPath, JsonSerializer.Serialize(new
             {
                 Theme = "sakura",
-                UiUpdatedUtc = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc)
-            };
-            user.SaveUserTo(userPath);
+                UiScale = 115,
+                DownloadLimitMbps = 5,
+                Autostart = false,
+                QuickCustom = new[] { new QuickCustom { Name = "Calc", Target = @"C:\Tools\calc.exe" } },
+                UiUpdatedUtc = new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc)
+            }));
 
-            var system = new AppSettings
-            {
-                Theme = "black",
-                UiUpdatedUtc = new DateTime(2026, 12, 3, 10, 0, 0, DateTimeKind.Utc)
-            };
-            system.SaveTo(sysPath);
+            Assert.True(AppSettings.TryMigrateLegacyUserSettings(sysPath, legacyDir));
 
-            var loaded = AppSettings.LoadMerged(sysPath, userPath, isPrivileged: false, warning: m => throw new Exception(m));
-            Assert.Equal("black", loaded.Theme);
+            var loaded = AppSettings.LoadFrom(sysPath, m => throw new Exception(m));
+            Assert.Equal("sakura", loaded.Theme);
+            Assert.Equal(115, loaded.UiScale);
+            Assert.Single(loaded.QuickCustom);
+            // System fields preserved from ProgramData\Merno\settings.json
+            Assert.Equal(50, loaded.DownloadLimitMbps);
+            Assert.True(loaded.Autostart);
+            Assert.True(loaded.WingetDoByMerno);
+            Assert.True(loaded.NetLimitByMerno);
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }
 
     [Fact]
-    public void UserUiSettingsFileDoesNotSerializeSystemFields()
+    public void OneTimeMigration_PreservesLegacyQuickCustomWhenSystemSettingsAreNewer()
     {
-        string root = Path.Combine(Path.GetTempPath(), "merno-test-ui-settings-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(root);
+        string root = Path.Combine(Path.GetTempPath(), "merno-test-migrate-qc-" + Guid.NewGuid().ToString("N"));
+        string legacyDir = Path.Combine(root, "legacy");
+        Directory.CreateDirectory(legacyDir);
         try
         {
-            string userPath = Path.Combine(root, "ui-settings.json");
-            var settings = new AppSettings
-            {
-                Theme = "lavender",
-                DownloadLimitMbps = 25,
-                WingetDoByMerno = true,
-                NetLimitByMerno = true,
-                Autostart = true,
-                UiUpdatedUtc = DateTime.UtcNow
-            };
-            settings.SaveUserTo(userPath);
+            string sysPath = Path.Combine(root, "settings.json");
+            string legacyUiPath = Path.Combine(legacyDir, "ui-settings.json");
 
-            string raw = File.ReadAllText(userPath);
-            using var doc = JsonDocument.Parse(raw);
-            Assert.False(doc.RootElement.TryGetProperty("DownloadLimitMbps", out _));
-            Assert.False(doc.RootElement.TryGetProperty("WingetDoByMerno", out _));
-            Assert.False(doc.RootElement.TryGetProperty("NetLimitByMerno", out _));
-            Assert.False(doc.RootElement.TryGetProperty("Autostart", out _));
-            Assert.Equal("lavender", doc.RootElement.GetProperty("Theme").GetString());
+            new AppSettings
+            {
+                Theme = "black",
+                DownloadLimitMbps = 25,
+                UiUpdatedUtc = new DateTime(2026, 12, 5, 10, 0, 0, DateTimeKind.Utc)
+            }.SaveTo(sysPath);
+
+            File.WriteAllText(legacyUiPath, JsonSerializer.Serialize(new
+            {
+                Theme = "ocean",
+                QuickCustom = new[] { new QuickCustom { Name = "Notes", Target = @"C:\Tools\notes.exe" } },
+                UiUpdatedUtc = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc)
+            }));
+
+            Assert.True(AppSettings.TryMigrateLegacyUserSettings(sysPath, legacyDir));
+
+            var loaded = AppSettings.LoadFrom(sysPath, m => throw new Exception(m));
+            Assert.Equal("black", loaded.Theme);
+            Assert.Equal(25, loaded.DownloadLimitMbps);
+            Assert.Single(loaded.QuickCustom);
+            Assert.Equal("Notes", loaded.QuickCustom[0].Name);
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }

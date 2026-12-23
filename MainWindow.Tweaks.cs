@@ -846,26 +846,6 @@ public partial class MainWindow
         return (dialogMessage, statusText, anyReboot || totalSuccess > 3);
     }
 
-    internal static (string? DialogMessage, string StatusText) SummarizeElevatedApplyResult(
-        int selectedCount,
-        int undoCount,
-        ElevatedResult result)
-    {
-        bool hasMsg = !string.IsNullOrEmpty(result.Message);
-        if (!result.Ok || hasMsg)
-        {
-            string dialog = hasMsg ? result.Message! : "Не удалось применить выбранные настройки.";
-            string status = (result.Applied > 0 || undoCount > 0) && result.Ok
-                ? $"Не удалось изменить часть настроек: {result.Message}"
-                : "Не удалось применить выбранные настройки.";
-            return (dialog, status);
-        }
-        if (selectedCount > 0 && result.Applied == 0)
-            return ("Выбранные настройки не были применены.", "Не удалось применить выбранные настройки.");
-
-        return (null, $"Готово. Выполнено: {result.Applied + undoCount}. Часть изменений заработает после перезагрузки.");
-    }
-
     /// <summary>Перепроверяет только изменённые настройки вместо повторного прохода по всему каталогу.</summary>
     private async Task RefreshTweaksSubsetAsync(IEnumerable<Tweak> changedTweaks)
     {
@@ -912,42 +892,6 @@ public partial class MainWindow
         // обычные настройки и так откатываются из копии Merno, а точка — это минута ожидания и место на диске
         bool rp = TweakRP.IsChecked == true && RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, sel), rep = TweakReport.IsChecked == true;
         if (rp && !Ask($"Применить выбранные настройки ({sel.Count + undo.Count})?\n\n{RestorePointPolicy.ConfirmNotice}", "Настройки Windows", MessageBoxImage.Question, "Применить")) return;
-        if (!App.IsAdmin)
-        {
-            var job = UI.TweaksPlanner.BuildElevatedJob(sel, undo, rp, rep);
-            var r = await RunElevatedJobAsync(job, "Применяю настройки с правами администратора…");
-            if (r == null) return;
-            foreach (var t in sel.Concat(undo)) _tweakSel.Remove(t.Id);
-            if (r.Items.Count > 0)
-            {
-                var failedIds = r.Items.Where(x => string.Equals(x.Status, "Failed", StringComparison.OrdinalIgnoreCase)).Select(x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                TweakDrift.RecordTweakChanges(
-                    _settings,
-                    sel.Select(t => t.Id).Where(id => !failedIds.Contains(id)),
-                    undo.Select(t => t.Id).Where(id => !failedIds.Contains(id)),
-                    TweakDrift.BuildSnapshot(_ctx.S));
-                _settings.Save();
-            }
-            else if (r.Ok)
-            {
-                TweakDrift.RecordTweakChanges(
-                    _settings,
-                    sel.Select(t => t.Id),
-                    undo.Select(t => t.Id),
-                    TweakDrift.BuildSnapshot(_ctx.S));
-                _settings.Save();
-            }
-            if (NeedsAppxRefresh(sel, undo))
-                await Task.Run(() => _ctx.RefreshAppx(force: true));
-            await RefreshTweaksSubsetAsync(sel.Concat(undo));
-            RemoveRestoredFromDrift(sel.Select(t => t.Id));
-            UpdatePlan();
-            MarkStartupDirty();
-            var (dlg, status) = SummarizeElevatedApplyResult(sel.Count, undo.Count, r);
-            if (dlg != null) Warn(dlg);
-            SetStatus(status);
-            return;
-        }
         if (rp)
         {
             var (proceed, _) = await EnsureRestorePointAdminAsync();

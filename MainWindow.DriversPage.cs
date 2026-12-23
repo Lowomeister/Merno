@@ -562,21 +562,6 @@ public partial class MainWindow
         apply.Click += async (_, _) =>
         {
             bool want = cb.IsChecked == true; string? msg = null;
-            if (!App.IsAdmin)
-            {
-                var job = want ? new ElevatedJob { Apply = new() { t.Id } } : new ElevatedJob { Revert = new() { t.Id } };
-                var jr = await RunElevatedJobAsync(job, want ? "Отключаю установку драйверов через Центр обновления…" : "Включаю установку драйверов через Центр обновления…");
-                if (jr == null) { cb.IsChecked = on; RefreshState(); return; }
-                if (!jr.Ok || !string.IsNullOrWhiteSpace(jr.Message))
-                {
-                    Warn((want ? "Не получилось запретить:\n\n" : "Не получилось снять запрет:\n\n") + (jr.Message ?? "Не удалось выполнить действие."));
-                    cb.IsChecked = on; RefreshState(); return;
-                }
-                on = want;
-                RefreshState();
-                SetStatus(want ? "Готово. Центр обновления Windows больше не будет устанавливать драйверы" : "Готово. Центр обновления Windows снова может устанавливать драйверы");
-                return;
-            }
             bool started = await Busy(want ? "Отключаю установку драйверов через Центр обновления…" : "Включаю установку драйверов через Центр обновления…", () =>
             {
                 if (want) { using var backupSession = Backup.Session(); try { t.Apply(_ctx); } finally { Backup.Save(); } }
@@ -916,22 +901,6 @@ public partial class MainWindow
         var folder = PickSafeDriverBackupFolder();
         if (folder == null) return;
 
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(
-                new ElevatedJob { ExportDrivers = infs, ExportDriversDir = folder },
-                "Сохраняю резервную копию драйверов…",
-                returnOnPartialFailure: true);
-            if (jr == null) return;
-            if (jr.DriversExported == infs.Count && jr.Ok)
-                SetStatus($"Резервная копия сохранена ({jr.DriversExported}): {folder}");
-            else if (jr.DriversExported > 0)
-                Warn($"Сохранено пакетов: {jr.DriversExported} из {infs.Count}.\n\n{jr.Message}");
-            else
-                Warn(string.IsNullOrEmpty(jr.Message) ? "Не удалось сохранить резервную копию драйверов." : jr.Message);
-            return;
-        }
-
         int exported = 0;
         string? error = null;
         bool started = await Busy("Сохраняю резервную копию драйверов…", () =>
@@ -972,31 +941,6 @@ public partial class MainWindow
                 "Удалить драйверы?", "Удалить", "Отмена", true, B("Bad")))
             return;
 
-        var infs = targets.Select(t => t.Driver.Inf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(
-                new ElevatedJob { RemoveDrivers = infs, RestorePoint = needsRp },
-                "Удаляю выбранные драйверы…",
-                returnOnPartialFailure: true);
-            if (jr == null) return;
-            if (jr.Removed > 0)
-            {
-                _drvOemSelected.Clear();
-                _drvBuilt = false;
-                await BuildDriversAsync();
-                if (!string.IsNullOrEmpty(jr.Message))
-                    Warn($"Удалено пакетов: {jr.Removed} из {infs.Count}.\n\n{jr.Message}");
-                else
-                    SetStatus($"Удалено драйверов: {jr.Removed}. Перезагрузите компьютер.");
-            }
-            else
-            {
-                Warn(string.IsNullOrEmpty(jr.Message) ? "Не удалось удалить выбранные драйверы." : jr.Message);
-            }
-            return;
-        }
-
         if (needsRp)
         {
             var (proceed, _) = await EnsureRestorePointAdminAsync();
@@ -1004,15 +948,28 @@ public partial class MainWindow
         }
         int removed = 0;
         var failed = new List<string>();
-        bool started = await Busy("Удаляю выбранные драйверы…", () =>
+        QueueStart("Драйверы", targets.Select(t => t.Driver.Inf));
+        bool started;
+        try
         {
-            foreach (var t in targets)
+            started = await Busy("Удаляю выбранные драйверы…", () =>
             {
-                var err = Drivers.Remove(t.Driver);
-                if (err == null) removed++;
-                else failed.Add($"{t.Driver.Inf}: {err}");
-            }
-        });
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    if (_qStop) break;
+                    var t = targets[i];
+                    QueueSet(i, QState.Now);
+                    var err = Drivers.Remove(t.Driver);
+                    if (err == null) { removed++; QueueSet(i, QState.Done); }
+                    else { failed.Add($"{t.Driver.Inf}: {err}"); QueueSet(i, QState.Fail, err); }
+                }
+            });
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        }
+        finally
+        {
+            QueueFinish();
+        }
         if (!started) return;
         if (removed > 0)
         {
@@ -1192,20 +1149,6 @@ public partial class MainWindow
                                       "Устройство переключится на стандартный драйвер Windows и может работать хуже, пока вы снова не установите драйвер производителя." +
                                       (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
                                       "Удалить драйвер?", "Удалить", "Отмена", true, B("Bad"))) return;
-                if (!App.IsAdmin)
-                {
-                    var jr = await RunElevatedJobAsync(new ElevatedJob { RemoveDrivers = new() { drv.Inf }, RestorePoint = needsRp }, "Удаляю драйвер…");
-                    if (jr == null) return;
-                    if (jr.Removed > 0)
-                    {
-                        _drvOemSelected.Remove(drv.Inf);
-                        _drvBuilt = false;
-                        await BuildDriversAsync();
-                        SetStatus($"Драйвер «{drv.Device}» удалён. Перезагрузите компьютер.");
-                    }
-                    else Warn(string.IsNullOrEmpty(jr.Message) ? "Не удалось удалить драйвер." : jr.Message);
-                    return;
-                }
                 if (needsRp)
                 {
                     var (proceed, _) = await EnsureRestorePointAdminAsync();

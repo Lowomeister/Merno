@@ -227,16 +227,15 @@ public class TweakDriftDetailsTests
     }
 
     [Fact]
-    public void AppSettings_UserUiSettingsRoundTripsAppliedTweaksAndBuild()
+    public void AppSettings_LegacyMigrationRoundTripsAppliedTweaksAndBuild()
     {
-        var source = new AppSettings
+        var legacy = new AppSettings.LegacyUserUiSettings
         {
             AppliedTweakIds = new List<string> { "gamemode", "telemetry" },
             LastOsBuild = "26100.3915"
         };
-        var ui = AppSettings.UserUiSettings.From(source);
         var target = new AppSettings();
-        ui.ApplyTo(target, includeCustomPaths: true);
+        legacy.ApplyTo(target);
 
         Assert.Equal(new[] { "gamemode", "telemetry" }, target.AppliedTweakIds);
         Assert.Equal("26100.3915", target.LastOsBuild);

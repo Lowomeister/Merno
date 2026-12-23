@@ -265,20 +265,13 @@ public partial class MainWindow
     /// <summary>Удаление установленного компонента (после предупреждения) и обновление его строки.</summary>
     private async Task RemoveRuntimeAsync(AppItem a, Border row)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление компонента {a.name}", () => RemoveRuntimeAsync(a, row), $"runtime:remove:{a.name}"); return; }
+        if (_busy) { EnqueueOrRun($"Удаление компонента {a.name}", () => RemoveRuntimeAsync(a, row), $"runtime:remove:{a.name}"); return; }
         if (BlockedByWinInstall("Удалите компонент")) return;
         if (!MernoDialog("Без этого компонента некоторые игры и программы могут перестать запускаться. Удалить?", $"Удалить {a.name}?", "Удалить", "Отмена", true, B("Warn"))) return;
         if (!await ConfirmCloseRunningAsync(a)) return;
         (bool Ok, string? Message) r = (false, null);
         bool still = true;
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(new[] { a.name }), $"Удаляю {a.name} с правами администратора…", returnOnPartialFailure: true);
-            if (jr == null) return;
-            r = (jr.Ok && jr.Removed > 0, jr.Message);
-            await Task.Run(() => { still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); });
-        }
-        else if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); })) return;
+        if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); })) return;
         if (!r.Ok) Warn(string.IsNullOrEmpty(r.Message) ? "Не получилось удалить компонент. Попробуйте ещё раз." : r.Message);
         // обновляем только эту строку
         if (!still)
@@ -303,20 +296,10 @@ public partial class MainWindow
 
     private async Task InstallRuntimeAllAsync()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun("Установка компонентов", InstallRuntimeAllAsync, "runtime:install-all"); return; }
+        if (_busy) { EnqueueOrRun("Установка компонентов", InstallRuntimeAllAsync, "runtime:install-all"); return; }
         if (BlockedByWinInstall("Установите компоненты")) return;
         var todo = _runtimeRows.Where(r => r.App.rec && r.MarkDone != null).ToList();
         if (todo.Count == 0) { UpdateRuntimeAll(); return; }
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(new ElevatedJob { InstallApps = todo.Select(t => t.App.name).ToList() }, "Устанавливаю компоненты с правами администратора…");
-            if (jr == null) return;
-            _runtimeBuilt = false;
-            await BuildRuntimeAsync();
-            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-            else SetStatus($"Установлено компонентов: {jr.Installed}");
-            return;
-        }
         SetOwn(BtnRuntimeAll, false);
         var failed = new List<string>();
         int i = 0, okCount = 0;

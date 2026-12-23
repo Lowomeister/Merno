@@ -87,15 +87,6 @@ public partial class MainWindow
             btn.Click += (_, _) => EnqueueOrRun("Установка Microsoft Store", async () =>
             {
                 if (BlockedByWinInstall("Установите Microsoft Store")) return;
-                if (!App.IsAdmin)
-                {
-                    btn.IsEnabled = false; btn.Content = "Устанавливаю…";
-                    var jr = await RunElevatedJobAsync(new ElevatedJob { InstallStore = true }, "Устанавливаю Microsoft Store с правами администратора…");
-                    if (jr == null) { btn.IsEnabled = true; btn.Content = "Установить Microsoft Store"; return; }
-                    if (jr.Installed > 0) await BuildStoreAsync(force: true);
-                    else { btn.IsEnabled = true; btn.Content = "Установить Microsoft Store"; Info(string.IsNullOrEmpty(jr.Message) ? "Microsoft Store не установился." : jr.Message); }
-                    return;
-                }
                 btn.IsEnabled = false; btn.Content = "Устанавливаю…";
                 bool ok = false;
                 if (!await Busy("Устанавливаю Microsoft Store…", () => ok = Apps.InstallStore())) { btn.IsEnabled = true; btn.Content = "Установить Microsoft Store"; return; }

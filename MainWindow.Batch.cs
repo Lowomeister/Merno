@@ -95,7 +95,7 @@ public partial class MainWindow
 
     private async Task BatchUninstallAsync()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun("Массовое удаление программ", BatchUninstallAsync, "batch:uninstall"); return; }
+        if (_busy) { EnqueueOrRun("Массовое удаление программ", BatchUninstallAsync, "batch:uninstall"); return; }
         if (BlockedByWinInstall("Удалите программы")) return;
         var todo = _unApps.Where(a => !a.System && _unSel.Contains(UnKey(a))).ToList();
         // Edge, OneDrive и приложения Windows из списка — своим способом и с предупреждением; остальное — как обычно
@@ -113,19 +113,6 @@ public partial class MainWindow
         if (!Ask($"Удалить {todo.Count} {Plural(todo.Count, "программу", "программы", "программ")}?" + note, "Merno", MessageBoxImage.Warning, "Удалить")) return;
         if (!await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
 
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(todo.Select(a => a.Name)), "Удаляю отмеченные программы с правами администратора…", returnOnPartialFailure: true);
-            if (jr == null) return;
-            _unSel.Clear();
-            InvalidateProgramCaches();
-            await BuildUninstallAsync();
-            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-            else SetStatus($"Удалено программ: {jr.Removed}");
-            if (jr.Removed > 0)
-                await OfferBatchLeftoverScanAsync(todo.Where(a => a.AppxName == null).Select(a => (a.Name, (string?)a.Publisher, (string?)a.Dir)));
-            return;
-        }
         var failed = new List<string>();
         var failReasons = new List<string>();
         var stopped = new List<string>();
@@ -271,7 +258,7 @@ public partial class MainWindow
 
     private async Task BatchAppsAsync(bool install)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun(install ? "Массовая установка программ" : "Массовое удаление программ", () => BatchAppsAsync(install), $"batch:apps:{install}"); return; }
+        if (_busy) { EnqueueOrRun(install ? "Массовая установка программ" : "Массовое удаление программ", () => BatchAppsAsync(install), $"batch:apps:{install}"); return; }
         if (BlockedByWinInstall(install ? "Установите программы" : "Удалите программы")) return;
         var picked = _appsAll.Where(a => _appSel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !_appsInstalled.Contains(a.name) && AutoInstallable(a)).ToList()
@@ -289,23 +276,6 @@ public partial class MainWindow
         if (!Ask(what + note, "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Установить" : "Удалить")) return;
 
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
-
-        if (!App.IsAdmin)
-        {
-            var job = install
-                ? new ElevatedJob { InstallApps = todo.Select(a => a.name).ToList() }
-                : Uninstall.BuildUninstallJob(todo.Select(a => a.name));
-            var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю отмеченные программы с правами администратора…" : "Удаляю отмеченные программы с правами администратора…", returnOnPartialFailure: true);
-            if (jr == null) return;
-            _appSel.Clear();
-            _appsBuilt = false;
-            await BuildAppsAsync();
-            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-            else SetStatus(install ? $"Установлено программ: {jr.Installed}" : $"Удалено программ: {jr.Removed}");
-            if (!install && jr.Removed > 0)
-                await OfferBatchLeftoverScanAsync(todo.Select(a => (a.name, (string?)null, (string?)null)));
-            return;
-        }
 
         var failed = new List<string>();
         var incomplete = new List<string>();
@@ -350,7 +320,7 @@ public partial class MainWindow
 
     private async Task BatchRuntimeAsync(bool install)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun(install ? "Установка компонентов" : "Удаление компонентов", () => BatchRuntimeAsync(install), $"batch:runtime:{install}"); return; }
+        if (_busy) { EnqueueOrRun(install ? "Установка компонентов" : "Удаление компонентов", () => BatchRuntimeAsync(install), $"batch:runtime:{install}"); return; }
         if (BlockedByWinInstall(install ? "Установите компоненты" : "Удалите компоненты")) return;
         var picked = _runtimeAll.Where(a => _runtimeSel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !_runtimeInstalled.Contains(a.name) && AutoInstallable(a)).ToList()
@@ -366,23 +336,6 @@ public partial class MainWindow
         if (!Ask(what + note, "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Установить" : "Удалить")) return;
 
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные компоненты")) return;
-
-        if (!App.IsAdmin)
-        {
-            var job = install
-                ? new ElevatedJob { InstallApps = todo.Select(a => a.name).ToList() }
-                : Uninstall.BuildUninstallJob(todo.Select(a => a.name));
-            var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю компоненты с правами администратора…" : "Удаляю компоненты с правами администратора…", returnOnPartialFailure: true);
-            if (jr == null) return;
-            _runtimeSel.Clear();
-            _runtimeBuilt = false;
-            await BuildRuntimeAsync();
-            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-            else SetStatus(install ? $"Установлено компонентов: {jr.Installed}" : $"Удалено компонентов: {jr.Removed}");
-            if (!install && jr.Removed > 0)
-                await OfferBatchLeftoverScanAsync(todo.Select(a => (a.name, (string?)null, (string?)null)));
-            return;
-        }
 
         var failed = new List<string>();
         var incomplete = new List<string>();
@@ -468,7 +421,7 @@ public partial class MainWindow
 
     private async Task BatchGroupAsync(AppSelGroup g, bool install)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun(install ? "Установка отмеченного" : "Удаление отмеченного", () => BatchGroupAsync(g, install), $"batch:group:{g.What}:{install}"); return; }
+        if (_busy) { EnqueueOrRun(install ? "Установка отмеченного" : "Удаление отмеченного", () => BatchGroupAsync(g, install), $"batch:group:{g.What}:{install}"); return; }
         if (BlockedByWinInstall(install ? "Установите отмеченное" : "Удалите отмеченное")) return;
         var picked = g.All.Where(a => g.Sel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !g.Installed.Contains(a.name) && AutoInstallable(a)).ToList()
@@ -482,37 +435,20 @@ public partial class MainWindow
                           : $"Удалить отмеченные ({todo.Count})?\n\nУдаление нельзя отменить через Merno. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны."),
                  "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? g.InstallLabel.Replace(" отмеченные", "") : "Удалить")) return;
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
-        if (!App.IsAdmin)
-        {
-            var job = install
-                ? new ElevatedJob { InstallApps = todo.Select(a => a.name).ToList() }
-                : Uninstall.BuildUninstallJob(todo.Select(a => a.name));
-            var jr = await RunElevatedJobAsync(job, install ? "Устанавливаю отмеченное с правами администратора…" : "Удаляю отмеченное с правами администратора…", returnOnPartialFailure: true);
-            if (jr == null) return;
-            g.Sel.Clear();
-            if (g.Rebuild != null) await g.Rebuild();
-            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-            else SetStatus(install ? $"Установлено: {jr.Installed}" : $"Удалено: {jr.Removed}");
-            if (!install && jr.Removed > 0)
-                await OfferBatchLeftoverScanAsync(todo.Select(a => (a.name, (string?)null, (string?)null)));
-            return;
-        }
         var failed = new List<string>();
-        if (!await Busy(install ? $"Устанавливаю отмеченные ({todo.Count})…" : $"Удаляю отмеченные ({todo.Count})…", () =>
-        {
-            foreach (var a in todo)
-            {
-                try { if (!Apps.InstallOrUninstall(a, install).Ok) failed.Add(a.name); }
-                catch (Exception ex) { failed.Add(a.name); Log.Warn($"{a.name}: {ex.Message}"); }
-            }
-        })) return;
+        var incomplete = new List<string>();
+        if (!await QueueRun(install ? "Установка" : "Удаление",
+                            install ? $"Устанавливаю отмеченные ({todo.Count})…" : $"Удаляю отмеченные ({todo.Count})…",
+                            todo, a => a.name, a =>
+                            {
+                                var r = Apps.InstallOrUninstall(a, install);
+                                return (r.Ok, r.Message);
+                            }, failed, incomplete)) return;
         g.Sel.Clear();
         if (g.Rebuild != null) await g.Rebuild();
-        SetStatus(failed.Count == 0
-            ? (install ? $"Установлено: {todo.Count}" : $"Удалено: {todo.Count}")
-            : $"Выполнено {todo.Count - failed.Count} из {todo.Count}. Не получилось: " + string.Join(", ", failed));
+        SetStatus(FormatBatchStatus(install ? $"Установлено: {todo.Count}" : $"Удалено: {todo.Count}", todo.Count, failed, incomplete));
         if (!install)
-            await OfferBatchLeftoverScanAsync(todo.Where(a => !failed.Contains(a.name)).Select(a => (a.name, (string?)null, (string?)null)));
+            await OfferBatchLeftoverScanAsync(todo.Where(a => !failed.Contains(a.name) && !incomplete.Contains(a.name)).Select(a => (a.name, (string?)null, (string?)null)));
     }
 
     internal static string FormatBatchStatus(string successMessage, int total, IReadOnlyList<string> failed, IReadOnlyList<string> incomplete)
@@ -551,13 +487,9 @@ public partial class MainWindow
                                               .Distinct(StringComparer.CurrentCultureIgnoreCase));
             if (!MernoDialog($"Сейчас запущено: {names}.\n\nЕсли не закрыть, {what} могут не удалиться. Merno закроет их автоматически — несохранённые данные в них могут пропасть. Закрыть и продолжить?",
                     "Программа запущена", "Закрыть и продолжить", "Отмена", true, B("Warn"))) return false;
-            // Без прав администратора UI не закроет программы, запущенные от администратора (и процессы с более
-            // высокой целостностью). В обычном режиме их закроет повышенный helper перед удалением
-            // (ElevatedJob.CloseAppsBeforeUninstall), а здесь закрываем только когда Merno сам запущен от админа.
-            if (!App.IsAdmin) return true;
             // ожидание закрытия (до 10 с на программу) не на потоке окна, иначе Merno подвисает
             bool closed = false;
-            if (!await Busy("Закрываю программы…", () => { closed = Uninstall.CloseAll(list); Thread.Sleep(700); }, adminRequired: false)) return false;
+            if (!await Busy("Закрываю программы…", () => { closed = Uninstall.CloseAll(list); Thread.Sleep(700); })) return false;
             if (!closed)
             {
                 Warn($"Не получилось закрыть: {names}. Возможно, программа запущена с правами администратора — закройте её вручную и повторите удаление.");

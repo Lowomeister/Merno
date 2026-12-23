@@ -65,37 +65,13 @@ public partial class MainWindow
         Task.Run(Autostart.SyncDetailed).ContinueWith(t =>
         {
             if (t.IsFaulted) { _ = t.Exception; return; }
-            Dispatcher.BeginInvoke(new Action(async () =>
+            Dispatcher.BeginInvoke(new Action(() =>
             {
                 var (on, unsafeTask) = t.Result;
                 if (_settings.Autostart != on) { _settings.Autostart = on; _settings.Save(); }
                 _autostartGuard = true; SetAutostart.IsChecked = on; _autostartGuard = false;
-                if (unsafeTask && !App.IsAdmin)
-                {
-                    if (Ask("Обнаружено устаревшее или небезопасное задание автозапуска Merno в Планировщике заданий.\n\nОтключить его с правами администратора?",
-                            "Автозапуск Merno", MessageBoxImage.Warning, "Отключить", "Позже"))
-                    {
-                        if (_busy || _externalJobActive)
-                        {
-                            EnqueueOrRun("Отключение небезопасного автозапуска", async () =>
-                            {
-                                var r = await RunElevatedJobAsync(new ElevatedJob { AutostartOn = false }, "Отключаю небезопасный автозапуск с правами администратора…");
-                                if (r != null && r.Ok) SetStatus("Небезопасный автозапуск Merno отключён");
-                                else SetStatus(!string.IsNullOrEmpty(r?.Message) ? r.Message : "Не удалось отключить небезопасный автозапуск. Удалите задание «Merno» в Планировщике заданий.");
-                            }, "autostart:unsafe-off");
-                        }
-                        else
-                        {
-                            var r = await RunElevatedJobAsync(new ElevatedJob { AutostartOn = false }, "Отключаю небезопасный автозапуск с правами администратора…");
-                            if (r != null && r.Ok) SetStatus("Небезопасный автозапуск Merno отключён");
-                            else SetStatus(!string.IsNullOrEmpty(r?.Message) ? r.Message : "Не удалось отключить небезопасный автозапуск. Удалите задание «Merno» в Планировщике заданий.");
-                        }
-                    }
-                    else
-                    {
-                        SetStatus("Внимание: небезопасное задание автозапуска «Merno» всё ещё активно.");
-                    }
-                }
+                if (unsafeTask)
+                    SetStatus("Внимание: небезопасное задание автозапуска «Merno» не удалось отключить. Удалите его в Планировщике заданий.");
             }));
         });
     }
@@ -263,23 +239,22 @@ public partial class MainWindow
             if (code == 0) { Log.Ok("Кэш DNS очищен"); return "Кэш DNS очищен. Если сайты не открывались, попробуйте открыть их снова."; }
             Log.Warn("Не удалось очистить кэш DNS");
             return "Не получилось очистить кэш DNS. Попробуйте ещё раз или перезагрузите компьютер.";
-        }, adminRequired: false), true);
+        }), true);
         Item("Перезапустить Проводник", () => TrayRun("Проводник", "Перезапускаю Проводник…", () =>
         {
             ShellMenu.RestartExplorer();
             return "Проводник перезапущен. Открытые окна папок закрылись.";
-        }, adminRequired: false), true);
+        }), true);
         menu.Items.Add(new Separator());
         Item("Выход", ExitFromTray, false);
     }
 
     /// <summary>Действие из трея: в фоне (окно может быть скрыто), результат — уведомлением.</summary>
-    private async void TrayRun(string title, string status, Func<string> work, bool adminRequired = false)
+    private async void TrayRun(string title, string status, Func<string> work)
     {
         try
         {
-            if (_busy || _externalJobActive) { EnqueueOrRunSync(title, () => TrayRun(title, status, work, adminRequired), $"tray:{title}", showBalloon: true); return; }
-            if (adminRequired && !App.IsAdmin) { Elevation.Ensure(status.TrimEnd('…', ':')); return; }
+            if (_busy) { EnqueueOrRunSync(title, () => TrayRun(title, status, work), $"tray:{title}", showBalloon: true); return; }
             Log.Head("Трей: " + title);
             string? msg = null;
             Exception? workErr = null;
@@ -287,7 +262,7 @@ public partial class MainWindow
             {
                 try { msg = work(); }
                 catch (Exception ex) { workErr = ex; }
-            }, adminRequired: adminRequired);
+            });
             if (!started) { Balloon("Merno занят. Подождите немного.", title); return; }
             if (workErr != null)
             {
@@ -306,7 +281,7 @@ public partial class MainWindow
 
     private void TrayRecycle()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRunSync("Очистка корзины", TrayRecycle, "tray:recycle", showBalloon: true); return; }
+        if (_busy) { EnqueueOrRunSync("Очистка корзины", TrayRecycle, "tray:recycle", showBalloon: true); return; }
         bool confirmed = IsVisible
             ? Ask("Удалённое из корзины не вернуть. Очистить?", "Корзина", MessageBoxImage.Warning, "Очистить")
             : MessageBox.Show("Удалённое из корзины не вернуть. Очистить корзину на всех дисках?", "Корзина — Merno",
@@ -323,86 +298,31 @@ public partial class MainWindow
             long reported = outcome.Freed > 0 ? outcome.Freed : beforeSize;
             Log.Ok("Корзина очищена" + (reported > 0 ? $": {Sh.Size(reported)}" : ""));
             return reported > 0 ? $"Корзина очищена. Освобождено {Sh.Size(reported)}." : "Корзина уже пустая.";
-        }, adminRequired: false);
+        });
     }
 
-    private async Task<ElevatedResult?> RunTrayElevatedJobAsync(ElevatedJob job, string status, string title)
-    {
-        ElevatedResult? result = null;
-        bool ran = await Busy(status, () => result = Elevation.Run(
-            job,
-            onStatus: msg => Dispatcher.BeginInvoke(() => SetStatus(msg, detectError: false)),
-            onLog: (line, level) => Dispatcher.BeginInvoke(() => OnLog(line, level))),
-            adminRequired: false);
-        if (!ran) { Balloon("Merno занят. Подождите немного.", title); return null; }
-
-        bool hidden = Visibility != Visibility.Visible || WindowState == WindowState.Minimized;
-        if (result == null || !result.Ok)
-        {
-            string err = string.IsNullOrWhiteSpace(result?.Message)
-                ? "Не удалось выполнить действие. Попробуйте ещё раз."
-                : result.Message;
-            SetStatus(err);
-            if (hidden) Balloon(err, title);
-            else Warn(err, title);
-            return null;
-        }
-        if (!string.IsNullOrWhiteSpace(result.Message)) Log.Warn("Повышенный процесс: " + result.Message);
-        return result;
-    }
-
-    private async void TrayQuickClean()
+    private void TrayQuickClean()
     {
         const string title = "Очистка временных файлов";
-        if (_busy || _externalJobActive) { EnqueueOrRunSync(title, TrayQuickClean, "tray:quickclean", showBalloon: true); return; }
-        if (App.IsAdmin) { TrayRun(title, "Очищаю временные файлы и кэш обновлений…", QuickClean, adminRequired: true); return; }
-        try
-        {
-            var ids = Cleaner.Targets().Where(x => x.Default && !x.Recycle && !x.Dism && !x.Leftovers).Select(x => x.Id).ToList();
-            var r = await RunTrayElevatedJobAsync(new ElevatedJob { Clean = ids }, "Очищаю временные файлы и кэш обновлений…", title);
-            if (r == null) return;
-            string msg = $"Очистка завершена. Освобождено {Sh.Size(r.Freed)}.";
-            if (!string.IsNullOrWhiteSpace(r.Message)) msg = $"{msg} {r.Message}";
-            SetStatus(msg);
-            Balloon(msg, title);
-        }
-        catch (Exception ex) { Log.Warn($"Трей (Быстрая очистка): {ex.Message}"); }
+        if (_busy) { EnqueueOrRunSync(title, TrayQuickClean, "tray:quickclean", showBalloon: true); return; }
+        TrayRun(title, "Очищаю временные файлы и кэш обновлений…", QuickClean);
     }
 
-    private async void TrayCleanRam()
+    private void TrayCleanRam()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRunSync("Очистка ОЗУ", TrayCleanRam, "tray:cleanram", showBalloon: true); return; }
+        if (_busy) { EnqueueOrRunSync("Очистка ОЗУ", TrayCleanRam, "tray:cleanram", showBalloon: true); return; }
         var areas = MemoryCleaner.SanitizeAreas(_settings.RamCleanMask);
-        if (App.IsAdmin)
+        TrayRun("Очистка памяти", "Освобождаю память, занятую кэшем…", () =>
         {
-            TrayRun("Очистка памяти", "Освобождаю память, занятую кэшем…", () =>
+            var mr = MemoryCleaner.Clean(areas);
+            Dispatcher.BeginInvoke(() =>
             {
-                var mr = MemoryCleaner.Clean(areas);
-                Dispatcher.BeginInvoke(() =>
-                {
-                    if (mr.Ok) MarkRamCleanedNow(mr.FreedBytes, isAuto: false);
-                    RefreshToolsRamSnapshot();
-                });
-                if (!mr.Ok) return mr.Error ?? "Не удалось освободить память.";
-                return MemoryCleaner.FormatResultMessage(mr.FreedBytes);
-            }, adminRequired: true);
-            return;
-        }
-        try
-        {
-            var r = await RunTrayElevatedJobAsync(
-                new ElevatedJob { CleanMemoryMask = (int)areas },
-                "Освобождаю память, занятую кэшем…",
-                "Очистка памяти");
-            if (r == null) return;
-            MarkRamCleanedNow(r.Freed, isAuto: false);
-            RefreshToolsRamSnapshot();
-            string msg = MemoryCleaner.FormatResultMessage(r.Freed);
-            if (!string.IsNullOrWhiteSpace(r.Message)) msg = $"{msg} {r.Message}";
-            SetStatus(msg);
-            Balloon(msg, "Очистка памяти");
-        }
-        catch (Exception ex) { Log.Warn($"Трей (Очистка ОЗУ): {ex.Message}"); }
+                if (mr.Ok) MarkRamCleanedNow(mr.FreedBytes, isAuto: false);
+                RefreshToolsRamSnapshot();
+            });
+            if (!mr.Ok) return mr.Error ?? "Не удалось освободить память.";
+            return MemoryCleaner.FormatResultMessage(mr.FreedBytes);
+        });
     }
 
     /// <summary>Безопасные пункты очистки по умолчанию — без корзины, долгой очистки компонентов Windows и остатков программ (их лучше видеть в «Очистке»).</summary>
@@ -421,7 +341,6 @@ public partial class MainWindow
     private void ToggleAutostart(bool on)
     {
         if (_autostartGuard) return;
-        if (!App.IsAdmin) { _ = ToggleAutostartElevatedAsync(on); return; }
         SetAutostart.IsEnabled = false;
         Task.Run(() => on ? Autostart.Enable() : Autostart.Disable()).ContinueWith(t =>
         {
@@ -434,36 +353,9 @@ public partial class MainWindow
                 else
                 {
                     _autostartGuard = true; SetAutostart.IsChecked = !on; _autostartGuard = false;
-                    SetStatus(on ? "Автозапуск работает только в установленной версии Merno. У копии, запущенной не из установки, его нет." : "Не удалось выключить автозапуск. Запустите Merno от администратора.");
+                    SetStatus(on ? "Автозапуск работает только в установленной версии Merno. У копии, запущенной не из установки, его нет." : "Не удалось выключить автозапуск.");
                 }
             }));
         });
-    }
-
-    private async Task ToggleAutostartElevatedAsync(bool on)
-    {
-        if (_busy || _externalJobActive)
-        {
-            EnqueueOrRun(
-                on ? "Включение автозапуска" : "Отключение автозапуска",
-                () => ToggleAutostartElevatedAsync(on),
-                "autostart:toggle",
-                onCancel: () => { _autostartGuard = true; SetAutostart.IsChecked = _settings.Autostart; _autostartGuard = false; });
-            return;
-        }
-        SetAutostart.IsEnabled = false;
-        var r = await RunElevatedJobAsync(new ElevatedJob { AutostartOn = on },
-            on ? "Включаю автозапуск с правами администратора…" : "Выключаю автозапуск с правами администратора…");
-        SetAutostart.IsEnabled = true;
-        if (r == null || !r.Ok)
-        {
-            _autostartGuard = true; SetAutostart.IsChecked = _settings.Autostart; _autostartGuard = false;
-            if (r != null) SetStatus(!string.IsNullOrEmpty(r.Message) ? r.Message : (on ? "Не удалось включить автозапуск." : "Не удалось выключить автозапуск."));
-            return;
-        }
-        _settings.Autostart = on;
-        _settings.Save();
-        _autostartGuard = true; SetAutostart.IsChecked = on; _autostartGuard = false;
-        SetStatus(on ? "Merno будет запускаться вместе с компьютером" : "Автозапуск Merno выключен");
     }
 }

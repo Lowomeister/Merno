@@ -591,49 +591,13 @@ public partial class MainWindow
     /// <summary>«Применить»: включить отмеченные, выключить снятые.</summary>
     private async Task ApplyStartAsync()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun("Применение автозагрузки", ApplyStartAsync, "startup:apply"); return; }
+        if (_busy) { EnqueueOrRun("Применение автозагрузки", ApplyStartAsync, "startup:apply"); return; }
         var todo = _startSel.ToList();
         if (todo.Count == 0) return;
         var prot = todo.Where(x => x.Enabled && x.Protected).ToList();
         if (prot.Count > 0 && !Ask("Это нужно драйверам, защите или античиту. Без них что-то может перестать работать:\n\n" +
                                    string.Join("\n", prot.Select(x => "• " + (x.Title ?? x.Name))) + "\n\nВсё равно выключить?",
                                    "Лучше не выключать", MessageBoxImage.Warning, "Всё равно выключить")) return;
-        if (!App.IsAdmin)
-        {
-            var job = new ElevatedJob
-            {
-                ToggleStartup = todo.Select(it => new StartupToggleCommand
-                {
-                    Kind = it.Kind.ToString(),
-                    Hive = it.Hive,
-                    RunKey = it.RunKey,
-                    Name = it.Name,
-                    Command = it.Command,
-                    TaskPath = it.TaskPath,
-                    Enabled = !it.Enabled
-                }).ToList()
-            };
-            var jr = await RunElevatedJobAsync(job, "Применяю изменения автозагрузки с правами администратора…");
-            if (jr == null) return;
-            _startSel.Clear();
-            BuildStartup(force: true);
-            if (!jr.Ok || !string.IsNullOrEmpty(jr.Message))
-            {
-                SetStatus(!string.IsNullOrEmpty(jr.Message) ? jr.Message : "Не удалось применить изменения автозагрузки.");
-                if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message, "Автозагрузка");
-            }
-            else if (jr.StartupChanged == 0)
-            {
-                SetStatus("Изменения автозагрузки не применились.");
-            }
-            else
-            {
-                SetStatus(jr.StartupChanged < todo.Count
-                    ? $"Применено {jr.StartupChanged} из {todo.Count}"
-                    : "Готово. Изменения подействуют при следующем запуске Windows (для программ входа — после входа в учётную запись)");
-            }
-            return;
-        }
         using var backupSession = Backup.Session();
         var failed = new List<StartupItem>();
         // задачи планировщика переключаются через schtasks — это пара секунд на каждую
@@ -680,7 +644,7 @@ public partial class MainWindow
     /// <summary>«Убрать из автозагрузки»: запись удаляется совсем, сама программа остаётся.</summary>
     private async Task RemoveStartAsync(StartupItem it, bool isBroken = false)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Удаление из автозагрузки: {it.Title ?? it.Name}", () => RemoveStartAsync(it, isBroken), $"startup:remove:{it.Name}"); return; }
+        if (_busy) { EnqueueOrRun($"Удаление из автозагрузки: {it.Title ?? it.Name}", () => RemoveStartAsync(it, isBroken), $"startup:remove:{it.Name}"); return; }
         string name = it.Title ?? it.Name;
         string undo = it.Kind == StartKind.Folder
             ? "\n\nЯрлык из папки автозагрузки в «Откате изменений» не сохраняется: программу можно добавить заново."
@@ -690,33 +654,6 @@ public partial class MainWindow
             : $"Убрать «{name}» из автозагрузки?\n\nСама программа останется на компьютере." + undo;
         string title = isBroken ? "Убрать нерабочую запись" : "Убрать из автозагрузки";
         if (!Ask(body, title, MessageBoxImage.Question, "Убрать")) return;
-        if (!App.IsAdmin)
-        {
-            var job = new ElevatedJob
-            {
-                RemoveStartup = new()
-                {
-                    new StartupRemoveCommand
-                    {
-                        Kind = it.Kind.ToString(), Hive = it.Hive, RunKey = it.RunKey,
-                        Name = it.Name, Command = it.Command, TaskPath = it.TaskPath
-                    }
-                }
-            };
-            var jr = await RunElevatedJobAsync(job, "Убираю из автозагрузки с правами администратора…");
-            if (jr == null) return;
-            if (jr.StartupRemoved == 0)
-            {
-                if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-                return;
-            }
-            _startup.Remove(it); _startSel.Remove(it); _startMissing.Remove(it); _startSigs.Remove(it); _startRowUis.Remove(it);
-            _adviceStartup = _startup;
-            RenderCheckAdvice();
-            RenderStartup();
-            SetStatus($"«{name}» больше не в автозагрузке");
-            return;
-        }
         try
         {
             using var backupSession = Backup.Session();

@@ -34,7 +34,7 @@ public static partial class CrashReport
     private static readonly NativeFilterDelegate _nativeFilter = NativeFilter;
     private static readonly IntPtr _nativeFilterPtr = Marshal.GetFunctionPointerForDelegate(_nativeFilter);
 
-    private static string StorageDir => Log.WritableDataDir;
+    private static string StorageDir => Log.DataDir;
     private static string MarkerFile => Path.Combine(StorageDir, "crash-last.txt");
 
     /// <summary>Можно ли писать файлы. Читается при запуске — в момент сбоя настройки не читаем. В режиме снимков выключено.</summary>

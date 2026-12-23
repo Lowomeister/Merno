@@ -61,7 +61,7 @@ internal static class ProtectedCode
             string full = Path.GetFullPath(path).TrimEnd('\\');
             // Reject drive roots like "C:" or "C:\"
             if (full.Length <= 3) return false;
-            if (!ElevatedJobRunner.HasNoReparsePoints(full)) return false;
+            if (!SafeFs.HasNoReparsePoints(full)) return false;
 
             string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows).TrimEnd('\\');
             if (windows.Length > 0 &&

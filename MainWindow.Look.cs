@@ -827,7 +827,7 @@ public partial class MainWindow
     private void ChooseTheme(string id)
     {
         if (id == ActiveTheme.Id) { SetStatus("Это текущая тема"); return; }
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Смена темы: {Theme.Get(id).Name}", () => { ChooseTheme(id); return Task.CompletedTask; }, "look:theme"); return; }
+        if (_busy) { EnqueueOrRun($"Смена темы: {Theme.Get(id).Name}", () => { ChooseTheme(id); return Task.CompletedTask; }, "look:theme"); return; }
         // смена темы пересоздаёт окно: новое не знало бы о фоновой установке и не показало бы её ход
         if (BlockedByWinInstall("Смените тему")) return;
         _settings.Theme = id;
@@ -881,14 +881,17 @@ public partial class MainWindow
         if (BlockedByWinInstall("Перезапустите Merno")) return;
         try
         {
-            string? exe = Elevation.TryGetRestartTarget();
+            string? exe = StartupElevation.TryGetTarget();
             if (exe == null)
             {
                 SetStatus("Не удалось определить исполняемый файл Merno для перезапуска.");
                 return;
             }
-            var psi = new System.Diagnostics.ProcessStartInfo(exe, $"--restart {Environment.ProcessId}") { UseShellExecute = true };
-            if (App.IsAdmin) psi.Verb = "runas";
+            var psi = new System.Diagnostics.ProcessStartInfo(exe, $"--restart {Environment.ProcessId}")
+            {
+                UseShellExecute = true,
+                Verb = "runas"
+            };
             System.Diagnostics.Process.Start(psi);
         }
         catch (Exception ex) { Log.Warn("Перезапуск: " + ex.Message); SetStatus("Не удалось перезапустить. Закройте и откройте Merno сами."); return; }

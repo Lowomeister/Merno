@@ -322,27 +322,24 @@ public static class Updater
             using var process = Process.Start(start);
             if (process == null || process.WaitForExit(1000)) return "Установщик обновления не запустился. Прежняя версия сохранена.";
             // след для следующего запуска (TakeFailedUpdate). Установщик ждёт, пока мы закроемся, так что успеваем
-            try
-            {
-                TrustedDataDirectory.PrepareUserDirectory(Log.UserDataDir);
-                AtomicFile.Write(PendingFile, info.Version!);
-            }
+            try { AtomicFile.Write(PendingFile, info.Version!); }
             catch (Exception ex) { Log.Skip("Не удалось запомнить ставящееся обновление: " + ex.Message); }
             return null;
         }
         catch (Exception ex) { Log.Warn("Обновление не установлено: " + ex.Message); return "Не удалось установить комплект. Прежняя версия сохранена."; }
     }
 
-    /// <summary>Pending update marker stored in the per-user writable data directory so both elevated Apply and non-admin startup can read/delete it.</summary>
-    internal static string PendingFile => Path.Combine(Log.UserDataDir, "update-pending.txt");
-    private static string LegacyPendingFile => Path.Combine(Log.DataDir, "update-pending.txt");
+    /// <summary>Pending update marker stored in the protected ProgramData directory.</summary>
+    internal static string PendingFile => Path.Combine(Log.DataDir, "update-pending.txt");
+    /// <summary>Legacy per-user marker from pre-2.3 builds, checked once on startup after upgrading.</summary>
+    private static string LegacyUserPendingFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Merno", "update-pending.txt");
 
     /// <summary>
     /// При запуске: прошлый запуск ставил обновление (Apply). Если работает версия старше той, что ставили, обновление
     /// не встало: вернёт текст для строки состояния, иначе null. След удаляется в любом случае.
     /// Причину не называем: здесь её не узнать (Merno не закрылся, отмена, ошибка установщика).
     /// </summary>
-    internal static string? TakeFailedUpdate() => TakeFailedUpdateFrom(Current, PendingFile, LegacyPendingFile);
+    internal static string? TakeFailedUpdate() => TakeFailedUpdateFrom(Current, PendingFile, LegacyUserPendingFile);
 
     internal static string? TakeFailedUpdateFrom(System.Version current, params string[] files)
     {

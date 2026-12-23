@@ -23,9 +23,7 @@ public partial class MainWindow
     internal sealed class WnItem { public string Text = ""; public string? Page; public string? Target; public bool Removed; public string? Since; public string? Stage; public string? Date; }
     private sealed class WnVersion { public string Version = ""; public string Date = ""; public List<WnItem> Items = new(); }
 
-    private static string WnSeenFile => System.IO.Path.Combine(Log.WritableDataDir, "whatsnew-seen.txt");
-    private static string WnUserSeenFile => System.IO.Path.Combine(Log.UserDataDir, "whatsnew-seen.txt");
-    private static string WnCommonSeenFile => System.IO.Path.Combine(Log.DataDir, "whatsnew-seen.txt");
+    private static string WnSeenFile => System.IO.Path.Combine(Log.DataDir, "whatsnew-seen.txt");
 
     internal static string ReadSeenWhatsNewVersion(params string[] files)
     {
@@ -94,9 +92,9 @@ public partial class MainWindow
             return;
         }
         string currentKey = CurrentWhatsNewKey();
-        if (currentKey.StartsWith("next:", StringComparison.Ordinal) && HasExactSeenMarker(currentKey, WnUserSeenFile, WnCommonSeenFile))
+        if (currentKey.StartsWith("next:", StringComparison.Ordinal) && HasExactSeenMarker(currentKey, WnSeenFile))
             return;
-        string seen = ReadSeenWhatsNewVersion(WnUserSeenFile, WnCommonSeenFile);
+        string seen = ReadSeenWhatsNewVersion(WnSeenFile);
         if (seen == currentKey) return;
         // доработка той же версии (1.0.0 → 1.0.0.2) — окно не открываем, если в ней нет пункта, помеченного "since" новее виденного
         if (!currentKey.StartsWith("next:", StringComparison.Ordinal)

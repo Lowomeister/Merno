@@ -23,19 +23,14 @@ public static class Program
     {
         var args = Environment.GetCommandLineArgs();
 
-        // helper-режим: запускается без прав, разбирает только один файл и ничего не меняет
+        // 1) helper-режим: запускается без прав, разбирает только один файл и ничего не меняет
         if (Merno.Core.Helper.TryRun(args)) return;
 
-        if (Merno.Core.ElevatedJobRunner.TryRun(args)) return;
-
-        // Installed kit: native host sanitizes the environment before loading CLR; no native extraction.
-        // Установленная версия не распаковывает файлы в %TEMP%: управляемые сборки single-file
-        // загружаются из памяти, а нативные — лежат в Program Files и проверяются нативным запускателем.
         bool Has(string a) => args.Any(x => x.Equals(a, StringComparison.OrdinalIgnoreCase));
         bool updated = Has("--updated") || Has("--restart");   // --restart: перезапуск после смены темы — ждём, пока закроется прежняя копия
         App.StartInTray = Has("--tray");
-        App.ModeSwitched = Has("--mode-switched");
-        // служебный режим снимков экрана для проверки внешнего вида: --shot <папка> [страницы]
+
+        // 2) служебный режим снимков экрана для проверки внешнего вида: --shot <папка> [страницы] (без UAC и без записи настроек)
         int si = Array.FindIndex(args, a => a.Equals("--shot", StringComparison.OrdinalIgnoreCase));
         if (si >= 0 && si + 1 < args.Length)
         {
@@ -45,25 +40,22 @@ public static class Program
             try { var app = new App(); app.InitializeComponent(); app.Run(); } catch (Exception ex) { try { File.WriteAllText(Path.Combine(args[si + 1], "shot-error.txt"), ex.ToString()); } catch { } }
             return;
         }
-        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
-        App.IsAdmin = new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+
+        // 3) Основной UI всегда работает от имени администратора: одноразовое самоповышение на старте.
+        if (!Environment.IsPrivilegedProcess)
+        {
+            StartupElevation.ElevateOrNotify(args, App.StartInTray);
+            return;
+        }
+
         try
         {
-            // До настроек, отчётов, заданий и любых изменений Windows.
+            // До настроек, отчётов и любых изменений Windows.
             Merno.Core.ProcessEnvironment.Initialize();
             try
             {
-                if (App.IsAdmin)
-                {
-                    if (!Merno.Core.SafeBoot.CleanupStored() && Merno.Core.SafeBoot.NormalBoot)
-                        Merno.Core.Log.Warn("Не удалось убрать прежнюю запись безопасного режима.");
-                }
-                else if (Merno.Core.SafeBoot.HasPending && Merno.Core.SafeBoot.NormalBoot && !App.StartInTray)
-                {
-                    var sbRes = Elevation.Run(new Merno.Core.ElevatedJob { Tool = "safeboot_cleanup" });
-                    if (!sbRes.Ok || !string.IsNullOrEmpty(sbRes.Message))
-                        Merno.Core.Log.Warn("Не удалось убрать прежнюю запись безопасного режима: " + (sbRes.Message ?? "отменено"));
-                }
+                if (!Merno.Core.SafeBoot.CleanupStored() && Merno.Core.SafeBoot.NormalBoot)
+                    Merno.Core.Log.Warn("Не удалось убрать прежнюю запись безопасного режима.");
             }
             catch (Exception ex) { Merno.Core.Log.Warn("Не удалось убрать прежнюю запись безопасного режима: " + ex.Message); }
             if (Merno.Core.Log.DataWarning != null)
@@ -76,6 +68,7 @@ public static class Program
                 ex.GetBaseException().Message, "Merno", MessageBoxButton.OK, MessageBoxImage.Error);
             return;
         }
+
         // системные сбои (нарушение доступа в чужой DLL) не доходят до AppDomain.UnhandledException.
         // После --shot: режим снимков ничего не отправляет.
         Merno.Core.CrashReport.InstallNativeHandler();
@@ -113,6 +106,9 @@ public static class Program
         }
         catch { /* без защиты от второй копии программа всё равно работает */ }
 
+        // Одноразовая миграция старых UI-настроек из %LOCALAPPDATA%\Merno в C:\ProgramData\Merno\settings.json
+        if (owned) Merno.Core.AppSettings.TryMigrateLegacyUserSettings();
+
         // Рабочие папки прошлых запусков (установщики, TEMP дочерних программ): только когда мы единственная копия,
         // в фоне, чтобы не задерживать окно.
         if (owned)
@@ -120,8 +116,7 @@ public static class Program
             {
                 try
                 {
-                    string dir = App.IsAdmin ? Merno.Core.Log.DataDir : Merno.Core.Log.UserDataDir;
-                    int removed = Merno.Core.TrustedDataDirectory.RemoveStaleWorkDirectories(dir);
+                    int removed = Merno.Core.TrustedDataDirectory.RemoveStaleWorkDirectories(Merno.Core.Log.DataDir);
                     if (removed > 0) Merno.Core.Log.Skip($"Удалены рабочие папки прошлых запусков: {removed}");
                 }
                 catch (Exception ex) { Merno.Core.Log.Warn("Уборка рабочих папок: " + ex.Message); }

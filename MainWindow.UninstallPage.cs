@@ -359,7 +359,7 @@ public partial class MainWindow
                     var item = a;
                     del.Click += (_, _) =>
                     {
-                        bool wasQueued = _busy || _externalJobActive;
+                        bool wasQueued = _busy;
                         EnqueueOrRun($"Удаление {aName}", async () =>
                         {
                             if (BlockedByWinInstall("Удалите программу")) return;
@@ -368,20 +368,6 @@ public partial class MainWindow
                             if (!wasQueued && !Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны." : "\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные»."),
                                      "Merno", MessageBoxImage.Warning, "Удалить")) return;
                             if (!await ConfirmCloseProcessesAsync(Uninstall.RunningFor(item), aName)) return;
-                        if (!App.IsAdmin)
-                        {
-                            var jr = await RunElevatedJobAsync(Uninstall.BuildUninstallJob(new[] { aName }), $"Удаляю {aName} с правами администратора…", returnOnPartialFailure: true);
-                            if (jr == null) return;
-                            InvalidateProgramCaches();
-                            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-                            else Apps.InvalidateAppxCache();
-                            await BuildUninstallAsync(force: true);
-                            if (item.AppxName == null && jr.Removed > 0)
-                                await OfferLeftoverScanAsync(aName, item.Publisher, item.Dir);
-                            else if (item.AppxName == null && jr.Removed == 0 && !string.IsNullOrEmpty(jr.Message))
-                                await OfferForcedUninstallAfterFailureAsync(item, jr.Message);
-                            return;
-                        }
                         (bool Ok, string? Error) r = (false, null);
                         if (!await Busy($"Удаляю {aName}…", () => r = Uninstall.Remove(item))) return;
                         InvalidateProgramCaches();
@@ -548,25 +534,8 @@ public partial class MainWindow
         if (!Ask(string.Join("\n", details), "Осиротевшая запись", MessageBoxImage.Warning, "Убрать", "Отмена"))
             return;
 
-        if (!entry.IsPerUser && !App.IsAdmin)
-        {
-            var job = new ElevatedJob
-            {
-                RemoveOrphanUninstall = new List<OrphanUninstallCommand>
-                {
-                    new() { Hive = hive, Path = entry.Path, Name = name }
-                }
-            };
-            var jr = await RunElevatedJobAsync(job, $"Убираю запись {name} с правами администратора…", returnOnPartialFailure: true);
-            if (jr == null) return;
-            if (!string.IsNullOrEmpty(jr.Message)) Warn(jr.Message);
-            else SetStatus($"Осиротевшая запись «{name}» убрана");
-            await BuildUninstallAsync(force: true);
-            return;
-        }
-
         (bool Ok, string? Error) res = (false, null);
-        if (!await Busy($"Убираю запись {name}…", () => res = Leftovers.RemoveOrphanEntry(entry), adminRequired: false))
+        if (!await Busy($"Убираю запись {name}…", () => res = Leftovers.RemoveOrphanEntry(entry)))
             return;
         if (!res.Ok)
             Warn(res.Error ?? "Не удалось убрать запись.");
@@ -583,7 +552,7 @@ public partial class MainWindow
             return;
 
         AppLeftoverScanResult? scan = null;
-        if (!await Busy($"Ищу остатки {appName}…", () => scan = Leftovers.ScanForApp(appName, publisher, installDir), adminRequired: false))
+        if (!await Busy($"Ищу остатки {appName}…", () => scan = Leftovers.ScanForApp(appName, publisher, installDir)))
             return;
         if (scan == null || !scan.HasAnything)
         {
@@ -599,7 +568,7 @@ public partial class MainWindow
         if (!await Busy($"Удаляю выбранные остатки {appName}…", () =>
         {
             (delDirs, delReg, errors) = Leftovers.CleanForApp(selectedDirs, selectedReg);
-        }, adminRequired: false))
+        }))
             return;
 
         if (errors.Count > 0)
@@ -640,7 +609,7 @@ public partial class MainWindow
                 foreach (var r in s.RegEntries) if (!string.IsNullOrEmpty(r.Path) && seenRegs.Add(r.Path)) regs.Add(r);
                 if (addedAnyDir) totalBytes += s.TotalBytes;
             }
-        }, adminRequired: false))
+        }))
             return;
 
         if (dirs.Count == 0 && regs.Count == 0)
@@ -664,7 +633,7 @@ public partial class MainWindow
         if (!await Busy("Удаляю выбранные остатки…", () =>
         {
             (delDirs, delReg, errors) = Leftovers.CleanForApp(selectedDirs, selectedReg);
-        }, adminRequired: false))
+        }))
             return;
 
         if (errors.Count > 0)

@@ -14,10 +14,6 @@ public enum LogLevel { Info, Ok, Warn, Skip, Head }
 public static class Log
 {
     public static readonly string DataDir;
-    /// <summary>Per-user writable directory (%LOCALAPPDATA%\Merno) used for non-admin logs, crash reports, and update markers.</summary>
-    public static readonly string UserDataDir;
-    /// <summary>Writable data directory for the current process (DataDir when elevated, UserDataDir when non-admin).</summary>
-    public static readonly string WritableDataDir;
     public static readonly string LogFile;
     public static string? DataWarning { get; private set; }
     public static event Action<string, LogLevel>? Written;
@@ -28,32 +24,21 @@ public static class Log
     /// <summary>Что заметили при подготовке папки данных (журнала ещё нет) — запишем, как только он появится.</summary>
     static readonly List<string> _startNotes = new();
 
-    internal static string ResolveWritableDataDir(string commonDir, string userDir, bool isPrivileged) =>
-        isPrivileged ? commonDir : userDir;
-
     static Log()
     {
         string common = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Merno");
-        string user = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Merno");
         // Ошибка защиты — ошибка запуска. В профиль пользователя не переходим.
         try { TrustedDataDirectory.Prepare(common, n => { DataWarning = n; _startNotes.Add(n); }); }
         catch (Exception ex)
         {
-            // UI без прав может только читать уже созданную папку. Повышенный процесс, как и раньше,
-            // не должен продолжать работу с недоверенной папкой данных.
+            // В режиме снимков (--shot) и в unit-тестах без прав администратора не роняем запуск.
+            // Повышенный процесс не должен продолжать работу с недоверенной папкой данных.
             if (Environment.IsPrivilegedProcess) throw;
             _startNotes.Add("Папка данных недоступна без прав: " + ex.Message);
         }
         DataDir = common;
-        UserDataDir = user;
-        if (!Environment.IsPrivilegedProcess)
-        {
-            try { TrustedDataDirectory.PrepareUserDirectory(UserDataDir); }
-            catch (Exception ex) { _startNotes.Add("Пользовательская папка данных недоступна: " + ex.Message); }
-        }
-        WritableDataDir = ResolveWritableDataDir(DataDir, UserDataDir, Environment.IsPrivilegedProcess);
-        LogDir = System.IO.Path.Combine(WritableDataDir, "logs");
-        try { Directory.CreateDirectory(LogDir); } catch { LogDir = WritableDataDir; }
+        LogDir = System.IO.Path.Combine(DataDir, "logs");
+        try { Directory.CreateDirectory(LogDir); } catch { LogDir = DataDir; }
         LogFile = System.IO.Path.Combine(LogDir, $"log-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
         AppDomain.CurrentDomain.ProcessExit += (_, _) => CloseWriter();
         TidyLogs();
@@ -63,7 +48,7 @@ public static class Log
 
     static string? _tidyNote;
 
-    /// <summary>Журналы — отдельной папкой: logs\ внутри WritableDataDir (ProgramData\Merno для админа, LocalAppData\Merno без прав).</summary>
+    /// <summary>Журналы — отдельной папкой: logs\ внутри DataDir (C:\ProgramData\Merno).</summary>
     public static string LogDir { get; private set; }
     /// <summary>Внутренние ошибки (App.xaml.cs) — рядом с журналами.</summary>
     public static string ErrorsFile => System.IO.Path.Combine(LogDir, "errors.log");
@@ -77,7 +62,7 @@ public static class Log
     {
         try
         {
-            string baseDir = WritableDataDir;
+            string baseDir = DataDir;
             string? root = SafeFs.RootFinal(baseDir);
             if (root == null) return;
             // журналы прежних версий лежали прямо в корне папки данных — переносим их в папку logs

@@ -258,19 +258,6 @@ public partial class MainWindow
         Func<SoundDevice, (bool Ok, bool Reboot, string? Error)> setEnabled) =>
         FirstRunRunner.DisableGpuSoundCore(all, setEnabled);
 
-    internal static (bool Ok, string? ExtraError) EvaluateElevatedGpuSound(ElevatedResult jr, Func<bool> hasActiveVideoSound)
-    {
-        bool messageHasGpuError = !string.IsNullOrEmpty(jr.Message) &&
-                                  jr.Message.Contains("Звук видеокарты", StringComparison.OrdinalIgnoreCase);
-        if (!jr.Ok || messageHasGpuError)
-            return (false, null);
-
-        if (!jr.Reboot && hasActiveVideoSound())
-            return (false, "Звук видеокарты не удалось отключить.");
-
-        return (true, null);
-    }
-
     /// <summary>Набор настроек выбранного режима, без «Внешнего вида» и без необратимого.</summary>
     private List<Tweak> FrModeTweaks(string? modeOverride = null) =>
         FilterFirstRunModeTweaks(_tweaks, modeOverride ?? _frMode, _ctx.S);
@@ -2767,13 +2754,12 @@ public partial class MainWindow
 
     private async Task FirstRunGoAsync()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun("Первая настройка", FirstRunGoAsync, "firstrun:go"); return; }
+        if (_busy) { EnqueueOrRun("Первая настройка", FirstRunGoAsync, "firstrun:go"); return; }
 
         var plan = BuildFirstRunPlan();
         var modeTweaks = plan.ModeTweaks;
         var lookTweaks = plan.LookTweaks;
         var debTweaks = plan.DebloatTweaks;
-        var allTweaks = plan.AllTweaks;
         var runtimes = plan.Runtimes;
         var apps = plan.Apps;
         bool drivers = plan.InstallDrivers;
@@ -2818,96 +2804,7 @@ public partial class MainWindow
         RenderFirstRunAll();
         if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();
 
-        // Вариант 1: без прав администратора -> ElevatedJob
-        if (!App.IsAdmin)
-        {
-            var catalogSet = _frAllMainApps.Concat(_frBaseRuntimes).Select(a => a.name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var catalogInstall = new List<string>();
-            var wingetInstall = new List<string>();
-            foreach (var a in runtimes.Concat(apps))
-            {
-                if (catalogSet.Contains(a.name)) catalogInstall.Add(a.name);
-                else if (!string.IsNullOrWhiteSpace(a.winget)) wingetInstall.Add(a.winget);
-            }
-
-            if (_frRunStages.Count > 0) FrSetStage(_frRunStages[0].Id, FrStageState.Now, "Выполняю с правами администратора…");
-            var job = new ElevatedJob
-            {
-                Apply = allTweaks.Select(t => t.Id).Distinct().ToList(),
-                InstallApps = catalogInstall,
-                InstallWingetIds = wingetInstall,
-                InstallDriverUpdates = drivers,
-                MuteGpuSound = muteGpu,
-                WindowsUpdates = winUpdates,
-                RestorePoint = rp
-            };
-            using var frCancelCts = new CancellationTokenSource();
-            var jr = await RunElevatedJobAsync(
-                job,
-                "Настраиваю компьютер с правами администратора…",
-                onStage: ev =>
-                {
-                    var st = ev.State switch
-                    {
-                        "Now" => FrStageState.Now,
-                        "Done" => FrStageState.Done,
-                        "Fail" => FrStageState.Fail,
-                        _ => FrStageState.Wait
-                    };
-                    string? detail = ev.Detail;
-                    if (ev.Total > 0 && ev.Current > 0 && !string.IsNullOrWhiteSpace(detail))
-                        detail = $"{ev.Current} из {ev.Total} · {detail}";
-                    FrSetStage(ev.StageId, st, detail ?? "");
-                },
-                cancel: frCancelCts.Token,
-                returnOnPartialFailure: true);
-            if (jr == null)
-            {
-                _frView = FrView.Wizard;
-                RenderFirstRunAll();
-                return;
-            }
-
-            if (NeedsAppxRefresh(allTweaks))
-                await Task.Run(() => _ctx.RefreshAppx(force: true));
-
-            if (jr.Applied > 0)
-            {
-                _frDoneAppliedTweaks = true;
-                _frDoneLines.Add($"Применено настроек Windows: {jr.Applied}");
-            }
-            int totalPkgs = catalogInstall.Count + wingetInstall.Count;
-            if (totalPkgs > 0) _frDoneLines.Add($"Установлено программ и компонентов: {jr.AppsInstalled} из {totalPkgs}");
-            if (drivers) _frDoneLines.Add(jr.DriversInstalled > 0 ? $"Установлено драйверов: {jr.DriversInstalled}" : "Новых драйверов от Windows нет");
-            if (muteGpu)
-            {
-                bool checkedActiveVideo = false;
-                bool activeVideo = false;
-                if (jr.Ok && !jr.Reboot && (string.IsNullOrEmpty(jr.Message) || !jr.Message.Contains("Звук видеокарты", StringComparison.OrdinalIgnoreCase)))
-                {
-                    activeVideo = await Task.Run(() =>
-                    {
-                        try { return Sound.VideoDevices(Sound.List()).Any(d => !d.Disabled && d.Present); }
-                        catch { return false; }
-                    });
-                    checkedActiveVideo = true;
-                }
-                var (gpuOk, extraErr) = EvaluateElevatedGpuSound(jr, () => checkedActiveVideo && activeVideo);
-                if (gpuOk) _frDoneLines.Add("Звук видеокарты отключён");
-                if (extraErr != null) _frDoneErrors.Add(extraErr);
-            }
-            if (winUpdates && jr.WindowsUpdatesOk)
-                _frDoneLines.Add(jr.WindowsUpdatesInstalled > 0
-                    ? $"Установлено обновлений Windows: {jr.WindowsUpdatesInstalled}"
-                    : "Новых обновлений Windows нет");
-            if (!string.IsNullOrEmpty(jr.Message)) _frDoneErrors.Add(jr.Message);
-            _frDoneNeedsReboot = jr.Reboot || jr.Applied > 0 || (winUpdates && jr.WindowsUpdatesInstalled > 0);
-
-            await FinishFirstRunAsync();
-            return;
-        }
-
-        // Вариант 2: с правами администратора — пошаговое живое выполнение + нижняя полоска Merno
+        // Пошаговое живое выполнение + нижняя полоска Merno
         var queueLayout = FirstRunRunner.BuildQueueLayout(plan);
         QueueStart("Мастер настройки", queueLayout.Items);
 

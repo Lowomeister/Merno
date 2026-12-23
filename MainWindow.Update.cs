@@ -20,7 +20,7 @@ public partial class MainWindow
     {
         if (!_foreignAdminProfile) return false;
         Warn($"Действие «{action}» недоступно: Merno запущен под другой учётной записью администратора, поэтому оно затронуло бы чужой профиль.\n\n" +
-             "Закройте Merno и запустите его от своей обычной учётной записи (повышение прав запросится автоматически только для системных действий).");
+             "Закройте Merno и запустите его под своей учётной записью администратора.");
         return true;
     }
 
@@ -44,7 +44,7 @@ public partial class MainWindow
             Log.Warn("Merno запущен от имени другой учётной записи (SID не совпадает с владельцем оболочки). Пользовательские операции заблокированы.");
             Warn("Merno запущен от имени другой учётной записи администратора. Чтобы не повредить чужой профиль, " +
                  "очистка профиля, удаление пользовательских приложений, автозагрузка и персональные настройки заблокированы.\n\n" +
-                 "Запустите Merno от своей обычной учётной записи — права администратора запросятся только для системных действий.");
+                 "Войдите в Windows под учётной записью администратора и запустите Merno снова.");
         }
         catch (Exception ex) { Log.Skip("Проверка учётной записи: " + ex.Message); }
     }
@@ -130,7 +130,6 @@ public partial class MainWindow
         if (!Updater.CanSelfUpdate(Environment.ProcessPath)) { Warn(Updater.ManualUpdateMessage); return; }
         if (HasPendingOrActiveTasks) { SetStatus("Сначала дождитесь завершения текущих и отложенных задач"); return; }
         if (BlockedByWinInstall("Обновите Merno")) return;   // установка Merno закрывает программу без вопроса
-        if (!Elevation.Ensure("Обновить Merno")) return;
         string mb = (info.Size / 1048576.0).ToString("0.#");
         if (!Ask($"Скачать версию {info.Version} ({mb} МБ) и перезапустить Merno?",
                  "Обновление Merno", MessageBoxImage.Question, "Обновить", "Не сейчас")) return;

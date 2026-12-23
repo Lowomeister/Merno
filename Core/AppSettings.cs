@@ -95,13 +95,14 @@ public class AppSettings
     public List<string> AppliedTweakIds { get; set; } = new();
     /// <summary>Last Windows build snapshot (Build.UBR) recorded when tweaks were applied or verified.</summary>
     public string? LastOsBuild { get; set; }
-    /// <summary>Время последнего сохранения настроек интерфейса (UTC) — для выбора свежего слоя между system и user.</summary>
+    /// <summary>Время последнего сохранения настроек (UTC).</summary>
     public DateTime UiUpdatedUtc { get; set; }
 
     private static string FilePath => Path.Combine(Log.DataDir, "settings.json");
-    private static string UserFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Merno", "ui-settings.json");
+    private static string LegacyUserDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Merno");
 
-    internal sealed class UserUiSettings
+    /// <summary>Legacy per-user UI settings schema from pre-2.3 non-admin builds, used only for one-time migration.</summary>
+    internal sealed class LegacyUserUiSettings
     {
         public DateTime UiUpdatedUtc { get; set; }
         public bool Advanced { get; set; }
@@ -141,50 +142,9 @@ public class AppSettings
         public List<string> AppliedTweakIds { get; set; } = new();
         public string? LastOsBuild { get; set; }
 
-        public static UserUiSettings From(AppSettings s) => new()
+        public void ApplyTo(AppSettings target)
         {
-            UiUpdatedUtc = s.UiUpdatedUtc,
-            Advanced = s.Advanced,
-            SideOpen = s.SideOpen,
-            Onboarded = s.Onboarded,
-            TourResumeStep = s.TourResumeStep,
-            TourResumeDismissed = s.TourResumeDismissed,
-            FirstRunDone = s.FirstRunDone,
-            SortUninstall = s.SortUninstall,
-            SortStartup = s.SortStartup,
-            SortClean = s.SortClean,
-            AutoUpdateCheck = s.AutoUpdateCheck,
-            LastUpdateCheck = s.LastUpdateCheck,
-            LastUpdateResult = s.LastUpdateResult,
-            CloseAction = s.CloseAction,
-            UiScale = s.UiScale,
-            SmoothAnimations = s.SmoothAnimations,
-            TrayHintShown = s.TrayHintShown,
-            QuickPanels = s.QuickPanels,
-            QuickCustom = s.QuickCustom ?? new(),
-            Theme = s.Theme,
-            Logo = s.Logo,
-            CheckDismissed = s.CheckDismissed,
-            StartupAdviceIgnored = s.StartupAdviceIgnored ?? new(),
-            KeptDriverVersions = s.KeptDriverVersions ?? new(),
-            UpdStuck = s.UpdStuck ?? new(),
-            UpdStuckHidden = s.UpdStuckHidden ?? new(),
-            UpdIgnored = s.UpdIgnored ?? new(),
-            UpdSkippedVersions = s.UpdSkippedVersions ?? new(),
-            RamCleanMask = s.RamCleanMask,
-            RamAutoCleanEnabled = s.RamAutoCleanEnabled,
-            RamAutoCleanIntervalMinutes = s.RamAutoCleanIntervalMinutes,
-            RamAutoCleanThresholdPercent = s.RamAutoCleanThresholdPercent,
-            RamLastCleanUtc = s.RamLastCleanUtc,
-            RamLastCleanFreedBytes = s.RamLastCleanFreedBytes,
-            RamLastCleanAuto = s.RamLastCleanAuto,
-            AppliedTweakIds = s.AppliedTweakIds ?? new(),
-            LastOsBuild = s.LastOsBuild
-        };
-
-        public void ApplyTo(AppSettings target, bool includeCustomPaths)
-        {
-            target.UiUpdatedUtc = UiUpdatedUtc;
+            target.UiUpdatedUtc = UiUpdatedUtc != default ? UiUpdatedUtc : DateTime.UtcNow;
             target.Advanced = Advanced;
             target.SideOpen = SideOpen;
             target.Onboarded = Onboarded;
@@ -202,7 +162,7 @@ public class AppSettings
             target.SmoothAnimations = SmoothAnimations;
             target.TrayHintShown = TrayHintShown;
             target.QuickPanels = QuickPanels;
-            if (includeCustomPaths) target.QuickCustom = QuickCustom ?? new();
+            target.QuickCustom = QuickCustom ?? new();
             target.Theme = string.IsNullOrWhiteSpace(Theme) ? "teal" : Theme;
             target.Logo = string.IsNullOrWhiteSpace(Logo) ? "smooth" : Logo;
             target.CheckDismissed = CheckDismissed;
@@ -225,28 +185,101 @@ public class AppSettings
     }
 
     private bool _saveBlocked;
-    public static AppSettings Load() => LoadMerged(FilePath, UserFilePath, Environment.IsPrivilegedProcess, Log.Warn, Log.Skip);
+    public static AppSettings Load() => LoadFrom(FilePath, Log.Warn, Log.Skip);
 
-    /// <summary>Загружает системные настройки и при наличии более свежего слоя UI-настроек пользователя применяет безопасные поля поверх.</summary>
-    internal static AppSettings LoadMerged(string systemPath, string userPath, bool isPrivileged, Action<string>? warning, Action<string>? detail = null)
+    /// <summary>
+    /// One-time migration from legacy %LOCALAPPDATA%\Merno\ui-settings.json (or settings.json)
+    /// into C:\ProgramData\Merno\settings.json. Preserves system settings (Autostart, DownloadLimitMbps)
+    /// and renames the legacy file to *.migrated so migration runs at most once.
+    /// </summary>
+    internal static bool TryMigrateLegacyUserSettings()
     {
-        var settings = LoadFrom(systemPath, warning, detail);
-        if (string.IsNullOrWhiteSpace(userPath) || !File.Exists(userPath)) return settings;
+        if (ReadOnly || !Environment.IsPrivilegedProcess) return false;
+        return TryMigrateLegacyUserSettings(
+            FilePath,
+            LegacyUserDir,
+            renameLegacy: (src, dst) => Unelevated.AsUser(() => { File.Move(src, dst, overwrite: true); return true; }),
+            logInfo: Log.Skip,
+            logWarn: Log.Skip);
+    }
+
+    internal static bool TryMigrateLegacyUserSettings(
+        string systemPath,
+        string legacyUserDir,
+        Action<string, string>? renameLegacy = null,
+        Action<string>? logInfo = null,
+        Action<string>? logWarn = null)
+    {
+        if (string.IsNullOrWhiteSpace(systemPath) || string.IsNullOrWhiteSpace(legacyUserDir))
+            return false;
+
+        string uiPath = Path.Combine(legacyUserDir, "ui-settings.json");
+        string altPath = Path.Combine(legacyUserDir, "settings.json");
+        string? sourcePath = File.Exists(uiPath) ? uiPath : (File.Exists(altPath) ? altPath : null);
+        if (sourcePath == null) return false;
+
         try
         {
-            if (!SafeFs.IsLocalNoLinks(userPath)) return settings;
-            var ui = JsonSerializer.Deserialize<UserUiSettings>(File.ReadAllText(userPath));
-            if (ui != null && ui.UiUpdatedUtc != default)
+            if (!SafeFs.IsLocalNoLinks(sourcePath) || !SafeFs.HasNoReparsePoints(sourcePath))
             {
-                if (ui.UiUpdatedUtc >= settings.UiUpdatedUtc)
-                    ui.ApplyTo(settings, includeCustomPaths: !isPrivileged);
-                else if (!isPrivileged && ui.QuickCustom is { Count: > 0 })
-                    // Admin saves update system UiUpdatedUtc without loading user QuickCustom; preserve user panels.
-                    settings.QuickCustom = ui.QuickCustom;
+                logWarn?.Invoke("Миграция пользовательских настроек пропущена: небезопасный путь.");
+                return false;
             }
+
+            var legacy = JsonSerializer.Deserialize<LegacyUserUiSettings>(File.ReadAllText(sourcePath));
+            if (legacy == null) return false;
+
+            bool systemExists = File.Exists(systemPath);
+            bool migrated = false;
+
+            if (!systemExists)
+            {
+                var target = new AppSettings();
+                legacy.ApplyTo(target);
+                target.SaveTo(systemPath);
+                migrated = true;
+            }
+            else
+            {
+                var existing = LoadFrom(systemPath, null, logWarn);
+                if (!existing._saveBlocked)
+                {
+                    if (legacy.UiUpdatedUtc != default && legacy.UiUpdatedUtc > existing.UiUpdatedUtc)
+                    {
+                        legacy.ApplyTo(existing);
+                        existing.SaveTo(systemPath);
+                        migrated = true;
+                    }
+                    else if ((existing.QuickCustom == null || existing.QuickCustom.Count == 0) &&
+                             legacy.QuickCustom is { Count: > 0 })
+                    {
+                        existing.QuickCustom = legacy.QuickCustom;
+                        existing.SaveTo(systemPath);
+                        migrated = true;
+                    }
+                }
+            }
+
+            string archivedPath = sourcePath + ".migrated";
+            try
+            {
+                if (renameLegacy != null) renameLegacy(sourcePath, archivedPath);
+                else File.Move(sourcePath, archivedPath, overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                logWarn?.Invoke("Не удалось переименовать старый файл настроек после миграции: " + ex.Message);
+            }
+
+            if (migrated)
+                logInfo?.Invoke("Настройки интерфейса перенесены в защищённую папку Merno.");
+            return migrated;
         }
-        catch (Exception ex) { detail?.Invoke("Настройки интерфейса пользователя: " + ex.GetType().Name + ": " + ex.Message); }
-        return settings;
+        catch (Exception ex)
+        {
+            logWarn?.Invoke("Миграция старых настроек: " + ex.GetType().Name + ": " + ex.Message);
+            return false;
+        }
     }
 
     /// <param name="warning">понятное сообщение (видно в строке состояния)</param>
@@ -273,26 +306,12 @@ public class AppSettings
     {
         if (ReadOnly) return;
         UiUpdatedUtc = DateTime.UtcNow;
-        try
-        {
-            if (Environment.IsPrivilegedProcess) SaveTo(FilePath);
-            else SaveUserTo(UserFilePath);
-        }
+        try { SaveTo(FilePath); }
         catch (Exception ex) { Log.Warn("Настройки не сохранены: " + ex.Message); }
     }
     internal void SaveTo(string path)
     {
         if (_saveBlocked) throw new IOException("Сохранение запрещено, пока исходный файл настроек недоступен.");
         AtomicFile.Write(path, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-    }
-    internal void SaveUserTo(string path)
-    {
-        if (_saveBlocked) throw new IOException("Сохранение запрещено, пока исходный файл настроек недоступен.");
-        string? dir = Path.GetDirectoryName(path);
-        if (string.IsNullOrWhiteSpace(dir)) throw new IOException("Недопустимый путь настроек интерфейса.");
-        Directory.CreateDirectory(dir);
-        if (!SafeFs.IsLocalNoLinks(dir) || (File.Exists(path) && !SafeFs.IsLocalNoLinks(path)))
-            throw new IOException("Недопустимый путь настроек интерфейса.");
-        AtomicFile.Write(path, JsonSerializer.Serialize(UserUiSettings.From(this), new JsonSerializerOptions { WriteIndented = true }));
     }
 }

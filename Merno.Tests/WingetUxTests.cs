@@ -138,11 +138,10 @@ public class WingetUxTests
         try
         {
             string sysPath = Path.Combine(root, "settings.json");
-            string userPath = Path.Combine(root, "ui-settings.json");
 
             // Legacy settings file without new fields must load cleanly with empty collections.
             File.WriteAllText(sysPath, """{"Theme":"teal","UiUpdatedUtc":"2026-12-01T10:00:00Z"}""");
-            var legacy = AppSettings.LoadMerged(sysPath, userPath, isPrivileged: false, warning: m => throw new Exception(m));
+            var legacy = AppSettings.LoadFrom(sysPath, warning: m => throw new Exception(m));
             Assert.Empty(legacy.UpdIgnored);
             Assert.Empty(legacy.UpdSkippedVersions);
 
@@ -153,11 +152,11 @@ public class WingetUxTests
                 UpdSkippedVersions = new() { ["Notepad++.Notepad++"] = "8.7.0" },
                 UiUpdatedUtc = new DateTime(2026, 12, 2, 10, 0, 0, DateTimeKind.Utc)
             };
-            updated.SaveUserTo(userPath);
+            updated.SaveTo(sysPath);
 
-            var merged = AppSettings.LoadMerged(sysPath, userPath, isPrivileged: false, warning: m => throw new Exception(m));
-            Assert.Equal(new[] { "7zip.7zip" }, merged.UpdIgnored);
-            Assert.Equal("8.7.0", merged.UpdSkippedVersions["Notepad++.Notepad++"]);
+            var reloaded = AppSettings.LoadFrom(sysPath, warning: m => throw new Exception(m));
+            Assert.Equal(new[] { "7zip.7zip" }, reloaded.UpdIgnored);
+            Assert.Equal("8.7.0", reloaded.UpdSkippedVersions["Notepad++.Notepad++"]);
         }
         finally
         {

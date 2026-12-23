@@ -79,32 +79,23 @@ public class MemoryCleanerTests
     }
 
     [Fact]
-    public void ElevatedJob_WithZeroCleanMemoryMask_ReturnsFailure()
-    {
-        var res = ElevatedJobRunner.Execute(new ElevatedJob { CleanMemoryMask = 0 });
-        Assert.False(res.Ok);
-        Assert.Contains("Очистка ОЗУ", res.Message ?? "");
-    }
-
-    [Fact]
-    public void RamCleanMask_PersistsInUserUiSettings()
+    public void RamCleanMask_PersistsInAppSettings()
     {
         string root = Path.Combine(Path.GetTempPath(), "merno-test-ram-mask-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
             string sysPath = Path.Combine(root, "settings.json");
-            string userPath = Path.Combine(root, "ui-settings.json");
 
             int customMask = (int)(MemoryCleanAreas.WorkingSets | MemoryCleanAreas.StandbyListLowPriority);
-            var user = new AppSettings
+            var settings = new AppSettings
             {
                 RamCleanMask = customMask,
                 UiUpdatedUtc = new DateTime(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc)
             };
-            user.SaveUserTo(userPath);
+            settings.SaveTo(sysPath);
 
-            var loaded = AppSettings.LoadMerged(sysPath, userPath, isPrivileged: false, warning: m => throw new Exception(m));
+            var loaded = AppSettings.LoadFrom(sysPath, warning: m => throw new Exception(m));
             Assert.Equal(customMask, loaded.RamCleanMask);
         }
         finally { try { Directory.Delete(root, true); } catch { } }
@@ -175,25 +166,24 @@ public class MemoryCleanerTests
     }
 
     [Fact]
-    public void RamAutoCleanSettings_PersistInUserUiSettings()
+    public void RamAutoCleanSettings_PersistInAppSettings()
     {
         string root = Path.Combine(Path.GetTempPath(), "merno-test-ram-auto-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
             string sysPath = Path.Combine(root, "settings.json");
-            string userPath = Path.Combine(root, "ui-settings.json");
 
-            var user = new AppSettings
+            var settings = new AppSettings
             {
                 RamAutoCleanEnabled = true,
                 RamAutoCleanIntervalMinutes = 15,
                 RamAutoCleanThresholdPercent = 90,
                 UiUpdatedUtc = new DateTime(2026, 12, 19, 12, 0, 0, DateTimeKind.Utc)
             };
-            user.SaveUserTo(userPath);
+            settings.SaveTo(sysPath);
 
-            var loaded = AppSettings.LoadMerged(sysPath, userPath, isPrivileged: false, warning: m => throw new Exception(m));
+            var loaded = AppSettings.LoadFrom(sysPath, warning: m => throw new Exception(m));
             Assert.True(loaded.RamAutoCleanEnabled);
             Assert.Equal(15, loaded.RamAutoCleanIntervalMinutes);
             Assert.Equal(90, loaded.RamAutoCleanThresholdPercent);
@@ -202,14 +192,13 @@ public class MemoryCleanerTests
     }
 
     [Fact]
-    public void RamLastCleanFields_PersistInAppSettingsAndUserUiSettings()
+    public void RamLastCleanFields_PersistInAppSettings()
     {
         string root = Path.Combine(Path.GetTempPath(), "merno-test-ram-last-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
         {
             string sysPath = Path.Combine(root, "settings.json");
-            string userPath = Path.Combine(root, "ui-settings.json");
             var cleanUtc = new DateTime(2026, 12, 19, 11, 25, 0, DateTimeKind.Utc);
             long freedBytes = 512L * 1024 * 1024;
 
@@ -226,22 +215,6 @@ public class MemoryCleanerTests
             Assert.Equal(cleanUtc, loadedSys.RamLastCleanUtc);
             Assert.Equal(freedBytes, loadedSys.RamLastCleanFreedBytes);
             Assert.True(loadedSys.RamLastCleanAuto);
-
-            var newerCleanUtc = new DateTime(2026, 12, 19, 14, 10, 0, DateTimeKind.Utc);
-            long newerFreedBytes = 256L * 1024 * 1024;
-            var user = new AppSettings
-            {
-                RamLastCleanUtc = newerCleanUtc,
-                RamLastCleanFreedBytes = newerFreedBytes,
-                RamLastCleanAuto = false,
-                UiUpdatedUtc = new DateTime(2026, 12, 19, 14, 11, 0, DateTimeKind.Utc)
-            };
-            user.SaveUserTo(userPath);
-
-            var merged = AppSettings.LoadMerged(sysPath, userPath, isPrivileged: false, warning: m => throw new Exception(m));
-            Assert.Equal(newerCleanUtc, merged.RamLastCleanUtc);
-            Assert.Equal(newerFreedBytes, merged.RamLastCleanFreedBytes);
-            Assert.False(merged.RamLastCleanAuto);
         }
         finally { try { Directory.Delete(root, true); } catch { } }
     }

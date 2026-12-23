@@ -96,22 +96,6 @@
                                 </Border>
                             </StackPanel>
                         </Button>
-                        <Button x:Name="AdminBadge" Width="24" Height="24" Margin="6,0,0,0" Visibility="Collapsed" Cursor="Hand"
-                                FocusVisualStyle="{x:Null}" VerticalAlignment="Center"
-                                ToolTip="Merno работает от имени администратора. Нажмите, чтобы вернуться в обычный режим">
-                            <Button.Template>
-                                <ControlTemplate TargetType="Button">
-                                    <Border x:Name="abBg" CornerRadius="6" Background="Transparent">
-                                        <TextBlock Text="&#xE83D;" FontFamily="{StaticResource Icons}" FontSize="13"
-                                                   Foreground="{StaticResource Warn}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="abBg" Property="Background" Value="{StaticResource Panel}"/></Trigger>
-                                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Button.Template>
-                        </Button>
                         <Button x:Name="BtnBack" Width="24" Height="24" Margin="10,0,2,0" IsEnabled="False" Cursor="Hand"
                                 ToolTip="Назад (Alt+←)" FocusVisualStyle="{x:Null}" Content="&#xE72B;" Template="{StaticResource NavArrowTpl}"/>
                         <Button x:Name="BtnForward" Width="24" Height="24" IsEnabled="False" Cursor="Hand"
@@ -1185,10 +1169,10 @@
                                             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,-4">
                                                 <CheckBox x:Name="ChkRamAutoClean" Style="{StaticResource Check}" FontSize="12.5"
                                                           Content="Автоочистка" VerticalAlignment="Center" Margin="0,0,10,4"
-                                                          ToolTip="Автоматически освобождать память, занятую кэшем, пока Merno запущен с правами администратора. Области, способные вызвать замедление, не очищаются."/>
+                                                          ToolTip="Автоматически освобождать память, занятую кэшем, пока работает Merno. Области, способные вызвать замедление, не очищаются."/>
                                                 <Button x:Name="BtnRamAutoInterval" Content="Каждые 30 мин ▾" Style="{StaticResource Outline}"
                                                         Padding="9,3" FontSize="12" Margin="0,0,6,4" VerticalAlignment="Center"
-                                                        ToolTip="Как часто выполнять автоматическую очистку памяти (нужны права администратора)"/>
+                                                        ToolTip="Как часто выполнять автоматическую очистку памяти"/>
                                                 <Button x:Name="BtnRamAutoThreshold" Content="Порог ≥ 80% ▾" Style="{StaticResource Outline}"
                                                         Padding="9,3" FontSize="12" Margin="0,0,0,4" VerticalAlignment="Center"
                                                         ToolTip="Запускать, когда занято не меньше указанного процента памяти (повторно не чаще раза в 2 минуты)"/>
@@ -1309,15 +1293,6 @@
                                 <RadioButton x:Name="TaskMgrTabProcesses" Style="{StaticResource SubTab}" GroupName="taskMgrTab" Content="Процессы" Margin="0"
                                              ToolTip="Запущенные процессы, нагрузка на CPU и память, приоритет и управление"/>
                             </StackPanel>
-                        </DockPanel>
-                    </Border>
-                    <Border x:Name="TaskMgrAdminBanner" Visibility="Collapsed" Background="{StaticResource Panel}" BorderBrush="{StaticResource Warn}" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,8,0,0">
-                        <DockPanel VerticalAlignment="Center">
-                            <Button x:Name="BtnTaskMgrElevate" DockPanel.Dock="Right" Content="Войти в режим администратора" Style="{StaticResource Outline}" FontSize="12" Padding="10,5" Margin="12,0,0,0" VerticalAlignment="Center"
-                                    ToolTip="Перезапустить Merno с правами администратора для управления службами и процессами"/>
-                            <TextBlock DockPanel.Dock="Left" Text="&#xE7BA;" FontFamily="{StaticResource Icons}" FontSize="14" Foreground="{StaticResource Warn}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                            <TextBlock Style="{StaticResource SubText}" Foreground="{StaticResource Text}" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center"
-                                       Text="Просмотр служб и процессов работает без прав администратора. Чтобы менять службы и завершать защищённые процессы, войдите в режим администратора."/>
                         </DockPanel>
                     </Border>
                 </StackPanel>
@@ -2622,16 +2597,6 @@
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
-                                <Border Style="{StaticResource RowStatic}" BorderThickness="0">
-                                    <DockPanel>
-                                        <Button x:Name="BtnSettingsAdminToggle" DockPanel.Dock="Right" Content="Войти в режим администратора" Style="{StaticResource Outline}" VerticalAlignment="Center" Margin="20,0,0,0"/>
-                                        <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE83D;"/></Border>
-                                        <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Style="{StaticResource RowTitle}" Text="Режим администратора"/>
-                                            <TextBlock x:Name="SetAdminSub" Style="{StaticResource RowSub}" Text="Merno работает в обычном режиме."/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                </Border>
                             </StackPanel>
                         </Border>
 
@@ -2747,19 +2712,6 @@
 
             <!-- Строка состояния (над ней — полоска «Доступно обновление», MainWindow.Update.cs) -->
             <StackPanel Grid.Row="2">
-            <Border x:Name="AdminBanner" Visibility="Collapsed" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}"
-                    BorderThickness="0,1,0,0" Padding="24,7,24,7">
-                <DockPanel>
-                    <Button x:Name="AdminBannerClose" DockPanel.Dock="Right" Content="&#xE711;" FontFamily="{StaticResource Icons}" FontSize="11"
-                            Style="{StaticResource Ghost}" Padding="6,4" Margin="12,0,0,0" VerticalAlignment="Center" ToolTip="Скрыть"/>
-                    <DockPanel VerticalAlignment="Center">
-                        <TextBlock DockPanel.Dock="Left" Text="&#xE83D;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Warn}"
-                                   VerticalAlignment="Center" Margin="0,1,8,0"/>
-                        <TextBlock x:Name="AdminBannerText" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource Sub}"
-                                   TextWrapping="Wrap"/>
-                    </DockPanel>
-                </DockPanel>
-            </Border>
             <Border x:Name="UpdBanner" Visibility="Collapsed" Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}"
                     BorderThickness="0,1,0,0" Padding="24,7,24,7">
                 <DockPanel>

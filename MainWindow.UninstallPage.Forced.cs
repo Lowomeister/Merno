@@ -31,7 +31,7 @@ public partial class MainWindow
         string name = string.IsNullOrWhiteSpace(app.Name) ? "Программа" : app.Name;
 
         ForcedUninstallPlan? plan = null;
-        if (!await Busy($"Ищу файлы, службы и остатки «{name}»…", () => plan = Uninstall.BuildForcedUninstallPlan(app), adminRequired: false))
+        if (!await Busy($"Ищу файлы, службы и остатки «{name}»…", () => plan = Uninstall.BuildForcedUninstallPlan(app)))
             return;
 
         if (plan == null || !plan.HasItems)
@@ -52,31 +52,67 @@ public partial class MainWindow
         if (!Ask(confirmText, "Подтверждение удаления", MessageBoxImage.Warning, "Удалить выбранное", "Отмена"))
             return;
 
-        var cmd = BuildForcedUninstallCommand(plan, selected);
-        var job = new ElevatedJob
+        bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.ForcedUninstall);
+        if (needsRp)
         {
-            RestorePoint = RestorePointPolicy.ShouldCreate(RestorePointOperation.ForcedUninstall),
-            ForcedUninstall = cmd
-        };
+            var (proceed, _) = await EnsureRestorePointAdminAsync();
+            if (!proceed) return;
+        }
 
-        var jr = await RunElevatedJobAsync(job, $"Принудительно удаляю «{name}»…", returnOnPartialFailure: true);
-        if (jr == null) return;
+        var cmd = BuildForcedUninstallCommand(plan, selected);
+        ForcedUninstallResult? forced = null;
+        QueueStart("Принудительное удаление", new[] { name });
+        QueueSet(0, QState.Now);
+        bool ran;
+        try
+        {
+            ran = await Busy($"Принудительно удаляю «{name}»…", () =>
+            {
+                forced = Uninstall.ExecuteForcedUninstall(
+                    cmd,
+                    msg => Dispatcher.BeginInvoke(() =>
+                    {
+                        SetStatus(msg, detectError: false);
+                        QueueDetail(msg);
+                    }),
+                    foreignSid: _foreignAdminProfile);
+            });
+            if (ran && forced != null)
+            {
+                bool ok = forced.Errors.Count == 0 || forced.RemovedItems > 0 || forced.ScheduledForReboot > 0;
+                string? note = forced.Errors.Count > 0
+                    ? string.Join("; ", forced.Errors.Take(3))
+                    : (forced.RebootRequired ? Uninstall.RebootRequiredNotice : null);
+                QueueSet(0, ok ? QState.Done : QState.Fail, note);
+            }
+            else
+            {
+                QueueSet(0, QState.Fail, ran ? "Не удалось выполнить принудительное удаление" : "Отменено");
+            }
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        }
+        finally
+        {
+            QueueFinish();
+        }
+        if (!ran || forced == null) return;
 
         InvalidateProgramCaches();
+        string? errMsg = forced.Errors.Count > 0 ? string.Join("; ", forced.Errors.Take(5)) : null;
 
-        if (jr.Reboot || jr.PendingRebootDeletes > 0)
+        if (forced.RebootRequired || forced.ScheduledForReboot > 0)
         {
             string rebootMsg = Uninstall.RebootRequiredNotice;
-            if (jr.PendingRebootDeletes > 0)
-                rebootMsg += $"\nОтложено файлов на удаление после перезагрузки: {jr.PendingRebootDeletes}.";
-            if (!string.IsNullOrWhiteSpace(jr.Message))
-                rebootMsg += "\n\n" + jr.Message;
+            if (forced.ScheduledForReboot > 0)
+                rebootMsg += $"\nОтложено файлов на удаление после перезагрузки: {forced.ScheduledForReboot}.";
+            if (!string.IsNullOrWhiteSpace(errMsg))
+                rebootMsg += "\n\n" + errMsg;
             Warn(rebootMsg);
             SetStatus(Uninstall.RebootRequiredNotice);
         }
-        else if (!string.IsNullOrWhiteSpace(jr.Message))
+        else if (!string.IsNullOrWhiteSpace(errMsg))
         {
-            Warn("Принудительное удаление завершено с замечаниями:\n" + jr.Message);
+            Warn("Принудительное удаление завершено с замечаниями:\n" + errMsg);
         }
         else
         {

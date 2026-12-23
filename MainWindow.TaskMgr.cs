@@ -73,7 +73,6 @@ public partial class MainWindow
         _taskMgrInitialized = true;
 
         PageTaskMgr.SideHidden = true;
-        TaskMgrAdminBanner.Visibility = App.IsAdmin ? Visibility.Collapsed : Visibility.Visible;
 
         TaskMgrWorkbenchGrid.SizeChanged += (_, e) => ApplyTaskMgrWorkbenchLayout(e.NewSize.Width);
         PageTaskMgr.ModeChanged += _ => ApplyTaskMgrWorkbenchLayout(TaskMgrWorkbenchGrid.ActualWidth);
@@ -81,7 +80,6 @@ public partial class MainWindow
         TaskMgrSvcList.ItemTemplate = BuildTaskMgrSvcItemTemplate();
         TaskMgrProcList.ItemTemplate = BuildTaskMgrProcItemTemplate();
 
-        BtnTaskMgrElevate.Click += (_, _) => ElevateFromTaskMgr();
         BtnTaskMgrRollback.Click += (_, _) => ShowPageByName("PageRollback");
 
         // Вкладки: Службы / Процессы
@@ -150,7 +148,6 @@ public partial class MainWindow
             if (PageTaskMgr.IsVisible)
             {
                 ApplyTaskMgrWorkbenchLayout(TaskMgrWorkbenchGrid.ActualWidth);
-                TaskMgrAdminBanner.Visibility = App.IsAdmin ? Visibility.Collapsed : Visibility.Visible;
                 if (TaskMgrTabProcesses.IsChecked == true)
                 {
                     Fire(RefreshProcessesAsync, "Процессы");
@@ -169,18 +166,6 @@ public partial class MainWindow
         Closed += (_, _) => StopProcessTimer();
 
         SwitchTaskMgrTab(processes: false);
-    }
-
-    private void ElevateFromTaskMgr()
-    {
-        if (HasActiveTasks)
-        {
-            SetStatus("Сначала дождитесь завершения текущих задач");
-            return;
-        }
-        if (Ask("Перезапустить Merno с правами администратора?",
-                "Режим администратора", MessageBoxImage.Question, "Войти в режим администратора", "Отмена"))
-            Elevation.RestartAsAdmin();
     }
 
     /// <summary>Переключает рабочую зону «Процессы и службы» между 2 колонками и стеком при ширине меньше 860 px.</summary>
@@ -514,7 +499,7 @@ public partial class MainWindow
         SetTaskMgrHighlightButton(BtnTaskMgrSvcManual, svc.StartupType == ServiceStartupType.Manual);
         SetTaskMgrHighlightButton(BtnTaskMgrSvcDisable, svc.StartupType == ServiceStartupType.Disabled);
 
-        bool canAct = App.IsAdmin && svc.CanControl && !_busy;
+        bool canAct = svc.CanControl && !_busy;
         BtnTaskMgrSvcAuto.IsEnabled = canAct && !isAuto;
         BtnTaskMgrSvcManual.IsEnabled = canAct && svc.StartupType != ServiceStartupType.Manual;
         BtnTaskMgrSvcDisable.IsEnabled = canAct && svc.StartupType != ServiceStartupType.Disabled;
@@ -526,11 +511,6 @@ public partial class MainWindow
         if (!svc.CanControl)
         {
             TaskMgrSvcLockNote.Text = "Системная служба защищена от изменений, чтобы не нарушить работу Windows.";
-            TaskMgrSvcLockNote.Visibility = Visibility.Visible;
-        }
-        else if (!App.IsAdmin)
-        {
-            TaskMgrSvcLockNote.Text = "Для управления службами запустите Merno в режиме администратора.";
             TaskMgrSvcLockNote.Visibility = Visibility.Visible;
         }
         else
@@ -549,10 +529,9 @@ public partial class MainWindow
 
     private async Task ChangeSelectedServiceStartupAsync(ServiceStartupType target)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun("Изменение типа запуска службы", () => ChangeSelectedServiceStartupAsync(target), $"svc:startup:{target}"); return; }
+        if (_busy) { EnqueueOrRun("Изменение типа запуска службы", () => ChangeSelectedServiceStartupAsync(target), $"svc:startup:{target}"); return; }
         var svc = FindSelectedService();
         if (svc == null) return;
-        if (!App.IsAdmin) { SetStatus("Для изменения служб нужен режим администратора"); return; }
         if (!svc.CanControl) { Warn("Критическую системную службу нельзя изменять.", "Службы Windows"); return; }
 
         if (target == ServiceStartupType.Disabled && svc.Advice != ServiceAdviceKind.SafeToDisable)
@@ -584,10 +563,9 @@ public partial class MainWindow
 
     private async Task ControlSelectedServiceAsync(string action)
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun($"Служба: {action}", () => ControlSelectedServiceAsync(action), $"svc:ctrl:{action}"); return; }
+        if (_busy) { EnqueueOrRun($"Служба: {action}", () => ControlSelectedServiceAsync(action), $"svc:ctrl:{action}"); return; }
         var svc = FindSelectedService();
         if (svc == null) return;
-        if (!App.IsAdmin) { SetStatus("Для управления службами нужен режим администратора"); return; }
         if (!svc.CanControl) { Warn("Критическую системную службу нельзя останавливать.", "Службы Windows"); return; }
 
         string verb = action switch
@@ -628,12 +606,7 @@ public partial class MainWindow
 
     private async Task DisableSafeJunkServicesAsync()
     {
-        if (_busy || _externalJobActive) { EnqueueOrRun("Отключение лишних служб", DisableSafeJunkServicesAsync, "svc:disable-junk"); return; }
-        if (!App.IsAdmin)
-        {
-            ElevateFromTaskMgr();
-            return;
-        }
+        if (_busy) { EnqueueOrRun("Отключение лишних служб", DisableSafeJunkServicesAsync, "svc:disable-junk"); return; }
 
         var targets = _svcAll.Where(IsActiveSafeJunk)
             .OrderBy(s => s.DisplayName, StringComparer.CurrentCultureIgnoreCase)
@@ -893,8 +866,7 @@ public partial class MainWindow
 
         BtnTaskMgrProcSuspend.Content = proc.IsSuspended ? "Возобновить" : "Приостановить";
 
-        bool needsAdmin = !App.IsAdmin && proc.IsElevated;
-        bool canControl = !proc.IsProtected && !needsAdmin && !_busy;
+        bool canControl = !proc.IsProtected && !_busy;
 
         BtnTaskMgrProcKill.IsEnabled = canControl;
         BtnTaskMgrProcKillTree.IsEnabled = canControl;
@@ -918,11 +890,6 @@ public partial class MainWindow
         if (proc.IsProtected)
         {
             TaskMgrProcLockNote.Text = "Системный или защищённый процесс — действия заблокированы, чтобы не нарушить работу Windows.";
-            TaskMgrProcLockNote.Visibility = Visibility.Visible;
-        }
-        else if (needsAdmin)
-        {
-            TaskMgrProcLockNote.Text = "Процесс запущен от имени администратора. Для управления перезапустите Merno в режиме администратора.";
             TaskMgrProcLockNote.Visibility = Visibility.Visible;
         }
         else

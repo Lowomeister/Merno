@@ -857,27 +857,12 @@ public partial class MainWindow
         if (validId == null) { Warn("Некорректный идентификатор обновления."); return; }
 
         string title = string.IsNullOrWhiteSpace(update.Title) ? "обновление" : update.Title;
-        if (!App.IsAdmin)
+        SetStatus(hidden ? $"Скрываю {title}…" : $"Возвращаю {title}…", detectError: false);
+        var (ok, err) = await Task.Run(() => WinUpdate.SetUpdateHidden(validId, hidden));
+        if (!ok)
         {
-            var jr = await RunElevatedJobAsync(
-                new ElevatedJob { SetWinUpdateHidden = new WinUpdateHiddenCommand { UpdateId = validId, Hidden = hidden } },
-                hidden ? "Скрываю обновление Windows с правами администратора…" : "Возвращаю обновление Windows с правами администратора…");
-            if (jr == null) return;
-            if (!jr.Ok)
-            {
-                Warn(!string.IsNullOrEmpty(jr.Message) ? jr.Message : (hidden ? "Не удалось скрыть обновление." : "Не удалось вернуть обновление в список."));
-                return;
-            }
-        }
-        else
-        {
-            SetStatus(hidden ? $"Скрываю {title}…" : $"Возвращаю {title}…", detectError: false);
-            var (ok, err) = await Task.Run(() => WinUpdate.SetUpdateHidden(validId, hidden));
-            if (!ok)
-            {
-                Warn(err ?? (hidden ? "Не удалось скрыть обновление." : "Не удалось вернуть обновление в список."));
-                return;
-            }
+            Warn(err ?? (hidden ? "Не удалось скрыть обновление." : "Не удалось вернуть обновление в список."));
+            return;
         }
 
         SetStatus(hidden
@@ -901,24 +886,10 @@ public partial class MainWindow
         bool ok;
         bool reboot;
         string? err;
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(
-                new ElevatedJob { UninstallKb = validKb },
-                $"Удаляю обновление {validKb} с правами администратора…");
-            if (jr == null) return;
-            ok = jr.Ok;
-            reboot = jr.Reboot;
-            err = jr.Message;
-        }
-        else
-        {
-            _winInstalling = true;
-            UpdateAdminLoginEnabled();
-            SetStatus($"Удаляю обновление {validKb}…", detectError: false);
-            try { (ok, reboot, err) = await Task.Run(() => WinUpdate.UninstallKb(validKb)); }
-            finally { _winInstalling = false; UpdateAdminLoginEnabled(); }
-        }
+        _winInstalling = true;
+        SetStatus($"Удаляю обновление {validKb}…", detectError: false);
+        try { (ok, reboot, err) = await Task.Run(() => WinUpdate.UninstallKb(validKb)); }
+        finally { _winInstalling = false; }
 
         if (!ok)
         {
@@ -950,27 +921,7 @@ public partial class MainWindow
                  "ход установки будет виден здесь. Перезагружать компьютер до конца установки не нужно.",
                  "Обновления Windows", MessageBoxImage.Question, "Установить обновления")) return;
 
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(new ElevatedJob { WindowsUpdates = true, WindowsUpdateIds = only?.ToList() }, "Устанавливаю обновления Windows с правами администратора…");
-            if (jr == null) return;
-            if (!jr.Ok || !string.IsNullOrEmpty(jr.Message))
-            {
-                Warn(!string.IsNullOrEmpty(jr.Message) ? jr.Message : "Не удалось установить обновления Windows. Попробуйте позже.");
-                if (jr.Reboot) AskReboot();
-            }
-            else
-            {
-                Info($"Установлено обновлений: {jr.Installed}." + (jr.Reboot ? "\n\nПерезагрузите компьютер." : ""));
-                if (jr.Reboot) AskReboot();
-            }
-            _winBuilt = false;
-            await BuildWinTabAsync();
-            return;
-        }
-
         _winInstalling = true; Cleaner.UpdatesInstalling = true;
-        UpdateAdminLoginEnabled();
         btn.IsEnabled = false;
         UpdateDrvSel();
         _winBuilt = false;
@@ -1030,7 +981,6 @@ public partial class MainWindow
     private async Task FinishWinInstallAsync((int Installed, bool Reboot, string? Error) r, int count)
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
-        UpdateAdminLoginEnabled();
         UpdateDrvSel();
         string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не удалось установить обновления Windows. Попробуйте позже." : null);
         QueueSingleDone(_qWinGen, err == null, err);
@@ -1070,25 +1020,6 @@ public partial class MainWindow
                  (needsRp ? "\n\n" + RestorePointPolicy.ConfirmNotice : ""),
                  "Обновления драйверов", MessageBoxImage.Question, "Установить драйверы")) return;
 
-        if (!App.IsAdmin)
-        {
-            var jr = await RunElevatedJobAsync(new ElevatedJob { InstallDrivers = ids, RestorePoint = needsRp }, "Устанавливаю драйверы с правами администратора…");
-            if (jr == null) return;
-            if (!jr.Ok || !string.IsNullOrEmpty(jr.Message))
-            {
-                Warn(!string.IsNullOrEmpty(jr.Message) ? jr.Message : "Не удалось установить драйверы. Проверьте интернет и попробуйте позже.");
-                if (jr.Reboot) AskReboot();
-            }
-            else
-            {
-                Info($"Установлено драйверов: {jr.Installed}." + (jr.Reboot ? "\n\nПерезагрузите компьютер." : ""));
-                if (jr.Reboot) AskReboot();
-            }
-            _winBuilt = false;
-            await BuildWinTabAsync();
-            return;
-        }
-
         if (needsRp)
         {
             var (proceed, _) = await EnsureRestorePointAdminAsync();
@@ -1096,7 +1027,6 @@ public partial class MainWindow
         }
 
         _winInstalling = true; Cleaner.UpdatesInstalling = true;
-        UpdateAdminLoginEnabled();
         UpdateDrvSel();
         _winBuilt = false;
         NoteWin($"Устанавливаю драйверы ({ids.Count})…");
@@ -1113,7 +1043,6 @@ public partial class MainWindow
     private async Task FinishDriverInstallAsync((int Installed, bool Reboot, string? Error) r, int count)
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
-        UpdateAdminLoginEnabled();
         string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не удалось установить драйверы. Проверьте интернет и попробуйте позже." : null);
         QueueSingleDone(_qDrvGen, err == null, err);
         UpdateDrvSel();
