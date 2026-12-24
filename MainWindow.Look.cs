@@ -86,14 +86,12 @@ public partial class MainWindow
     private long _appSnowLastTs;
     private int _appSnowBurstSeed;
     private SnowBurstOverlay? _snowBurstOverlay;
-    private readonly List<(System.Windows.Shapes.Ellipse Flake, TranslateTransform Tx, double XRatio, double Y, double SpeedY, double DriftPhase, double DriftAmp)> _appSnow = new();
     private bool _appSnowClickHooked;
 
     private void InitAppSnow()
     {
         if (AppSnowLayer == null) return;
         StopAppSnowRendering();
-        _appSnow.Clear();
         _snowBurstOverlay = null;
         AppSnowLayer.Children.Clear();
 
@@ -107,30 +105,14 @@ public partial class MainWindow
 
         if (!ActiveTheme.IsNewYear)
         {
+            TeardownWinterDressing();
             AppSnowLayer.Visibility = Visibility.Collapsed;
             return;
         }
 
         AppSnowLayer.Visibility = Visibility.Visible;
 
-        for (int i = 0; i < 24; i++)
-        {
-            double sz = 2.2 + (i % 4) * 0.7;
-            var tx = new TranslateTransform(0, -10);
-            var el = new System.Windows.Shapes.Ellipse
-            {
-                Width = sz,
-                Height = sz,
-                Fill = SnowFadeBrushes[6],
-                Opacity = 0.28 + (i % 5) * 0.08,
-                RenderTransform = tx
-            };
-            double xRatio = ((i * 73 + 19) % 100) / 100.0;
-            double y = (i * 47) % 700;
-            double speedY = 28.0 + (i % 5) * 9.0;
-            AppSnowLayer.Children.Add(el);
-            _appSnow.Add((el, tx, xRatio, y, speedY, i * 0.9, 8.0 + (i % 3) * 5.0));
-        }
+        InitWinterDressing();
 
         _snowBurstOverlay = new SnowBurstOverlay();
         AppSnowLayer.Children.Add(_snowBurstOverlay);
@@ -148,6 +130,7 @@ public partial class MainWindow
     {
         _appSnowTimer?.Stop();
         _appSnowTimer = null;
+        _winterSnow?.SaveDriftIfDirty();
     }
 
     private void OnAppSnowTick(object? sender, EventArgs e)
@@ -161,23 +144,14 @@ public partial class MainWindow
 
         double w = AppSnowLayer.ActualWidth;
         double h = AppSnowLayer.ActualHeight;
-        for (int i = 0; i < _appSnow.Count; i++)
-        {
-            var f = _appSnow[i];
-            f.Y += f.SpeedY * dt;
-            f.DriftPhase += dt * 1.4;
-            if (f.Y > h + 6) f.Y = -6;
-            f.Tx.X = f.XRatio * w + Math.Sin(f.DriftPhase) * f.DriftAmp;
-            f.Tx.Y = f.Y;
-            _appSnow[i] = f;
-        }
+        StepWinterDressing(dt, w, h);
 
         _snowBurstOverlay?.Step(dt);
     }
 
     private void OnWindowMouseDownSnowBurst(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (!ActiveTheme.IsNewYear || _easterPlaying || _snowBurstOverlay == null || AppSnowLayer == null || AppSnowLayer.Visibility != Visibility.Visible) return;
+        if (!ActiveTheme.IsNewYear || _easterPlaying || _winterSnow is { Holding: true } || _snowBurstOverlay == null || AppSnowLayer == null || AppSnowLayer.Visibility != Visibility.Visible) return;
 
         Point origin = e.GetPosition(AppSnowLayer);
         if (origin.X < 0 || origin.Y < 0 || origin.X > AppSnowLayer.ActualWidth || origin.Y > AppSnowLayer.ActualHeight) return;
