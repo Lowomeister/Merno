@@ -27,7 +27,11 @@
     <SolidColorBrush x:Key="Text" Color="{StaticResource TextColor}"/>
     <SolidColorBrush x:Key="Sub" Color="{StaticResource SubColor}"/>
     <SolidColorBrush x:Key="Accent" Color="{StaticResource AccentColor}"/>
-    <SolidColorBrush x:Key="AccentGrad" Color="{StaticResource AccentColor}"/>
+    <LinearGradientBrush x:Key="AccentGrad" StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="{StaticResource AccentColor}" Offset="0"/>
+        <GradientStop Color="{StaticResource AccentDeepColor}" Offset="1"/>
+    </LinearGradientBrush>
+    <x:Null x:Key="PrimaryGlow"/>
     <SolidColorBrush x:Key="AccentSoft" Color="#1C5CB8A7"/>
     <!-- Заливка прогресса: глубокий → акцент → светлый край; перекрашивается темой -->
     <LinearGradientBrush x:Key="ProgressFill" StartPoint="0,0" EndPoint="1,0">
@@ -465,8 +469,9 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
-                    <Border x:Name="b" Background="{StaticResource Accent}" BorderBrush="#33FFFFFF" BorderThickness="1"
-                            CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
+                    <Border x:Name="b" Background="{DynamicResource AccentGrad}" BorderBrush="#33FFFFFF" BorderThickness="1"
+                            CornerRadius="6" Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True"
+                            Effect="{DynamicResource PrimaryGlow}">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>

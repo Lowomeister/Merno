@@ -56,6 +56,8 @@ public class AppSettings
     public string Theme { get; set; } = "teal";
     /// <summary>Значок в окне, на панели задач и в трее: "smooth" (базовый, он же у exe и ярлыка) или "pixel".</summary>
     public string Logo { get; set; } = "smooth";
+    /// <summary>Интенсивность снегопада в новогодней теме: 0 — Нет, 1 — Слабый, 2 — Снегопад, 3 — Метель.</summary>
+    public int SnowLevel { get; set; } = 2;
     /// <summary>Пользователь нажал «Понятно» под итогами проверки — советы скрыты до следующей проверки.</summary>
     public bool CheckDismissed { get; set; }
     public List<string> StartupAdviceIgnored { get; set; } = new();
@@ -125,6 +127,7 @@ public class AppSettings
         public List<QuickCustom> QuickCustom { get; set; } = new();
         public string Theme { get; set; } = "teal";
         public string Logo { get; set; } = "smooth";
+        public int SnowLevel { get; set; } = 2;
         public bool CheckDismissed { get; set; }
         public List<string> StartupAdviceIgnored { get; set; } = new();
         public Dictionary<string, string> KeptDriverVersions { get; set; } = new();
@@ -165,6 +168,7 @@ public class AppSettings
             target.QuickCustom = QuickCustom ?? new();
             target.Theme = string.IsNullOrWhiteSpace(Theme) ? "teal" : Theme;
             target.Logo = string.IsNullOrWhiteSpace(Logo) ? "smooth" : Logo;
+            target.SnowLevel = Math.Clamp(SnowLevel, 0, 3);
             target.CheckDismissed = CheckDismissed;
             target.StartupAdviceIgnored = StartupAdviceIgnored ?? new();
             target.KeptDriverVersions = KeptDriverVersions ?? new();

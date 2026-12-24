@@ -796,6 +796,88 @@ public partial class MainWindow
         }
         LookRestart.Visibility = chosen != ActiveTheme.Id ? Visibility.Visible : Visibility.Collapsed;
         BuildIconChoice();
+        BuildWinterLookSection();
+    }
+
+    private StackPanel? _winterLookPanel;
+    private static readonly string[] SnowLevelLabels = { "Нет", "Слабый", "Снегопад", "Метель" };
+
+    private void BuildWinterLookSection()
+    {
+        if (SetPanelLook == null) return;
+        if (!ActiveTheme.IsNewYear)
+        {
+            if (_winterLookPanel != null)
+                _winterLookPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (_winterLookPanel == null)
+        {
+            _winterLookPanel = new StackPanel { Margin = new Thickness(0, 18, 0, 0) };
+            int idx = SetPanelLook.Children.IndexOf(LookRestart);
+            if (idx >= 0) SetPanelLook.Children.Insert(idx, _winterLookPanel);
+            else SetPanelLook.Children.Add(_winterLookPanel);
+        }
+
+        _winterLookPanel.Visibility = Visibility.Visible;
+        _winterLookPanel.Children.Clear();
+
+        _winterLookPanel.Children.Add(new TextBlock
+        {
+            Text = "СНЕГОПАД",
+            Style = (Style)FindResource("RailSecTitle"),
+            Margin = new Thickness(2, 0, 0, 8)
+        });
+
+        int activeLevel = Math.Clamp(_settingsLoaded ? _settings.SnowLevel : AppSettings.Load().SnowLevel, 0, 3);
+        var row = new WrapPanel { Orientation = Orientation.Horizontal };
+
+        for (int i = 0; i < SnowLevelLabels.Length; i++)
+        {
+            int lvl = i;
+            bool isActive = lvl == activeLevel;
+            var btn = new Button
+            {
+                Content = SnowLevelLabels[lvl],
+                Style = (Style)FindResource("Ghost"),
+                MinWidth = 84,
+                Padding = new Thickness(14, 7, 14, 7),
+                Margin = new Thickness(0, 0, 8, 8),
+                BorderBrush = isActive ? B("Accent") : B("Line"),
+                BorderThickness = new Thickness(1),
+                Background = isActive ? B("AccentSoft") : B("Panel"),
+                Foreground = isActive ? B("Accent") : B("Text"),
+                FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal
+            };
+            btn.Click += (_, _) =>
+            {
+                _settings.SnowLevel = lvl;
+                _settings.Save();
+                SetWinterSnowLevel(lvl);
+                BuildWinterLookSection();
+                SetStatus($"Снегопад: {SnowLevelLabels[lvl].ToLowerInvariant()}");
+            };
+            row.Children.Add(btn);
+        }
+
+        var clearBtn = new Button
+        {
+            Content = "Очистить сугроб",
+            Style = (Style)FindResource("Ghost"),
+            Padding = new Thickness(14, 7, 14, 7),
+            Margin = new Thickness(8, 0, 0, 8),
+            BorderBrush = B("Line"),
+            BorderThickness = new Thickness(1)
+        };
+        clearBtn.Click += (_, _) =>
+        {
+            ClearWinterDrift();
+            SetStatus("Сугроб очищен");
+        };
+        row.Children.Add(clearBtn);
+
+        _winterLookPanel.Children.Add(row);
     }
 
     private void ChooseTheme(string id)

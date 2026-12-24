@@ -178,6 +178,8 @@ public partial class MainWindow : Window
         InitMenu();   // MainWindow.Menu.cs
         InitGlobalSearch();   // «Поиск» по всей программе — MainWindow.SearchPage.cs
         InitInstallProgress();   // ход установки: карточка в «Программах» и строка внизу — MainWindow.InstallProgress.cs
+        InitStatusLogPopup();    // журнал уведомлений по клику на строку состояния — MainWindow.StatusLog.cs
+        InitSmoothScroll();      // плавная прокрутка — MainWindow.SmoothScroll.cs
         BtnRuntimeAll.Click += (_, _) => Fire(InstallRuntimeAllAsync, "Компоненты");
         PreviewKeyDown += (_, e) =>
         {
@@ -722,6 +724,7 @@ public partial class MainWindow : Window
         var line = FirstSentence(text);
         if (string.IsNullOrWhiteSpace(line)) { ShowIdle(); return; }
         if (detectError && IsErrorText(line)) { SetError(line); return; }
+        RecordStatusEntry(line, false);
         _statusTimer?.Stop();
         Status.Text = line;
         Status.Foreground = B("Sub");
@@ -737,6 +740,7 @@ public partial class MainWindow : Window
     private void SetError(string text)
     {
         _error = FirstSentence(text);
+        RecordStatusEntry(_error, true);
         if (!_busy) ShowIdle();
     }
 

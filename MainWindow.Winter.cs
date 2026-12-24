@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using Merno.Core;
 
 namespace Merno;
 
@@ -53,9 +54,24 @@ public partial class MainWindow
 
         _winterSnow = new WinterSnowOverlay(WinterDriftPath);
         _winterSnow.LoadDrift();
+        _winterSnow.SetLevel(_settingsLoaded ? _settings.SnowLevel : AppSettings.Load().SnowLevel);
         AppSnowLayer.Children.Add(_winterSnow);
 
         MountWinterControls();
+    }
+
+    internal void SetWinterSnowLevel(int level)
+    {
+        _winterSnow?.SetLevel(Math.Clamp(level, 0, 3));
+    }
+
+    internal void ClearWinterDrift()
+    {
+        if (_winterSnow == null) return;
+        _winterSnow.ClearDrift();
+        if (_winterSnow.Holding) SetWinterShovel(false);
+        if (_winterShovelBtn != null) _winterShovelBtn.Visibility = Visibility.Collapsed;
+        _winterLastShowSpade = false;
     }
 
     private void MountWinterControls()
@@ -233,8 +249,8 @@ public partial class MainWindow
         private const double Cell = 4.0;
         private const int Full = 8;
         private const double Unit = Cell / Full;
-        private const int TargetFlakes = 135;
-        private const double BaseWind = 22.0;
+        private static readonly int[] FlakeCounts = { 0, 70, 160, 360 };
+        private static readonly double[] WindSpeeds = { 0.0, 14.0, 22.0, 70.0 };
         private const int GrainLimit = 4500;
         private const double Gravity = 1400.0;
         private const int Repose = Full / 2;
@@ -294,9 +310,11 @@ public partial class MainWindow
         }
 
         private readonly string _savePath;
-        private readonly List<Flake> _flakes = new(TargetFlakes + 16);
+        private readonly List<Flake> _flakes = new(360 + 16);
         private readonly List<Grain> _grains = new(256);
         private readonly List<Point> _sparkles = new(32);
+
+        public int Level { get; private set; } = 2;
 
         private int[] _hu = Array.Empty<int>();
         private int[] _kept = Array.Empty<int>();
@@ -364,6 +382,32 @@ public partial class MainWindow
             _hasLastPt = false;
             _svx = 0;
             _svy = 0;
+        }
+
+        public void SetLevel(int level)
+        {
+            Level = Math.Clamp(level, 0, 3);
+            _windAt = 0;
+            if (Level == 0) _windTo = 0;
+            InvalidateVisual();
+        }
+
+        public void ClearDrift()
+        {
+            if (_hu.Length > 0) Array.Clear(_hu, 0, _hu.Length);
+            _kept = Array.Empty<int>();
+            _grains.Clear();
+            _sparkles.Clear();
+            _fillGeom = _glowGeom = _rimGeom = null;
+            _maxH = 0;
+            _changed = false;
+            _dirtySave = false;
+            try
+            {
+                if (File.Exists(_savePath)) File.Delete(_savePath);
+            }
+            catch { /* ignore IO errors */ }
+            InvalidateVisual();
         }
 
         public void LoadDrift()
@@ -798,17 +842,20 @@ public partial class MainWindow
             ShakeStep(winX, winY, winW, winH, dt, _aliveTime > 0.5);
 
             // Variable gentle wind
+            int targetFlakes = FlakeCounts[Level];
+            double baseWind = WindSpeeds[Level];
             if (_t >= _windAt)
             {
                 _windAt = _t + Rnd(2.5, 6.0);
-                _windTo = Rnd(-BaseWind, BaseWind * 1.4);
+                _windTo = baseWind <= 0 ? 0.0 : Rnd(-baseWind, baseWind * 1.4);
             }
             _wind += (_windTo - _wind) * Math.Min(1.0, dt * 0.8);
 
-            // Spawn falling flakes smoothly
-            if (_flakes.Count < TargetFlakes)
+            // Spawn or smoothly trim falling flakes
+            if (Level > 0 && _flakes.Count < targetFlakes)
             {
-                int add = Math.Min(TargetFlakes - _flakes.Count, Math.Max(1, (int)Math.Ceiling(dt * 120.0)));
+                int spawnRate = Level >= 3 ? 280 : 120;
+                int add = Math.Min(targetFlakes - _flakes.Count, Math.Max(1, (int)Math.Ceiling(dt * spawnRate)));
                 for (int i = 0; i < add; i++)
                 {
                     double r = Rnd(1.0, 2.7);
@@ -824,6 +871,11 @@ public partial class MainWindow
                         Vy = 0,
                     });
                 }
+            }
+            else if (_flakes.Count > targetFlakes)
+            {
+                int remove = Math.Min(_flakes.Count - targetFlakes, Math.Max(1, (int)Math.Ceiling(dt * 180.0)));
+                _flakes.RemoveRange(_flakes.Count - remove, remove);
             }
 
             // Advance flakes & deposit onto drift

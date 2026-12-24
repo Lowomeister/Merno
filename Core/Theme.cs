@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 
 namespace Merno.Core;
@@ -81,6 +82,8 @@ public sealed class Theme
     public double AccentLight { get; init; }
     /// <summary>Exact palette override mapped from Themes/Dark.xaml; null keeps HSL recoloring.</summary>
     public ThemePalette? Palette { get; init; }
+    /// <summary>Adds a soft accent glow effect on Primary buttons.</summary>
+    public bool GlowAccent { get; init; }
 
     public bool IsBase => Id == "teal";
     public bool IsNewYear => Id == "newyear";
@@ -122,6 +125,7 @@ public sealed class Theme
         {
             Id = "ocean", Name = "Синяя ночь", Hint = "Ночной фон и неоново-голубой акцент",
             NeutralHue = 215, NeutralSat = 1.25, AccentHue = 210, AccentSat = 1.1, AccentLight = 0.03,
+            GlowAccent = true,
             Palette = new(
                 Side: Rgb(0x0B0B10), Bg: Rgb(0x121218), Panel: Rgb(0x17171F), Hover: Rgb(0x20202A),
                 Surface2: Rgb(0x1B1B24), Line: Rgb(0x313140), Text: Rgb(0xECEBF5), Sub: Rgb(0xC6C4D6),
@@ -142,6 +146,7 @@ public sealed class Theme
         {
             Id = "plasma", Name = "Плазма", Hint = "Глубокий тёмный фон, яркий фиолетовый акцент",
             NeutralHue = 258, NeutralSat = 1.1, AccentHue = 262, AccentSat = 0.95, AccentLight = 0.11,
+            GlowAccent = true,
             Palette = new(
                 Side: Rgb(0x0C0A16), Bg: Rgb(0x13101F), Panel: Rgb(0x181427), Hover: Rgb(0x211C34),
                 Surface2: Rgb(0x1C182D), Line: Rgb(0x332B4D), Text: Rgb(0xECE8FF), Sub: Rgb(0xC9C2E6),
@@ -152,6 +157,7 @@ public sealed class Theme
         {
             Id = "sakura", Name = "Сакура", Hint = "Тёплый винно-тёмный фон и нежно-розовый акцент",
             NeutralHue = 335, NeutralSat = 0.9, AccentHue = 340, AccentSat = 1.0, AccentLight = 0.06,
+            GlowAccent = true,
             Palette = new(
                 Side: Rgb(0x191113), Bg: Rgb(0x221A1D), Panel: Rgb(0x272023), Hover: Rgb(0x322A2D),
                 Surface2: Rgb(0x2B2326), Line: Rgb(0x46393E), Text: Rgb(0xF0DEE5), Sub: Rgb(0xD6C2C8),
@@ -159,7 +165,7 @@ public sealed class Theme
                 OnAccent: Rgb(0x5E0029), ProgressTrack: Rgb(0x322A2D)),
         },
         new() { Id = "peach", Name = "Персик", Hint = "Глубокий чёрный фон, мягкий персиковый акцент", NeutralSat = 0, NeutralDark = 0.58, AccentHue = 22, AccentSat = 1.40, AccentLight = 0.13 },
-        new() { Id = "newyear", Name = "Новогодняя", Hint = "Морозная ночь, ледяной акцент и сугробы", NeutralHue = 214, NeutralSat = 2.30, NeutralDark = 0.88, AccentHue = 206, AccentSat = 1.45, AccentLight = 0.22 },
+        new() { Id = "newyear", Name = "Новогодняя", Hint = "Морозная ночь, ледяной акцент и сугробы", NeutralHue = 214, NeutralSat = 2.30, NeutralDark = 0.88, AccentHue = 206, AccentSat = 1.45, AccentLight = 0.22, GlowAccent = true },
     };
 
     public static Theme Get(string id) => All.FirstOrDefault(t => t.Id == id) ?? All[0];
@@ -216,6 +222,34 @@ public sealed class Theme
             if (st == null) return false;
             using var rd = new StreamReader(st);
             var dict = (ResourceDictionary)XamlReader.Parse(t.MapXaml(rd.ReadToEnd()));
+            if (dict["AccentColor"] is Color accentColor)
+            {
+                var accentDeepColor = dict["AccentDeepColor"] is Color c ? c : accentColor;
+                var grad = new LinearGradientBrush(accentColor, accentDeepColor, new Point(0, 0), new Point(0, 1));
+                grad.Freeze();
+                dict["AccentGrad"] = grad;
+
+                if (t.GlowAccent)
+                {
+                    var glow = new DropShadowEffect
+                    {
+                        Color = accentColor,
+                        BlurRadius = 14,
+                        ShadowDepth = 0,
+                        Opacity = 0.38
+                    };
+                    glow.Freeze();
+                    dict["PrimaryGlow"] = glow;
+                }
+                else
+                {
+                    dict["PrimaryGlow"] = null;
+                }
+            }
+            else
+            {
+                dict["PrimaryGlow"] = null;
+            }
             var merged = app.Resources.MergedDictionaries;
             if (merged.Count > 0) merged[0] = dict; else merged.Add(dict);
             return true;
