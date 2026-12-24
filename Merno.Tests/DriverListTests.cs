@@ -58,12 +58,22 @@ public class DriverListTests
         Assert.DoesNotContain(rtx50Expert, d => d.Version == "566.36");
         Assert.DoesNotContain(rtx50Expert, d => d.Version == "581.94");
 
-        var amdBasic = Drivers.AmdGameDrivers("AMD Radeon RX 7800 XT", expert: false);
-        Assert.Contains(amdBasic, d => d.Version == "26.8.1");
+        var embedded = Drivers.LoadEmbeddedCatalog();
+        Assert.NotNull(embedded);
+
+        var amdBasic = Drivers.AmdGameDrivers(embedded!, "AMD Radeon RX 7800 XT", expert: false);
+        Assert.Contains(amdBasic, d => d.Version == "26.12.1");
         Assert.DoesNotContain(amdBasic, d => d.Version == "26.3.1");
 
-        var amdExpert = Drivers.AmdGameDrivers("AMD Radeon RX 7800 XT", expert: true);
+        var amdExpert = Drivers.AmdGameDrivers(embedded!, "AMD Radeon RX 7800 XT", expert: true);
         Assert.Contains(amdExpert, d => d.Version == "26.3.1");
+
+        var polarisBasic = Drivers.AmdGameDrivers(embedded!, "AMD Radeon RX 480", expert: false);
+        Assert.Contains(polarisBasic, d => d.Version == "26.11.2");
+        Assert.DoesNotContain(polarisBasic, d => d.Version == "26.5.2");
+
+        var polarisExpert = Drivers.AmdGameDrivers(embedded!, "AMD Radeon RX 480", expert: true);
+        Assert.Contains(polarisExpert, d => d.Version == "26.5.2");
     }
 
     [Theory]

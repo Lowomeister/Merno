@@ -1141,7 +1141,7 @@ public static class Drivers
             new("595.59", null, "По сведениям каталога Merno, эта версия могла быть отозвана из-за ошибок. Попробуйте другую версию из списка ниже."),
         };
         public List<GamingPick> NvGaming = new();
-        public HashSet<string> AmdGood = new(StringComparer.OrdinalIgnoreCase) { "26.8.1", "26.3.1", "25.12.1" };
+        public HashSet<string> AmdGood = new(StringComparer.OrdinalIgnoreCase) { "26.12.1", "26.11.2", "26.9.2", "26.6.1", "26.3.1", "25.12.1" };
         public List<BadDriver> AmdBad = new();
         public List<GamingPick> AmdGaming = new();
     }
@@ -1206,18 +1206,22 @@ public static class Drivers
     {
         var cached = LoadNewestCache("drivers-catalog.json", ParseCatalog, Log.DataDir);
         if (cached != null) return cached;
+        return LoadEmbeddedCatalog() ?? new DriverCatalogData();
+    }
+
+    internal static DriverCatalogData? LoadEmbeddedCatalog()
+    {
         try
         {
             using var st = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("drivers.json");
             if (st != null)
             {
                 using var sr = new StreamReader(st);
-                var embedded = ParseCatalog(sr.ReadToEnd());
-                if (embedded != null) return embedded;
+                return ParseCatalog(sr.ReadToEnd());
             }
         }
         catch { }
-        return new DriverCatalogData();
+        return null;
     }
 
     internal static DriverCatalogData? ParseCatalog(string json)
@@ -1547,12 +1551,15 @@ public static class Drivers
     }
 
     /// <summary>Проверенные игровые драйверы AMD Adrenalin из каталога для этой видеокарты.</summary>
-    public static List<GameDriver> AmdGameDrivers(string gpu, bool expert = false)
+    public static List<GameDriver> AmdGameDrivers(string gpu, bool expert = false) =>
+        AmdGameDrivers(Catalog, gpu, expert);
+
+    internal static List<GameDriver> AmdGameDrivers(DriverCatalogData catalog, string gpu, bool expert = false)
     {
         var res = new List<GameDriver>();
         gpu ??= "";
         if (!gpu.Contains("AMD", StringComparison.OrdinalIgnoreCase) && !gpu.Contains("Radeon", StringComparison.OrdinalIgnoreCase)) return res;
-        foreach (var pick in Catalog.AmdGaming)
+        foreach (var pick in catalog.AmdGaming)
         {
             if (pick.ExpertOnly && !expert) continue;
             if (!GpuMatches(gpu, pick.Gpus)) continue;
