@@ -53,17 +53,20 @@
   },
   "amd": {
     "good": [
-      "26.8.1",
+      "26.12.1",
+      "26.11.2",
+      "26.9.2",
+      "26.6.1",
       "26.3.1",
       "25.12.1"
     ],
     "bad": [],
     "gaming": [
       {
-        "version": "26.8.1",
+        "version": "26.12.1",
         "gpus": "RX\\s*(6\\d\\d\\d|7\\d\\d\\d|9\\d\\d\\d)",
-        "title": "Рекомендуемая Merno версия (Adrenalin)",
-        "text": "В подборке Merno: по отзывам игроков, реже встречаются зависания драйвера и кратковременные рывки в играх. Результат зависит от видеокарты, игр и системы. При установке можно выбрать «Driver Only», если не нужна панель Adrenalin.",
+        "title": "Актуальная версия (Adrenalin)",
+        "text": "Актуальный выпуск декабря 2026: исправлены зависания драйвера в Delta Force (RX 7000) и при стриме в OBS, утечка памяти ядра (RX 5000+), статтеры в Overwatch 2 (RX 5000/6000) и пустые вкладки в Adrenalin. При установке можно выбрать «Driver Only», если не нужна панель Adrenalin.",
         "url": "https://www.amd.com/en/support/download/drivers.html",
         "expertOnly": false
       },
@@ -71,7 +74,23 @@
         "version": "26.3.1",
         "gpus": "RX\\s*(5\\d\\d\\d|6\\d\\d\\d|7\\d\\d\\d)",
         "title": "Запасная версия из подборки Merno (Adrenalin)",
-        "text": "Более ранняя версия для RX 5000–7000 на случай, если с более новыми драйверами наблюдаются просадки частоты кадров или сброс профилей.",
+        "text": "Более ранняя стабильная версия для RX 5000–7000 на случай, если с более новыми драйверами наблюдаются зависания, просадки частоты кадров или сброс профилей.",
+        "url": "https://www.amd.com/en/support/download/drivers.html",
+        "expertOnly": true
+      },
+      {
+        "version": "26.11.2",
+        "gpus": "RX\\s*(4[6-8]0|5[5-9]0X?)|Radeon\\s*RX\\s*Vega|Radeon\\s*VII",
+        "title": "Актуальная ветка для Polaris / Vega",
+        "text": "Выпуск ветки поддержки (ноябрь 2026) для RX 400/500, RX Vega и Radeon VII с исправлением безопасности CVE-2026-48479.",
+        "url": "https://www.amd.com/en/support/download/drivers.html",
+        "expertOnly": false
+      },
+      {
+        "version": "26.5.2",
+        "gpus": "RX\\s*(4[6-8]0|5[5-9]0X?)|Radeon\\s*RX\\s*Vega|Radeon\\s*VII",
+        "title": "Запасная версия для Polaris / Vega",
+        "text": "Более ранний выпуск ветки поддержки (май 2026) для RX 400/500, RX Vega и Radeon VII с исправлениями вылетов в играх (включая Apex Legends).",
         "url": "https://www.amd.com/en/support/download/drivers.html",
         "expertOnly": true
       }

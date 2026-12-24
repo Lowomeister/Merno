@@ -37,6 +37,7 @@ public partial class MainWindow
         _appsBuilt = false;
         _runtimeBuilt = false;
         _storeBuilt = false;
+        _updLast = null;
     }
 
     private async Task BuildUninstallAsync(bool force)

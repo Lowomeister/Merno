@@ -45,12 +45,31 @@ public partial class MainWindow
     private void OnSmoothScrollPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (e.Handled || e.Delta == 0) return;
-        if (!_settingsLoaded || !_settings.SmoothAnimations) return;
+        if (!_settingsLoaded) return;
 
         var modifiers = Keyboard.Modifiers;
         if ((modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0) return;
 
-        var sv = FindScrollableViewer(e.OriginalSource as DependencyObject, e.Delta);
+        var source = e.OriginalSource as DependencyObject;
+        if (!_settings.SmoothAnimations)
+        {
+            if (IsInsideWorkbenchScroll(source))
+            {
+                var targetSv = FindScrollableViewer(source, e.Delta);
+                if (targetSv != null)
+                {
+                    double nextOffset = Math.Clamp(targetSv.VerticalOffset - e.Delta * SmoothScrollWheelScale, 0.0, targetSv.ScrollableHeight);
+                    if (Math.Abs(nextOffset - targetSv.VerticalOffset) >= SmoothScrollSnapEpsilon)
+                    {
+                        targetSv.ScrollToVerticalOffset(nextOffset);
+                        e.Handled = true;
+                    }
+                }
+            }
+            return;
+        }
+
+        var sv = FindScrollableViewer(source, e.Delta);
         if (sv == null) return;
 
         double baseOffset = _smoothScrollTargets.TryGetValue(sv, out double existing)
@@ -69,12 +88,33 @@ public partial class MainWindow
         EnsureSmoothScrollTimerRunning();
     }
 
+    private bool IsInsideWorkbenchScroll(DependencyObject? source)
+    {
+        DependencyObject? current = source;
+        while (current != null)
+        {
+            if (ReferenceEquals(current, TweakWorkbenchScroll)
+                || ReferenceEquals(current, MenuWorkbenchScroll)
+                || ReferenceEquals(current, DiskWorkbenchScroll)
+                || ReferenceEquals(current, TaskMgrWorkbenchScroll))
+                return true;
+
+            current = GetParentObject(current);
+        }
+
+        return false;
+    }
+
     private ScrollViewer? FindScrollableViewer(DependencyObject? source, int wheelDelta)
     {
         DependencyObject? current = source;
         while (current != null)
         {
-            if (current is ScrollViewer sv && sv.ScrollableHeight > SmoothScrollSnapEpsilon)
+            if (current is ScrollViewer sv
+                && sv.IsVisible
+                && sv.IsEnabled
+                && sv.VerticalScrollBarVisibility != ScrollBarVisibility.Disabled
+                && sv.ScrollableHeight > SmoothScrollSnapEpsilon)
             {
                 double effectiveOffset = _smoothScrollTargets.TryGetValue(sv, out double existing)
                     ? existing
@@ -138,7 +178,11 @@ public partial class MainWindow
             if (!_smoothScrollTargets.TryGetValue(sv, out double rawTarget))
                 continue;
 
-            if (!sv.IsLoaded || sv.ScrollableHeight <= SmoothScrollSnapEpsilon)
+            if (!sv.IsLoaded
+                || !sv.IsVisible
+                || !sv.IsEnabled
+                || sv.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled
+                || sv.ScrollableHeight <= SmoothScrollSnapEpsilon)
             {
                 _smoothScrollTargets.Remove(sv);
                 continue;
