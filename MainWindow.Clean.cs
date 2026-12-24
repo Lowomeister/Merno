@@ -1905,6 +1905,7 @@ public partial class MainWindow
             BorderBrush = B("Line"),
             BorderThickness = new Thickness(0, 0, 0, showBottomBorder ? 1 : 0),
             Padding = new Thickness(14, 9, 14, 9),
+            Cursor = System.Windows.Input.Cursors.Hand,
             SnapsToDevicePixels = true
         };
         if (hint.Length > 0) row.ToolTip = Typo.Nbsp(hint) ?? hint;
@@ -1951,6 +1952,12 @@ public partial class MainWindow
         var previewBtn = MakeCleanPreviewToggle(c);
         Grid.SetColumn(previewBtn, 3);
         box.Children.Add(size);
+
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject orig && (IsInside(orig, previewBtn) || IsInside(orig, cb))) return;
+            cb.IsChecked = cb.IsChecked != true;
+        };
 
         g.Children.Add(cb);
         g.Children.Add(titleWrap);

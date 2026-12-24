@@ -97,6 +97,33 @@ public class WhySlowTests
     }
 
     [Fact]
+    public void EvaluateStartup_ExcludesIgnoredItemsFromNotableAndTooManyWhileCountingThem()
+    {
+        var items = new List<StartupItem>
+        {
+            new() { Name = "OneDrive", Enabled = true },
+            new() { Name = "Discord", Enabled = true },
+            new() { Name = "Steam", Enabled = true },
+            new() { Name = "Helper1", Enabled = true },
+            new() { Name = "Helper2", Enabled = true },
+            new() { Name = "Helper3", Enabled = true },
+            new() { Name = "Helper4", Enabled = true },
+            new() { Name = "DisabledSpotify", Enabled = false },
+        };
+
+        var ignored = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "OneDrive", "Discord" };
+        var info = WhySlow.EvaluateStartup(items, isStartupIgnored: item => ignored.Contains(item.Name));
+
+        Assert.Equal(7, info.EnabledCount);
+        Assert.Equal(8, info.TotalCount);
+        Assert.Equal(2, info.IgnoredCount);
+        Assert.False(info.IsTooMany);
+        Assert.DoesNotContain("OneDrive", info.NotableNames);
+        Assert.DoesNotContain("Discord", info.NotableNames);
+        Assert.Contains("Steam", info.NotableNames);
+    }
+
+    [Fact]
     public void OverallVerdict_FollowsPriorityMemoryThenLoadThenDiskThenStartupThenClean()
     {
         var okMem = new MemorySnapshot(16 * Gb, 8 * Gb, 8 * Gb, 50, 3 * Gb, 9 * Gb, 20 * Gb);

@@ -11,7 +11,11 @@ namespace Merno.Core;
 
 public class DeviceProblem { public string Name = "", Class = "", Problem = "", HwId = "", Maker = ""; public int Code; }
 public class DriverInfo { public string Device = "", DeviceId = "", Class = "", Version = "", Date = "", Provider = "", Inf = ""; }
-public class DriverUpdate { public string Id = "", Title = "", Class = "", Date = "", Size = "", Raw = ""; }
+public class DriverUpdate
+{
+    public string Id = "", Title = "", Class = "", Date = "", Size = "", Raw = "";
+    public string Description = "", Manufacturer = "", Model = "", Provider = "", Version = "";
+}
 public sealed record DriverPackageStatus(DriverInfo Driver, bool IsActive, bool IsSuperseded, string? SupersededByInf);
 
 /// <summary>Драйверы: проблемные устройства, установленные драйверы и обновления через Центр обновления Windows.</summary>
@@ -136,6 +140,80 @@ public static class Drivers
         kind ??= "драйвер";
         if (vendor.Length == 0) return char.ToUpperInvariant(kind[0]) + kind[1..];
         return $"{vendor}: {kind}";
+    }
+
+    /// <summary>Краткое описание обновления драйвера на русском: за что отвечает устройство и на что влияет обновление.</summary>
+    public static (string What, string Impact) DescribeDriverUpdate(DriverUpdate u)
+    {
+        if (u == null)
+            return ("Драйвер устройства: связывает оборудование с Windows и обеспечивает его корректную работу.",
+                    "Исправления ошибок, стабильности и совместимости с текущей версией Windows.");
+
+        string cls = (u.Class ?? "").Trim().ToLowerInvariant();
+        string hay = $"{u.Title} {u.Model} {u.Raw}".ToLowerInvariant();
+        string maker = NiceVendor(u.Manufacturer);
+        if (maker.Length == 0) maker = NiceVendor(u.Provider);
+        string Label(string baseName) => maker.Length > 0 ? $"{baseName} ({maker})" : baseName;
+
+        bool Has(params string[] tokens) => tokens.Any(t => hay.Contains(t, StringComparison.Ordinal));
+        bool HasWord(string pattern) => Regex.IsMatch(hay, pattern, RegexOptions.IgnoreCase);
+
+        (string What, string Impact) result;
+        if (cls == "display" || (cls is "" or "extension" or "softwarecomponent" && Has("geforce", "radeon", "graphics", "display", "video", "rtx", "gtx", "arc a", "uhd", "iris xe", "видеокарт")))
+            result = ($"{Label("Видеокарта")}: отвечает за вывод изображения, графику в играх и аппаратное ускорение видео.",
+                      "Исправления стабильности, производительности и совместимости; при установке экран может ненадолго моргнуть.");
+        else if (cls is "media" or "audioendpoint" || (cls is "" or "extension" or "softwarecomponent" && Has("audio", "sound", "nahimic", "dolby", "microphone", "звук")))
+            result = ($"{Label("Аудиоустройство")}: отвечает за вывод звука в динамиках/наушниках и работу микрофона.",
+                      "Исправления качества и стабильности звука; во время установки звук может ненадолго пропасть.");
+        else if (cls == "net" || (cls is "" or "extension" or "softwarecomponent" && Has("wi-fi", "wifi", "ethernet", "wireless", "network", "802.11", "gigabit", "lan", "killer", "сеть")))
+            result = ($"{Label("Сетевой адаптер")}: отвечает за подключение к интернету и локальной сети (Wi-Fi или кабель).",
+                      "Улучшение стабильности и скорости соединения; во время установки интернет может ненадолго пропасть.");
+        else if (cls == "bluetooth" || (cls is "" or "extension" or "softwarecomponent" && Has("bluetooth")))
+            result = ($"{Label("Адаптер Bluetooth")}: отвечает за беспроводное подключение наушников, колонок, геймпадов и другой периферии.",
+                      "Исправления стабильности сопряжения и работы подключённых Bluetooth-устройств.");
+        else if (cls is "scsiadapter" or "hdc" or "diskdrive" || (cls is "" or "extension" or "softwarecomponent" or "system" && Has("nvme", "sata", "ahci", "raid", "storage", "ssd", "scsi", "rst")))
+            result = ($"{Label("Контроллер накопителей")}: отвечает за работу дисков SSD/HDD и обмен данными с системой.",
+                      "Исправления надёжности, производительности и совместимости накопителей; может потребоваться перезагрузка.");
+        else if (cls == "usb" || (cls is "" or "extension" or "softwarecomponent" or "system" && (HasWord(@"\busb\b") || Has("xhci", "thunderbolt", "type-c"))))
+            result = ($"{Label("Контроллер USB")}: отвечает за работу портов USB и подключение внешних устройств.",
+                      "Исправления совместимости и стабильности питания и передачи данных по USB.");
+        else if (cls is "camera" or "image" || Has("camera", "webcam", "scanner", "камера"))
+            result = ($"{Label("Камера или сканер")}: отвечает за видеозахват, звонки или сканирование.",
+                      "Исправления качества изображения и стабильности работы устройства.");
+        else if (cls == "monitor" || Has("monitor", "монитор"))
+            result = ($"{Label("Монитор")}: задаёт поддерживаемые разрешения, частоту обновления и цветовой профиль экрана.",
+                      "Уточнение режимов отображения и улучшение совместимости с системой.");
+        else if (cls == "biometric" || Has("biometric", "fingerprint", "windows hello", "отпечат"))
+            result = ($"{Label("Биометрический датчик")}: отвечает за вход по отпечатку пальца или лицу (Windows Hello).",
+                      "Исправления надёжности распознавания и безопасности входа.");
+        else if (cls is "printer" or "printqueue" || Has("printer", "printqueue", "принтер"))
+            result = ($"{Label("Принтер")}: отвечает за отправку и корректное форматирование документов для печати.",
+                      "Исправления совместимости и стабильности очереди печати.");
+        else if (cls == "firmware" || Has("firmware", "bios", "uefi", "прошивк"))
+            result = ($"{Label("Прошивка устройства (BIOS/UEFI)")}: низкоуровневое ПО, управляющее оборудованием до запуска Windows.",
+                      "Важные исправления безопасности, питания и стабильности; не выключайте компьютер во время обновления.");
+        else if (cls is "hidclass" or "keyboard" or "mouse" || Has("keyboard", "mouse", "touchpad", "trackpad", "клавиатур", "мыш", "тачпад") || HasWord(@"\bhid\b"))
+            result = ($"{Label("Устройство ввода")}: отвечает за работу клавиатуры, мыши, тачпада или игрового контроллера.",
+                      "Исправления отклика, жестов и совместимости устройства.");
+        else if (cls is "system" or "processor" or "extension" or "softwarecomponent" || Has("chipset", "чипсет", "acpi", "smbus", "management engine", "serial io", "i2c", "spi", "gpio", "dptf", "dynamic tuning", "processor", "процессор"))
+            result = ($"{Label("Системный компонент / чипсет")}: обеспечивает согласованную работу материнской платы, процессора, питания и шин.",
+                      "Исправления стабильности системы, управления питанием и совместимости компонентов.");
+        else
+            result = ($"{Label("Драйвер устройства")}: связывает оборудование с Windows и обеспечивает его корректную работу.",
+                      "Исправления ошибок, стабильности и совместимости с текущей версией Windows.");
+
+        string desc = Regex.Replace(u.Description ?? "", @"\s+", " ").Trim();
+        if (desc.Length > 0
+            && !string.Equals(desc, (u.Raw ?? "").Trim(), StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(desc, (u.Title ?? "").Trim(), StringComparison.OrdinalIgnoreCase)
+            && !desc.Contains("driver update released in", StringComparison.OrdinalIgnoreCase)
+            && !desc.StartsWith("Install this update to resolve issues", StringComparison.OrdinalIgnoreCase))
+        {
+            if (desc.Length > 140) desc = desc[..137].TrimEnd() + "…";
+            result = (result.What, $"{result.Impact} ({desc})");
+        }
+
+        return result;
     }
 
     /// <summary>Название обновления Windows без кодов KB и «для систем x64».</summary>
@@ -959,6 +1037,8 @@ public static class Drivers
         if (n == 0)
         {
             Log.Warn($"Драйверы: установлено 0 из {total} (ResultCode={overallRc}, itemCodes={badCodes})");
+            if (badCodes.Contains("0x80246007", StringComparison.OrdinalIgnoreCase))
+                return (0, reboot, "Windows не смогла скачать пакет драйвера (код 0x80246007). Попробуйте установить его через Центр обновления Windows.");
             return (0, reboot, "Не удалось установить драйверы. Проверьте подключение к интернету и попробуйте позже.");
         }
 
@@ -996,12 +1076,24 @@ public static class Drivers
   $total = $c.Count
   if ($total -eq 0) {{ 'RES:0:0:0:0:'; return }}
   $d = $s.CreateUpdateDownloader(); $d.Updates = $c; $dr = $d.Download()
-  if ($dr.ResultCode -ne 2 -and $dr.ResultCode -ne 3) {{ 'ERR:Не удалось скачать драйверы (код ' + $dr.ResultCode + ')'; return }}
-  $i = $s.CreateUpdateInstaller(); $i.Updates = $c; $res = $i.Install()
-  $ok = 0; $bad = @()
+  $ready = New-Object -ComObject Microsoft.Update.UpdateColl
+  $dlBad = @()
   for ($k = 0; $k -lt $total; $k++) {{
-    $rc = $res.GetUpdateResult($k).ResultCode
-    if ($rc -eq 2) {{ $ok++ }} else {{ $bad += $rc }}
+    $u = $c.Item($k)
+    $dres = $dr.GetUpdateResult($k)
+    if ($u.IsDownloaded -and $dres.ResultCode -eq 2) {{ [void]$ready.Add($u) }}
+    else {{ $dlBad += ('{0}(0x{1:X8})' -f $dres.ResultCode, $dres.HResult) }}
+  }}
+  if ($ready.Count -eq 0) {{
+    $dlInfo = if ($dlBad.Count -gt 0) {{ $dlBad -join ',' }} else {{ 'код ' + $dr.ResultCode }}
+    'ERR:Не удалось скачать драйверы (' + $dlInfo + '). Попробуйте установить их через Центр обновления Windows.'
+    return
+  }}
+  $i = $s.CreateUpdateInstaller(); $i.Updates = $ready; $res = $i.Install()
+  $ok = 0; $bad = @($dlBad)
+  for ($k = 0; $k -lt $ready.Count; $k++) {{
+    $ires = $res.GetUpdateResult($k)
+    if ($ires.ResultCode -eq 2) {{ $ok++ }} else {{ $bad += ('{0}(0x{1:X8})' -f $ires.ResultCode, $ires.HResult) }}
   }}
   'RES:' + $ok + ':' + [int]$res.RebootRequired + ':' + $total + ':' + [int]$res.ResultCode + ':' + ($bad -join ',')
 }} catch {{ 'ERR:' + $_.Exception.Message }}", 3_600_000);

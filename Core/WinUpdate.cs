@@ -128,6 +128,11 @@ public static class WinUpdate
       Date = $(if ($isDrv -and $_.DriverVerDate) { ([datetime]$_.DriverVerDate).ToString('dd.MM.yyyy') } else { '' })
       Size = [math]::Round($_.MaxDownloadSize / 1MB, 1)
       Hidden = [bool]$_.IsHidden
+      Desc = [string]$_.Description
+      Maker = $(if ($isDrv) { [string]$_.DriverManufacturer } else { '' })
+      Model = $(if ($isDrv) { [string]$_.DriverModel } else { '' })
+      Provider = $(if ($isDrv) { [string]$_.DriverProvider } else { '' })
+      Ver = $(if ($isDrv) { [string]$_.DriverVerVersion } else { '' })
     }
   }) | ConvertTo-Json -Compress
 } catch { 'ERR:' + $_.Exception.Message }", 300_000);
@@ -178,7 +183,12 @@ public static class WinUpdate
                             Title = Drivers.NiceUpdateTitle(title, cls),
                             Class = cls,
                             Date = Str(e, "Date"),
-                            Size = sizeText
+                            Size = sizeText,
+                            Description = Str(e, "Desc"),
+                            Manufacturer = Str(e, "Maker"),
+                            Model = Str(e, "Model"),
+                            Provider = Str(e, "Provider"),
+                            Version = Str(e, "Ver")
                         });
                     }
                 }

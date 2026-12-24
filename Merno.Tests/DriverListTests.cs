@@ -108,4 +108,65 @@ public class DriverListTests
         Assert.Equal("AMD", Drivers.GpuVendor("Microsoft Basic Display Adapter", amdId).Vendor);
         Assert.Equal("Intel", Drivers.GpuVendor("", intelId).Vendor);
     }
+
+    [Fact]
+    public void Описание_обновления_драйвера_по_категориям()
+    {
+        var display = Drivers.DescribeDriverUpdate(new DriverUpdate
+        {
+            Class = "Display",
+            Manufacturer = "NVIDIA",
+            Title = "NVIDIA: драйвер видеокарты",
+            Raw = "NVIDIA - Display - 32.0.15.6094"
+        });
+        Assert.Contains("Видеокарта (NVIDIA)", display.What);
+        Assert.Contains("моргнуть", display.Impact);
+
+        var audio = Drivers.DescribeDriverUpdate(new DriverUpdate
+        {
+            Class = "MEDIA",
+            Manufacturer = "Realtek Semiconductor Corp.",
+            Title = "Realtek: драйвер звука",
+            Raw = "Realtek Semiconductor Corp. - MEDIA - 6.0.9239.1"
+        });
+        Assert.Contains("Аудиоустройство (Realtek)", audio.What);
+        Assert.Contains("звук", audio.Impact);
+
+        var net = Drivers.DescribeDriverUpdate(new DriverUpdate
+        {
+            Class = "Net",
+            Manufacturer = "Intel Corporation",
+            Title = "Intel: Wi-Fi 6 AX201",
+            Raw = "Intel - Net - 23.10.0.8"
+        });
+        Assert.Contains("Сетевой адаптер (Intel)", net.What);
+        Assert.Contains("интернет", net.Impact);
+
+        var unknown = Drivers.DescribeDriverUpdate(new DriverUpdate
+        {
+            Class = "CustomDevice",
+            Title = "Generic Device",
+            Description = "Исправление работы датчика.",
+            Raw = "Vendor - CustomDevice - 1.0"
+        });
+        Assert.Contains("Драйвер устройства", unknown.What);
+        Assert.Contains("Исправление работы датчика.", unknown.Impact);
+    }
+
+    [Fact]
+    public void ParseAllPendingOutput_читает_дополнительные_поля_драйвера()
+    {
+        const string json = """
+            [{"Kind":"D","Id":"11111111-1111-1111-1111-111111111111","Title":"NVIDIA - Display - 32.0.15.6094","Class":"Display","Date":"15.08.2026","Size":612.5,"Hidden":false,"Desc":"NVIDIA Display driver update.","Maker":"NVIDIA","Model":"GeForce RTX 4060","Provider":"NVIDIA","Ver":"32.0.15.6094"}]
+            """;
+        var (software, drivers, err) = WinUpdate.ParseAllPendingOutput(0, json);
+        Assert.Null(err);
+        Assert.Empty(software);
+        var drv = Assert.Single(drivers);
+        Assert.Equal("NVIDIA Display driver update.", drv.Description);
+        Assert.Equal("NVIDIA", drv.Manufacturer);
+        Assert.Equal("GeForce RTX 4060", drv.Model);
+        Assert.Equal("NVIDIA", drv.Provider);
+        Assert.Equal("32.0.15.6094", drv.Version);
+    }
 }

@@ -67,7 +67,21 @@ public partial class MainWindow
     private RotateTransform? _splashSantaBodyRot;
     private RotateTransform? _splashSantaArmRot;
     private RotateTransform? _splashSantaHatRot;
-    private readonly List<(Canvas Deer, RotateTransform BodyRot, RotateTransform FrontL, RotateTransform FrontR, RotateTransform BackL, RotateTransform BackR, double BaseY, double PhaseOffset)> _splashReindeer = new();
+    private readonly record struct SplashReindeerRig(
+        Canvas Deer,
+        RotateTransform BodyRot,
+        TranslateTransform BodyTx,
+        RotateTransform FrontLUpper,
+        RotateTransform FrontLLower,
+        RotateTransform FrontRUpper,
+        RotateTransform FrontRLower,
+        RotateTransform BackLUpper,
+        RotateTransform BackLLower,
+        RotateTransform BackRUpper,
+        RotateTransform BackRLower,
+        double PhaseOffset);
+
+    private readonly List<SplashReindeerRig> _splashReindeer = new();
     private readonly List<(Ellipse Dot, double Age, double Life, double Vx, double Vy)> _splashSparkles = new();
     private long _splashSantaStartTs;
     private long _splashSantaLastTs;
@@ -930,95 +944,138 @@ public partial class MainWindow
         Canvas.SetTop(lanternDot, 30.8);
         _splashSantaRoot.Children.Add(lanternDot);
 
-        // 2) Ровные золотистые вожжи: от руки Санты (58,27) к сбруе вожака и нижняя тяга от саней (68,36) по линии хомутов (ниже голов!)
+        // 2) Ровные золотистые вожжи: плавный прогиб от руки Санты ниже всех голов вдоль линии хомутов
         var reins = new System.Windows.Shapes.Path
         {
-            Data = Geometry.Parse("M 58,27 Q 160,36 267,33 M 68,36 L 267,33"),
+            Data = Geometry.Parse(
+                "M 58,27 Q 88,43 124,39.5 L 172,37.5 L 220,35.5 L 266,33.5 " +
+                "M 68,37 Q 96,44 124,41.5 L 172,39.5 L 220,37.5 L 266,35.5"),
             Stroke = reinsBrush,
             StrokeThickness = 1.0,
+            StrokeLineJoin = PenLineJoin.Round,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round
         };
         _splashSantaRoot.Children.Add(reins);
 
-        // 3) Четыре благородных оленя: выровнены по линии упряжи, без пересечения голов вожжами
+        // 3) Четыре благородных оленя: двусоставные анатомические ноги и выровненная упряжь
         _splashReindeer.Clear();
         (double x, double y, double phase, bool rudolph)[] deerSpecs =
         {
-            (96,  22, 0.0, false),
-            (144, 20, 1.1, false),
-            (192, 18, 2.2, false),
-            (238, 16, 3.3, true)
+            (96,  22, 0.00, false),
+            (144, 20, 0.22, false),
+            (192, 18, 0.44, false),
+            (238, 16, 0.66, true)
         };
+
+        (RotateTransform upperRot, RotateTransform lowerRot) AddFrontLeg(
+            Canvas parent, double socketX, double socketY, double opacity)
+        {
+            const double kneeX = 0.8, kneeY = 7.2;
+            var upperRot = new RotateTransform(0, 0, 0);
+            var upperCanvas = new Canvas { Opacity = opacity, RenderTransform = upperRot };
+            Canvas.SetLeft(upperCanvas, socketX);
+            Canvas.SetTop(upperCanvas, socketY);
+
+            var upperSeg = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 0,0 L 0.8,7.2"),
+                Stroke = silBrush,
+                StrokeThickness = 2.6,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            };
+            upperCanvas.Children.Add(upperSeg);
+
+            var lowerRot = new RotateTransform(0, 0, 0);
+            var lowerCanvas = new Canvas { RenderTransform = lowerRot };
+            Canvas.SetLeft(lowerCanvas, kneeX);
+            Canvas.SetTop(lowerCanvas, kneeY);
+
+            var lowerSeg = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 0,0 L 0,8.0 L 1.6,8.6"),
+                Stroke = silBrush,
+                StrokeThickness = 1.75,
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            };
+            lowerCanvas.Children.Add(lowerSeg);
+            upperCanvas.Children.Add(lowerCanvas);
+            parent.Children.Add(upperCanvas);
+            return (upperRot, lowerRot);
+        }
+
+        (RotateTransform upperRot, RotateTransform lowerRot) AddBackLeg(
+            Canvas parent, double socketX, double socketY, double opacity)
+        {
+            const double hockX = -3.2, hockY = 9.2;
+            var upperRot = new RotateTransform(0, 0, 0);
+            var upperCanvas = new Canvas { Opacity = opacity, RenderTransform = upperRot };
+            Canvas.SetLeft(upperCanvas, socketX);
+            Canvas.SetTop(upperCanvas, socketY);
+
+            // Natural deer hind-leg zigzag: hip -> forward stifle -> backward hock
+            var upperSeg = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 0,0 L 1.8,4.6 L -3.2,9.2"),
+                Stroke = silBrush,
+                StrokeThickness = 2.6,
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            };
+            upperCanvas.Children.Add(upperSeg);
+
+            var lowerRot = new RotateTransform(0, 0, 0);
+            var lowerCanvas = new Canvas { RenderTransform = lowerRot };
+            Canvas.SetLeft(lowerCanvas, hockX);
+            Canvas.SetTop(lowerCanvas, hockY);
+
+            var lowerSeg = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 0,0 L 1.2,8.2 L 2.7,8.7"),
+                Stroke = silBrush,
+                StrokeThickness = 1.75,
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round
+            };
+            lowerCanvas.Children.Add(lowerSeg);
+            upperCanvas.Children.Add(lowerCanvas);
+            parent.Children.Add(upperCanvas);
+            return (upperRot, lowerRot);
+        }
 
         foreach (var (dx, dy, phase, rudolph) in deerSpecs)
         {
-            var bodyRot = new RotateTransform(0, 22, 19);
-            var deerCanvas = new Canvas { Width = 54, Height = 44, RenderTransform = bodyRot };
+            var bodyRot = new RotateTransform(0, 20, 18);
+            var bodyTx = new TranslateTransform(0, 0);
+            var deerTransform = new TransformGroup();
+            deerTransform.Children.Add(bodyRot);
+            deerTransform.Children.Add(bodyTx);
+            var deerCanvas = new Canvas { Width = 54, Height = 44, RenderTransform = deerTransform };
             Canvas.SetLeft(deerCanvas, dx);
             Canvas.SetTop(deerCanvas, dy);
 
-            // 4 раздельные ноги с анатомическим сгибом суставов и сдвигом фазы (левая/правая)
-            var backLRot = new RotateTransform(0, 11, 21);
-            var backL = new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse("M 11,21 L 7,28 L 2,34"),
-                Stroke = silBrush,
-                StrokeThickness = 2.1,
-                StrokeLineJoin = PenLineJoin.Round,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                RenderTransform = backLRot
-            };
-            deerCanvas.Children.Add(backL);
+            // Far-side legs (R) rendered behind near-side legs (L) with subtle depth opacity
+            var (backRUpper, backRLower) = AddBackLeg(deerCanvas, 13.2, 18.6, 0.78);
+            var (frontRUpper, frontRLower) = AddFrontLeg(deerCanvas, 29.8, 19.0, 0.78);
+            var (backLUpper, backLLower) = AddBackLeg(deerCanvas, 10.6, 18.8, 1.0);
+            var (frontLUpper, frontLLower) = AddFrontLeg(deerCanvas, 27.5, 19.2, 1.0);
 
-            var backRRot = new RotateTransform(0, 14, 21);
-            var backR = new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse("M 14,21 L 11,28 L 7,35"),
-                Stroke = silBrush,
-                StrokeThickness = 2.0,
-                Opacity = 0.85,
-                StrokeLineJoin = PenLineJoin.Round,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                RenderTransform = backRRot
-            };
-            deerCanvas.Children.Add(backR);
-
-            var frontLRot = new RotateTransform(0, 28, 20);
-            var frontL = new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse("M 28,20 L 34,25 L 38,31"),
-                Stroke = silBrush,
-                StrokeThickness = 2.0,
-                StrokeLineJoin = PenLineJoin.Round,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                RenderTransform = frontLRot
-            };
-            deerCanvas.Children.Add(frontL);
-
-            var frontRRot = new RotateTransform(0, 30, 20);
-            var frontR = new System.Windows.Shapes.Path
-            {
-                Data = Geometry.Parse("M 30,20 L 36,24 L 41,28"),
-                Stroke = silBrush,
-                StrokeThickness = 1.9,
-                Opacity = 0.85,
-                StrokeLineJoin = PenLineJoin.Round,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                RenderTransform = frontRRot
-            };
-            deerCanvas.Children.Add(frontR);
-
-            // Благородный силуэт оленя: грудь, спина, круп, шея, мордочка и хвостик
+            // Благородный силуэт оленя: круп, гибкая спина, грудь, изогнутая шея, голова, ухо и хвостик
             var body = new System.Windows.Shapes.Path
             {
                 Data = Geometry.Parse(
-                    "M 6,19 C 8,14 14,14 20,15 C 24,15 27,14 29,12 C 31,9 33,6 35,5 C 38,4 41,5 43,7 C 44,9 42,11 39,11 C 36,13 34,18 31,21 C 28,24 23,24 18,23 C 13,23 9,23 7,21 L 4,18 Z " +
-                    "M 34,7 L 31,4 L 35,6 Z"),
+                    "M 7.0,15.5 C 9.0,13.0 14.0,13.5 19.0,14.5 C 23.0,15.0 26.5,13.8 29.0,11.2 " +
+                    "C 31.5,8.2 33.5,5.2 35.5,4.4 C 37.5,3.8 39.8,4.5 42.8,6.2 " +
+                    "C 44.0,6.9 43.8,8.6 42.2,9.2 C 40.2,9.6 38.5,9.2 37.2,9.6 " +
+                    "C 35.4,12.2 34.4,16.0 32.4,19.2 C 30.5,22.0 27.2,22.8 24.0,22.2 " +
+                    "C 19.5,21.4 14.5,21.8 10.5,20.6 C 8.0,19.8 6.2,18.0 6.4,16.6 " +
+                    "L 3.2,14.8 C 4.4,14.4 5.8,14.8 7.0,15.5 Z " +
+                    "M 34.8,5.6 C 32.8,3.6 31.0,2.8 30.2,3.4 C 31.2,4.6 32.8,5.8 34.4,6.4 Z"),
                 Fill = silBrush,
                 Stroke = rimBrush,
                 StrokeThickness = 0.85,
@@ -1026,12 +1083,12 @@ public partial class MainWindow
             };
             deerCanvas.Children.Add(body);
 
-            // Ветвистые оленьи рога
+            // Ветвистые оленьи рога, чисто выходящие из головы
             var antlers = new System.Windows.Shapes.Path
             {
                 Data = Geometry.Parse(
-                    "M 35,6 C 33,2 30,0 28,-1 M 32,2 L 29,2 M 33,3 L 32,-1 " +
-                    "M 37,6 C 38,2 41,0 44,-1 M 39,2 L 43,1 M 38,3 L 39,-2"),
+                    "M 35.6,4.6 C 34.2,1.6 31.2,-0.8 27.6,-1.6 M 32.8,1.2 L 31.2,-2.2 M 30.2,-0.5 L 28.4,-3.0 M 34.2,2.8 L 36.2,1.4 " +
+                    "M 37.2,4.6 C 37.8,1.4 40.4,-1.0 43.2,-1.6 M 38.8,1.0 L 38.2,-2.4 M 40.6,-0.4 L 42.6,-2.8"),
                 Stroke = goldBrush,
                 StrokeThickness = 1.05,
                 StrokeStartLineCap = PenLineCap.Round,
@@ -1042,7 +1099,7 @@ public partial class MainWindow
             // Красная сбруя на груди/шее с золотым бубенцом (ровно на линии упряжи)
             var harness = new System.Windows.Shapes.Path
             {
-                Data = Geometry.Parse("M 27,19 Q 30,16 33,12"),
+                Data = Geometry.Parse("M 27.5,19.5 Q 30.5,16.5 33.5,13.0"),
                 Stroke = harnessBrush,
                 StrokeThickness = 1.9,
                 StrokeStartLineCap = PenLineCap.Round,
@@ -1050,7 +1107,7 @@ public partial class MainWindow
             };
             deerCanvas.Children.Add(harness);
             var bell = new Ellipse { Width = 3.2, Height = 3.2, Fill = goldBrush };
-            Canvas.SetLeft(bell, 28.5);
+            Canvas.SetLeft(bell, 26.8);
             Canvas.SetTop(bell, 16.0);
             deerCanvas.Children.Add(bell);
 
@@ -1058,21 +1115,27 @@ public partial class MainWindow
             if (rudolph)
             {
                 var halo = new Ellipse { Width = 14, Height = 14, Fill = noseGlowBrush };
-                Canvas.SetLeft(halo, 36.5);
-                Canvas.SetTop(halo, 1.5);
+                Canvas.SetLeft(halo, 36.2);
+                Canvas.SetTop(halo, 0.6);
                 deerCanvas.Children.Add(halo);
             }
             var nose = new Ellipse
             {
-                Width = rudolph ? 4.8 : 3.4,
-                Height = rudolph ? 4.8 : 3.4,
+                Width = rudolph ? 4.6 : 3.0,
+                Height = rudolph ? 4.6 : 3.0,
                 Fill = noseCoreBrush
             };
-            Canvas.SetLeft(nose, rudolph ? 41.1 : 41.6);
-            Canvas.SetTop(nose, rudolph ? 6.1 : 6.7);
+            Canvas.SetLeft(nose, rudolph ? 40.9 : 41.7);
+            Canvas.SetTop(nose, rudolph ? 5.3 : 6.1);
             deerCanvas.Children.Add(nose);
 
-            _splashReindeer.Add((deerCanvas, bodyRot, frontLRot, frontRRot, backLRot, backRRot, dy, phase));
+            _splashReindeer.Add(new SplashReindeerRig(
+                deerCanvas, bodyRot, bodyTx,
+                frontLUpper, frontLLower,
+                frontRUpper, frontRLower,
+                backLUpper, backLLower,
+                backRUpper, backRLower,
+                phase));
             _splashSantaRoot.Children.Add(deerCanvas);
         }
 
@@ -1137,22 +1200,30 @@ public partial class MainWindow
             _splashSantaScale.ScaleX = sc;
             _splashSantaScale.ScaleY = sc;
 
-            // Subtle Santa body, reins arm, and hat motion
-            double gallop = sec * 8.2;
+            // Subtle Santa body, reins arm, and hat motion synced to the lead gallop tempo
+            double gallopCycle = sec / 1.05;
+            double gallop = gallopCycle * (Math.PI * 2.0);
             if (_splashSantaBodyRot != null) _splashSantaBodyRot.Angle = Math.Sin(gallop * 0.5) * 3.5;
             if (_splashSantaArmRot != null) _splashSantaArmRot.Angle = -8.0 + Math.Sin(gallop * 0.65) * 14.0;
             if (_splashSantaHatRot != null) _splashSantaHatRot.Angle = Math.Sin(gallop * 1.15) * 9.0;
 
-            // Organic reindeer gallop: torso pitch + 4 phase-shifted legs
-            foreach (var (deer, bodyRot, fl, fr, bl, br, baseY, ph) in _splashReindeer)
+            // Biomechanical 4-beat transverse gallop (hind trailing -> hind leading -> front trailing -> front leading)
+            // alternating between extended leap and collected suspension under the belly.
+            foreach (var r in _splashReindeer)
             {
-                double p = gallop + ph;
-                bodyRot.Angle = Math.Sin(p - 0.4) * 8.5;
-                fl.Angle = -10.0 + Math.Sin(p) * 30.0;
-                fr.Angle = -10.0 + Math.Sin(p + 0.55) * 30.0;
-                bl.Angle = 10.0 - Math.Sin(p + 0.25) * 28.0;
-                br.Angle = 10.0 - Math.Sin(p + 0.80) * 28.0;
-                Canvas.SetTop(deer, baseY + Math.Cos(p) * 3.2);
+                var pose = ComputeReindeerGallopPose(gallopCycle + r.PhaseOffset);
+                r.BodyRot.Angle = pose.BodyTilt;
+                r.BodyTx.Y = pose.BodyOffsetY;
+
+                r.FrontLUpper.Angle = pose.FrontLUpper;
+                r.FrontLLower.Angle = pose.FrontLLower;
+                r.FrontRUpper.Angle = pose.FrontRUpper;
+                r.FrontRLower.Angle = pose.FrontRLower;
+
+                r.BackLUpper.Angle = pose.BackLUpper;
+                r.BackLLower.Angle = pose.BackLLower;
+                r.BackRUpper.Angle = pose.BackRUpper;
+                r.BackRLower.Angle = pose.BackRLower;
             }
 
             // Frame-rate-independent magic sparkle trail behind the sleigh runners
@@ -1184,6 +1255,119 @@ public partial class MainWindow
             }
         };
         CompositionTarget.Rendering += _splashSantaRenderHandler;
+    }
+
+    internal readonly record struct ReindeerGallopPose(
+        double BodyTilt,
+        double BodyOffsetY,
+        double FrontLUpper,
+        double FrontLLower,
+        double FrontRUpper,
+        double FrontRLower,
+        double BackLUpper,
+        double BackLLower,
+        double BackRUpper,
+        double BackRLower);
+
+    // Keyframed limb cycles over normalized phase [0, 1):
+    //   0.00 = maximal forward reach, 0.25 = mid-stance vertical, 0.50 = push-off back, 0.75 = mid-swing tuck
+    private static readonly (double T, double Upper, double Lower)[] FrontLegGallopKeys =
+    {
+        (0.00, -44.0,  8.0), // full reach forward, knee straight
+        (0.12, -28.0,  4.0), // descending to strike
+        (0.25,  -2.0,  3.0), // vertical support, locked straight
+        (0.38,  20.0, 12.0), // sweeping back under body
+        (0.50,  36.0, 36.0), // push-off lift, knee starts folding back
+        (0.64,  14.0, 86.0), // peak tuck under chest (knee bent sharply backward)
+        (0.78, -20.0, 74.0), // swinging forward tucked
+        (0.90, -40.0, 28.0), // unfolding forward before next reach
+    };
+
+    private static readonly (double T, double Upper, double Lower)[] BackLegGallopKeys =
+    {
+        (0.00, -34.0, -22.0), // reaching forward under belly
+        (0.12, -20.0, -10.0), // engaging forward
+        (0.25,  -2.0,   4.0), // vertical load under rump
+        (0.38,  20.0,  12.0), // powerful backward drive
+        (0.50,  38.0,  16.0), // maximal backward extension (hock straight)
+        (0.64,  16.0, -24.0), // recoil, hock starts flexing forward
+        (0.78, -18.0, -48.0), // peak swing tuck (hock sharply flexed forward)
+        (0.90, -32.0, -36.0), // unfolding under belly before reach
+    };
+
+    private static readonly (double T, double Tilt, double OffsetY)[] BodyGallopKeys =
+    {
+        (0.08,  1.8,  0.7), // collected suspension (gentle glide, aligned with reins)
+        (0.32, -3.8, -0.5), // subtle nose-up lift on hind push
+        (0.58, -1.0, -1.1), // extended glide (peak lift without jumping off harness)
+        (0.85,  3.2,  0.2), // gentle level-out into next stride
+    };
+
+    /// <summary>
+    /// Computes an anatomically grounded 4-beat transverse gallop pose for one normalized stride cycle [0, 1).
+    /// Footfall order (left/near lead): BackR (0.00) -> BackL (0.16) -> FrontR (0.42) -> FrontL (0.58).
+    /// </summary>
+    internal static ReindeerGallopPose ComputeReindeerGallopPose(double cyclePhase)
+    {
+        if (double.IsNaN(cyclePhase) || double.IsInfinity(cyclePhase))
+            return default;
+
+        double u = WrapUnitPhase(cyclePhase);
+        var (bodyTilt, bodyOffsetY) = SampleCyclicPair(BodyGallopKeys, u);
+
+        // Subtracting the footfall offset delays each leg in the sequence.
+        var (brU, brL) = SampleCyclicPair(BackLegGallopKeys, WrapUnitPhase(u - 0.00));
+        var (blU, blL) = SampleCyclicPair(BackLegGallopKeys, WrapUnitPhase(u - 0.16));
+        var (frU, frL) = SampleCyclicPair(FrontLegGallopKeys, WrapUnitPhase(u - 0.42));
+        var (flU, flL) = SampleCyclicPair(FrontLegGallopKeys, WrapUnitPhase(u - 0.58));
+
+        return new ReindeerGallopPose(
+            Math.Clamp(bodyTilt, -5.0, 5.0),
+            Math.Clamp(bodyOffsetY, -1.5, 1.5),
+            flU, Math.Clamp(flL, 0.0, 92.0),
+            frU, Math.Clamp(frL, 0.0, 92.0),
+            blU, Math.Clamp(blL, -56.0, 22.0),
+            brU, Math.Clamp(brL, -56.0, 22.0));
+    }
+
+    private static double WrapUnitPhase(double t)
+    {
+        double r = t % 1.0;
+        return r < 0.0 ? r + 1.0 : r;
+    }
+
+    private static (double A, double B) SampleCyclicPair((double T, double A, double B)[] keys, double u)
+    {
+        int n = keys.Length;
+        int i1 = n - 1;
+        for (int i = 0; i < n; i++)
+        {
+            if (keys[i].T <= u) i1 = i;
+            else break;
+        }
+
+        int i0 = (i1 - 1 + n) % n;
+        int i2 = (i1 + 1) % n;
+        int i3 = (i1 + 2) % n;
+
+        double t1 = keys[i1].T;
+        double t2 = keys[i2].T;
+        double span = t2 > t1 ? t2 - t1 : (1.0 - t1 + t2);
+        double local = u >= t1 ? u - t1 : (1.0 - t1 + u);
+        double s = span > 1e-9 ? Math.Clamp(local / span, 0.0, 1.0) : 0.0;
+
+        // Smoothstep-biased Catmull-Rom keeps joint reversals crisp without overshoot spikes
+        double s2 = s * s;
+        double s3 = s2 * s;
+        double CatmullRom(double p0, double p1, double p2, double p3) =>
+            0.5 * ((2.0 * p1)
+                + (-p0 + p2) * s
+                + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * s2
+                + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * s3);
+
+        return (
+            CatmullRom(keys[i0].A, keys[i1].A, keys[i2].A, keys[i3].A),
+            CatmullRom(keys[i0].B, keys[i1].B, keys[i2].B, keys[i3].B));
     }
 
     /// <summary>Gentle sleigh bobbing angle in degrees (strictly within ±2° across the entire cycle).</summary>

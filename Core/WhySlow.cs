@@ -45,7 +45,8 @@ public sealed record WhySlowStartupInfo(
     int EnabledCount,
     int TotalCount,
     bool IsTooMany,
-    IReadOnlyList<string> NotableNames);
+    IReadOnlyList<string> NotableNames,
+    int IgnoredCount = 0);
 
 public sealed record WhySlowReport(
     DateTime CollectedAt,
@@ -105,7 +106,9 @@ public static class WhySlow
     private static extern bool GetProcessIoCounters(IntPtr hProcess, out IO_COUNTERS lpIoCounters);
 
     /// <summary>Collects a live, strictly read-only snapshot (~400 ms sampling window for CPU and disk I/O).</summary>
-    public static WhySlowReport Collect(IReadOnlyList<StartupItem>? preloadedStartup = null)
+    public static WhySlowReport Collect(
+        IReadOnlyList<StartupItem>? preloadedStartup = null,
+        Func<StartupItem, bool>? isStartupIgnored = null)
     {
         var mem = MemoryCleaner.GetSnapshot();
         var (topRam, topCpu, topDisk) = SampleProcesses();
@@ -126,7 +129,7 @@ public static class WhySlow
             }
         }
 
-        var startup = EvaluateStartup(startupItems);
+        var startup = EvaluateStartup(startupItems, isStartupIgnored: isStartupIgnored);
         return BuildReport(DateTime.Now, mem, topRam, topCpu, topDisk, disk, startup);
     }
 
@@ -193,12 +196,17 @@ public static class WhySlow
         return pct < LowDiskFreePercent || freeBytes < LowDiskFreeBytes;
     }
 
-    public static WhySlowStartupInfo EvaluateStartup(IReadOnlyList<StartupItem> items, Func<string, long>? fileSizeReader = null)
+    public static WhySlowStartupInfo EvaluateStartup(
+        IReadOnlyList<StartupItem> items,
+        Func<string, long>? fileSizeReader = null,
+        Func<StartupItem, bool>? isStartupIgnored = null)
     {
         if (items == null || items.Count == 0)
             return new WhySlowStartupInfo(0, 0, false, Array.Empty<string>());
 
         int enabled = 0;
+        int countableEnabled = 0;
+        int ignoredCount = 0;
         var notable = new List<string>();
         var seenNotable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -206,6 +214,12 @@ public static class WhySlow
         {
             if (item == null || !item.Enabled) continue;
             enabled++;
+            if (isStartupIgnored?.Invoke(item) == true)
+            {
+                ignoredCount++;
+                continue;
+            }
+            countableEnabled++;
             if (IsNotableStartupItem(item, fileSizeReader))
             {
                 string display = string.IsNullOrWhiteSpace(item.Title) ? item.Name : item.Title!;
@@ -218,8 +232,9 @@ public static class WhySlow
         return new WhySlowStartupInfo(
             EnabledCount: enabled,
             TotalCount: items.Count,
-            IsTooMany: enabled >= StartupTooManyThreshold,
-            NotableNames: notable);
+            IsTooMany: countableEnabled >= StartupTooManyThreshold,
+            NotableNames: notable,
+            IgnoredCount: ignoredCount);
     }
 
     internal static bool IsNotableStartupItem(StartupItem item, Func<string, long>? fileSizeReader = null)

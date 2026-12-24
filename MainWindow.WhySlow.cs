@@ -58,7 +58,8 @@ public partial class MainWindow
         try
         {
             SetStatus("Проверяю память, процессор, диск и автозагрузку…", detectError: false);
-            var report = await Task.Run(() => WhySlow.Collect(preloadedStartup));
+            var settings = _settings;
+            var report = await Task.Run(() => WhySlow.Collect(preloadedStartup, item => AdvicePolicy.StartupIgnored(settings, item)));
             ApplyWhySlowReport(report);
             SetStatus($"Диагностика завершена: {report.OverallHeadline.ToLowerInvariant()}", detectError: false);
         }
@@ -253,7 +254,9 @@ public partial class MainWindow
 
         host.Children.Add(new TextBlock
         {
-            Text = $"Включено {st.EnabledCount} из {st.TotalCount}",
+            Text = st.IgnoredCount > 0
+                ? $"Включено {st.EnabledCount} из {st.TotalCount} (нужных: {st.IgnoredCount})"
+                : $"Включено {st.EnabledCount} из {st.TotalCount}",
             FontSize = 12,
             Foreground = B("Text"),
             Margin = new Thickness(0, 4, 0, 0)

@@ -1129,7 +1129,8 @@
                         <TextBlock Text="ПИТАНИЕ" Style="{StaticResource RailSecTitle}" Margin="0,24,0,10"/>
                         <Grid x:Name="ToolsWorkbench">
                             <!-- Карточка: Таймер выключения ПК -->
-                            <Border x:Name="ToolsShutdownPanel" VerticalAlignment="Top" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14">
+                            <Border x:Name="ToolsShutdownPanel" HorizontalAlignment="Left" VerticalAlignment="Top" MaxWidth="500"
+                                    Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18,14">
                                 <StackPanel>
                                     <DockPanel VerticalAlignment="Center">
                                         <TextBlock DockPanel.Dock="Left" Text="&#xE916;" FontFamily="{StaticResource Icons}" FontSize="18"
@@ -1141,25 +1142,38 @@
                                     </DockPanel>
                                     <TextBlock x:Name="ToolsShutdownHint" Style="{StaticResource SubText}" FontSize="12" Margin="0,6,0,0"
                                                Text="Выключит компьютер автоматически. Сохраните работу; таймер можно отменить до срабатывания."/>
-                                    <WrapPanel Margin="0,12,-8,-8">
-                                        <Button x:Name="BtnToolsShutdown15" Content="15 мин" Padding="11,6" Margin="0,0,8,8"/>
-                                        <Button x:Name="BtnToolsShutdown30" Content="30 мин" Padding="11,6" Margin="0,0,8,8"/>
-                                        <Button x:Name="BtnToolsShutdown60" Content="1 час" Padding="11,6" Margin="0,0,8,8"/>
-                                        <Button x:Name="BtnToolsShutdown120" Content="2 часа" Padding="11,6" Margin="0,0,8,8"/>
+                                    <WrapPanel Margin="0,12,-8,-8" VerticalAlignment="Center">
+                                        <Button x:Name="BtnToolsShutdown15" Content="15 мин" Height="30" Padding="11,0" Margin="0,0,8,8"/>
+                                        <Button x:Name="BtnToolsShutdown30" Content="30 мин" Height="30" Padding="11,0" Margin="0,0,8,8"/>
+                                        <Button x:Name="BtnToolsShutdown60" Content="1 час" Height="30" Padding="11,0" Margin="0,0,8,8"/>
+                                        <Button x:Name="BtnToolsShutdown120" Content="2 часа" Height="30" Padding="11,0" Margin="0,0,8,8"/>
                                         <Button x:Name="BtnToolsShutdownCancel" Content="Отменить" Style="{StaticResource Ghost}"
-                                                Foreground="{StaticResource Warn}" Padding="10,6" Margin="0,0,8,8" Visibility="Collapsed"/>
+                                                Foreground="{StaticResource Warn}" Height="30" Padding="10,0" Margin="0,0,8,8" Visibility="Collapsed"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,8,8" VerticalAlignment="Center">
+                                            <Grid Width="64" Height="30">
+                                                <TextBox x:Name="ToolsShutdownCustomBox" Width="64" Height="30" Padding="6,0"
+                                                         Background="#0CE7EDEB" BorderBrush="#34E7EDEB"
+                                                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                         FontSize="13" Foreground="{StaticResource Text}"
+                                                         ToolTip="Своё время: например, 45, 1:30 или 2 ч (от 1 мин до 24 ч)"/>
+                                                <TextBlock Text="45" FontSize="12.5" Foreground="{StaticResource Sub}" Opacity="0.65"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Text, ElementName=ToolsShutdownCustomBox}" Value="">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Grid>
+                                            <Button x:Name="BtnToolsShutdownCustom" Content="Задать"
+                                                    Style="{StaticResource Outline}" Padding="12,0" Height="30" Margin="6,0,0,0"/>
+                                        </StackPanel>
                                     </WrapPanel>
-                                    <Grid Margin="0,12,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <TextBox x:Name="ToolsShutdownCustomBox" Grid.Column="0" Height="32" Padding="10,5"
-                                                 VerticalContentAlignment="Center" FontSize="13"
-                                                 ToolTip="Например: 45, 1:30 или 2 ч (от 1 мин до 24 ч)"/>
-                                        <Button x:Name="BtnToolsShutdownCustom" Grid.Column="1" Content="Задать"
-                                                Style="{StaticResource Outline}" Padding="12,5" Height="32" Margin="8,0,0,0"/>
-                                    </Grid>
                                     <TextBlock x:Name="ToolsShutdownCustomHint" Margin="0,6,0,0" FontSize="11.5"
                                                Foreground="{StaticResource Sub}" TextWrapping="Wrap"
                                                Text="Своё время: 45 (мин), 1:30 или 2 ч (до 24 ч)"/>

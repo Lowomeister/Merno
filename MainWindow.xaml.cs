@@ -1540,17 +1540,19 @@ public partial class MainWindow : Window
 
 
 
+    private static DependencyObject? ParentOf(DependencyObject el) =>
+        el is Visual || el is System.Windows.Media.Media3D.Visual3D
+            ? VisualTreeHelper.GetParent(el)
+            : el is FrameworkContentElement fce
+                ? fce.Parent ?? LogicalTreeHelper.GetParent(el)
+                : LogicalTreeHelper.GetParent(el);
+
     private static bool IsInside(DependencyObject? el, DependencyObject parent)
     {
         while (el != null)
         {
             if (el == parent) return true;
-            if (el is Visual || el is System.Windows.Media.Media3D.Visual3D)
-                el = VisualTreeHelper.GetParent(el);
-            else if (el is FrameworkContentElement fce)
-                el = fce.Parent ?? LogicalTreeHelper.GetParent(el);
-            else
-                el = LogicalTreeHelper.GetParent(el);
+            el = ParentOf(el);
         }
         return false;
     }

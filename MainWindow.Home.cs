@@ -380,7 +380,8 @@ public partial class MainWindow
                     gameTodo = _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && checkedState[t.Id].ok && !checkedState[t.Id].applied).Select(t => t.Id).ToList();
                     if (chosen) { todo.Clear(); gameTodo.Clear(); }   // уже выбирал сам — остальное не навязываем
                 }
-                try { whySlowReport = WhySlow.Collect(startup); } catch (Exception ex) { Log.Skip("WhySlow: " + ex.Message); }
+                var settings = _settings;
+                try { whySlowReport = WhySlow.Collect(startup, item => AdvicePolicy.StartupIgnored(settings, item)); } catch (Exception ex) { Log.Skip("WhySlow: " + ex.Message); }
                 Log.Skip($"Профиль проверки: {totalSw.ElapsedMilliseconds} мс (система {sysMs}, Appx {appxMs}, очистка {cleanMs}, автозагрузка {startMs})");
             })) return;
         }

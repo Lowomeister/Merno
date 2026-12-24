@@ -40,6 +40,7 @@ public partial class MainWindow
 
     private Border? _winHeroTile;
     private TextBlock? _winHeroIcon, _winHeroTitle, _winHeroSub;
+    private StackPanel? _winUpdSec;
     private DateTime? _winLastChecked;
 
     private void InitWinTab()
@@ -142,6 +143,12 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(16, 0, 0, 0)
         };
+        if (_winShowHidden)
+        {
+            var heroToggle = CreateShowHiddenToggle();
+            heroToggle.Margin = new Thickness(0, 0, 12, 0);
+            actions.Children.Add(heroToggle);
+        }
         actions.Children.Add(openWinUpd);
         actions.Children.Add(limitBtn);
 
@@ -425,6 +432,7 @@ public partial class MainWindow
             WinSide.Children.Add(actBody);
 
             var (updSec, _, updBody) = DrvSection("Обновления Windows", Glyph.Sync);
+            _winUpdSec = updSec;
             updBody.Children.Add(DrvRow("Ищу обновления Windows…", "Поиск может занять 1–3 минуты. Остальными разделами Merno можно пользоваться."));
             TrimLastDivider(updBody);
             WinMain.Children.Add(updSec);
@@ -593,6 +601,7 @@ public partial class MainWindow
         _winProgressBox = null;
         if (err != null)
         {
+            if (_winUpdSec != null) _winUpdSec.Visibility = Visibility.Visible;
             Log.Warn("Обновления Windows: " + err);
             var retry = new Button { Content = "Повторить", Style = (Style)FindResource("ActionNeutral"), Padding = new Thickness(14, 5, 14, 5) };
             retry.Click += (_, _) => { _winBuilt = false; Fire(BuildWinTabAsync, "Windows"); };
@@ -602,17 +611,10 @@ public partial class MainWindow
         }
         if (list.Count == 0)
         {
-            var toggleEmpty = CreateShowHiddenToggle();
-            var emptyBar = new WrapPanel { Margin = new Thickness(16, 10, 16, 2) };
-            emptyBar.Children.Add(toggleEmpty);
-            body.Children.Add(emptyBar);
-            body.Children.Add(DrvRow(
-                _winShowHidden ? "Обновлений нет" : "Новых обновлений нет",
-                _winShowHidden ? "Доступных или скрытых обновлений системы не найдено." : "Включите «Показать скрытые», чтобы увидеть ранее скрытые обновления.",
-                null, B("Ok"), Glyph.Check));
-            TrimLastDivider(body);
+            if (_winUpdSec != null) _winUpdSec.Visibility = Visibility.Collapsed;
             return;
         }
+        if (_winUpdSec != null) _winUpdSec.Visibility = Visibility.Visible;
 
         // список с галочками: по умолчанию отмечены все видимые; скрытые можно вернуть кнопкой «Показать»
         _winSel.Clear();
@@ -794,8 +796,27 @@ public partial class MainWindow
             dp.Children.Add(cb);
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             sp.Children.Add(new TextBlock { Text = u.Title ?? "Драйвер", ToolTip = u.Raw, FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
-            var sub = string.Join(" · ", new[] { !string.IsNullOrEmpty(u.Date) ? "от " + u.Date : null, u.Size }.Where(x => !string.IsNullOrEmpty(x)));
+            string? ver = !string.IsNullOrWhiteSpace(u.Version)
+                ? (u.Version.StartsWith("v", StringComparison.OrdinalIgnoreCase) ? u.Version : "v" + u.Version)
+                : null;
+            string? provider = !string.IsNullOrWhiteSpace(u.Provider) && (u.Title == null || !u.Title.Contains(u.Provider.Trim(), StringComparison.OrdinalIgnoreCase))
+                ? u.Provider.Trim()
+                : null;
+            var sub = string.Join(" · ", new[] { ver, provider, !string.IsNullOrEmpty(u.Date) ? "от " + u.Date : null, u.Size }.Where(x => !string.IsNullOrEmpty(x)));
             if (sub.Length > 0) sp.Children.Add(new TextBlock { Text = Typo.Nbsp(sub), Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0) });
+            var (what, impact) = Drivers.DescribeDriverUpdate(u);
+            string desc = string.IsNullOrEmpty(impact) ? what : $"{what} {impact}";
+            if (desc.Length > 0)
+            {
+                sp.Children.Add(new TextBlock
+                {
+                    Text = Typo.Nbsp(desc),
+                    FontSize = 11.5,
+                    Foreground = B("Sub"),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 4, 0, 0)
+                });
+            }
             dp.Children.Add(sp);
             row.Child = dp;
             body.Children.Add(row);

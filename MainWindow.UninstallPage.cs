@@ -346,7 +346,7 @@ public partial class MainWindow
                     row.MouseLeftButtonUp += (_, e) =>
                     {   // щелчок по пустому месту строки переключает галочку; кнопки остаются рабочими
                         if (e.OriginalSource is not DependencyObject orig) return;
-                        for (DependencyObject el = orig; el != null && el != row; el = VisualTreeHelper.GetParent(el))
+                        for (DependencyObject? el = orig; el != null && el != row; el = ParentOf(el))
                             if (el is System.Windows.Controls.Primitives.ButtonBase) return;
                         cb.IsChecked = cb.IsChecked != true;
                     };

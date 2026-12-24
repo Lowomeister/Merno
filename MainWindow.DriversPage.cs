@@ -396,23 +396,15 @@ public partial class MainWindow
             BorderBrush = B("Line"),
             BorderThickness = new Thickness(0, 1, 0, 0),
             CornerRadius = new CornerRadius(0, 0, 8, 8),
-            Padding = new Thickness(14, 12, 14, 4),
+            Padding = new Thickness(14, 10, 14, 6),
             Child = items
         };
         host.Children.Add(footer);
     }
 
-    private UniformGrid BuildDriverTilesGrid(List<Drivers.GameDriver> list, string? currentVersion, string downloadTooltip)
+    private StackPanel BuildDriverTilesGrid(List<Drivers.GameDriver> list, string? currentVersion, string downloadTooltip)
     {
-        var grid = new UniformGrid { Columns = list.Count == 1 ? 1 : 2, Margin = new Thickness(0, 0, -10, 0) };
-        if (list.Count > 1)
-        {
-            grid.SizeChanged += (_, e) =>
-            {
-                int cols = e.NewSize.Width >= 600 ? 2 : 1;
-                if (grid.Columns != cols) grid.Columns = cols;
-            };
-        }
+        var panel = new StackPanel();
         foreach (var d in list)
         {
             bool isInstalled = currentVersion != null && string.Equals(d.Version, currentVersion, StringComparison.OrdinalIgnoreCase);
@@ -422,8 +414,8 @@ public partial class MainWindow
                 BorderBrush = B("Line"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(12, 9, 12, 9),
-                Margin = new Thickness(0, 0, 10, 8)
+                Padding = new Thickness(12, 7, 12, 7),
+                Margin = new Thickness(0, 0, 0, 6)
             };
             var dp = new DockPanel();
             FrameworkElement right;
@@ -456,7 +448,7 @@ public partial class MainWindow
             {
                 Text = d.Version,
                 FontFamily = MonoFont,
-                FontSize = 13,
+                FontSize = 12.5,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = isInstalled ? B("Text") : B("Sub"),
                 Margin = new Thickness(0, 0, 8, 0),
@@ -467,7 +459,7 @@ public partial class MainWindow
             var titleTb = new TextBlock
             {
                 Text = d.Title,
-                FontSize = 12,
+                FontSize = 12.5,
                 FontWeight = FontWeights.Medium,
                 Foreground = B("Text"),
                 TextWrapping = TextWrapping.Wrap,
@@ -481,17 +473,17 @@ public partial class MainWindow
                 sp.Children.Add(new TextBlock
                 {
                     Text = Typo.Nbsp(d.Text),
-                    FontSize = 11,
+                    FontSize = 11.5,
                     Foreground = B("Sub"),
                     TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 3, 0, 0)
+                    Margin = new Thickness(0, 2, 0, 0)
                 });
             }
             dp.Children.Add(sp);
             tile.Child = dp;
-            grid.Children.Add(tile);
+            panel.Children.Add(tile);
         }
-        return grid;
+        return panel;
     }
 
     private Border BuildGpuWarnStrip(string title, string text)
