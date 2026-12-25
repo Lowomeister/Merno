@@ -25,7 +25,7 @@ Merno не содержит значков сторонних программ. 
 
 ## Изображения Merno
 
-Значок и картинки Merno (`Assets/app.ico`, `Assets/logo.png`, `Assets/logo-pixel.png`, `docs/images`) созданы владельцем проекта вместе с ИИ-помощником (Antigravity, Google DeepMind); снимки экрана — снимки самого Merno. Название и значок Merno в лицензию проекта не входят.
+Значок и картинки Merno (`Assets/app.ico`, `Assets/logo.png`, `Assets/logo-pixel.png`, `Assets/logo-tangerine.png`, `Assets/easter-snowball.png`, `Assets/splash-moon.png`, `docs/images`) созданы владельцем проекта вместе с ИИ-помощником (Antigravity, Google DeepMind); снимки экрана — снимки самого Merno. Название и значок Merno в лицензию проекта не входят.
 
 ## Программы, которые ставит Merno
 

@@ -8,6 +8,7 @@ sbom/
 *.userosscache
 *.sln.docstates
 *.trx
+*_wpftmp.csproj
 
 # закрытый ключ подписи обновлений — никогда в репозиторий
 *private*.xml
