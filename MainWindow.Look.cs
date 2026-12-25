@@ -100,6 +100,8 @@ public partial class MainWindow
             _appSnowClickHooked = true;
             AddHandler(PreviewMouseLeftButtonDownEvent, new System.Windows.Input.MouseButtonEventHandler(OnWindowMouseDownSnowBurst), handledEventsToo: true);
             EventManager.RegisterClassHandler(typeof(Button), FrameworkElement.LoadedEvent, new RoutedEventHandler(OnButtonLoadedSnowCap));
+            IsVisibleChanged += (_, _) => UpdateAppSnowTimer();
+            StateChanged += (_, _) => UpdateAppSnowTimer();
             Closed += (_, _) => StopAppSnowRendering();
         }
 
@@ -123,7 +125,26 @@ public partial class MainWindow
             Interval = TimeSpan.FromMilliseconds(24) // ~42 FPS без нагрузки на UI-поток
         };
         _appSnowTimer.Tick += OnAppSnowTick;
-        _appSnowTimer.Start();
+        UpdateAppSnowTimer();
+    }
+
+    private void UpdateAppSnowTimer()
+    {
+        if (_appSnowTimer == null) return;
+        bool shouldRun = IsVisible && WindowState != WindowState.Minimized;
+        if (shouldRun)
+        {
+            if (!_appSnowTimer.IsEnabled)
+            {
+                _appSnowLastTs = System.Diagnostics.Stopwatch.GetTimestamp();
+                _appSnowTimer.Start();
+            }
+        }
+        else if (_appSnowTimer.IsEnabled)
+        {
+            _appSnowTimer.Stop();
+            _winterSnow?.OnWindowPaused();
+        }
     }
 
     private void StopAppSnowRendering()
@@ -135,7 +156,11 @@ public partial class MainWindow
 
     private void OnAppSnowTick(object? sender, EventArgs e)
     {
-        if (WindowState == WindowState.Minimized || AppSnowLayer == null || AppSnowLayer.ActualWidth <= 0 || AppSnowLayer.ActualHeight <= 0) return;
+        if (!IsVisible || WindowState == WindowState.Minimized || AppSnowLayer == null || AppSnowLayer.ActualWidth <= 0 || AppSnowLayer.ActualHeight <= 0)
+        {
+            _appSnowLastTs = System.Diagnostics.Stopwatch.GetTimestamp();
+            return;
+        }
 
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         double dt = Math.Min(0.05, (now - _appSnowLastTs) / (double)System.Diagnostics.Stopwatch.Frequency);

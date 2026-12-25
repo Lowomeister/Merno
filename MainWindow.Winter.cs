@@ -115,6 +115,10 @@ public partial class MainWindow
             _winterSnow.Digging = false;
             if (_winterDigLayer.IsMouseCaptured) _winterDigLayer.ReleaseMouseCapture();
         };
+        _winterDigLayer.LostMouseCapture += (_, _) =>
+        {
+            if (_winterSnow != null) _winterSnow.Digging = false;
+        };
         _winterDigLayer.MouseRightButtonDown += (_, e) =>
         {
             if (_winterSnow == null || !_winterSnow.Holding) return;
@@ -209,7 +213,7 @@ public partial class MainWindow
         {
             _winterSnow.Width = w;
             _winterSnow.Height = h;
-            _winterSnow.Step(dt, w, h, Left, Top, ActualWidth, ActualHeight, IsActive);
+            _winterSnow.Step(dt, w, h, Left, Top, ActualWidth, ActualHeight);
 
             bool showSpade = _winterSnow.ShowSpade;
             if (_winterShovelBtn != null && showSpade != _winterLastShowSpade)
@@ -382,6 +386,16 @@ public partial class MainWindow
             _hasLastPt = false;
             _svx = 0;
             _svy = 0;
+            InvalidateVisual();
+        }
+
+        public void OnWindowPaused()
+        {
+            _hasLastWin = false;
+            _wvx = 0;
+            _wvy = 0;
+            _creep = 0;
+            SaveDriftIfDirty();
         }
 
         public void SetLevel(int level)
@@ -395,6 +409,7 @@ public partial class MainWindow
         public void ClearDrift()
         {
             if (_hu.Length > 0) Array.Clear(_hu, 0, _hu.Length);
+            if (_wake.Length > 0) Array.Clear(_wake, 0, _wake.Length);
             _kept = Array.Empty<int>();
             _grains.Clear();
             _sparkles.Clear();
@@ -832,9 +847,10 @@ public partial class MainWindow
             InvalidateVisual();
         }
 
-        public void Step(double dt, double w, double h, double winX, double winY, double winW, double winH, bool active)
+        public void Step(double dt, double w, double h, double winX, double winY, double winW, double winH)
         {
             if (w <= 0 || h <= 0) return;
+            bool hadParticles = _flakes.Count > 0 || _grains.Count > 0;
             ResizeField(w, h);
             _aliveTime += dt;
             _t += dt;
@@ -951,12 +967,14 @@ public partial class MainWindow
             }
 
             // Throttled drift geometry rebuild
+            bool driftChanged = false;
             _driftRebuildCooldown -= dt;
             if (_changed && _driftRebuildCooldown <= 0)
             {
                 _changed = false;
                 _driftRebuildCooldown = 0.08;
                 RebuildDriftGeometry();
+                driftChanged = true;
             }
 
             // Throttled persistence
@@ -970,7 +988,8 @@ public partial class MainWindow
                 }
             }
 
-            if (active) InvalidateVisual();
+            if (Level > 0 || hadParticles || _flakes.Count > 0 || _grains.Count > 0 || driftChanged || Holding)
+                InvalidateVisual();
         }
 
         private void RebuildDriftGeometry()

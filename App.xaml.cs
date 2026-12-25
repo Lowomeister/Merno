@@ -3,6 +3,7 @@
 
 #nullable enable
 
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
 using Merno.Core;
@@ -19,6 +20,7 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        DisableBackgroundPowerThrottling();
         DispatcherUnhandledException += OnUiError;
         SessionEnding += (_, _) => ForceExit = true;
         // «чёрный ящик» (Core/Diag.cs): последние шаги выхода и состояние раз в 15 минут
@@ -84,5 +86,65 @@ public partial class App : Application
         MessageBox.Show("Произошла непредвиденная ошибка, но Merno продолжает работать.\n\nЕсли ошибка повторяется, перезапустите программу или напишите через «Настройки» → «Связаться с нами». Подробности записаны в журнал («Инструменты» → «Журнал»).\n\nФайл журнала:\n" + Log.LogFile,
                         "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
         e.Handled = true;
+    }
+
+    private const int ProcessPowerThrottling = 4;
+    private const uint ProcessPowerThrottlingCurrentVersion = 1;
+    private const uint ProcessPowerThrottlingExecutionSpeed = 0x1;
+    private const uint ProcessPowerThrottlingIgnoreTimerResolution = 0x4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessPowerThrottlingState
+    {
+        public uint Version;
+        public uint ControlMask;
+        public uint StateMask;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetProcessInformation(
+        IntPtr hProcess,
+        int processInformationClass,
+        ref ProcessPowerThrottlingState processInformation,
+        uint processInformationSize);
+
+    /// <summary>
+    /// Opt the UI process out of Windows background EcoQoS execution-speed throttling
+    /// and timer-resolution throttling so WPF animations and timers remain smooth when unfocused.
+    /// </summary>
+    private static void DisableBackgroundPowerThrottling()
+    {
+        try
+        {
+            IntPtr process = GetCurrentProcess();
+            uint size = (uint)Marshal.SizeOf<ProcessPowerThrottlingState>();
+
+            var state = new ProcessPowerThrottlingState
+            {
+                Version = ProcessPowerThrottlingCurrentVersion,
+                ControlMask = ProcessPowerThrottlingExecutionSpeed | ProcessPowerThrottlingIgnoreTimerResolution,
+                StateMask = 0,
+            };
+
+            if (!SetProcessInformation(process, ProcessPowerThrottling, ref state, size))
+            {
+                // Older Windows 10 builds do not recognize IGNORE_TIMER_RESOLUTION (0x4); retry with EXECUTION_SPEED (0x1) alone.
+                state = new ProcessPowerThrottlingState
+                {
+                    Version = ProcessPowerThrottlingCurrentVersion,
+                    ControlMask = ProcessPowerThrottlingExecutionSpeed,
+                    StateMask = 0,
+                };
+                SetProcessInformation(process, ProcessPowerThrottling, ref state, size);
+            }
+        }
+        catch
+        {
+            // Ignore on unsupported OS builds or restricted environments.
+        }
     }
 }
