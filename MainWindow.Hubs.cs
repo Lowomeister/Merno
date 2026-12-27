@@ -113,7 +113,7 @@ public partial class MainWindow
         var pageAppUpdates = FindName("PageAppUpdates") as FrameworkElement;
 
         bool isOverview = page == PageHome || page == PageFirstRun;
-        bool isDisk = page == PageClean;
+        bool isDisk = page == PageClean || page == PageSmartAudit;
         bool isApps = page == PageApps
             || (pageAppUpdates != null && page == pageAppUpdates)
             || page == PageRuntime
@@ -151,7 +151,7 @@ public partial class MainWindow
         }
         finally { _navSync = false; }
 
-        if (isOverview || isDisk || (!isApps && !isSystem && !isTools))
+        if (isOverview || (!isApps && !isDisk && !isSystem && !isTools))
         {
             HubSubNav.Visibility = Visibility.Collapsed;
             ResetSubNavIndicator();
@@ -159,7 +159,7 @@ public partial class MainWindow
         }
 
         HubSubNav.Visibility = Visibility.Visible;
-        int wantHub = isApps ? 1 : isSystem ? 2 : 3;
+        int wantHub = isApps ? 1 : isSystem ? 2 : isDisk ? 4 : 3;
         if (_builtSubNavHub == wantHub && _builtSubNavAdvanced == _settings.Advanced && _subNavButtons.Count > 0)
         {
             foreach (var (checkActive, btn) in _subNavButtons)
@@ -188,6 +188,11 @@ public partial class MainWindow
                 withUpdatesBadge: true);
             AddSubNavItem("Установленные", p => p == PageUninstall, page, () => ShowPage(PageUninstall));
             AddSubNavItem("Компоненты и DLL", p => p == PageRuntime, page, () => ShowPage(PageRuntime));
+        }
+        else if (isDisk)
+        {
+            AddSubNavItem("Очистка", p => p == PageClean, page, () => ShowPage(PageClean));
+            AddSubNavItem("Умный аудит", p => p == PageSmartAudit, page, () => ShowPage(PageSmartAudit));
         }
         else if (isSystem)
         {

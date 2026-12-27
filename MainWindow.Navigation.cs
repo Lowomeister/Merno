@@ -53,7 +53,7 @@ public partial class MainWindow
             page == PageSettings && SetTabContact.IsChecked == true ? NavContact :
             page == PageSettings ? NavSettings :
             page == PageRollback ? NavRollback : page == PageLog ? NavLog :
-            page == PageClean ? NavClean : page == PageStartup ? NavStartup : page == PageRuntime ? NavRuntime :
+            page == PageClean || page == PageSmartAudit ? NavClean : page == PageStartup ? NavStartup : page == PageRuntime ? NavRuntime :
             page == PageDrivers ? (DrvTabWin.IsChecked == true ? NavUpdates : NavDrivers) : page == PageTools ? NavTools : page == PageTweaks ? NavTweaks :
             page == PageMenu ? NavMenu : page == PageQuick ? NavQuick : page == PageHelp ? NavHelp : page == PageSearch ? NavSearch : null;
         if (nav != null && nav.IsChecked != true) { _navSync = true; try { nav.IsChecked = true; } finally { _navSync = false; } }

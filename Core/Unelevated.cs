@@ -102,6 +102,43 @@ public static class Unelevated
         return false;
     }
 
+    /// <summary>
+    /// Safely opens a folder in Explorer or selects a file via <c>explorer.exe /select</c>
+    /// without ever executing the target file.
+    /// </summary>
+    public static bool RevealInExplorer(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Contains('"') || path.Contains('\r') || path.Contains('\n'))
+            return false;
+        if (!SafeFs.IsLocalNoLinks(path))
+            return false;
+
+        string fullPath;
+        try { fullPath = Path.GetFullPath(path); }
+        catch { return false; }
+
+        if (Directory.Exists(fullPath))
+            return Open(fullPath);
+
+        if (!File.Exists(fullPath))
+            return false;
+
+        string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        string args = $"/select,\"{fullPath}\"";
+        if (RunAndWait(explorer, args, 0, out int error))
+            return true;
+
+        if (ShouldFallbackForOpen(isExe: true, trustedExe: true, error) && ShellOpen(explorer, args))
+            return true;
+
+        string? parent = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrWhiteSpace(parent) && Directory.Exists(parent))
+            return Open(parent);
+
+        Log.Warn("Не удалось показать файл в Проводнике: " + fullPath);
+        return false;
+    }
+
     /// <summary>При повышенном токене Проводника (UAC выключен) открывать текущим токеном можно всё, кроме чужого exe.</summary>
     internal static bool ShouldFallbackForOpen(bool isExe, bool trustedExe, int error) =>
         error == ErrorElevationRequired && (!isExe || trustedExe);

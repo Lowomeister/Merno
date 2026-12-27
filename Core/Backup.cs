@@ -319,6 +319,9 @@ public static class Backup
         const string run32 = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
         if (Eq(e.Hive, "HKCU") && Eq(e.Path, runCU)) return true;
         if (e.Hive == "HKLM" && (Eq(e.Path, runCU) || Eq(e.Path, run32))) return true;
+        // «Умный аудит»: откат переменной Path для пользователя и системы
+        if (Eq(e.Hive, "HKCU") && Eq(e.Path, "Environment") && Eq(e.Name, "Path")) return true;
+        if (Eq(e.Hive, "HKLM") && Eq(e.Path, @"SYSTEM\CurrentControlSet\Control\Session Manager\Environment") && Eq(e.Name, "Path")) return true;
         // состояние приложения Store: Merno включает/выключает его в автозагрузке
         if (e.Hive == "HKCU" && Eq(e.Name, "State") &&
             e.Path.StartsWith(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\", StringComparison.OrdinalIgnoreCase)) return true;

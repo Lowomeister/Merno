@@ -723,6 +723,36 @@ public partial class MainWindow
 
     private Task AnalyzeDiskAsync() => AnalyzeDiskAsync(_selectedAnalyzeDrive);
 
+    /// <summary>
+    /// Switches to the Clean page, selects <paramref name="driveLetter"/> in the Disk Analyzer,
+    /// and starts scanning it if not already cached.
+    /// </summary>
+    internal void OpenDiskAnalyzerForDrive(char driveLetter)
+    {
+        string root = NormalizeDriveRoot($"{char.ToUpperInvariant(driveLetter)}:\\");
+        if (string.IsNullOrEmpty(root))
+            return;
+
+        _selectedAnalyzeDrive = root;
+        ShowPageByName("PageClean");
+        SelectDriveTab(root);
+        UpdateDiskAnalyzeHeader();
+        EnsureDriveBreakdownMeasured(root);
+        UpdateStorageBar();
+
+        if (_diskAnalyzeCache.TryGetValue(root, out var cached))
+        {
+            _diskCurrentFolderPath = null;
+            SetDiskRootModeChrome(isRoot: true);
+            BtnDiskAnalyze.Content = "Пересканировать ↻";
+            RenderDiskAnalyzeResults(root, cached);
+        }
+        else
+        {
+            Fire(() => AnalyzeDiskAsync(root), $"Анализ диска {root.TrimEnd('\\')}");
+        }
+    }
+
     private async Task AnalyzeDiskAsync(string? driveRoot)
     {
         string root = NormalizeDriveRoot(driveRoot);

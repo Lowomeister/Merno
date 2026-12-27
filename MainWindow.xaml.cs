@@ -497,7 +497,7 @@ public partial class MainWindow : Window
     private readonly List<string> _forward = new();
     private bool _goingBack, _goingForward;
 
-    private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageStartup", "PageApps", "PageAppUpdates", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
+    private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageSmartAudit", "PageStartup", "PageApps", "PageAppUpdates", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
 
     /// <summary>Имя открытого раздела в том же виде, что в истории («Windows» — «Обновления Windows»).</summary>
     private string? CurrentPageName()
@@ -544,7 +544,7 @@ public partial class MainWindow : Window
             UnViewBuiltin.IsChecked = true;
             page = PageUninstall;
         }
-        var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
+        var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageSmartAudit, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
         int from = Array.FindIndex(pages, p => p.Visibility == Visibility.Visible), to = Array.IndexOf(pages, page);
         // история для «Назад»
         if (from >= 0 && from != to && !_goingBack)
@@ -2148,6 +2148,7 @@ public partial class MainWindow : Window
             ("", "Программы: Установленные и Приложения Windows", "Удаление установленных программ, встроенных приложений Windows и возврат многих из них через Microsoft Store.", "PageUninstall", null),
             ("", "Программы: Компоненты и DLL", "Библиотеки, которые часто нужны играм и программам: Visual C++, DirectX, .NET.", "PageRuntime", null),
             ("", "Диск: Очистка и тяжёлые папки", "Временные файлы, кэш, остатки программ, обслуживание диска и анализ больших папок. Личные файлы не трогает.", "PageClean", "CleanList"),
+            ("", "Диск: Умный аудит", "Анализ дисков с нехваткой места, перенос крупных папок и файлов на HDD или в Корзину, локальные нейросети, защита автозагрузки и чистка PATH.", "PageSmartAudit", null),
             ("", "Система: Мой компьютер", "Процессор, память, видеокарта, диски, сеть, монитор и температура.", "Pc", null),
             ("", "Система: Автозагрузка", "Что запускается вместе с Windows. Меньше программ может ускорить загрузку.", "PageStartup", "StartList"),
             ("", "Система: Драйверы", "Сведения об устройствах и ссылки на страницы загрузки драйверов.", "PageDrivers", "DrvCardGpu"),

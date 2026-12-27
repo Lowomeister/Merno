@@ -352,6 +352,12 @@ public static class Sh
         if (!Unelevated.Open(target)) Log.Warn("Не удалось открыть с обычными правами пользователя: " + target);
     }
 
+    /// <summary>Reveals a file or folder in Explorer without executing files.</summary>
+    public static void Reveal(string target)
+    {
+        if (!Unelevated.RevealInExplorer(target)) Log.Warn("Не удалось показать в Проводнике: " + target);
+    }
+
     public static string Size(long b)
     {
         if (b < 0) return "неизвестно";

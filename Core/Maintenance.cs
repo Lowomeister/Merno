@@ -258,37 +258,141 @@ public static class Cleaner
 
     static (bool Ok, string? Error) EmptyRecycleBinSta()
     {
+        var (ok, err, _) = EmptyRecycleBinCore(null, null, CancellationToken.None, allowFallback: false);
+        return (ok, err);
+    }
+
+    /// <summary>
+    /// Очищает корзину на указанном диске (или на всех дисках, если <paramref name="driveRoot"/> не задан).
+    /// При зависании или сбое <c>SHEmptyRecycleBin</c> для локального фиксированного диска выполняет
+    /// резервную очистку каталога <c>$Recycle.Bin\&lt;SID&gt;</c> текущего пользователя через <c>cmd /c rd /s /q</c>.
+    /// </summary>
+    public static (bool Ok, string? Error, bool UsedFallback) EmptyRecycleBin(
+        string? driveRoot,
+        TimeSpan? timeout = null,
+        CancellationToken ct = default)
+        => EmptyRecycleBinCore(driveRoot, timeout ?? TimeSpan.FromSeconds(20), ct, allowFallback: true);
+
+    static string? NormalizeDriveRoot(string? driveRoot)
+    {
+        if (string.IsNullOrWhiteSpace(driveRoot)) return null;
+        string s = driveRoot.Trim();
+        if (s.Length == 1 && char.IsLetter(s[0])) return char.ToUpperInvariant(s[0]) + ":\\";
+        if (s.Length == 2 && char.IsLetter(s[0]) && s[1] == ':') return char.ToUpperInvariant(s[0]) + ":\\";
+        return Path.GetPathRoot(s);
+    }
+
+    static bool IsValidUserSid(string? sid) =>
+        !string.IsNullOrEmpty(sid) &&
+        sid.StartsWith("S-1-", StringComparison.Ordinal) &&
+        System.Text.RegularExpressions.Regex.IsMatch(sid, @"^S-1-[\d-]+$");
+
+    static (bool Ok, string? Error, bool UsedFallback) EmptyRecycleBinCore(
+        string? driveRoot,
+        TimeSpan? timeout,
+        CancellationToken ct,
+        bool allowFallback)
+    {
+        if (ct.IsCancellationRequested)
+            return (false, "Операция отменена.", false);
+
+        string? root = NormalizeDriveRoot(driveRoot);
         try
         {
             var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
-            if (SHQueryRecycleBin(null, ref info) == 0 && info.i64NumItems == 0 && info.i64Size == 0)
-                return (true, null);
+            if (SHQueryRecycleBin(root, ref info) == 0 && info.i64NumItems == 0 && info.i64Size == 0)
+                return (true, null, false);
         }
         catch { }
 
-        int hr;
-        if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+        int hr = 0;
+        bool timedOut = false;
+        if (timeout == null && Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
         {
-            hr = SHEmptyRecycleBin(IntPtr.Zero, null, 0x7);
+            hr = SHEmptyRecycleBin(IntPtr.Zero, root, 0x7);
         }
         else
         {
-            int threadHr = 0;
+            var tcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
             // SHEmptyRecycleBin uses Shell COM objects; running on STA avoids MTA marshaling stalls.
-            var thread = new Thread(() => threadHr = SHEmptyRecycleBin(IntPtr.Zero, null, 0x7))
+            var thread = new Thread(() =>
+            {
+                try { tcs.TrySetResult(SHEmptyRecycleBin(IntPtr.Zero, root, 0x7)); }
+                catch (Exception ex) { tcs.TrySetException(ex); }
+            })
             {
                 IsBackground = true
             };
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
-            thread.Join();
-            hr = threadHr;
+
+            try
+            {
+                hr = timeout.HasValue
+                    ? tcs.Task.WaitAsync(timeout.Value, ct).GetAwaiter().GetResult()
+                    : tcs.Task.WaitAsync(ct).GetAwaiter().GetResult();
+            }
+            catch (TimeoutException)
+            {
+                timedOut = true;
+                Log.Warn($"Корзина ({root ?? "все диски"}): превышено время ожидания SHEmptyRecycleBin ({timeout!.Value.TotalSeconds:0} с).");
+            }
+            catch (OperationCanceledException)
+            {
+                return (false, "Операция отменена.", false);
+            }
+            catch (Exception ex)
+            {
+                hr = ex.HResult != 0 ? ex.HResult : unchecked((int)0x80004005);
+                Log.Warn($"Корзина ({root ?? "все диски"}): ошибка SHEmptyRecycleBin: {ex.Message}");
+            }
         }
+
         // S_OK (0) or E_UNEXPECTED (0x8000FFFF, often returned when Recycle Bin is already empty)
-        if (hr == 0 || hr == unchecked((int)0x8000FFFF))
-            return (true, null);
-        Log.Warn($"Корзина: SHEmptyRecycleBin вернул код 0x{hr:X8}");
-        return (false, "Не удалось очистить корзину. Возможно, часть файлов занята.");
+        if (!timedOut && (hr == 0 || hr == unchecked((int)0x8000FFFF)))
+            return (true, null, false);
+
+        if (!timedOut)
+            Log.Warn($"Корзина ({root ?? "все диски"}): SHEmptyRecycleBin вернул код 0x{hr:X8}");
+
+        if (allowFallback && root != null && !ct.IsCancellationRequested)
+        {
+            try
+            {
+                if (!SafeFs.IsLocal(root))
+                    return (false, "Диск не является локальным. Резервная очистка корзины пропущена.", false);
+
+                var drive = new DriveInfo(root);
+                if (drive.DriveType != DriveType.Fixed || !drive.IsReady)
+                    return (false, "Резервная очистка корзины доступна только для фиксированных дисков.", false);
+
+                using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+                string? sid = identity.User?.Value;
+                if (!IsValidUserSid(sid))
+                    return (false, "Не удалось определить SID текущего пользователя для очистки корзины.", false);
+
+                string sidPath = Path.Combine(root, "$Recycle.Bin", sid!);
+                if (!SafeFs.IsLocal(sidPath))
+                    return (false, "Недопустимый путь корзины пользователя.", false);
+
+                if (!Directory.Exists(sidPath))
+                    return (true, null, true);
+
+                var (code, output) = Sh.Run(Sh.Sys32("cmd.exe"), $"/c rd /s /q \"{sidPath}\"", 120_000);
+                if (code == 0 || !Directory.Exists(sidPath) || MeasureRecycleBin(root) == 0)
+                    return (true, null, true);
+
+                Log.Warn($"Корзина ({root}): резервная очистка завершилась с кодом {code}: {(output ?? "").Trim()}");
+                return (false, "Не удалось полностью очистить корзину. Возможно, часть файлов занята.", true);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Корзина ({root}): ошибка резервной очистки: {ex.Message}");
+                return (false, "Не удалось очистить корзину. Возможно, часть файлов занята.", true);
+            }
+        }
+
+        return (false, "Не удалось очистить корзину. Возможно, часть файлов занята.", false);
     }
 
     /// <summary>Название пункта для строки состояния: «временные файлы Windows» (без пояснения в скобках).</summary>

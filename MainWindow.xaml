@@ -877,6 +877,28 @@
                 </ScrollViewer>
             </local:PageShell>
 
+            <!-- УМНЫЙ АУДИТ -->
+            <local:PageShell x:Name="PageSmartAudit" Visibility="Collapsed" SideHidden="True" IsVisibleChanged="OnSmartAuditVisibleChanged">
+                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,12">
+                    <TextBlock Text="Умный аудит" Style="{StaticResource H1}"/>
+                    <TextBlock Style="{StaticResource SubText}" MaxWidth="760" HorizontalAlignment="Left" Margin="0,6,0,0"
+                               TextWrapping="Wrap"
+                               Text="Находит то, что обычная очистка не показывает: диски с нехваткой места (SSD и HDD), топ самых тяжёлых папок, крупные файлы и папки для переноса на HDD или отправки в Корзину, перегруженные корзины, тяжёлые локальные модели нейросетей, программы в автозагрузке из «Загрузок» и битые системные пути. Проверка ничего не меняет сама — действия выполняются только по вашей кнопке."/>
+                </StackPanel>
+                <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" MinHeight="38" LastChildFill="True">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Button x:Name="BtnSmartAuditScan" Content="Проверить снова" Style="{StaticResource Outline}" Margin="0,0,8,0" Click="OnSmartAuditScanClick"/>
+                        <Button x:Name="BtnSmartAuditApply" Content="Выполнить выбранное" Style="{StaticResource Primary}" IsEnabled="False" Click="OnSmartAuditApplyClick"/>
+                    </StackPanel>
+                    <TextBlock x:Name="SmartAuditSub" FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center"
+                               TextWrapping="Wrap"
+                               Text="Готово к проверке дисков, корзин, нейросетей, автозагрузки и PATH."/>
+                </DockPanel>
+                <ScrollViewer x:Name="SmartAuditScroll" local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
+                    <StackPanel x:Name="SmartAuditList" Margin="0,0,0,28"/>
+                </ScrollViewer>
+            </local:PageShell>
+
             <!-- АВТОЗАГРУЗКА -->
             <local:PageShell x:Name="PageStartup" Visibility="Collapsed" SideHidden="True">
                 <StackPanel local:PageShell.Part="Toolbar" Margin="0,0,0,10">
