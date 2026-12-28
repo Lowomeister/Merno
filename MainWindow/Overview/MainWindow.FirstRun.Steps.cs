@@ -22,7 +22,7 @@ public partial class MainWindow
         {
             ("rec", "Обычный", "По умолчанию", "Отключает часть телеметрии, рекламных блоков и фоновых задач. Подойдёт большинству."),
             ("gaming", "Игровой", "Для игр", "Добавляет настройки для игр и питания. Прирост кадров не гарантируется."),
-            ("custom", "Свой набор", "Вручную", "Выберите пункты с нуля, сохраните в файл или загрузите готовый набор.")
+            ("custom", "Свой набор", "Вручную", "Выбери пункты с нуля, сохрани в файл или загрузите готовый набор.")
         };
 
         for (int i = 0; i < defs.Length; i++)
@@ -154,7 +154,7 @@ public partial class MainWindow
             cdp.Children.Add(cBtns);
             cdp.Children.Add(new TextBlock
             {
-                Text = "Свой набор: отметьте нужные пункты на четырёх этапах с нуля или загрузите сохранённый файл настроек Merno.",
+                Text = "Свой набор: отметь нужные пункты на четырёх этапах с нуля или загрузите сохранённый файл настроек Merno.",
                 FontSize = 12,
                 Foreground = B("Sub"),
                 TextWrapping = TextWrapping.Wrap,
@@ -651,7 +651,7 @@ public partial class MainWindow
             appsBody.Children.Add(grid);
 
             var moreLine = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 10, 0, 0) };
-            moreLine.Children.Add(new TextBlock { Text = "Нужны другие программы? Полный каталог — в разделе ", Style = (Style)FindResource("SubText"), FontSize = 12 });
+            moreLine.Children.Add(new TextBlock { Text = "Нужны другие программы? Полный каталог в разделе ", Style = (Style)FindResource("SubText"), FontSize = 12 });
             var moreLink = new Button { Content = "«Программы»", Style = (Style)FindResource("Link"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
             moreLink.Click += (_, _) => ShowPageByName("PageApps");
             moreLine.Children.Add(moreLink);
@@ -665,14 +665,14 @@ public partial class MainWindow
             if (Apps.IsYandex(q))
             {
                 _frWingetResults.Clear();
-                _frWingetSearchNote = "Программы Яндекса в Merno не поддерживаются.";
+                _frWingetSearchNote = "Ничего не найдено.";
                 RefreshAppsArea();
                 return;
             }
             if (!_frWingetOk)
             {
                 _frWingetResults.Clear();
-                _frWingetSearchNote = "Установщик winget ещё не стоит — Merno поставит его при запуске мастера, а пока можно выбрать программы из каталога.";
+                _frWingetSearchNote = "Установщик winget ещё не стоит: Merno поставит его при запуске мастера, а пока можно выбрать программы из каталога.";
                 RefreshAppsArea();
                 return;
             }
@@ -698,7 +698,7 @@ public partial class MainWindow
             {
                 if (sgen != _frWingetSearchGen) return;
                 Log.Warn("Поиск в мастере: " + ex.Message);
-                _frWingetSearchNote = "Не удалось выполнить поиск в winget. Попробуйте ещё раз.";
+                _frWingetSearchNote = "Не удалось выполнить поиск в winget. Попробуй ещё раз.";
             }
             finally
             {
@@ -1020,7 +1020,7 @@ public partial class MainWindow
                 {
                     rowSp.Children.Add(new TextBlock
                     {
-                        Text = "Этап пропущен — действия не выполнятся.",
+                        Text = "Этап пропущен, действия не выполнятся.",
                         FontSize = 12,
                         Foreground = B("Sub")
                     });
@@ -1111,7 +1111,7 @@ public partial class MainWindow
 
         if (stages == 0)
         {
-            _frWizardMetaTb.Text = "Выберите хотя бы один пункт на любом этапе, чтобы запустить настройку.";
+            _frWizardMetaTb.Text = "Выбери хотя бы один пункт на любом этапе, чтобы запустить настройку.";
             return;
         }
 

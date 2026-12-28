@@ -363,10 +363,10 @@ public partial class MainWindow
                         bool wasQueued = _busy;
                         EnqueueOrRun($"Удаление {aName}", async () =>
                         {
-                            if (BlockedByWinInstall("Удалите программу")) return;
+                            if (BlockedByWinInstall("Удали программу")) return;
                             // Edge, OneDrive и приложения Windows — своим способом, с тем же предупреждением, что в «Приложениях Windows»
                             if (BuiltinFor(item) is BuiltinApp bi) { await RemoveBuiltinAsync(new List<BuiltinApp> { bi }); return; }
-                            if (!wasQueued && !Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны." : "\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные»."),
+                            if (!wasQueued && !Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно. Запущенные программы могут закрыться, несохранённые данные пропадут." : "\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные»."),
                                      "Merno", MessageBoxImage.Warning, "Удалить")) return;
                             if (!await ConfirmCloseProcessesAsync(Uninstall.RunningFor(item), aName)) return;
                         (bool Ok, string? Error) r = (false, null);
@@ -375,7 +375,7 @@ public partial class MainWindow
                         if (!r.Ok)
                         {
                             Log.Warn($"Удаление «{aName}»: {r.Error}");
-                            Warn(string.IsNullOrWhiteSpace(r.Error) ? "Не получилось удалить программу. Попробуйте ещё раз." : r.Error!);
+                            Warn(string.IsNullOrWhiteSpace(r.Error) ? "Не получилось удалить программу. Попробуй ещё раз." : r.Error!);
                         }
                         await BuildUninstallAsync(force: true);
                         if (r.Ok && item.AppxName == null)
@@ -548,7 +548,7 @@ public partial class MainWindow
     private async Task OfferLeftoverScanAsync(string appName, string? publisher, string? installDir)
     {
         if (string.IsNullOrWhiteSpace(appName)) return;
-        if (!Ask($"«{appName}» удалена.\n\nПроверить оставшиеся папки в AppData / ProgramData и безопасные ключи реестра? Ничего не удалится без вашего подтверждения.",
+        if (!Ask($"«{appName}» удалена.\n\nПроверить оставшиеся папки в AppData / ProgramData и безопасные ключи реестра? Ничего не удалится без твоего подтверждения.",
                  "Проверка остатков", MessageBoxImage.Question, "Проверить", "Не сейчас"))
             return;
 
@@ -591,7 +591,7 @@ public partial class MainWindow
             await OfferLeftoverScanAsync(t.Name, t.Publisher, t.Dir);
             return;
         }
-        if (!Ask($"Удалено программ: {list.Count}.\n\nПроверить оставшиеся папки в AppData / ProgramData и безопасные ключи реестра? Ничего не удалится без вашего подтверждения.",
+        if (!Ask($"Удалено программ: {list.Count}.\n\nПроверить оставшиеся папки в AppData / ProgramData и безопасные ключи реестра? Ничего не удалится без твоего подтверждения.",
                  "Проверка остатков", MessageBoxImage.Question, "Проверить", "Не сейчас"))
             return;
 
@@ -655,8 +655,8 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 0, 6)
         });
         string summary = scan.TotalBytes > 0
-            ? $"Найдено папок: {scan.Dirs.Count} ({Uninstall.Size(scan.TotalBytes)}), ключей реестра: {scan.RegEntries.Count}. Снимите галочки с того, что нужно оставить."
-            : $"Найдено папок: {scan.Dirs.Count}, ключей реестра: {scan.RegEntries.Count}. Снимите галочки с того, что нужно оставить.";
+            ? $"Найдено папок: {scan.Dirs.Count} ({Uninstall.Size(scan.TotalBytes)}), ключей реестра: {scan.RegEntries.Count}. Сними галочки с того, что нужно оставить."
+            : $"Найдено папок: {scan.Dirs.Count}, ключей реестра: {scan.RegEntries.Count}. Сними галочки с того, что нужно оставить.";
         root.Children.Add(new TextBlock
         {
             Text = summary,

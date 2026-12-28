@@ -13,7 +13,7 @@ namespace Merno.Core;
 /// </summary>
 internal static class SystemOperation
 {
-    internal const string BusyMessage = "Сейчас Merno устанавливает обновления Windows или драйверы. Дождитесь окончания и попробуйте снова.";
+    internal const string BusyMessage = "Сейчас Merno устанавливает обновления Windows или драйверы. Дождись окончания и попробуй снова.";
 
     private static readonly SemaphoreSlim Gate = new(1, 1);
     [ThreadStatic] private static int _depth;

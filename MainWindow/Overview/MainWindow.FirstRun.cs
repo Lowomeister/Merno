@@ -106,12 +106,12 @@ public partial class MainWindow
     private static readonly (string Title, string Body)[] FrTips =
     {
         ("Настройки Windows можно откатить",
-         "Перед правкой реестра и служб Merno сохраняет исходные значения — их можно вернуть в один клик в разделе «Инструменты» → «Откат изменений». Удаление встроенных приложений откатить нельзя."),
+         "Перед правкой реестра и служб Merno сохраняет исходные значения, их можно вернуть в один клик в разделе «Инструменты» → «Откат изменений». Удаление встроенных приложений откатить нельзя."),
         ("Можно спокойно переключаться по вкладкам",
-         "Пока мастер ставит компоненты, программы и обновления, ход работы виден в нижней полоске окна. Вернётесь сюда — экран покажет актуальный этап."),
+         "Пока мастер ставит компоненты, программы и обновления, ход работы виден в нижней полоске окна. Вернёшься сюда, экран покажет текущий этап."),
         ("Драйвер видеокарты лучше ставить отдельно",
-         "Если игры или программы работают нестабильно, после перезагрузки загляните в «Система → Драйверы» и проверьте рекомендованные версии. Исправно работающий драйвер менять необязательно."),
-        ("Проверьте автозагрузку после установки своих программ",
+         "Если игры или программы работают нестабильно, после перезагрузки загляните в «Система → Драйверы» и проверь рекомендованные версии. Исправно работающий драйвер менять необязательно."),
+        ("Проверь автозагрузку после установки своих программ",
          "Многие лаунчеры и утилиты добавляют себя в автозапуск при первом открытии. Загляните потом в «Система» → «Автозагрузка», чтобы отключить то, что вам не нужно при старте."),
         ("Настройки Merno можно сохранить для переноса",
          "В «Настройках» можно сохранить выбранные настройки в файл, чтобы позже перенести их на другой компьютер.")
@@ -351,7 +351,7 @@ public partial class MainWindow
         {
             Log.Warn("Первый запуск: " + ex.Message); Log.Skip(ex.ToString());
             if (gen == _genFr)
-                ShowError(FirstRunPanel, "Не получилось подготовить шаги. Попробуйте через минуту.", async () => { _frBuilding = false; await BuildFirstRunAsync(); });
+                ShowError(FirstRunPanel, "Не получилось подготовить шаги. Попробуй через минуту.", async () => { _frBuilding = false; await BuildFirstRunAsync(); });
         }
         finally { _frBuilding = false; }
     }
@@ -524,7 +524,6 @@ public partial class MainWindow
                 CloseAction = _settings.CloseAction,
                 AutoUpdateCheck = _settings.AutoUpdateCheck,
                 Advanced = _settings.Advanced,
-                RamCleanMask = _settings.RamCleanMask,
                 SortStartup = _settings.SortStartup,
                 SortUninstall = _settings.SortUninstall,
                 SortClean = _settings.SortClean
@@ -620,7 +619,6 @@ public partial class MainWindow
                 SetAdvancedMode(s.Advanced, save: false);
                 SetAdvanced.IsChecked = s.Advanced;
             }
-            _settings.RamCleanMask = s.RamCleanMask;
             _settings.SortStartup = Math.Clamp(s.SortStartup, 0, 3);
             _settings.SortUninstall = Math.Clamp(s.SortUninstall, 0, 2);
             _settings.SortClean = s.SortClean;
@@ -641,7 +639,7 @@ public partial class MainWindow
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
             Filter = FirstRunPreset.FileFilter,
-            FileName = $"Набор настроек Merno — {DateTime.Now:yyyy-MM-dd}.json",
+            FileName = $"Набор настроек Merno {DateTime.Now:yyyy-MM-dd}.json",
             Title = "Сохранить набор настроек Merno"
         };
         if (dlg.ShowDialog(this) != true) return;
@@ -655,7 +653,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             Log.Warn("Сохранение набора настроек: " + ex.Message);
-            Warn("Не удалось сохранить файл настроек. Выберите другую папку.");
+            Warn("Не удалось сохранить файл настроек. Выбери другую папку.");
         }
     }
 
@@ -665,7 +663,7 @@ public partial class MainWindow
             await BuildFirstRunAsync();
         if (!_frBuilt)
         {
-            Warn("Мастер настройки ещё готовится. Попробуйте через пару секунд.");
+            Warn("Мастер настройки ещё готовится. Попробуй через пару секунд.");
             return;
         }
 
@@ -692,7 +690,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             Log.Warn("Загрузка набора настроек: " + ex.Message);
-            Warn("Не удалось прочитать файл. Убедитесь, что это файл настроек Merno.");
+            Warn("Не удалось прочитать файл. Убедись, что это файл настроек Merno.");
         }
     }
 
@@ -706,7 +704,7 @@ public partial class MainWindow
             PageFirstRun.SideHidden = false;
             FirstRunTopHost.Children.Clear();
             FirstRunStepper.Visibility = Visibility.Collapsed;
-            if (FirstRunHeaderSub != null) FirstRunHeaderSub.Text = "Можно переключаться на другие вкладки — ход работы виден в нижней полоске.";
+            if (FirstRunHeaderSub != null) FirstRunHeaderSub.Text = "Можно переключаться на другие вкладки, ход работы виден в нижней полоске.";
             RenderRunningView();
             return;
         }
@@ -723,7 +721,7 @@ public partial class MainWindow
         StopTipTimer();
         PageFirstRun.SideHidden = true;
         FirstRunStepper.Visibility = Visibility.Visible;
-        if (FirstRunHeaderSub != null) FirstRunHeaderSub.Text = "Пока вы не нажали «Начать настройку», в системе ничего не меняется.";
+        if (FirstRunHeaderSub != null) FirstRunHeaderSub.Text = "Пока не нажал «Начать настройку», в системе ничего не меняется.";
         RenderStepper();
         RenderStepBody();
         RenderPlanSide();
@@ -902,7 +900,7 @@ public partial class MainWindow
             dp.Children.Add(unskipBtn);
             dp.Children.Add(new TextBlock
             {
-                Text = "Этот шаг пропущен — его пункты не войдут в план. Измените любую настройку или верните шаг.",
+                Text = "Этот шаг пропущен, его пункты не войдут в план. Измени любую настройку или верни шаг.",
                 Foreground = B("Text"),
                 FontSize = 13,
                 TextWrapping = TextWrapping.Wrap,

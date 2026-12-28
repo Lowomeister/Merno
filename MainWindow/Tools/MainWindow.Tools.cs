@@ -53,7 +53,7 @@ public partial class MainWindow
         {
             int code = -1;
             if (await Busy("Очищаю кэш адресов сайтов…", () => code = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000).Code))
-                SetStatus(code == 0 ? "Кэш DNS очищен. Это не сбрасывает адаптеры и VPN." : "Не удалось очистить кэш DNS. Попробуйте ещё раз.");
+                SetStatus(code == 0 ? "Кэш DNS очищен. Это не сбрасывает адаптеры и VPN." : "Не удалось очистить кэш DNS. Попробуй ещё раз.");
         }, "Кэш DNS");
 
         BtnToolsTaskMgr.Click += (_, _) => Sh.Open(Sh.Sys32("taskmgr.exe"));
@@ -213,7 +213,7 @@ public partial class MainWindow
                 ToolsShutdownStatus.Text = $"Выключение через {span}";
                 ToolsShutdownStatus.Foreground = B("Accent");
                 ToolsShutdownDot.Fill = B("Accent");
-                ToolsShutdownHint.Text = $"Выключение запланировано на {_toolsShutdownDeadline.Value:HH:mm}. Сохраните работу заранее; таймер можно отменить.";
+                ToolsShutdownHint.Text = $"Выключение запланировано на {_toolsShutdownDeadline.Value:HH:mm}. Сохрани работу заранее; таймер можно отменить.";
                 if (QaShutdownSub != null)
                 {
                     QaShutdownSub.Text = $"Через {span}";
@@ -227,7 +227,7 @@ public partial class MainWindow
             ToolsShutdownStatus.Text = "Таймер не запущен";
             ToolsShutdownStatus.Foreground = B("Text");
             ToolsShutdownDot.Fill = B("Sub");
-            ToolsShutdownHint.Text = "Компьютер выключится автоматически без запроса прав администратора. Сохраните работу заранее; таймер можно отменить.";
+            ToolsShutdownHint.Text = "Компьютер выключится автоматически без запроса прав администратора. Сохрани работу заранее; таймер можно отменить.";
             _toolsShutdownTimer?.Stop();
         }
         else
@@ -324,7 +324,7 @@ public partial class MainWindow
         {
             if (!int.TryParse(minsOnly.Groups[1].Value, out minutes))
             {
-                error = "Максимальное время — 24 часа (1440 мин).";
+                error = "Максимальное время: 24 часа (1440 мин).";
                 return false;
             }
             return ValidateShutdownMinutes(minutes, out error);
@@ -337,12 +337,12 @@ public partial class MainWindow
     {
         if (minutes < 1)
         {
-            error = "Укажите время не меньше 1 минуты.";
+            error = "Укажи время не меньше 1 минуты.";
             return false;
         }
         if (minutes > 1440)
         {
-            error = "Максимальное время — 24 часа (1440 мин).";
+            error = "Максимальное время: 24 часа (1440 мин).";
             return false;
         }
         error = "";

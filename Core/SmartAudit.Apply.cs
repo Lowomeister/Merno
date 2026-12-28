@@ -96,7 +96,7 @@ public static partial class SmartAudit
         if (char.ToUpperInvariant(fullSrc[0]) == char.ToUpperInvariant(fullDst[0]))
         {
             result.FailedCount++;
-            result.Messages.Add($"{item.Title}: выберите другой диск назначения.");
+            result.Messages.Add($"{item.Title}: выбери другой диск назначения.");
             return;
         }
 
@@ -228,7 +228,7 @@ public static partial class SmartAudit
         if (rootFinal == null)
         {
             result.FailedCount++;
-            result.Messages.Add($"{item.Title}: копия проверена, но источник не удалось безопасно удалить (проверьте права).");
+            result.Messages.Add($"{item.Title}: копия проверена, но источник не удалось безопасно удалить (проверь права).");
             return;
         }
 
@@ -565,11 +565,11 @@ public static partial class SmartAudit
 
                 if (hr == COPYENGINE_E_RECYCLE_SIZE_TOO_BIG)
                 {
-                    outcome = (false, "объект больше лимита Корзины — безвозвратное удаление отменено, перенесите на другой диск или удалите вручную.");
+                    outcome = (false, "объект больше лимита Корзины, удаление отменено. Перенеси на другой диск или удали вручную.");
                 }
                 else if (hr is COPYENGINE_E_RECYCLE_FORCE_NUKE or COPYENGINE_E_RECYCLE_BIN_NOT_FOUND)
                 {
-                    outcome = (false, "Корзина на этом диске отключена или недоступна — безвозвратное удаление отменено.");
+                    outcome = (false, "Корзина на этом диске отключена или недоступна, удаление отменено.");
                 }
                 else if (hr == COPYENGINE_E_RECYCLE_PATH_TOO_LONG)
                 {
@@ -1173,8 +1173,8 @@ public static partial class SmartAudit
             result.FailedCount++;
             string hint = BuildLockedFileHint(item.LockedHintAppName);
             result.Messages.Add(freedBytes > 0
-                ? $"{item.Title}: освобождено {Sh.Size(freedBytes)}, но часть файлов занята — {hint}."
-                : $"{item.Title}: не удалось удалить файлы (возможно, они заняты) — {hint}.");
+                ? $"{item.Title}: освобождено {Sh.Size(freedBytes)}, но часть файлов занята ({hint})."
+                : $"{item.Title}: не удалось удалить файлы (возможно, они заняты): {hint}.");
         }
     }
 
@@ -1309,8 +1309,8 @@ public static partial class SmartAudit
             result.FailedCount++;
             string hint = BuildLockedFileHint(item.LockedHintAppName);
             result.Messages.Add(totalFreed > 0
-                ? $"{item.Title}: освобождено {Sh.Size(totalFreed)}, но часть файлов занята — {hint}."
-                : $"{item.Title}: не удалось удалить файлы (возможно, они открыты) — {hint}.");
+                ? $"{item.Title}: освобождено {Sh.Size(totalFreed)}, но часть файлов занята ({hint})."
+                : $"{item.Title}: не удалось удалить файлы (возможно, они открыты): {hint}.");
         }
     }
 
@@ -1359,8 +1359,8 @@ public static partial class SmartAudit
                     result.FailedCount++;
                     string hint = BuildLockedFileHint(item.LockedHintAppName);
                     result.Messages.Add(err == Unelevated.ErrorElevationRequired
-                        ? $"{item.Title}: не удалось запустить штатное удаление без прав администратора. Удалите программу через «Параметры» → «Приложения»."
-                        : $"{item.Title}: не удалось запустить штатное удаление (код {err}) — {hint}.");
+                        ? $"{item.Title}: не удалось запустить штатное удаление без прав администратора. Удали программу через «Параметры» → «Приложения»."
+                        : $"{item.Title}: не удалось запустить штатное удаление (код {err}): {hint}.");
                     return;
                 }
 
@@ -1468,8 +1468,8 @@ public static partial class SmartAudit
             result.FailedCount++;
             string hint = BuildLockedFileHint(item.LockedHintAppName);
             result.Messages.Add(freed > 0
-                ? $"{item.Title}: освобождено {Sh.Size(freed)}, но часть файлов занята — {hint}."
-                : $"{item.Title}: файлы программы заняты — {hint}.");
+                ? $"{item.Title}: освобождено {Sh.Size(freed)}, но часть файлов занята ({hint})."
+                : $"{item.Title}: файлы программы заняты ({hint}).");
         }
     }
 
@@ -1651,8 +1651,8 @@ public static partial class SmartAudit
     private static string BuildLockedFileHint(string? appName)
     {
         if (!string.IsNullOrWhiteSpace(appName))
-            return $"закройте {appName} и повторите";
-        return "закройте программу, которая использует эти файлы, и повторите";
+            return $"закрой {appName} и повтори";
+        return "закрой программу, которая использует эти файлы, и повтори";
     }
 
     private static List<SmartAuditDriveDelta> BuildDriveDeltas(

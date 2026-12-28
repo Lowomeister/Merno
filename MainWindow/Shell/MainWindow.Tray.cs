@@ -71,7 +71,7 @@ public partial class MainWindow
                 if (_settings.Autostart != on) { _settings.Autostart = on; _settings.Save(); }
                 _autostartGuard = true; SetAutostart.IsChecked = on; _autostartGuard = false;
                 if (unsafeTask)
-                    SetStatus("Внимание: небезопасное задание автозапуска «Merno» не удалось отключить. Удалите его в Планировщике заданий.");
+                    SetStatus("Внимание: небезопасное задание автозапуска «Merno» не удалось отключить. Удали его в Планировщике заданий.");
             }));
         });
     }
@@ -235,9 +235,9 @@ public partial class MainWindow
         Item("Очистить кэш DNS", () => TrayRun("Кэш DNS", "Очищаю кэш DNS…", () =>
         {
             var (code, _) = Sh.Run(Sh.Sys32("ipconfig.exe"), "/flushdns", 30_000);
-            if (code == 0) { Log.Ok("Кэш DNS очищен"); return "Кэш DNS очищен. Если сайты не открывались, попробуйте открыть их снова."; }
+            if (code == 0) { Log.Ok("Кэш DNS очищен"); return "Кэш DNS очищен. Если сайты не открывались, попробуй открыть их снова."; }
             Log.Warn("Не удалось очистить кэш DNS");
-            return "Не получилось очистить кэш DNS. Попробуйте ещё раз или перезагрузите компьютер.";
+            return "Не получилось очистить кэш DNS. Попробуй ещё раз или перезагрузи компьютер.";
         }), true);
         Item("Перезапустить Проводник", () => TrayRun("Проводник", "Перезапускаю Проводник…", () =>
         {
@@ -262,18 +262,18 @@ public partial class MainWindow
                 try { msg = work(); }
                 catch (Exception ex) { workErr = ex; }
             });
-            if (!started) { Balloon("Merno занят. Подождите немного.", title); return; }
+            if (!started) { Balloon("Merno занят. Подожди немного.", title); return; }
             if (workErr != null)
             {
                 Log.Warn($"Трей ({title}): {workErr.Message}");
                 Log.Skip(workErr.ToString());
-                string errText = ForPerson(workErr, "Не получилось. Попробуйте ещё раз.");
+                string errText = ForPerson(workErr, "Не получилось. Попробуй ещё раз.");
                 SetStatus(errText);
                 Balloon(errText, title);
                 return;
             }
             SetStatus(msg ?? "Готово");
-            Balloon(msg ?? "Не получилось. Попробуйте ещё раз.", title);
+            Balloon(msg ?? "Не получилось. Попробуй ещё раз.", title);
         }
         catch (Exception ex) { Log.Warn($"Трей ({title}): {ex.Message}"); }
     }
@@ -283,7 +283,7 @@ public partial class MainWindow
         if (_busy) { EnqueueOrRunSync("Очистка корзины", TrayRecycle, "tray:recycle", showBalloon: true); return; }
         bool confirmed = IsVisible
             ? Ask("Удалённое из корзины не вернуть. Очистить?", "Корзина", MessageBoxImage.Warning, "Очистить")
-            : MessageBox.Show("Удалённое из корзины не вернуть. Очистить корзину на всех дисках?", "Корзина — Merno",
+            : MessageBox.Show("Удалённое из корзины не вернуть. Очистить корзину на всех дисках?", "Корзина · Merno",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
         if (!confirmed) return;
 

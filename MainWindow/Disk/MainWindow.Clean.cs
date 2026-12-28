@@ -134,7 +134,7 @@ public partial class MainWindow
             }
             if (!MernoDialog(
                 "Для твердотельного накопителя (SSD) Windows сообщит ему, какие ячейки больше не используются; для жёсткого диска (HDD) упорядочит файлы.\n\n" +
-                "Личные файлы не удаляются. Флешки и внешние диски не затрагиваются.\nОбычно занимает от пары минут до часа — зависит от типа и объёма диска.",
+                "Личные файлы не удаляются. Флешки и внешние диски не затрагиваются.\nОбычно занимает от пары минут до часа, зависит от типа и объёма диска.",
                 "Оптимизировать диски", "Оптимизировать диски", "Отмена", safe: false)) return;
             Fire(RunOptimizeDisksAsync, "Оптимизация дисков");
         };
@@ -542,7 +542,7 @@ public partial class MainWindow
             _diskAnalyzeFooterHint = footerDock.Children.OfType<TextBlock>()
                 .FirstOrDefault(tb => !ReferenceEquals(tb, DiskAnalyzeFooterRight));
             if (_diskAnalyzeFooterHint != null)
-                _diskAnalyzeFooterHint.Text = "Нажмите на папку, чтобы посмотреть её содержимое. Кнопка справа откроет её в Проводнике";
+                _diskAnalyzeFooterHint.Text = "Нажми на папку, чтобы посмотреть её содержимое. Кнопка справа откроет её в Проводнике";
         }
 
         BuildDiskBreadcrumbBar();
@@ -780,7 +780,7 @@ public partial class MainWindow
         BtnDiskAnalyze.IsEnabled = false;
         BtnDiskAnalyze.Content = "Сканирую…";
         BtnDiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
-        DiskAnalyzeStatus.Text = $"Сканирую диск {letter} — ищу самые крупные папки…";
+        DiskAnalyzeStatus.Text = $"Сканирую диск {letter}: ищу самые крупные папки…";
         DiskAnalyzeEmpty.Visibility = Visibility.Visible;
         DiskAnalyzeProgress.Visibility = Visibility.Visible;
         DiskAnalyzeList.Children.Clear();
@@ -815,7 +815,7 @@ public partial class MainWindow
                 else
                 {
                     string curLetter = string.IsNullOrEmpty(_selectedAnalyzeDrive) ? letter : _selectedAnalyzeDrive.TrimEnd('\\');
-                    DiskAnalyzeStatus.Text = $"Нажмите «Просканировать», чтобы увидеть самые крупные папки на диске {curLetter}.";
+                    DiskAnalyzeStatus.Text = $"Нажми «Просканировать», чтобы увидеть самые крупные папки на диске {curLetter}.";
                     BtnDiskAnalyzeEmpty.Visibility = Visibility.Visible;
                     DiskAnalyzeEmpty.Visibility = Visibility.Visible;
                     DiskAnalyzeScroll.Visibility = Visibility.Collapsed;
@@ -890,7 +890,7 @@ public partial class MainWindow
             _diskAnalyzeRenderGen++;
             string letter = root.TrimEnd('\\');
             BtnDiskAnalyze.Content = "Просканировать";
-            DiskAnalyzeStatus.Text = $"Нажмите «Просканировать», чтобы увидеть самые крупные папки на диске {letter}.";
+            DiskAnalyzeStatus.Text = $"Нажми «Просканировать», чтобы увидеть самые крупные папки на диске {letter}.";
             BtnDiskAnalyzeEmpty.Visibility = Visibility.Visible;
             DiskAnalyzeEmpty.Visibility = Visibility.Visible;
             DiskAnalyzeList.Children.Clear();
@@ -1454,7 +1454,7 @@ public partial class MainWindow
             BorderThickness = new Thickness(0, 0, 0, isLast ? 0 : 1),
             Padding = new Thickness(16, 10, 14, 10),
             Cursor = System.Windows.Input.Cursors.Hand,
-            ToolTip = $"Нажмите на папку, чтобы посмотреть её содержимое.\nКнопка справа откроет папку в Проводнике.\n{targetPath}",
+            ToolTip = $"Нажми на папку, чтобы посмотреть её содержимое.\nКнопка справа откроет папку в Проводнике.\n{targetPath}",
             SnapsToDevicePixels = true
         };
         row.MouseEnter += (_, _) => row.Background = B("CardHover");
@@ -1516,7 +1516,7 @@ public partial class MainWindow
             BorderThickness = new Thickness(0, 0, 0, isLast ? 0 : 1),
             Padding = new Thickness(16, 10, 14, 10),
             Cursor = System.Windows.Input.Cursors.Hand,
-            ToolTip = $"Файлы прямо внутри этой папки (без учёта подпапок).\nНажмите, чтобы открыть папку в Проводнике:\n{folderPath}",
+            ToolTip = $"Файлы прямо внутри этой папки (без учёта подпапок).\nНажми, чтобы открыть папку в Проводнике:\n{folderPath}",
             SnapsToDevicePixels = true
         };
         row.MouseEnter += (_, _) => row.Background = B("CardHover");
@@ -2475,7 +2475,7 @@ public partial class MainWindow
     {
         if (_busy) { EnqueueOrRun(only != null ? $"Очистка: {only.Name}" : "Очистка диска", () => CleanSelectedAsync(only), only != null ? $"clean:{only.Id}" : "clean:selected"); return; }
         var sel = AdvicePolicy.CleanupSelection(_clean, only, c => _cleanChecks.TryGetValue(c.Id, out var cb) && cb.IsChecked == true).ToList();
-        if (sel.Count == 0) { SetStatus("Отметьте хотя бы один пункт для очистки"); return; }
+        if (sel.Count == 0) { SetStatus("Отметь хотя бы один пункт для очистки"); return; }
         if (sel.Any(c => c.Recycle) && !Ask("Удалённые из Корзины файлы вернуть нельзя. Очистить Корзину?", "Корзина", MessageBoxImage.Warning, "Очистить Корзину")) return;
         if (sel.Any(c => c.Leftovers) && !Ask("Папки остатков могут содержать настройки и сохранения, в том числе от переносных программ. Удалённые папки нельзя вернуть через откат. Продолжить?",
             "Остатки программ", MessageBoxImage.Warning, "Удалить остатки")) return;

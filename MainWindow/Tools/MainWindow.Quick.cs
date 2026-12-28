@@ -142,7 +142,7 @@ public partial class MainWindow
         ["control"] = "Классическая Панель управления Windows",
         ["envvars"] = "Системные и пользовательские переменные среды (PATH, TEMP и другие). Для тонкой настройки программ",
         ["sysprops"] = "Дополнительные свойства системы: быстродействие, файл подкачки, имя компьютера",
-        ["regedit"] = "Хранилище системных настроек Windows. Ошибка может нарушить работу системы — не меняйте значения, если не уверены",
+        ["regedit"] = "Хранилище системных настроек Windows. Ошибка может сломать систему, не меняй значения, если не уверен",
         ["taskschd"] = "Запланированные задачи Windows: что, когда и при каком событии запускается автоматически",
         ["gpedit"] = "Групповые политики Windows для опытных. В домашней редакции обычно недоступны",
         ["wf"] = "Брандмауэр Windows: правила входящих и исходящих подключений",
@@ -164,7 +164,7 @@ public partial class MainWindow
         ["privacy"] = "Какие сведения и устройства доступны приложениям: камера, микрофон, местоположение и другое",
         ["gamemode"] = "Включение игрового режима: Windows отдаёт игре приоритет и меньше мешают фоновые задачи",
         ["graphics"] = "Выбор видеокарты для отдельных игр и приложений",
-        ["display-adv"] = "Частота обновления экрана в герцах (Гц): выше — обычно плавнее",
+        ["display-adv"] = "Частота обновления экрана в герцах (Гц): чем выше, тем плавнее",
         ["storage"] = "Автоматическая очистка диска и временных файлов",
         ["startupapps"] = "Приложения, которые запускаются при входе в Windows. Здесь их можно отключить",
         ["defender"] = "Центр безопасности Windows: вирусная защита, брандмауэр и другие разделы",
@@ -541,8 +541,8 @@ public partial class MainWindow
         QuickCountInfo.Text = total == 0
             ? "Список пуст."
             : custom.Count > 0
-                ? $"Из них ваших: {custom.Count}. Нажмите на плитку, чтобы открыть."
-                : "Нажмите на любую плитку, чтобы открыть.";
+                ? $"Из них твоих: {custom.Count}. Нажми на плитку, чтобы открыть."
+                : "Нажми на любую плитку, чтобы открыть.";
 
         // Поиск: по названию и пояснению; при поиске показываем и окна каталога, которых нет в списке
         string q = QuickSearch.Text.Trim();
@@ -555,7 +555,7 @@ public partial class MainWindow
         {
             QuickAdvList.Children.Add(BuildQuickEmptyState(
                 "Список быстрого доступа пуст",
-                "Отметьте нужные окна Windows или добавьте свою программу, папку или сайт справа.",
+                "Отметь нужные окна Windows или добавь свою программу, папку или сайт справа.",
                 "Выбрать окна Windows", EditQuick));
             return;
         }
@@ -675,7 +675,7 @@ public partial class MainWindow
                 }
                 QuickAdvList.Children.Add(BuildQuickEmptyState(
                     $"По запросу «{q}» ничего не нашлось",
-                    "Попробуйте другое слово — например, «реестр», «звук», «сеть» или «диск».",
+                    "Попробуй другое слово: например, «реестр», «звук», «сеть» или «диск».",
                     "Сбросить поиск",
                     () => { QuickSearch.Text = ""; QuickSearch.Focus(); }));
             }
@@ -684,7 +684,7 @@ public partial class MainWindow
         {
             QuickAdvList.Children.Add(BuildQuickEmptyState(
                 $"В разделе «{_quickCat}» пока пусто",
-                "Отметьте нужные окна Windows в каталоге, чтобы вернуть их в быстрый доступ.",
+                "Отметь нужные окна Windows в каталоге, чтобы вернуть их в быстрый доступ.",
                 "Выбрать окна Windows", EditQuick));
         }
     }
@@ -699,7 +699,7 @@ public partial class MainWindow
             bool web = QuickAddWeb.IsChecked == true;
             QuickAddBrowse.Visibility = web ? Visibility.Collapsed : Visibility.Visible;
             QuickAddTargetLabel.Text = web ? "Адрес сайта" : QuickAddDir.IsChecked == true ? "Папка" : "Программа или ярлык";
-            QuickAddTarget.ToolTip = web ? "Например: https://www.youtube.com" : "Нажмите «Обзор…» или вставьте путь";
+            QuickAddTarget.ToolTip = web ? "Например: https://www.youtube.com" : "Нажми «Обзор…» или вставьте путь";
             QuickAddValidate();
         }
         foreach (var rb in new[] { QuickAddExe, QuickAddDir, QuickAddWeb }) rb.Checked += (_, _) => Kind();
@@ -820,7 +820,7 @@ public partial class MainWindow
         var root = new DockPanel { Background = B("Bg") };
         var headPanel = new StackPanel { Margin = new Thickness(24, 20, 24, 8) };
         headPanel.Children.Add(new TextBlock { Text = "Мои окна Windows", Style = (Style)FindResource("H2"), FontSize = 18 });
-        headPanel.Children.Add(new TextBlock { Text = "Отметьте, что показывать в «Быстром доступе». Свои программы и сайты добавляются справа на странице.",
+        headPanel.Children.Add(new TextBlock { Text = "Отметь, что показывать в «Быстром доступе». Свои программы и сайты добавляются справа на странице.",
                                                Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 4, 0, 0) });
         DockPanel.SetDock(headPanel, Dock.Top);
         root.Children.Add(headPanel);

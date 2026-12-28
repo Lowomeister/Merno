@@ -628,7 +628,7 @@ public static class Uninstall
         new() { Pkgs = new[] { "Microsoft.MSPaint" }, IconStoreId = "9NBLGGH5FV99", Name = "Paint 3D", Desc = "Редактор 3D-рисунков. Обычный Paint остаётся." },
         new() { Pkgs = new[] { "Microsoft.Office.OneNote" }, IconStoreId = "9WZDNCRFHVJL", Name = "OneNote для Windows 10", Desc = "Старая версия заметок OneNote." },
         new() { Pkgs = new[] { "MicrosoftTeams", "MSTeams" }, Name = "Teams", Desc = "Чат и звонки Microsoft Teams." },
-        new() { Pkgs = new[] { "Microsoft.OutlookForWindows" }, Name = "Outlook (новый)", Desc = "Почтовый клиент Microsoft. Если вы пользуетесь почтой в браузере или другой программе, это приложение можно удалить." },
+        new() { Pkgs = new[] { "Microsoft.OutlookForWindows" }, Name = "Outlook (новый)", Desc = "Почтовый клиент Microsoft. Если вы пользуешься почтой в браузере или другой программе, это приложение можно удалить." },
         new() { Pkgs = new[] { "Microsoft.Todos" }, Name = "Microsoft To Do", Desc = "Списки дел Microsoft." },
         new() { Pkgs = new[] { "Microsoft.MicrosoftStickyNotes" }, Name = "Записки", Desc = "Заметки-стикеры на рабочем столе." },
         new() { Pkgs = new[] { "Microsoft.WindowsAlarms" }, Name = "Часы", Desc = "Будильник, таймер и секундомер." },
@@ -644,7 +644,7 @@ public static class Uninstall
         new() { Pkgs = new[] { "Microsoft.ZuneVideo" }, Name = "Кино и ТВ", Desc = "Старый видеоплеер Microsoft." },
         new() { Pkgs = new[] { "Microsoft.MicrosoftOfficeHub" }, Name = "Microsoft 365 (Office)", Desc = "Единое окно для запуска Word, Excel и других приложений Office. Сами установленные приложения Office останутся." },
         new() { Pkgs = new[] { "Microsoft.PowerAutomateDesktop" }, Name = "Power Automate", Desc = "Автоматизация повторяющихся задач в Windows (в основном для опытных пользователей)." },
-        new() { TweakId = "edge_remove", RestoreWingetId = "Microsoft.Edge", IconUrl = "https://www.microsoft.com/edge", Name = "Microsoft Edge", Desc = "Браузер Microsoft. Пароли и закладки заранее перенесите в другой браузер.",
+        new() { TweakId = "edge_remove", RestoreWingetId = "Microsoft.Edge", IconUrl = "https://www.microsoft.com/edge", Name = "Microsoft Edge", Desc = "Браузер Microsoft. Пароли и закладки заранее перенеси в другой браузер.",
                 Danger = "Могут перестать работать виджеты, новый Outlook и Teams. Сначала установите другой браузер. При необходимости Edge можно снова скачать на официальном сайте Microsoft." },
         new() { TweakId = "onedrive", RestoreWingetId = "Microsoft.OneDrive", IconStoreId = "9WZDNCRFJ1P3", Name = "OneDrive", Desc = "Облачное хранилище Microsoft.",
                 Danger = "Файлы, которые лежат только в облаке, станут недоступны с этого компьютера. Сначала скачайте нужные." },
@@ -880,7 +880,7 @@ public static class Uninstall
         string names = ProcessNames(running);
         if (CloseAll(running)) return (true, null);
         if (names.Length == 0) names = string.IsNullOrWhiteSpace(fallbackName) ? "программа" : fallbackName;
-        return (false, $"Не удалось закрыть: {names}. Закройте программу вручную и повторите удаление.");
+        return (false, $"Не удалось закрыть: {names}. Закрой программу вручную и повтори удаление.");
     }
 
     static string Norm(string s)
@@ -992,7 +992,7 @@ public static class Uninstall
     {
         // «.» или «..» вместо кода вывели бы удаление на папку выше (вся WinGet\Packages или WinGet)
         if (!System.Text.RegularExpressions.Regex.IsMatch(productCode ?? "", @"^[A-Za-z0-9][\w.\-]*$") || productCode!.Contains(".."))
-            return (false, $"Не удалось удалить «{name}»: запись программы повреждена или некорректна. Удалите её через «Параметры» → «Приложения».");
+            return (false, $"Не удалось удалить «{name}»: запись программы повреждена или некорректна. Удали её через «Параметры» → «Приложения».");
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string packages = Path.Combine(local, @"Microsoft\WinGet\Packages");
         string pkg = Path.Combine(packages, productCode);
@@ -1000,7 +1000,7 @@ public static class Uninstall
         // запись из HKCU может написать любая программа пользователя: winget (от администратора) запускаем только
         // для пакета, который правда лежит в профиле, и только в области пользователя — иначе так удалили бы чужую программу
         if (perUser && !Directory.Exists(pkg))
-            return (false, $"Не удалось удалить «{name}»: запись программы повреждена или некорректна. Удалите её через «Параметры» → «Приложения».");
+            return (false, $"Не удалось удалить «{name}»: запись программы повреждена или некорректна. Удали её через «Параметры» → «Приложения».");
         int wingetCode = -1;
         try
         {
@@ -1037,7 +1037,7 @@ public static class Uninstall
 
         if (perUser)
         {
-            if (Directory.Exists(pkg)) return (false, $"Не удалось удалить {name}: файлы заняты. Закройте программу и повторите.");
+            if (Directory.Exists(pkg)) return (false, $"Не удалось удалить {name}: файлы заняты. Закрой программу и повтори.");
             using var checkCu = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + productCode);
             if (checkCu != null) return (false, $"Не удалось удалить {name}: запись программы осталась в реестре.");
         }
@@ -1052,7 +1052,7 @@ public static class Uninstall
                 if (checkLm != null) { stillInHklm = true; break; }
             }
             if (stillInHklm || wingetCode != 0)
-                return (false, $"Не удалось удалить {name}: программа осталась в системе. Попробуйте удалить через «Параметры» → «Приложения».");
+                return (false, $"Не удалось удалить {name}: программа осталась в системе. Попробуй удалить через «Параметры» → «Приложения».");
         }
         NotifyMutated();
         Log.Ok($"Удалено: {name}");
@@ -1204,7 +1204,7 @@ public static class Uninstall
     /// <summary>Итог удаления по тому, осталась ли программа: present — true (осталась), false (удалена), null (проверить не удалось).
     /// Успехом считается только «удалена».</summary>
     internal static (bool Ok, string? Error) ConfirmRemoval(bool? present) => present == false ? (true, null) :
-        (false, present == true ? "Программа осталась установленной. Удаление отменено или не завершилось." : "Не удалось подтвердить удаление. Проверьте список приложений Windows.");
+        (false, present == true ? "Программа осталась установленной. Удаление отменено или не завершилось." : "Не удалось подтвердить удаление. Проверь список приложений Windows.");
 
     /// <summary>Повторять ли удаление с обычным окном: только если тихий вариант отличался от обычного
     /// (QuietUninstallString или дописанные ключи) и программа после него осталась.</summary>
@@ -1260,12 +1260,12 @@ public static class Uninstall
                 {
                     // текст ошибки Windows бывает на английском: в журнал, человеку — понятное сообщение
                     Log.Warn($"{a.Name}: {o[(o.IndexOf("ERR:") + 4)..].Trim()}");
-                    return (false, "Windows не разрешила удалить приложение. Попробуйте через «Параметры» → «Приложения».");
+                    return (false, "Windows не разрешила удалить приложение. Попробуй через «Параметры» → «Приложения».");
                 }
                 if (code != 0 || !o.Split('\n').Any(l => l.Trim() == "OK"))
                 {
                     Log.Warn($"{a.Name}: код {code}: {o}");
-                    return (false, "Windows не разрешила удалить приложение. Попробуйте через «Параметры» → «Приложения».");
+                    return (false, "Windows не разрешила удалить приложение. Попробуй через «Параметры» → «Приложения».");
                 }
                 return ConfirmAppxRemoval(StillInstalled(a));
             }
@@ -1275,7 +1275,7 @@ public static class Uninstall
             {
                 // Тихий ключ мог не подойти конкретному самописному установщику (или /SUPPRESSMSGBOXES
                 // молча нажал «Отмена»). Показываем обычное окно удаления — это последний шанс без ручного похода в Параметры.
-                Log.Write($"{a.Name}: тихое удаление не сработало — открываю обычное окно удаления…");
+                Log.Write($"{a.Name}: тихое удаление не сработало, открываю обычное окно удаления…");
                 var second = RemoveWin32(a, false);
                 return (second.Ok, second.Error);
             }
@@ -1285,7 +1285,7 @@ public static class Uninstall
         {
             // текст исключения бывает на английском: в журнал, человеку — понятное сообщение
             Log.Warn($"{a.Name}: {ex.Message}");
-            return (false, "Не удалось запустить удаление. Удалите программу через «Параметры» → «Приложения».");
+            return (false, "Не удалось запустить удаление. Удали программу через «Параметры» → «Приложения».");
         }
     }
 
@@ -1300,7 +1300,7 @@ public static class Uninstall
             invocationChanged = !string.Equals(rawCommand, originalCommand, StringComparison.Ordinal);
         }
         var cmd = a.PerUser ? TrustedPaths.ExpandUserText(rawCommand) : SystemVariables.Expand(rawCommand);
-        if (string.IsNullOrEmpty(cmd)) return new(false, "У программы нет команды удаления. Удалите её через «Параметры» → «Приложения».", false);
+        if (string.IsNullOrEmpty(cmd)) return new(false, "У программы нет команды удаления. Удали её через «Параметры» → «Приложения».", false);
         // «портативные» программы winget (например, OCCT): вместо программы удаления — команда winget
         var pc = System.Text.RegularExpressions.Regex.Match(cmd, @"^winget(\.exe)?\s+uninstall\s+--product-code\s+""?([\w.\-]+)""?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (pc.Success)
@@ -1324,14 +1324,14 @@ public static class Uninstall
         if (System.IO.Path.IsPathFullyQualified(exe) && !SafeFs.IsLocal(exe))
         {
             Log.Warn($"{a.Name}: файл удаления указан в сетевой папке ({CrashReport.Sanitize(exe, 200)})");
-            return new(false, "Файл удаления программы находится в сетевой папке. Merno такие программы не запускает. Удалите программу через «Параметры» → «Приложения».", false);
+            return new(false, "Файл удаления программы находится в сетевой папке. Merno такие программы не запускает. Удали программу через «Параметры» → «Приложения».", false);
         }
         exe = Sh.Resolve(exe);   // «MsiExec.exe» без пути → System32, а не файл с таким именем рядом с Merno
         // файла удаления нет на месте (программу уже стёрли вручную) или путь относительный: Sh.Resolve даёт null
         if (string.IsNullOrEmpty(exe))
         {
             Log.Warn($"{a.Name}: файл удаления не найден ({CrashReport.Sanitize(cmd, 200)})");
-            return new(false, "Не найден файл удаления программы. Удалите её через «Параметры» → «Приложения».", false);
+            return new(false, "Не найден файл удаления программы. Удали её через «Параметры» → «Приложения».", false);
         }
         if (!SafeFs.IsLocal(exe))
         {
@@ -1367,7 +1367,7 @@ public static class Uninstall
                 NotifyMutated();
                 return new(true, null, false);
             }
-            return new(false, "Команда удаления передана в Steam. Если окно Steam запросит подтверждение, подтвердите его, затем нажмите «Обновить».", false);
+            return new(false, "Команда удаления передана в Steam. Если окно Steam запросит подтверждение, подтвердите его, затем нажми «Обновить».", false);
         }
         if (quiet)
         {
@@ -1386,14 +1386,14 @@ public static class Uninstall
             {
                 Log.Warn($"{a.Name}: запуск без повышения не удался ({err}).");
                 if (err == Unelevated.ErrorElevationRequired)
-                    return new(false, "Установщик этой программы требует прав администратора, но находится в пользовательской папке — Merno не запускает такие файлы с повышенными правами. Удалите программу через «Параметры» → «Приложения».", false);
-                return new(false, "Не удалось запустить удаление без прав администратора. Удалите программу через «Параметры» → «Приложения».", false);
+                    return new(false, "Установщик этой программы требует прав администратора, но лежит в пользовательской папке. Merno не запускает такие файлы с повышенными правами, удали программу через «Параметры» → «Приложения».", false);
+                return new(false, "Не удалось запустить удаление без прав администратора. Удали программу через «Параметры» → «Приложения».", false);
             }
         }
         else
         {
             using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true });
-            if (p == null || !p.WaitForExit(60 * 60_000)) return new(false, "Окно удаления открыто больше часа. Закройте его и попробуйте ещё раз.", false);
+            if (p == null || !p.WaitForExit(60 * 60_000)) return new(false, "Окно удаления открыто больше часа. Закрой его и попробуй ещё раз.", false);
         }
         // Программы удаления Inno Setup (unins000) и NSIS копируют себя во временную папку и сразу завершаются —
         // ждём и эту копию, иначе при удалении нескольких программ окна открываются все разом (MSI — ошибка 1618).
@@ -1402,7 +1402,7 @@ public static class Uninstall
         var deadline = started.AddMinutes(30);
         while (DateTime.Now < deadline && UninstallerRunning(started)) Thread.Sleep(500);
         if (DateTime.Now >= deadline && UninstallerRunning(started))
-            return new(false, $"Удаление «{a.Name}» идёт слишком долго. Закройте окно удаления и попробуйте ещё раз.", false);
+            return new(false, $"Удаление «{a.Name}» идёт слишком долго. Закрой окно удаления и попробуй ещё раз.", false);
         // Некоторые установщики (Squirrel, самописные лаунчеры) выходят сразу, а удаляют ещё пару секунд
         // в дочернем процессе с другим именем. Даём записи исчезнуть, прежде чем считать попытку неудачной.
         for (int i = 0; i < 6 && StillInstalled(a) == true; i++) Thread.Sleep(500);

@@ -330,7 +330,7 @@ public static class NetLimit
         if (on)
         {
             if (cur == "do") return byMerno;        // уже так (сами или пользователь)
-            if (cur != null && cur != "default") { Log.Skip($"winget: у вас выбран способ скачивания «{cur}». Оставляю его без изменений. Ограничение скорости для winget не действует"); return false; }
+            if (cur != null && cur != "default") { Log.Skip($"winget: у тебя выбран способ скачивания «{cur}». Оставляю его без изменений. Ограничение скорости для winget не действует"); return false; }
             if (net == null) root["network"] = net = new JsonObject();
             net["downloader"] = "do";
             Write(path, root);

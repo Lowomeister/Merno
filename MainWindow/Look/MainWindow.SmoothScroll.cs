@@ -100,8 +100,7 @@ public partial class MainWindow
         {
             if (ReferenceEquals(current, TweakWorkbenchScroll)
                 || ReferenceEquals(current, MenuWorkbenchScroll)
-                || ReferenceEquals(current, DiskWorkbenchScroll)
-                || ReferenceEquals(current, TaskMgrWorkbenchScroll))
+                || ReferenceEquals(current, DiskWorkbenchScroll))
                 return true;
 
             current = GetParentObject(current);

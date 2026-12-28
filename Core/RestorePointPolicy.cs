@@ -35,7 +35,7 @@ public readonly record struct RestorePointDecision(bool Proceed, bool CreateRest
 /// </summary>
 public static class RestorePointPolicy
 {
-    public const string ConfirmNotice = "Сначала Merno создаст точку восстановления Windows — обычно 20–60 секунд.";
+    public const string ConfirmNotice = "Сначала Merno создаст точку восстановления Windows (обычно 20–60 секунд).";
     public const string ProgressStepText = "Создаю точку восстановления…";
     public const string FailedAskText = "Не удалось создать точку восстановления Windows. Продолжить без неё?";
 

@@ -116,11 +116,11 @@ public static partial class SmartAudit
             string? rbWarning = null;
             if (rbLimit.Disabled)
             {
-                rbWarning = $"Корзина на диске {letter}: отключена — отправка в Корзину недоступна (удалите вручную).";
+                rbWarning = $"Корзина на диске {letter}: отключена, отправка туда недоступна (удали вручную).";
             }
             else if (rbLimit.MaxBytes.HasValue && rbLimit.MaxBytes.Value > 0 && f.Bytes > rbLimit.MaxBytes.Value)
             {
-                rbWarning = $"Размер ({Sh.Size(f.Bytes)}) больше лимита Корзины ({Sh.Size(rbLimit.MaxBytes.Value)}) — Windows отклонит отправку в Корзину.";
+                rbWarning = $"Размер ({Sh.Size(f.Bytes)}) больше лимита Корзины ({Sh.Size(rbLimit.MaxBytes.Value)}), Windows не отправит файл туда.";
             }
 
             bool singleFile = f.FilePaths.Count == 1;

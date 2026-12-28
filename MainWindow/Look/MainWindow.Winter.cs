@@ -150,7 +150,7 @@ public partial class MainWindow
             Margin = new Thickness(14, 0, 0, 14),
             Visibility = Visibility.Collapsed,
             Cursor = Cursors.Hand,
-            ToolTip = "Лопатка для сугробов (Esc или правый клик — убрать)",
+            ToolTip = "Лопатка для сугробов (Esc или правый клик убирает)",
             Content = iconText,
             Style = null,
         };

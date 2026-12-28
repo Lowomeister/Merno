@@ -53,8 +53,8 @@ public partial class MainWindow
         return (count, inst, rm);
     }
 
-    private string _appsSelHint = "Чтобы установить или удалить несколько программ разом, отметьте их галочками.";
-    private string _runtimeSelHint = "Чтобы установить или удалить несколько компонентов разом, отметьте их галочками.";
+    private string _appsSelHint = "Чтобы установить или удалить несколько программ разом, отметь их галочками.";
+    private string _runtimeSelHint = "Чтобы установить или удалить несколько компонентов разом, отметь их галочками.";
 
     private void BuildAppsSelBar()
     {
@@ -67,7 +67,7 @@ public partial class MainWindow
     private readonly HashSet<string> _unSel = new(StringComparer.OrdinalIgnoreCase);
     private TextBlock? _unSelCount;
     private Button? _unSelInstall, _unSelRemove;
-    private const string UnSelHint = "Чтобы удалить несколько программ разом, отметьте их галочками.";
+    private const string UnSelHint = "Чтобы удалить несколько программ разом, отметь их галочками.";
 
     private static string UnKey(InstalledApp a) => (a.Name ?? "") + "|" + (a.AppxName ?? a.UninstallCmd ?? "");
 
@@ -96,7 +96,7 @@ public partial class MainWindow
     private async Task BatchUninstallAsync()
     {
         if (_busy) { EnqueueOrRun("Массовое удаление программ", BatchUninstallAsync, "batch:uninstall"); return; }
-        if (BlockedByWinInstall("Удалите программы")) return;
+        if (BlockedByWinInstall("Удали программы")) return;
         var todo = _unApps.Where(a => !a.System && _unSel.Contains(UnKey(a))).ToList();
         // Edge, OneDrive и приложения Windows из списка — своим способом и с предупреждением; остальное — как обычно
         var builtin = todo.Select(BuiltinFor).OfType<BuiltinApp>().Distinct().ToList();
@@ -108,7 +108,7 @@ public partial class MainWindow
         }
         if (todo.Count == 0) { Info("Среди отмеченных нет программ, которые можно удалить."); return; }
         bool anyWin = todo.Any(a => a.AppxName != null), anyExe = todo.Any(a => a.AppxName == null);
-        string note = "\n\n" + (anyExe ? "Где возможно, Merno удалит обычные программы без лишних окон. Если установщик запросит подтверждение, его окно откроется по очереди. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны." : "")
+        string note = "\n\n" + (anyExe ? "Где возможно, Merno удалит обычные программы без лишних окон. Если установщик запросит подтверждение, его окно откроется по очереди. Запущенные программы могут закрыться, несохранённые данные пропадут." : "")
                     + (anyExe && anyWin ? " " : "") + (anyWin ? "Многие приложения Windows позже можно вернуть из Microsoft Store." : "");
         if (!Ask($"Удалить {todo.Count} {Plural(todo.Count, "программу", "программы", "программ")}?" + note, "Merno", MessageBoxImage.Warning, "Удалить")) return;
         if (!await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
@@ -259,20 +259,20 @@ public partial class MainWindow
     private async Task BatchAppsAsync(bool install)
     {
         if (_busy) { EnqueueOrRun(install ? "Массовая установка программ" : "Массовое удаление программ", () => BatchAppsAsync(install), $"batch:apps:{install}"); return; }
-        if (BlockedByWinInstall(install ? "Установите программы" : "Удалите программы")) return;
+        if (BlockedByWinInstall(install ? "Установите программы" : "Удали программы")) return;
         var picked = _appsAll.Where(a => _appSel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !_appsInstalled.Contains(a.name) && AutoInstallable(a)).ToList()
                            : picked.Where(a => _appsInstalled.Contains(a.name)).ToList();
         if (todo.Count == 0)
         {
-            Info(install ? "Среди отмеченных нет программ для автоматической установки. Нажмите «Сайт», чтобы скачать их вручную."
+            Info(install ? "Среди отмеченных нет программ для автоматической установки. Нажми «Сайт», чтобы скачать их вручную."
                          : "Среди отмеченных нет установленных программ.");
             return;
         }
         string what = install ? $"Установить отмеченные программы ({todo.Count})?" : $"Удалить отмеченные программы ({todo.Count})?";
         string note = install
             ? "\n\nУстановка может занять несколько минут. Установятся только отмеченные программы."
-            : "\n\nУдаление нельзя отменить через Merno: программы придётся устанавливать заново. Где возможно, Merno удалит их без лишних окон; если установщик запросит подтверждение, откроется его окно. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны.";
+            : "\n\nУдаление нельзя отменить через Merno: программы придётся ставить заново. Где возможно, Merno удалит их без лишних окон; если установщик запросит подтверждение, откроется его окно. Запущенные программы могут закрыться, несохранённые данные пропадут.";
         if (!Ask(what + note, "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Установить" : "Удалить")) return;
 
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
@@ -321,7 +321,7 @@ public partial class MainWindow
     private async Task BatchRuntimeAsync(bool install)
     {
         if (_busy) { EnqueueOrRun(install ? "Установка компонентов" : "Удаление компонентов", () => BatchRuntimeAsync(install), $"batch:runtime:{install}"); return; }
-        if (BlockedByWinInstall(install ? "Установите компоненты" : "Удалите компоненты")) return;
+        if (BlockedByWinInstall(install ? "Установите компоненты" : "Удали компоненты")) return;
         var picked = _runtimeAll.Where(a => _runtimeSel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !_runtimeInstalled.Contains(a.name) && AutoInstallable(a)).ToList()
                            : picked.Where(a => _runtimeInstalled.Contains(a.name)).ToList();
@@ -368,8 +368,8 @@ public partial class MainWindow
         public Func<Task>? Rebuild;
     }
 
-    private readonly AppSelGroup _storeGrp = new() { Hint = "Чтобы вернуть или удалить несколько приложений разом, отметьте их галочками.", What = "приложений", InstallLabel = "Вернуть отмеченные" };
-    private readonly AppSelGroup _drvGrp = new() { Hint = "Чтобы установить несколько программ разом, отметьте их галочками.", What = "программ" };
+    private readonly AppSelGroup _storeGrp = new() { Hint = "Чтобы вернуть или удалить несколько приложений разом, отметь их галочками.", What = "приложений", InstallLabel = "Вернуть отмеченные" };
+    private readonly AppSelGroup _drvGrp = new() { Hint = "Чтобы установить несколько программ разом, отметь их галочками.", What = "программ" };
 
     /// <summary>Карточка «Отмеченные» для группы; host — пустая панель в боковой колонке.</summary>
     private void BuildGroupCard(Panel host, AppSelGroup g)
@@ -422,17 +422,17 @@ public partial class MainWindow
     private async Task BatchGroupAsync(AppSelGroup g, bool install)
     {
         if (_busy) { EnqueueOrRun(install ? "Установка отмеченного" : "Удаление отмеченного", () => BatchGroupAsync(g, install), $"batch:group:{g.What}:{install}"); return; }
-        if (BlockedByWinInstall(install ? "Установите отмеченное" : "Удалите отмеченное")) return;
+        if (BlockedByWinInstall(install ? "Установите отмеченное" : "Удали отмеченное")) return;
         var picked = g.All.Where(a => g.Sel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !g.Installed.Contains(a.name) && AutoInstallable(a)).ToList()
                            : picked.Where(a => g.Installed.Contains(a.name)).ToList();
         if (todo.Count == 0)
         {
-            Info(install ? "Среди отмеченных нет пунктов для автоматической установки. Нажмите «Сайт» или «В Microsoft Store»." : "Среди отмеченных нет установленного.");
+            Info(install ? "Среди отмеченных нет пунктов для автоматической установки. Нажми «Сайт» или «В Microsoft Store»." : "Среди отмеченных нет установленного.");
             return;
         }
         if (!Ask((install ? $"{g.InstallLabel.Replace(" отмеченные", "")} отмеченные ({todo.Count})?\n\nЭто может занять несколько минут."
-                          : $"Удалить отмеченные ({todo.Count})?\n\nУдаление нельзя отменить через Merno. Запущенные программы могут быть закрыты, а несохранённые данные — потеряны."),
+                          : $"Удалить отмеченные ({todo.Count})?\n\nУдаление нельзя отменить через Merno. Запущенные программы могут закрыться, несохранённые данные пропадут."),
                  "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? g.InstallLabel.Replace(" отмеченные", "") : "Удалить")) return;
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
         var failed = new List<string>();
@@ -485,14 +485,14 @@ public partial class MainWindow
             if (list.Count == 0) return true;
             var names = string.Join(", ", list.Select(p => { try { return p.ProcessName; } catch { return "программа"; } })
                                               .Distinct(StringComparer.CurrentCultureIgnoreCase));
-            if (!MernoDialog($"Сейчас запущено: {names}.\n\nЕсли не закрыть, {what} могут не удалиться. Merno закроет их автоматически — несохранённые данные в них могут пропасть. Закрыть и продолжить?",
+            if (!MernoDialog($"Сейчас запущено: {names}.\n\nЕсли не закрыть, {what} могут не удалиться. Merno закроет их сам, несохранённые данные в них могут пропасть. Закрыть и продолжить?",
                     "Программа запущена", "Закрыть и продолжить", "Отмена", true, B("Warn"))) return false;
             // ожидание закрытия (до 10 с на программу) не на потоке окна, иначе Merno подвисает
             bool closed = false;
             if (!await Busy("Закрываю программы…", () => { closed = Uninstall.CloseAll(list); Thread.Sleep(700); })) return false;
             if (!closed)
             {
-                Warn($"Не получилось закрыть: {names}. Возможно, программа запущена с правами администратора — закройте её вручную и повторите удаление.");
+                Warn($"Не получилось закрыть: {names}. Возможно, программа запущена от администратора. Закрой её вручную и повтори удаление.");
                 return false;
             }
             return true;

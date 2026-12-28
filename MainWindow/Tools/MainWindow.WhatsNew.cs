@@ -284,8 +284,8 @@ public partial class MainWindow
             : " после версии " + lastReleaseVersion + (string.IsNullOrWhiteSpace(lastReleaseDate) ? "" : " от " + lastReleaseDate);
         bool hasWip = rows.Any(r => r.IsWip);
         string intro = hasWip
-            ? $"Сделано{since} — новые пункты сверху; незавершённые отмечены «в работе»."
-            : $"Сделано{since}, войдёт в следующую версию — новые пункты сверху.";
+            ? $"Сделано{since}, новые пункты сверху. Незавершённые отмечены «в работе»."
+            : $"Сделано{since}, войдёт в следующую версию. Новые пункты сверху.";
         return new WnDraftLayout(intro, rows);
     }
 

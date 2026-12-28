@@ -24,7 +24,7 @@ public partial class MainWindow
     private bool BlockedByWinInstall(string what)
     {
         if (!_winInstalling) return false;
-        Info($"Сейчас устанавливаются обновления Windows или драйверы. {what} после её окончания: иначе установка оборвётся на середине.", "Подождите");
+        Info($"Сейчас устанавливаются обновления Windows или драйверы. {what} после её окончания: иначе установка оборвётся на середине.", "Подожди");
         return true;
     }
     private List<WinPending> _winPending = new();
@@ -47,7 +47,7 @@ public partial class MainWindow
     {
         BtnWinRefresh.Click += (_, _) =>
         {
-            if (_winSearching || _winInstalling) { SetStatus("Подождите: обновления уже проверяются или устанавливаются"); return; }
+            if (_winSearching || _winInstalling) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
             _winBuilt = false;
             Fire(BuildWinTabAsync, "Windows");
         };
@@ -237,7 +237,7 @@ public partial class MainWindow
 
         section.Children.Add(new TextBlock
         {
-            Text = Typo.Nbsp("Последние обновления из журнала Windows. Нажмите на запись, чтобы открыть статью или найти обновление (KB) на сайте Microsoft."),
+            Text = Typo.Nbsp("Последние обновления из журнала Windows. Нажми на запись, чтобы открыть статью или найти обновление (KB) на сайте Microsoft."),
             Style = (Style)FindResource("SubText"),
             FontSize = 12,
             Margin = new Thickness(2, 0, 2, 10),
@@ -557,7 +557,7 @@ public partial class MainWindow
         {
             Log.Warn("Windows: " + ex.Message); Log.Skip(ex.ToString());
             UpdateWinHero("bad", Glyph.Warn, "Не удалось проверить обновления", WinBuildSummary());
-            NoteWin("Не удалось проверить обновления. Нажмите «Проверить ещё раз».", "bad");
+            NoteWin("Не удалось проверить обновления. Нажми «Проверить ещё раз».", "bad");
         }
         finally { _winSearching = false; SetOwn(BtnWinRefresh, true); }
     }
@@ -567,7 +567,7 @@ public partial class MainWindow
         var s = _ctx.S;
         if (s == null)
         {
-            body.Children.Add(new TextBlock { Text = "Сведения ещё собираются. Откройте раздел чуть позже.", Style = (Style)FindResource("SubText") });
+            body.Children.Add(new TextBlock { Text = "Сведения ещё собираются. Открой раздел чуть позже.", Style = (Style)FindResource("SubText") });
             return;
         }
         string win = string.Join(" ", new[] { System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim(), s.Edition }.Where(x => !string.IsNullOrWhiteSpace(x)));
@@ -605,7 +605,7 @@ public partial class MainWindow
             Log.Warn("Обновления Windows: " + err);
             var retry = new Button { Content = "Повторить", Style = (Style)FindResource("ActionNeutral"), Padding = new Thickness(14, 5, 14, 5) };
             retry.Click += (_, _) => { _winBuilt = false; Fire(BuildWinTabAsync, "Windows"); };
-            body.Children.Add(DrvRow("Не удалось проверить обновления Windows", "Проверьте интернет и попробуйте позже.", retry, B("Warn"), Glyph.Warn));
+            body.Children.Add(DrvRow("Не удалось проверить обновления Windows", "Проверь интернет и попробуй позже.", retry, B("Warn"), Glyph.Warn));
             TrimLastDivider(body);
             return;
         }
@@ -747,7 +747,7 @@ public partial class MainWindow
             Log.Warn("Обновления драйверов: " + err);
             var retry = new Button { Content = "Повторить", Style = (Style)FindResource("ActionNeutral"), Padding = new Thickness(14, 5, 14, 5) };
             retry.Click += (_, _) => { _winBuilt = false; Fire(BuildWinTabAsync, "Windows"); };
-            body.Children.Add(DrvRow("Не удалось проверить драйверы", "Проверьте интернет и попробуйте позже.", retry, B("Warn"), Glyph.Warn));
+            body.Children.Add(DrvRow("Не удалось проверить драйверы", "Проверь интернет и попробуй позже.", retry, B("Warn"), Glyph.Warn));
             TrimLastDivider(body);
             return;
         }
@@ -862,7 +862,7 @@ public partial class MainWindow
             if (_winSearching || _winInstalling)
             {
                 toggle.IsChecked = _winShowHidden;
-                SetStatus("Подождите: обновления уже проверяются или устанавливаются");
+                SetStatus("Подожди: обновления уже проверяются или устанавливаются");
                 return;
             }
             _winShowHidden = toggle.IsChecked == true;
@@ -874,7 +874,7 @@ public partial class MainWindow
 
     private async void SetUpdateHiddenAsync(WinPending update, bool hidden)
     {
-        if (_winInstalling || _winSearching) { SetStatus("Подождите: обновления уже проверяются или устанавливаются"); return; }
+        if (_winInstalling || _winSearching) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
         string? validId = WinUpdate.NormalizeUpdateId(update.Id);
         if (validId == null) { Warn("Некорректный идентификатор обновления."); return; }
 
@@ -888,7 +888,7 @@ public partial class MainWindow
         }
 
         SetStatus(hidden
-            ? "Обновление скрыто. Чтобы вернуть его, включите «Показать скрытые»"
+            ? "Обновление скрыто. Чтобы вернуть его, включи «Показать скрытые»"
             : "Обновление снова доступно для установки");
         _winBuilt = false;
         await BuildWinTabAsync();
@@ -896,7 +896,7 @@ public partial class MainWindow
 
     private async void UninstallKbAsync(InstalledWinUpdate item)
     {
-        if (_winInstalling || _winSearching) { SetStatus("Подождите: обновления уже проверяются или устанавливаются"); return; }
+        if (_winInstalling || _winSearching) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
         string? validKb = WinUpdate.NormalizeKbId(item.Kb);
         if (validKb == null) { Warn("Некорректный идентификатор KB."); return; }
 
@@ -920,7 +920,7 @@ public partial class MainWindow
             return;
         }
 
-        Info($"Обновление {validKb} удалено." + (reboot ? "\n\nПерезагрузите компьютер, чтобы завершить удаление." : ""));
+        Info($"Обновление {validKb} удалено." + (reboot ? "\n\nПерезагрузи компьютер, чтобы завершить удаление." : ""));
         if (reboot) AskReboot();
         _winBuilt = false;
         await BuildWinTabAsync();
@@ -932,8 +932,8 @@ public partial class MainWindow
     /// <summary>only — какие обновления ставить (null — все).</summary>
     private async void StartWinUpdateInstall(Button btn, List<string>? only)
     {
-        if (_winInstalling || _winSearching) { SetStatus("Подождите: обновления уже проверяются или устанавливаются"); return; }
-        if (_updInstalling) { SetStatus("Подождите: Merno обновляется и скоро перезапустится"); return; }   // иначе перезапуск оборвёт установку
+        if (_winInstalling || _winSearching) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
+        if (_updInstalling) { SetStatus("Подожди: Merno обновляется и скоро перезапустится"); return; }   // иначе перезапуск оборвёт установку
         int count = only?.Count ?? _winPending.Count;
         if (count == 0) return;
         string question = only == null
@@ -1004,20 +1004,20 @@ public partial class MainWindow
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
         UpdateDrvSel();
-        string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не удалось установить обновления Windows. Попробуйте позже." : null);
+        string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не удалось установить обновления Windows. Попробуй позже." : null);
         QueueSingleDone(_qWinGen, err == null, err);
         if (err != null)
         {
             Log.Warn("Установка обновлений Windows: " + err);
             string warnMsg = r.Installed > 0
-                ? $"Установлено обновлений: {r.Installed} из {count}.\n\n{err}" + (r.Reboot ? "\n\nПерезагрузите компьютер, чтобы завершить установку." : "")
+                ? $"Установлено обновлений: {r.Installed} из {count}.\n\n{err}" + (r.Reboot ? "\n\nПерезагрузи компьютер, чтобы завершить установку." : "")
                 : err;
             Warn(warnMsg);
             if (r.Reboot) AskReboot();
         }
         else
         {
-            string msg = $"Установлено обновлений: {r.Installed} из {count}." + (r.Reboot ? "\n\nПерезагрузите компьютер, чтобы завершить установку." : "");
+            string msg = $"Установлено обновлений: {r.Installed} из {count}." + (r.Reboot ? "\n\nПерезагрузи компьютер, чтобы завершить установку." : "");
             Info(msg);
             if (r.Reboot) AskReboot();
         }
@@ -1032,8 +1032,8 @@ public partial class MainWindow
     // ---------- установка драйверов (тоже без блокировки программы) ----------
     private async void StartDriverInstall(List<string> ids)
     {
-        if (_winInstalling || _winSearching) { SetStatus("Подождите: обновления уже проверяются или устанавливаются"); return; }
-        if (_updInstalling) { SetStatus("Подождите: Merno обновляется и скоро перезапустится"); return; }
+        if (_winInstalling || _winSearching) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
+        if (_updInstalling) { SetStatus("Подожди: Merno обновляется и скоро перезапустится"); return; }
         ids = (ids ?? new()).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
         if (ids.Count == 0) { SetStatus("Не отмечено ни одного драйвера"); return; }
         bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverUpdate);
@@ -1064,21 +1064,21 @@ public partial class MainWindow
     private async Task FinishDriverInstallAsync((int Installed, bool Reboot, string? Error) r, int count)
     {
         _winInstalling = false; Cleaner.UpdatesInstalling = false;
-        string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не удалось установить драйверы. Проверьте интернет и попробуйте позже." : null);
+        string? err = r.Error ?? (r.Installed == 0 && count > 0 ? "Не удалось установить драйверы. Проверь интернет и попробуй позже." : null);
         QueueSingleDone(_qDrvGen, err == null, err);
         UpdateDrvSel();
         if (err != null)
         {
             Log.Warn("Установка драйверов: " + err);
             string warnMsg = r.Installed > 0
-                ? $"Установлено драйверов: {r.Installed} из {count}.\n\n{err}" + (r.Reboot ? "\n\nПерезагрузите компьютер, чтобы новые драйверы заработали." : "")
+                ? $"Установлено драйверов: {r.Installed} из {count}.\n\n{err}" + (r.Reboot ? "\n\nПерезагрузи компьютер, чтобы новые драйверы заработали." : "")
                 : err;
             Warn(warnMsg);
             if (r.Reboot) AskReboot();
         }
         else
         {
-            string msg = $"Установлено драйверов: {r.Installed} из {count}." + (r.Reboot ? "\n\nПерезагрузите компьютер, чтобы новые драйверы заработали." : "");
+            string msg = $"Установлено драйверов: {r.Installed} из {count}." + (r.Reboot ? "\n\nПерезагрузи компьютер, чтобы новые драйверы заработали." : "");
             Info(msg);
             if (r.Reboot) AskReboot();
         }

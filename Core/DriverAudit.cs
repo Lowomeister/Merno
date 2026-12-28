@@ -171,7 +171,7 @@ public static class DriverAudit
         report.ActiveDevices = activeDevices;
         if (!wmiOk)
         {
-            report.ScanWarnings.Add("Не удалось получить список активных драйверов через WMI — удаление пакетов DriverStore заблокировано для безопасности.");
+            report.ScanWarnings.Add("Не удалось получить список активных драйверов через WMI: удаление пакетов DriverStore заблокировано для безопасности.");
         }
 
         ct.ThrowIfCancellationRequested();
@@ -254,7 +254,7 @@ public static class DriverAudit
                         Bytes = sizeBytes,
                         RepositoryPath = repoPath,
                         IsProtected = true,
-                        Note = "Используется активным устройством — защищён от удаления."
+                        Note = "Используется активным устройством, защищён от удаления."
                     });
                 }
                 continue;
@@ -278,7 +278,7 @@ public static class DriverAudit
                     report.GpuMismatchWarnings.Add(
                         $"Рассинхрон драйвера {vendor}: активен {activeLabel}"
                         + (string.IsNullOrEmpty(activeGpu.InfName) ? "" : $" ({activeGpu.InfName})")
-                        + $", а более новая версия {altLabel} ({inf}) не используется видеокартой. Вы можете удалить неактивный пакет или выполнить чистую переустановку новой версии.");
+                        + $", а более новая версия {altLabel} ({inf}) не используется видеокартой. Вы можешь удалить неактивный пакет или выполнить чистую переустановку новой версии.");
                 }
                 else
                 {
@@ -386,7 +386,7 @@ public static class DriverAudit
                 Bytes = sizeBytes,
                 RepositoryPath = folderPath,
                 IsProtected = false,
-                Note = "В папке нет .inf-файла и она не видна в pnputil — остаток от старого обновления."
+                Note = "В папке нет .inf-файла и она не видна в pnputil: остаток от старого обновления."
             });
         }
 
@@ -431,10 +431,10 @@ public static class DriverAudit
         // Mandatory re-check right before deletion: never delete an active driver.
         var (wmiOk, _, activeInfs) = QueryActiveDrivers();
         if (!wmiOk)
-            return (false, $"Не удалось повторно проверить активные драйверы — удаление {inf} отменено.");
+            return (false, $"Не удалось повторно проверить активные драйверы, удаление {inf} отменено.");
 
         if (activeInfs.Contains(inf))
-            return (false, $"Пакет {inf} сейчас используется активным устройством — удаление заблокировано.");
+            return (false, $"Пакет {inf} сейчас используется активным устройством, удаление заблокировано.");
 
         Log.Write($"Smart Audit: удаляю неактивный пакет драйвера {inf} (pnputil /delete-driver {inf} /uninstall)");
         var (code, output) = Sh.Run(Sh.Sys32("pnputil.exe"), $"/delete-driver {inf} /uninstall", 180_000);
@@ -473,11 +473,11 @@ public static class DriverAudit
             return (true, $"Папка уже отсутствует: {Path.GetFileName(full)}.");
 
         if (!SafeFs.IsLocalNoLinks(full) || !SafeFs.HasNoReparsePoints(full))
-            return (false, "Папка содержит символьную ссылку — удаление заблокировано.");
+            return (false, "Папка содержит символьную ссылку, удаление заблокировано.");
 
         // Re-check right before deletion: never touch a folder containing an .inf file.
         if (ContainsAnyInfAtRoot(full))
-            return (false, $"В папке {Path.GetFileName(full)} обнаружен .inf-файл — удаление заблокировано.");
+            return (false, $"В папке {Path.GetFileName(full)} обнаружен .inf-файл, удаление заблокировано.");
 
         string name = Path.GetFileName(full);
         Log.Write($"Smart Audit: удаляю папку-сироту {full}");
@@ -529,7 +529,7 @@ public static class DriverAudit
             return (true, $"Остаток уже отсутствует: {leaf}.");
 
         if (!SafeFs.IsLocalNoLinks(full) || !SafeFs.HasNoReparsePoints(full))
-            return (false, "Путь содержит символьную ссылку — удаление заблокировано.");
+            return (false, "Путь содержит символьную ссылку, удаление заблокировано.");
 
         try
         {
@@ -941,7 +941,7 @@ public static class DriverAudit
                     Bytes = bytes,
                     RepositoryPath = dir,
                     IsProtected = false,
-                    Note = "Остаток распакованного установщика — на работу установленного драйвера не влияет."
+                    Note = "Остаток распакованного установщика, на работу установленного драйвера не влияет."
                 });
             }
 
@@ -963,7 +963,7 @@ public static class DriverAudit
                     Bytes = bytes,
                     RepositoryPath = file,
                     IsProtected = false,
-                    Note = "Временный файл установщика — на работу установленного драйвера не влияет."
+                    Note = "Временный файл установщика, на работу установленного драйвера не влияет."
                 });
             }
         }

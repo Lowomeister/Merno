@@ -79,20 +79,6 @@ public class AppSettings
     public bool WingetDoByMerno { get; set; }
     /// <summary>Политику «Оптимизации доставки» поставил Merno; прежние значения хранятся в netlimit.json.</summary>
     public bool NetLimitByMerno { get; set; }
-    /// <summary>Bitmask of MemoryCleanAreas selected by the user; 0 means default areas.</summary>
-    public int RamCleanMask { get; set; }
-    /// <summary>Whether background automatic RAM cleaning is enabled.</summary>
-    public bool RamAutoCleanEnabled { get; set; }
-    /// <summary>Auto-clean interval in minutes (0 = off; 5, 15, 30, 60).</summary>
-    public int RamAutoCleanIntervalMinutes { get; set; } = MemoryCleaner.DefaultAutoCleanIntervalMinutes;
-    /// <summary>Auto-clean RAM load threshold in percent (0 = off; 70, 80, 90).</summary>
-    public int RamAutoCleanThresholdPercent { get; set; } = MemoryCleaner.DefaultAutoCleanThresholdPercent;
-    /// <summary>UTC timestamp of the last successful RAM cleanup (default if never cleaned).</summary>
-    public DateTime RamLastCleanUtc { get; set; }
-    /// <summary>Bytes freed during the last successful RAM cleanup.</summary>
-    public long RamLastCleanFreedBytes { get; set; }
-    /// <summary>Whether the last successful RAM cleanup was triggered automatically.</summary>
-    public bool RamLastCleanAuto { get; set; }
     /// <summary>Tweak IDs explicitly applied by the user (used for drift detection after Windows updates).</summary>
     public List<string> AppliedTweakIds { get; set; } = new();
     /// <summary>Last Windows build snapshot (Build.UBR) recorded when tweaks were applied or verified.</summary>
@@ -135,13 +121,6 @@ public class AppSettings
         public Dictionary<string, string> UpdStuckHidden { get; set; } = new();
         public List<string> UpdIgnored { get; set; } = new();
         public Dictionary<string, string> UpdSkippedVersions { get; set; } = new();
-        public int RamCleanMask { get; set; }
-        public bool RamAutoCleanEnabled { get; set; }
-        public int RamAutoCleanIntervalMinutes { get; set; } = MemoryCleaner.DefaultAutoCleanIntervalMinutes;
-        public int RamAutoCleanThresholdPercent { get; set; } = MemoryCleaner.DefaultAutoCleanThresholdPercent;
-        public DateTime RamLastCleanUtc { get; set; }
-        public long RamLastCleanFreedBytes { get; set; }
-        public bool RamLastCleanAuto { get; set; }
         public List<string> AppliedTweakIds { get; set; } = new();
         public string? LastOsBuild { get; set; }
 
@@ -176,13 +155,6 @@ public class AppSettings
             target.UpdStuckHidden = UpdStuckHidden ?? new();
             target.UpdIgnored = UpdIgnored ?? new();
             target.UpdSkippedVersions = UpdSkippedVersions ?? new();
-            target.RamCleanMask = RamCleanMask;
-            target.RamAutoCleanEnabled = RamAutoCleanEnabled;
-            target.RamAutoCleanIntervalMinutes = MemoryCleaner.SanitizeAutoCleanInterval(RamAutoCleanIntervalMinutes, allowDevInterval: Advanced);
-            target.RamAutoCleanThresholdPercent = MemoryCleaner.SanitizeAutoCleanThreshold(RamAutoCleanThresholdPercent);
-            target.RamLastCleanUtc = RamLastCleanUtc;
-            target.RamLastCleanFreedBytes = RamLastCleanFreedBytes < 0 ? 0 : RamLastCleanFreedBytes;
-            target.RamLastCleanAuto = RamLastCleanAuto;
             target.AppliedTweakIds = AppliedTweakIds ?? new();
             target.LastOsBuild = LastOsBuild;
         }

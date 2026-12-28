@@ -114,7 +114,7 @@ public class ExpandText : Decorator
         _tb.TextTrimming = _expanded ? TextTrimming.None : TextTrimming.CharacterEllipsis;
         Cursor = _over || _expanded ? Cursors.Hand : null;
         Focusable = _over || _expanded;
-        ToolTip = _over || _expanded ? (_expanded ? "Нажмите, чтобы свернуть текст" : "Нажмите, чтобы раскрыть текст") : null;
+        ToolTip = _over || _expanded ? (_expanded ? "Нажми, чтобы свернуть текст" : "Нажми, чтобы раскрыть текст") : null;
         _tb.Measure(available);
         double w = double.IsInfinity(available.Width) ? _tb.DesiredSize.Width : Math.Min(_tb.DesiredSize.Width, available.Width);
         return new Size(w, _tb.DesiredSize.Height);

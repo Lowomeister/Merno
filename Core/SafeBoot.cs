@@ -61,7 +61,7 @@ internal static class SafeBoot
         catch
         {
             if (run($"/delete {id}").Code != 0)
-                throw new IOException("Подготовка безопасного режима не завершена. Не перезагружайте компьютер и проверьте параметры загрузки Windows.");
+                throw new IOException("Подготовка безопасного режима не завершена. Не перезагружайте компьютер и проверь параметры загрузки Windows.");
             throw;
         }
     }

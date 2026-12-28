@@ -142,10 +142,10 @@ public partial class MainWindow
             var p = problems[i];
             bool vm = p.Maker is "VirtualBox" or "VMware" or "Red Hat VirtIO" or "Microsoft Hyper-V";
             string sub = vm
-                ? $"{p.Problem}. Устройство виртуальной машины ({p.Maker}) — устанавливается с дополнениями гостевой ОС."
+                ? $"{p.Problem}. Устройство виртуальной машины ({p.Maker}), ставится с дополнениями гостевой ОС."
                 : p.Maker.Length > 0
-                    ? $"{p.Problem}. Производитель: {p.Maker}. Проверьте «Центр обновления Windows» или сайт {p.Maker}."
-                    : $"{p.Problem}. Проверьте «Центр обновления Windows» или найдите драйвер по коду устройства в интернете.";
+                    ? $"{p.Problem}. Производитель: {p.Maker}. Проверь «Центр обновления Windows» или сайт {p.Maker}."
+                    : $"{p.Problem}. Проверь «Центр обновления Windows» или найди драйвер по коду устройства в интернете.";
 
             var row = new Border
             {
@@ -366,17 +366,17 @@ public partial class MainWindow
         {
             var list = Drivers.GameDrivers(deviceName, _ctx.S?.Laptop == true, _settings.Advanced);
             if (nvCurrent != null && Drivers.BadFor(nvCurrent, deviceName) is string bad)
-                items.Children.Add(BuildGpuWarnStrip($"У вас драйвер {nvCurrent}, с которым есть известные проблемы", bad));
+                items.Children.Add(BuildGpuWarnStrip($"У тебя драйвер {nvCurrent}, с которым есть известные проблемы", bad));
             else if (!AdvicePolicy.DriverKept(_settings, g.DeviceId, g.Version)
                      && !list.Any(d => d.Version == nvCurrent)
                      && Drivers.OldFpsNote(nvCurrent, deviceName) is string old)
-                items.Children.Add(BuildGpuWarnStrip($"У вас старый драйвер {nvCurrent}", old));
+                items.Children.Add(BuildGpuWarnStrip($"У тебя старый драйвер {nvCurrent}", old));
 
             if (list.Count > 0)
                 items.Children.Add(BuildDriverTilesGrid(
                     list,
                     nvCurrent,
-                    "Откроется загрузка с сайта NVIDIA. Если ставите версию старше текущей, в установщике выберите «Выборочная установка» и «Чистая установка»."));
+                    "Откроется загрузка с сайта NVIDIA. Если ставишь версию старше текущей, в установщике выбери «Выборочная установка» и «Чистая установка»."));
         }
         else if (vendor == "AMD")
         {
@@ -434,7 +434,7 @@ public partial class MainWindow
                 };
                 var url = d.Url;
                 var ver = d.Version;
-                b.Click += (_, _) => { Sh.Open(url); SetStatus($"Открыта загрузка драйвера {ver}. После загрузки запустите установщик"); };
+                b.Click += (_, _) => { Sh.Open(url); SetStatus($"Открыта загрузка драйвера {ver}. После загрузки запусти установщик"); };
                 right = b;
             }
             right.Margin = new Thickness(10, 0, 0, 0);
@@ -748,7 +748,7 @@ public partial class MainWindow
 
         topBar.Children.Add(new TextBlock
         {
-            Text = "Сторонние пакеты драйверов для опытных пользователей. Удаляйте только если драйвер мешает работе — перед удалением Merno создаст точку восстановления.",
+            Text = "Сторонние пакеты драйверов для опытных. Удаляй, только если драйвер мешает работе. Перед удалением Merno создаст точку восстановления.",
             Style = (Style)FindResource("SubText"),
             FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
@@ -880,7 +880,7 @@ public partial class MainWindow
         var (valid, fullPath, error) = Drivers.ValidateBackupFolder(dlg.FolderName);
         if (!valid || string.IsNullOrEmpty(fullPath))
         {
-            Warn(error ?? "Выберите обычную локальную папку без ссылок.");
+            Warn(error ?? "Выбери обычную локальную папку без ссылок.");
             return null;
         }
         return fullPath;
@@ -889,7 +889,7 @@ public partial class MainWindow
     private async Task ExportSelectedOemAsync()
     {
         var infs = _drvOemSelected.Where(Drivers.IsOemInf).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (infs.Count == 0) { SetStatus("Сначала выберите хотя бы один пакет oem.inf."); return; }
+        if (infs.Count == 0) { SetStatus("Сначала выбери хотя бы один пакет oem.inf."); return; }
 
         var folder = PickSafeDriverBackupFolder();
         if (folder == null) return;
@@ -909,11 +909,11 @@ public partial class MainWindow
 
     private async Task DeleteSelectedOemAsync()
     {
-        if (BlockedByWinInstall("Удалите драйверы")) return;
+        if (BlockedByWinInstall("Удали драйверы")) return;
         var targets = _drvOemStatuses
             .Where(s => _drvOemSelected.Contains(s.Driver.Inf) && Drivers.IsOemInf(s.Driver.Inf))
             .ToList();
-        if (targets.Count == 0) { SetStatus("Сначала выберите хотя бы один пакет oem.inf."); return; }
+        if (targets.Count == 0) { SetStatus("Сначала выбери хотя бы один пакет oem.inf."); return; }
 
         int activeCount = targets.Count(t => t.IsActive);
         bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverRemove);
@@ -971,7 +971,7 @@ public partial class MainWindow
         if (failed.Count > 0)
             Warn($"Удалено пакетов: {removed} из {targets.Count}.\n\n{string.Join("\n", failed.Take(5))}");
         else
-            SetStatus($"Удалено драйверов: {removed}. Перезагрузите компьютер.");
+            SetStatus($"Удалено драйверов: {removed}. Перезагрузи компьютер.");
     }
 
     private bool ConfirmActiveDriverDelete(string message, string title, string okText)
@@ -1128,7 +1128,7 @@ public partial class MainWindow
             };
             del.Click += (_, _) => EnqueueOrRun($"Удаление драйвера {drv.Device}", async () =>
             {
-                if (BlockedByWinInstall("Удалите драйвер")) return;
+                if (BlockedByWinInstall("Удали драйвер")) return;
                 bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.DriverRemove);
                 if (status.IsActive)
                 {
@@ -1154,7 +1154,7 @@ public partial class MainWindow
                 _drvOemSelected.Remove(drv.Inf);
                 _drvBuilt = false;
                 await BuildDriversAsync();
-                SetStatus($"Драйвер «{drv.Device}» удалён. Перезагрузите компьютер.");
+                SetStatus($"Драйвер «{drv.Device}» удалён. Перезагрузи компьютер.");
             }, "Удаление драйвера");
             right.Children.Add(del);
             DockPanel.SetDock(right, Dock.Right);
@@ -1276,7 +1276,7 @@ public partial class MainWindow
                 ? await Task.Run(() => Drivers.ActiveOemInfsOrNull())
                 : null;
             if (_settings.Advanced && allActiveInfs == null)
-                Log.Skip("Активные oem.inf через WMI не получены — используем резервный список драйверов.");
+                Log.Skip("Активные oem.inf через WMI не получены, используем резервный список драйверов.");
             var fallbackInfs = new HashSet<string>(
                 installed.Where(d => Drivers.IsOemInf(d.Inf)).Select(d => d.Inf.Trim()),
                 StringComparer.OrdinalIgnoreCase);
@@ -1303,7 +1303,7 @@ public partial class MainWindow
             }
 
             if (listFailed)
-                DrvMain.Children.Add(DrvErrorRow("Не получилось получить список драйверов. Попробуйте ещё раз.", () => { _drvBuilt = false; return BuildDriversAsync(); }));
+                DrvMain.Children.Add(DrvErrorRow("Не получилось получить список драйверов. Попробуй ещё раз.", () => { _drvBuilt = false; return BuildDriversAsync(); }));
 
             // 0. Проблемные устройства — сразу наверху, если есть
             if (problems.Count > 0)
@@ -1452,7 +1452,7 @@ public partial class MainWindow
             Log.Warn("Драйверы: " + ex.Message); Log.Skip(ex.ToString());
             Note("Не получилось проверить драйверы", "bad");
             DrvMain.Children.Clear();
-            DrvMain.Children.Add(DrvErrorRow("Не получилось проверить драйверы. Попробуйте ещё раз.", () => { _drvBuilt = false; return BuildDriversAsync(); }));
+            DrvMain.Children.Add(DrvErrorRow("Не получилось проверить драйверы. Попробуй ещё раз.", () => { _drvBuilt = false; return BuildDriversAsync(); }));
         }
         finally { SetOwn(BtnDrvRefresh, true); _drvSearching = false; }
     }

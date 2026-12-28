@@ -166,7 +166,7 @@ public static class WingetSetup
             }
             // только с GitHub — ссылки из ответа не должны уводить на чужие сайты
             bool Gh(string? u) => u != null && Uri.TryCreate(u, UriKind.Absolute, out var x) && x.Scheme == "https" && x.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase);
-            if (!Gh(bundleUrl) || !Gh(depsUrl)) return (false, "Файл установщика программ на GitHub не найден. Попробуйте позже.");
+            if (!Gh(bundleUrl) || !Gh(depsUrl)) return (false, "Файл установщика программ на GitHub не найден. Попробуй позже.");
 
             string bundle = Path.Combine(dir, "AppInstaller.msixbundle"), deps = Path.Combine(dir, "deps.zip");
             Download(depsUrl!, deps, "Скачиваю необходимые библиотеки", progress);
@@ -187,7 +187,7 @@ public static class WingetSetup
             var appx = packages
                 .Where(f => Path.GetDirectoryName(f)!.Split(Path.DirectorySeparatorChar).Any(p => p.Equals(arch, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
-            if (appx.Count == 0) return (false, "В выпуске установщика нет библиотек для вашей версии Windows. Установите «Установщик приложения» из Microsoft Store.");
+            if (appx.Count == 0) return (false, "В выпуске установщика нет библиотек для твоей версии Windows. Установите «Установщик приложения» из Microsoft Store.");
 
             foreach (var package in appx.Append(bundle))
             {
@@ -232,12 +232,12 @@ try {{
         {
             // подпись не Microsoft, пакет не прошёл проверку Windows или архив повреждён — дело не в интернете
             Log.Warn("Установка winget: " + ex.Message);
-            return (false, "Скачанные файлы установщика не прошли проверку подписи. Попробуйте ещё раз или установите «Установщик приложения» из Microsoft Store.");
+            return (false, "Скачанные файлы установщика не прошли проверку подписи. Попробуй ещё раз или установите «Установщик приложения» из Microsoft Store.");
         }
         catch (Exception ex)
         {
             Log.Warn("Установка winget: " + ex.Message);
-            return (false, "Не удалось скачать установщик программ. Проверьте подключение к интернету и попробуйте ещё раз.");
+            return (false, "Не удалось скачать установщик программ. Проверь подключение к интернету и попробуй ещё раз.");
         }
         finally
         {

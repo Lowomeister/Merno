@@ -20,7 +20,7 @@ public partial class MainWindow
     {
         if (!_foreignAdminProfile) return false;
         Warn($"Действие «{action}» недоступно: Merno запущен под другой учётной записью администратора, поэтому оно затронуло бы чужой профиль.\n\n" +
-             "Закройте Merno и запустите его под своей учётной записью администратора.");
+             "Закрой Merno и запусти его под своей учётной записью администратора.");
         return true;
     }
 
@@ -44,7 +44,7 @@ public partial class MainWindow
             Log.Warn("Merno запущен от имени другой учётной записи (SID не совпадает с владельцем оболочки). Пользовательские операции заблокированы.");
             Warn("Merno запущен от имени другой учётной записи администратора. Чтобы не повредить чужой профиль, " +
                  "очистка профиля, удаление пользовательских приложений, автозагрузка и персональные настройки заблокированы.\n\n" +
-                 "Войдите в Windows под учётной записью администратора и запустите Merno снова.");
+                 "Войдите в Windows под учётной записью администратора и запусти Merno снова.");
         }
         catch (Exception ex) { Log.Skip("Проверка учётной записи: " + ex.Message); }
     }
@@ -128,12 +128,12 @@ public partial class MainWindow
         var info = _update;
         if (info == null || _updInstalling) return;
         if (!Updater.CanSelfUpdate(Environment.ProcessPath)) { Warn(Updater.ManualUpdateMessage); return; }
-        if (HasPendingOrActiveTasks) { SetStatus("Сначала дождитесь завершения текущих и отложенных задач"); return; }
+        if (HasPendingOrActiveTasks) { SetStatus("Сначала дождись завершения текущих и отложенных задач"); return; }
         if (BlockedByWinInstall("Обновите Merno")) return;   // установка Merno закрывает программу без вопроса
         string mb = (info.Size / 1048576.0).ToString("0.#");
         if (!Ask($"Скачать версию {info.Version} ({mb} МБ) и перезапустить Merno?",
                  "Обновление Merno", MessageBoxImage.Question, "Обновить", "Не сейчас")) return;
-        if (HasPendingOrActiveTasks) { SetStatus("Сначала дождитесь завершения текущих и отложенных задач"); return; }
+        if (HasPendingOrActiveTasks) { SetStatus("Сначала дождись завершения текущих и отложенных задач"); return; }
         if (BlockedByWinInstall("Обновите Merno")) return;   // пока висел вопрос, могли начать установку
 
         _updInstalling = true;
@@ -162,14 +162,14 @@ public partial class MainWindow
                 }
             }
         }
-        catch (Exception ex) { error = "Не удалось обновить Merno. Попробуйте позже."; Log.Warn("Обновление: " + ex.Message); }
+        catch (Exception ex) { error = "Не удалось обновить Merno. Попробуй позже."; Log.Warn("Обновление: " + ex.Message); }
         finally
         {
             _updInstalling = false;
             UpdBtnInstall.IsEnabled = true;
             SetBusy(false, error == null ? null : "Merno не обновлён");
         }
-        if (error == "sig") Warn("Не удалось проверить загрузку обновления. Попробуйте позже.", "Обновление Merno");
+        if (error == "sig") Warn("Не удалось проверить загрузку обновления. Попробуй позже.", "Обновление Merno");
 
         else if (error != null) Warn(error, "Обновление Merno");
     }

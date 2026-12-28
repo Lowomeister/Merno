@@ -183,7 +183,7 @@ public partial class MainWindow
         {
             _appUpdatesCount = 0;
             OnAppUpdatesCountChanged(0);
-            RenderUpdatesEmpty("Для проверки обновлений включите автоматическую установку программ (winget).", warn: true);
+            RenderUpdatesEmpty("Для проверки обновлений включи автоматическую установку программ (winget).", warn: true);
         }
         }
         catch (Exception ex)
@@ -274,7 +274,7 @@ public partial class MainWindow
     private async Task SearchAppsAsync(CancellationToken ct)
     {
         var q = AppSearch.Text.Trim();
-        if (_searchBox == null) { SetStatus("Подождите, список ещё загружается"); return; }
+        if (_searchBox == null) { SetStatus("Подожди, список ещё загружается"); return; }
         if (q.Length == 0) { _searchBox.Children.Clear(); return; }   // пустой запрос + «Найти» = скрыть результаты
         if (q.Length < 2) { SetStatus("Введите хотя бы две буквы"); return; }
         if (_busy) { EnqueueOrRun($"Поиск: {q}", () => SearchAppsAsync(CancellationToken.None), $"apps:search:{q}"); return; }
@@ -290,7 +290,7 @@ public partial class MainWindow
         // Яндекс — принципиально нет
         if (Apps.IsYandex(q))
         {
-            headText.Text = "Программы Яндекса в Merno не устанавливаются.";
+            headText.Text = "Ничего не найдено.";
             _searchBox.Children.Add(head);
             // замена — по тому, что искали: «Яндекс Музыка» → музыка, «Яндекс Браузер» или просто «Яндекс» → браузер,
             // «Кинопоиск» → видеоплееры. Нет подходящей подборки (Диск, Карты, Алиса) — без предложений
@@ -299,7 +299,7 @@ public partial class MainWindow
             if (rest.Length == 0) rest = "браузер";
             var alt = (Apps.Topic(rest).Apps ?? new List<AppItem>()).Take(3).ToList();
             if (alt.Count == 0) return;
-            _searchBox.Children.Add(new TextBlock { Text = "Вместо этого можно установить:",
+            _searchBox.Children.Add(new TextBlock { Text = "Похожие программы:",
                                                     Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 2, 0, 8) });
             HashSet<string> ia = new();
             await Task.Run(() => ia = Apps.Installed(alt), ct);
@@ -328,7 +328,7 @@ public partial class MainWindow
                 if (sgen != _appsSearchGen) return;
                 Log.Warn("Поиск программ: " + ex.Message);
                 _searchBox.Children.Clear();
-                _searchBox.Children.Add(new TextBlock { Text = "Поиск не удался. Проверьте интернет и попробуйте ещё раз.", Foreground = B("Warn"), Margin = new Thickness(0, 16, 0, 0) });
+                _searchBox.Children.Add(new TextBlock { Text = "Поиск не удался. Проверь интернет и попробуй ещё раз.", Foreground = B("Warn"), Margin = new Thickness(0, 16, 0, 0) });
                 return;
             }
             if (ct.IsCancellationRequested || sgen != _appsSearchGen) return;
@@ -349,7 +349,7 @@ public partial class MainWindow
         _searchBox.Children.Add(head);
         if (found.Count == 0)
         {
-            _searchBox.Children.Add(new TextBlock { Text = "Попробуйте написать название иначе, например по-английски, или тип программы: «браузер», «плеер», «архиватор».", Style = (Style)FindResource("SubText") });
+            _searchBox.Children.Add(new TextBlock { Text = "Попробуй написать название иначе, например по-английски, или тип программы: «браузер», «плеер», «архиватор».", Style = (Style)FindResource("SubText") });
             return;
         }
         _searchBox.Children.Add(new TextBlock
@@ -384,7 +384,7 @@ public partial class MainWindow
         string why = state switch
         {
             WingetSetup.State.Old => "Компонент Windows для автоматической установки программ устарел. Merno обновит его автоматически.",
-            WingetSetup.State.Unsupported => "На этой версии Windows 10 автоматическую установку программ не включить (нужна 1809 или новее). Откройте сайт программы через кнопку «⋯» и скачайте её вручную.",
+            WingetSetup.State.Unsupported => "На этой версии Windows 10 автоматическую установку программ не включить (нужна 1809 или новее). Открой сайт программы через кнопку «⋯» и скачайте её вручную.",
             _ => "Для автоматической установки программ нужен компонент Windows (winget). Merno установит его автоматически (около 300 МБ, от Microsoft)."
         };
         sp.Children.Add(new TextBlock { Text = Typo.Nbsp(why), Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
@@ -538,7 +538,7 @@ public partial class MainWindow
             if (list == null || list.Count == 0)
             {
                 RenderUpdatesEmpty(
-                    list == null ? "Не получилось проверить обновления. Попробуйте через минуту." : "Доступных через установщик обновлений не найдено.",
+                    list == null ? "Не получилось проверить обновления. Попробуй через минуту." : "Доступных через установщик обновлений не найдено.",
                     warn: list == null);
                 AddStuck(stuck, installed, catalogById);
                 AddIgnoredAndSkippedSection(installed, catalogById);
@@ -1046,7 +1046,7 @@ public partial class MainWindow
         ["Java 17"] = "Обычно для Minecraft 1.18–1.20.4 (зависит от сборки и лаунчера).",
         ["Java 21"] = "Обычно для Minecraft 1.20.5–1.21.11 и программ (уточняйте требования сборки).",
         ["Java 25"] = "Обычно для Minecraft 26.1 и новее (старым сборкам может не подойти).",
-        ["MSI Afterburner"] = "Мониторинг и разгон видеокарты (изменение частот и напряжений — для опытных).",
+        ["MSI Afterburner"] = "Мониторинг и разгон видеокарты (частоты и напряжения только для опытных).",
         ["Display Driver Uninstaller (DDU)"] = "Удаление драйвера видеокарты и оставшихся файлов. Обычно нужно только при проблемах с драйвером.",
         ["StartAllBack"] = "Меняет меню «Пуск» и панель задач. Совместимость зависит от версии Windows.",
         ["ExplorerPatcher"] = "Меняет панель задач и «Пуск». Совместимость зависит от обновлений Windows.",
@@ -1066,7 +1066,7 @@ public partial class MainWindow
         {
             lines.Add("Установка: через сторонний каталог LoaderSpot (с проверкой цифровой подписи Spotify).");
             if (!string.IsNullOrWhiteSpace(a.winget))
-                lines.Add("При неудаче — попытка автоматической установки через установщик Windows.");
+                lines.Add("При неудаче будет попытка поставить автоматически через установщик Windows.");
         }
         else if (!string.IsNullOrWhiteSpace(a.winget))
         {
@@ -1178,8 +1178,8 @@ public partial class MainWindow
                 bool wasQueued = _busy;
                 EnqueueOrRun($"Удаление {a.name}", async () =>
                 {
-                    if (BlockedByWinInstall("Удалите программу")) return;
-                    if (!wasQueued && !Ask($"Удалить «{a.name}» с компьютера?\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно.\n\nЗапущенные программы могут быть закрыты, а несохранённые данные — потеряны.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
+                    if (BlockedByWinInstall("Удали программу")) return;
+                    if (!wasQueued && !Ask($"Удалить «{a.name}» с компьютера?\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно.\n\nЗапущенные программы могут закрыться, несохранённые данные пропадут.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
                     if (!await ConfirmCloseRunningAsync(a)) return;
                     (bool Ok, string? Message) r = (false, null);
                     bool still = true;
@@ -1187,7 +1187,7 @@ public partial class MainWindow
                     if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); }))
                     { del.IsEnabled = true; del.Content = "Удалить"; return; }
                     bool failed = !Apps.IsUninstallConfirmed(r.Ok, still);
-                    if (failed) Warn(r.Ok || string.IsNullOrEmpty(r.Message) ? $"Не получилось удалить {a.name}. Удалите программу через «Параметры» → «Приложения»." : r.Message);
+                    if (failed) Warn(r.Ok || string.IsNullOrEmpty(r.Message) ? $"Не получилось удалить {a.name}. Удали программу через «Параметры» → «Приложения»." : r.Message);
                     else
                     {
                         OnAppRowInstalledChanged(a, selectableSet, installed: false, canAuto);

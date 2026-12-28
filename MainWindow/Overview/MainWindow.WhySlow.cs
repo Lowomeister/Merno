@@ -211,7 +211,7 @@ public partial class MainWindow
         {
             host.Children.Add(new TextBlock
             {
-                Text = $"Диск {d.DriveLabel} — свободно {Sh.Size(d.FreeBytes)} из {Sh.Size(d.TotalBytes)} ({d.FreePercent:0.#}\u00A0%)",
+                Text = $"Диск {d.DriveLabel}: свободно {Sh.Size(d.FreeBytes)} из {Sh.Size(d.TotalBytes)} ({d.FreePercent:0.#}\u00A0%)",
                 FontSize = 12,
                 Foreground = d.IsLowSpace ? B("Warn") : B("Text"),
                 TextWrapping = TextWrapping.Wrap,
@@ -221,7 +221,7 @@ public partial class MainWindow
             {
                 host.Children.Add(new TextBlock
                 {
-                    Text = "Мало свободного места — освободите место в разделе «Диск».",
+                    Text = "Мало свободного места, освободи его в разделе «Диск».",
                     FontSize = 11.5,
                     Foreground = B("Warn"),
                     TextWrapping = TextWrapping.Wrap,

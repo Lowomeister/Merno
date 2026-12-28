@@ -85,13 +85,13 @@ public static class Cleaner
         using var operation = SystemOperation.TryEnter();
         if (operation == null)
         {
-            Log.Skip("Очистка WinSxS: пропущено — сейчас идёт установка обновлений или драйверов.");
+            Log.Skip("Очистка WinSxS пропущена: сейчас идёт установка обновлений или драйверов.");
             return;
         }
         var why = WuBusyReason();
         if (why != null)
         {
-            Log.Skip($"Очистка WinSxS: пропущено — {why}.");
+            Log.Skip($"Очистка WinSxS пропущена: {why}.");
             return;
         }
         onProgress?.Invoke("Глубокая очистка обновлений Windows… Обычно занимает 5–30 минут");
@@ -163,11 +163,11 @@ public static class Cleaner
     /// <summary>Почему сейчас нельзя чистить кэш обновлений (null — можно). Текст продолжает «пропущено: …».</summary>
     static string? WuBusyReason()
     {
-        if (UpdatesInstalling) return "сейчас устанавливаются обновления, повторите очистку позже";
+        if (UpdatesInstalling) return "сейчас устанавливаются обновления, повтори очистку позже";
         if (Reg.KeyExists("HKLM", @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"))
-            return "сначала перезагрузите компьютер";
+            return "сначала перезагрузи компьютер";
         if (ServiceRunning("TrustedInstaller"))
-            return "Windows сейчас устанавливает обновления, повторите позже";
+            return "Windows сейчас устанавливает обновления, повтори позже";
         return null;
     }
 
@@ -419,7 +419,7 @@ public static class Cleaner
         using var operation = t.StopWU || t.Dism ? SystemOperation.TryEnter() : null;
         if ((t.StopWU || t.Dism) && operation == null)
         {
-            const string skipMsg = "Пропущено: идёт установка обновлений или драйверов. Повторите после неё.";
+            const string skipMsg = "Пропущено: идёт установка обновлений или драйверов. Повтори после неё.";
             Log.Skip($"{t.Name}: {skipMsg}");
             return new CleanOutcome(0, true, false, skipMsg);
         }
@@ -1338,7 +1338,7 @@ public static class Startup
         }
         if (!ok)
         {
-            Log.Warn($"Автозагрузка: «{it.Title ?? it.Name}» — Windows всё ещё показывает прежнее состояние");
+            Log.Warn($"Автозагрузка: «{it.Title ?? it.Name}» (Windows всё ещё показывает прежнее состояние)");
             return false;
         }
         it.Enabled = enable;
@@ -1424,7 +1424,7 @@ public static class Startup
         }
         if (!ok)
         {
-            Log.Warn($"Автозагрузка: «{it.Title ?? it.Name}» — Windows всё ещё показывает эту программу в автозагрузке");
+            Log.Warn($"Автозагрузка: «{it.Title ?? it.Name}» (Windows всё ещё показывает эту программу в автозагрузке)");
             return false;
         }
         Log.Write($"Убрано из автозагрузки: {it.Title ?? it.Name}");
@@ -1453,7 +1453,7 @@ public static class Tools
         if (result.Code != 0)
         {
             if (temporary != null && Run($"/delete {temporary}").Code != 0)
-                throw new IOException("Перезагрузка не началась, а подготовленный безопасный режим убрать не удалось. Проверьте параметры загрузки Windows.");
+                throw new IOException("Перезагрузка не началась, а подготовленный безопасный режим убрать не удалось. Проверь параметры загрузки Windows.");
             throw new IOException("Не удалось начать перезагрузку Windows.");
         }
         Log.Ok(on ? "Windows один раз запустится в безопасном режиме, затем вернётся к обычному запуску" : "Обычный запуск Windows возвращён");
@@ -1466,7 +1466,7 @@ public static class Tools
         Log.Write(c1 == 0 ? "Шаг 1 из 2: образ Windows проверен" : "Шаг 1 из 2: образ Windows проверить не удалось, продолжаю", c1 == 0 ? LogLevel.Ok : LogLevel.Warn);
         Log.Head("Шаг 2 из 2: проверяю системные файлы");
         var (c2, _) = Sh.Run(Sh.Sys32("sfc.exe"), "/scannow", 3_600_000);
-        Log.Write(c2 == 0 ? "Готово. Проверка системных файлов завершена" : "Исправить всё не удалось. Перезагрузите компьютер и запустите проверку ещё раз",
+        Log.Write(c2 == 0 ? "Готово. Проверка системных файлов завершена" : "Исправить всё не удалось. Перезагрузи компьютер и запусти проверку ещё раз",
                   c2 == 0 ? LogLevel.Ok : LogLevel.Warn);
         if (c1 == 0 && c2 == 0)
             return (true, "Проверка завершена: ошибок в системных файлах не обнаружено.");
@@ -1474,7 +1474,7 @@ public static class Tools
         if (c1 != 0) parts.Add($"DISM вернул код {c1}");
         if (c2 != 0) parts.Add($"SFC вернул код {c2}");
         Log.Warn("Проверка Windows завершилась с ошибками: " + string.Join(", ", parts));
-        return (false, "Проверка Windows завершилась с ошибками. Перезагрузите компьютер и повторите проверку; подробности записаны в журнал (Настройки → Журнал).");
+        return (false, "Проверка Windows завершилась с ошибками. Перезагрузи компьютер и повтори проверку; подробности записаны в журнал (Настройки → Журнал).");
     }
 
     public static (bool Ok, string Message) OptimizeDisks()
@@ -1520,10 +1520,10 @@ Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -and $_.FileSystem 
             var (code, output) = Sh.Run(Sh.Sys32(command.Item1), command.Item2);
             string? skipped = null;
             bool ok = command.Item2 == "int ip reset" ? NetIpResetOk(code, output, out skipped) : code == 0;
-            if (!ok) throw new IOException("Сброс сети завершился не полностью. Проверьте журнал и настройки VPN/адресов.");
+            if (!ok) throw new IOException("Сброс сети завершился не полностью. Проверь журнал и настройки VPN/адресов.");
             if (skipped != null) Log.Skip("netsh int ip reset: Windows не дала сбросить один служебный раздел (" + skipped + "). Так бывает в Windows 10 и 11, сеть сброшена");
         }
-        Log.Ok("Сеть сброшена. Перезагрузите компьютер.");
+        Log.Ok("Сеть сброшена. Перезагрузи компьютер.");
     }
 
     /// <summary>
@@ -1589,8 +1589,8 @@ public static class Report
         if (freed > 0) { sb.AppendLine(); sb.AppendLine($"ОЧИСТКА: освобождено {Sh.Size(freed)}"); }
         sb.AppendLine();
         sb.AppendLine("КАК ОТМЕНИТЬ ИЗМЕНЕНИЯ");
-        sb.AppendLine("  1. Запустите Merno → «Настройки» → «Откат изменений» → выберите запись → «Вернуть как было».");
-        sb.AppendLine("  2. Если не помогло: там же нажмите «Восстановление системы» и выберите точку «Merno» с нужной датой (если её удалось создать).");
+        sb.AppendLine("  1. Запусти Merno → «Настройки» → «Откат изменений» → выбери запись → «Вернуть как было».");
+        sb.AppendLine("  2. Если не помогло: там же нажми «Восстановление системы» и выбери точку «Merno» с нужной датой (если её удалось создать).");
         sb.AppendLine("  Прежние значения сохраняются для настроек, записей автозагрузки из реестра и Store, а также лимита скорости. Ярлыки из папки автозагрузки, очистку файлов и удалённые приложения вернуть нельзя.");
         sb.AppendLine(new string('=', 64));
         return sb.ToString();

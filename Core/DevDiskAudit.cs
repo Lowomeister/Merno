@@ -243,7 +243,7 @@ public static class DevDiskAudit
             }
             if (duplicates.Count > 12)
                 detailLines.Add($"• и ещё файлов: {duplicates.Count - 12}");
-            detailLines.Add("Файлы отправляются в Корзину — при необходимости их можно восстановить.");
+            detailLines.Add("Файлы отправляются в Корзину, при желании их можно восстановить.");
 
             findings.Add(new DownloadsInstallerFinding
             {
@@ -283,7 +283,7 @@ public static class DevDiskAudit
                     $"Путь: {file.CanonicalPath}\n" +
                     $"Размер: {Sh.Size(file.Length)}\n" +
                     $"Последнее изменение: {file.LastWriteTimeUtc.ToLocalTime():dd.MM.yyyy} ({ageDays} дн. назад)\n" +
-                    "Файл отправится в Корзину — при необходимости его можно восстановить.",
+                    "Файл отправится в Корзину, при желании его можно восстановить.",
                 Bytes = file.Length,
                 FilePaths = new List<string> { file.CanonicalPath },
                 IsDuplicate = false,
@@ -460,7 +460,7 @@ public static class DevDiskAudit
                 continue;
 
             string activeNote = activeWslOrDocker
-                ? "\nСейчас обнаружены активные процессы WSL или Docker Desktop — перед сжатием закройте Docker Desktop, иначе файл диска может остаться заблокированным."
+                ? "\nСейчас запущены процессы WSL или Docker Desktop. Перед сжатием закрой Docker Desktop, иначе файл диска может остаться заблокированным."
                 : "";
 
             string description =
@@ -604,7 +604,7 @@ public static class DevDiskAudit
         if (!WaitForExclusiveFileAccess(fullPath, maxWaitMs: 3_500))
         {
             return (false, 0,
-                "Виртуальный диск занят другой программой (возможно, запущен Docker Desktop или WSL). Закройте Docker Desktop и повторите попытку.");
+                "Виртуальный диск занят другой программой (возможно, запущен Docker Desktop или WSL). Закрой Docker Desktop и повтори попытку.");
         }
 
         // 2. Create diskpart script inside trusted admin-only ProgramData\Merno work directory (never %TEMP%).
@@ -636,7 +636,7 @@ public static class DevDiskAudit
                 if (!string.IsNullOrWhiteSpace(output))
                     Log.Warn($"diskpart compact vdisk ({Path.GetFileName(fullPath)}): код {code}: {output}");
                 return (false, freed,
-                    $"Не удалось сжать виртуальный диск (код {code}). Убедитесь, что Docker Desktop и WSL закрыты, и повторите попытку.");
+                    $"Не удалось сжать виртуальный диск (код {code}). Убедись, что Docker Desktop и WSL закрыты, и повтори попытку.");
             }
 
             if (freed > 0)
@@ -932,8 +932,8 @@ public static class DevDiskAudit
         }
 
         return (false, totalFreed, totalFreed > 0
-            ? $"{title}: освобождено {Sh.Size(totalFreed)}, но часть файлов занята — закройте IDE или терминал и повторите."
-            : $"{title}: не удалось очистить кэш (файлы заняты) — закройте IDE или терминал и повторите.");
+            ? $"{title}: освобождено {Sh.Size(totalFreed)}, но часть файлов занята. Закрой IDE или терминал и повтори."
+            : $"{title}: не удалось очистить кэш (файлы заняты). Закрой IDE или терминал и повтори.");
     }
 
     // ===================================================== HELPERS

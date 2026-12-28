@@ -186,7 +186,7 @@ public static class WhySlow
     {
         if (status != WhySlowMemoryStatus.Ok || !memory.IsValid || memory.SystemCacheBytes <= 0)
             return null;
-        return $"{FormatGb(memory.SystemCacheBytes)} в кэше — это не проблема, Windows сама отдаст кэш.";
+        return $"{FormatGb(memory.SystemCacheBytes)} в кэше: это не проблема, Windows сама отдаст кэш.";
     }
 
     public static bool IsLowDiskSpace(long freeBytes, long totalBytes)
@@ -332,7 +332,7 @@ public static class WhySlow
             return (
                 WhySlowSeverity.Bad,
                 "Не хватает оперативной памяти",
-                $"Свободно всего {Sh.Size(memory.AvailablePhysicalBytes)} из {Sh.Size(memory.TotalPhysicalBytes)} — Windows приходится активно использовать файл подкачки.{top}");
+                $"Свободно всего {Sh.Size(memory.AvailablePhysicalBytes)} из {Sh.Size(memory.TotalPhysicalBytes)}, Windows приходится активно использовать файл подкачки.{top}");
         }
 
         if (memStatus == WhySlowMemoryStatus.Tight)
@@ -370,7 +370,7 @@ public static class WhySlow
             return (
                 WhySlowSeverity.Warn,
                 $"На системном диске {disk.DriveLabel} мало свободного места",
-                $"Свободно {Sh.Size(disk.FreeBytes)} ({disk.FreePercent:0.#}\u00A0%) из {Sh.Size(disk.TotalBytes)} — при нехватке места Windows работает заметно медленнее.{hddNote}");
+                $"Свободно {Sh.Size(disk.FreeBytes)} ({disk.FreePercent:0.#}\u00A0%) из {Sh.Size(disk.TotalBytes)}: при нехватке места Windows работает заметно медленнее.{hddNote}");
         }
 
         if (disk.IsHdd)
@@ -378,7 +378,7 @@ public static class WhySlow
             return (
                 WhySlowSeverity.Warn,
                 $"Система установлена на жёсткий диск (HDD)",
-                $"Диск {disk.DriveLabel} — механический HDD. Медленный запуск Windows и программ в таком случае чаще всего связан именно с диском.");
+                $"Диск {disk.DriveLabel} это механический HDD. Медленный запуск Windows и программ чаще всего связан именно с диском.");
         }
 
         // Priority 4: Heavy startup
@@ -397,7 +397,7 @@ public static class WhySlow
         return (
             WhySlowSeverity.Ok,
             "Явного виновника не видно",
-            "Память, процессор, системный диск и автозагрузка сейчас в норме. Если тормозит конкретная игра или сайт — причина, скорее всего, внутри них или в сети.");
+            "Память, процессор, системный диск и автозагрузка сейчас в норме. Если тормозит конкретная игра или сайт, причина, скорее всего, внутри них или в сети.");
     }
 
     internal static string NormalizeProcessName(string name)

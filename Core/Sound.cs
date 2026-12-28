@@ -186,7 +186,7 @@ public static class Sound
         if (now != null && now.Disabled == enable)
         {
             Log.Warn($"Звук: {d.Name}: Windows не изменила состояние");
-            return (false, false, "Windows не изменила состояние устройства. Попробуйте в окне «Настройки звука Windows».");
+            return (false, false, "Windows не изменила состояние устройства. Попробуй в окне «Настройки звука Windows».");
         }
         Log.Ok(enable ? $"Звук включён: {d.Name}" : $"Звук выключен: {d.Name}");
         return (true, reboot, null);
@@ -221,7 +221,7 @@ public static class Sound
         if (fresh != null && fresh.Off == enable)
         {
             Log.Warn($"Звук: {name}: Windows не изменила состояние");
-            return (false, "Windows не изменила состояние. Попробуйте в окне «Настройки звука Windows».");
+            return (false, "Windows не изменила состояние. Попробуй в окне «Настройки звука Windows».");
         }
         Log.Ok(enable ? $"Включено: {name}" : $"Отключено: {name}");
         return (true, null);
@@ -260,7 +260,7 @@ public static class Sound
         if (!done && !reboot)
         {
             Log.Warn($"Звук: {d.Name}: Windows не изменила состояние устройства");
-            return (false, false, "Windows не изменила состояние устройства. Попробуйте через Диспетчер устройств.");
+            return (false, false, "Windows не изменила состояние устройства. Попробуй через Диспетчер устройств.");
         }
         if (reboot && !done) Log.Ok($"Звук: {d.Name}: {(enable ? "включится" : "выключится")} после перезагрузки");
         else if (!enable) Log.Ok($"Звук выключен: {d.Name}");
@@ -274,10 +274,10 @@ public static class Sound
         if (d.Pending) return "Изменение применится после перезагрузки компьютера.";
         if (d.Error) return "Устройство работает с ошибкой. Поможет переустановка драйвера звука или перезагрузка.";
         if (!d.Video) return d.Disabled
-            ? "Включите, если по нему должен идти звук."
+            ? "Включи, если по нему должен идти звук."
             : "Обычное звуковое устройство: колонки, наушники или микрофон.";
         return d.Disabled
-            ? "Звук идёт на другое устройство. Включите, если нужен звук в мониторе или телевизоре."
+            ? "Звук идёт на другое устройство. Включи, если нужен звук в мониторе или телевизоре."
             : "Звук через HDMI или DisplayPort видеокарты. Нужен, только если колонки встроены в монитор или звук идёт на телевизор.";
     }
 

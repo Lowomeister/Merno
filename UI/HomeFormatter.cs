@@ -79,7 +79,7 @@ internal static class HomeFormatter
         if (doClean) est.Add(homeJunk > 0 ? $"освободится около {Sh.Size(homeJunk)}" : "очистка мусора");
         if (doRestorePoint) est.Add("сначала точка восстановления");
         string joined = string.Join(", ", est);
-        string estimate = (joined.Length > 0 ? char.ToUpper(joined[0]) + joined[1..] + ". " : "") + "Это займёт до 10 минут. Сохраните документы и закройте игры.";
+        string estimate = (joined.Length > 0 ? char.ToUpper(joined[0]) + joined[1..] + ". " : "") + "Это займёт до 10 минут. Сохрани документы и закрой игры.";
         return (header, estimate);
     }
 }

@@ -290,7 +290,7 @@ public static class FirstRunRunner
             if (!rpOk)
             {
                 SetStage("rp", FirstRunStageState.Fail, "Точка восстановления не создана");
-                throw new IOException("Точка восстановления не создана. Настройка остановлена; проверьте защиту системы или снимите эту галочку.");
+                throw new IOException("Точка восстановления не создана. Настройка остановлена; проверь защиту системы или сними эту галочку.");
             }
             SetStage("rp", FirstRunStageState.Done, "Точка восстановления создана");
         }

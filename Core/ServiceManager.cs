@@ -356,7 +356,7 @@ public static class ServiceManager
             if (err == ErrorServiceAlreadyRunning)
                 return (true, null);
             if (err == ErrorServiceDisabled)
-                return (false, "Служба отключена — сначала выберите «Авто» или «Вручную».");
+                return (false, "Служба отключена. Сначала выбери «Авто» или «Вручную».");
             return (false, FormatWin32Error($"Не удалось запустить службу «{serviceName}»", err));
         }
 

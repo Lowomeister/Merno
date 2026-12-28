@@ -542,7 +542,7 @@ public partial class MainWindow
         var (on, off) = Pending();
         int n = on.Count + off.Count;
         TweakCount.Text = n == 0
-            ? "Галочка — состояние настройки. Отметьте нужное и примените."
+            ? "Галочка показывает состояние настройки. Отметь нужное и примени."
             : string.Join(" · ", new[]
             {
                 on.Count > 0 ? $"включить: {on.Count}" : null,
@@ -674,8 +674,8 @@ public partial class MainWindow
         TweakFilterChanged.IsChecked = true;
         FilterTweaks();
         var first = ids.Select(id => _tweakRows.TryGetValue(id, out var r) ? r : null).FirstOrDefault(r => r != null && r.Visibility == Visibility.Visible);
-        if (first != null) Highlight(first, "Отмеченные настройки ещё не включены. Проверьте их и нажмите «Применить».");
-        else SetStatus("Отмечено в «Настройках Windows». Проверьте и нажмите «Применить».");
+        if (first != null) Highlight(first, "Отмеченные настройки ещё не включены. Проверь их и нажми «Применить».");
+        else SetStatus("Отмечено в «Настройках Windows». Проверь и нажми «Применить».");
     }
 
     /// <summary>Набор отмечает свои выключенные настройки; уже отмеченное не снимается.</summary>
@@ -732,7 +732,7 @@ public partial class MainWindow
             File.WriteAllText(dlg.FileName, UI.TweaksPlanner.SerializePreset(ids, App.Version));
             Log.Ok("Набор настроек сохранён: " + System.IO.Path.GetFileName(dlg.FileName));
         }
-        catch (Exception ex) { Log.Warn("Сохранение набора настроек: " + ex.Message); Warn("Не получилось сохранить файл. Выберите другую папку."); }
+        catch (Exception ex) { Log.Warn("Сохранение набора настроек: " + ex.Message); Warn("Не получилось сохранить файл. Выбери другую папку."); }
     }
 
     private void LoadPreset()
@@ -745,7 +745,7 @@ public partial class MainWindow
             SetPreset(ids);
             Log.Ok("Набор настроек загружен: " + System.IO.Path.GetFileName(dlg.FileName));
         }
-        catch (Exception ex) { Log.Warn("Загрузка набора настроек: " + ex.Message); Warn("Не удалось прочитать файл. Убедитесь, что это файл настроек Merno."); }
+        catch (Exception ex) { Log.Warn("Загрузка набора настроек: " + ex.Message); Warn("Не удалось прочитать файл. Убедись, что это файл настроек Merno."); }
     }
 
     internal static bool NeedsAppxRefresh(IEnumerable<Tweak> sel, IEnumerable<Tweak>? undo = null) =>
@@ -824,7 +824,7 @@ public partial class MainWindow
         var irreversible = sel.Where(t => !t.CanRevert).ToList();
         if (irreversible.Count > 0 && !Ask("Эти действия нельзя отменить кнопкой отката:\n\n" + string.Join("\n", irreversible.Select(t => "• " + t.Name)) + "\n\nПродолжить?", "Merno", MessageBoxImage.Warning, "Применить без отката")) return;
         var risky = sel.Where(t => t.Risk == 2).ToList();
-        if (risky.Count > 0 && !Ask("У этих настроек высокий риск — они снижают защиту системы или могут нарушить работу отдельных программ и игр:\n\n" + string.Join("\n", risky.Select(r => "• " + r.Name)) + "\n\nВключить выбранные настройки?", "Merno", MessageBoxImage.Warning, "Включить с риском")) return;
+        if (risky.Count > 0 && !Ask("У этих настроек высокий риск, они снижают защиту системы или могут сломать работу отдельных программ и игр:\n\n" + string.Join("\n", risky.Select(r => "• " + r.Name)) + "\n\nВключить выбранные настройки?", "Merno", MessageBoxImage.Warning, "Включить с риском")) return;
         // второе подтверждение для самых опасных (отключение запроса UAC): красное окно, по умолчанию — «Отмена»
         foreach (var t in sel)
         {

@@ -43,10 +43,9 @@ public partial class MainWindow
         if (tab != null) { n = "PageSettings"; tab.IsChecked = true; }
         else if (n.Equals("PageSettings", StringComparison.OrdinalIgnoreCase) || n.Equals("Settings", StringComparison.OrdinalIgnoreCase)) SetTabMain.IsChecked = true;
         if (!n.StartsWith("Page", StringComparison.Ordinal)) n = "Page" + n;
-        if (n.Equals("PageTaskMgr", StringComparison.OrdinalIgnoreCase)) return;
         if (FindName(n) is not FrameworkElement page) { Log.Warn("Нет раздела " + name); return; }
         // разделы «для опытных» видны только в расширенном режиме
-        if ((page == PageTweaks || page == PageMenu) && !_settings.Advanced) { SetStatus("Сначала включите «Расширенный режим» в настройках"); page = PageSettings; }
+        if ((page == PageTweaks || page == PageMenu) && !_settings.Advanced) { SetStatus("Сначала включи «Расширенный режим» в настройках"); page = PageSettings; }
         RadioButton? nav =
             page == PageHome || page == PageSystem || page == PageFirstRun ? NavHome :
             page == PageApps || page == PageUninstall || page == PageStore ? NavApps :

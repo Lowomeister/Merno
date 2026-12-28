@@ -190,7 +190,7 @@ public partial class MainWindow
                 bool ok = false;
                 await Busy("Восстанавливаю Microsoft Store…", () => ok = Apps.InstallStore());
                 if (ok) { _winStorePresent = true; await BuildUninstallAsync(force: true); }
-                else { restoreBtn.IsEnabled = true; restoreBtn.Content = "Восстановить Microsoft Store"; Info("Не удалось восстановить Microsoft Store. Попробуйте после перезагрузки."); }
+                else { restoreBtn.IsEnabled = true; restoreBtn.Content = "Восстановить Microsoft Store"; Info("Не удалось восстановить Microsoft Store. Попробуй после перезагрузки."); }
             }, "Восстановление Microsoft Store");
             var wsp = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
             wsp.Children.Add(new TextBlock { Text = "Microsoft Store не найден", FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Warn") });
@@ -418,7 +418,7 @@ public partial class MainWindow
     private async Task RemoveBuiltinAsync(List<BuiltinApp> items)
     {
         if (_busy) { EnqueueOrRun($"Удаление встроенных ({items.Count})", () => RemoveBuiltinAsync(items), "builtin:remove:" + string.Join(",", items.Select(x => x.Name))); return; }
-        if (BlockedByWinInstall("Удалите приложение")) return;
+        if (BlockedByWinInstall("Удали приложение")) return;
         if (items == null || items.Count == 0) return;
         var danger = items.Where(b => b.Danger != null).ToList();
         bool needsRp = items.Any(b => b.TweakId != null && TweakById(b.TweakId)?.CanRevert == false)
@@ -453,7 +453,7 @@ public partial class MainWindow
         QueueFinish();
         InvalidateProgramCaches();
         await BuildUninstallAsync();
-        if (failed.Count > 0) Warn("Не получилось удалить: " + string.Join(", ", failed) + ". Попробуйте после перезагрузки.");
+        if (failed.Count > 0) Warn("Не получилось удалить: " + string.Join(", ", failed) + ". Попробуй после перезагрузки.");
         else SetStatus(items.Count == 1 ? $"«{items[0].Name}» удалено" : $"Удалено приложений: {items.Count}");
     }
 
@@ -462,7 +462,7 @@ public partial class MainWindow
     private async Task RemoveStoreAppAsync(AppItem app, string name)
     {
         if (_busy) { EnqueueOrRun($"Удаление «{name}»", () => RemoveStoreAppAsync(app, name), $"store:remove:{app.name}"); return; }
-        if (BlockedByWinInstall("Удалите приложение")) return;
+        if (BlockedByWinInstall("Удали приложение")) return;
         if (!Ask($"Удалить «{name}»?\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные».", "Удаление приложения", MessageBoxImage.Warning, "Удалить")) return;
         bool ok = false;
         string? message = null;
@@ -471,7 +471,7 @@ public partial class MainWindow
         if (ok) Apps.InvalidateAppxCache();
         await BuildUninstallAsync(force: true);
         if (ok && !StoreAppInstalled(app)) SetStatus($"«{name}» удалено");
-        else if (ok) Warn($"Windows сообщила об удалении, но «{name}» всё ещё установлено. Попробуйте удалить его в «Параметры» → «Приложения».");
+        else if (ok) Warn($"Windows сообщила об удалении, но «{name}» всё ещё установлено. Попробуй удалить его в «Параметры» → «Приложения».");
         else Warn(!string.IsNullOrEmpty(message) ? message : $"Не удалось удалить «{name}».");
     }
 
@@ -494,11 +494,11 @@ public partial class MainWindow
             await BuildUninstallAsync(force: true);
             if (BuiltinInstalled(builtin)) { SetStatus($"«{builtin.Name}» возвращено"); return; }
             ret.IsEnabled = true; ret.Content = "Вернуть";
-            Warn($"«{builtin.Name}» установлено, но Windows пока не отображает его в списке. Перезагрузите компьютер и обновите список.");
+            Warn($"«{builtin.Name}» установлено, но Windows пока не отображает его в списке. Перезагрузи компьютер и обновите список.");
             return;
         }
         ret.IsEnabled = true; ret.Content = "Вернуть";
-        Warn(!string.IsNullOrEmpty(message) ? message : $"Не удалось вернуть «{builtin.Name}». Попробуйте ещё раз.");
+        Warn(!string.IsNullOrEmpty(message) ? message : $"Не удалось вернуть «{builtin.Name}». Попробуй ещё раз.");
     }
 
     /// <summary>Строка из «Удалить», которую надо удалять как встроенное приложение: Edge (свой удалятель Microsoft блокирует),
@@ -522,7 +522,7 @@ public partial class MainWindow
         var t = TweakById(id);
         if (t == null) return (false, "Не получилось удалить. Обновите Merno.");
         t.Apply(_ctx);
-        return t.IsApplied(_ctx) ? (true, null) : (false, "Не получилось удалить. Попробуйте после перезагрузки."
+        return t.IsApplied(_ctx) ? (true, null) : (false, "Не получилось удалить. Попробуй после перезагрузки."
 );
     }
 }

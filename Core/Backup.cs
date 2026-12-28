@@ -478,7 +478,7 @@ public static class Backup
         catch (Exception ex)
         {
             Log.Warn("Откат не завершён: " + ex.Message);
-            return (false, "Откат не завершён. Оставшиеся копии сохранены; повторите попытку.");
+            return (false, "Откат не завершён. Оставшиеся копии сохранены; повтори попытку.");
         }
     }
 
@@ -499,15 +499,15 @@ public static class Backup
         }
         var plan = Catalog.DefaultsPlan(t, c?.S);
         if (plan == null)
-            return (false, "Её включили до Merno, и Merno не знает, какой она была. Верните её в параметрах Windows или через точку восстановления.");
+            return (false, "Её включили до Merno, и Merno не знает, какой она была. Верни её в параметрах Windows или через точку восстановления.");
         foreach (var (op, value) in plan)
         {
             if (ReferenceEquals(value, Catalog.Absent)) Reg.Delete(op.Hive, op.Path, op.Name);
             else if (!Reg.SetNoBackup(op.Hive, op.Path, op.Name, value, op.Kind))
-                return (false, "Не получилось вернуть значение Windows по умолчанию. Попробуйте ещё раз.");
+                return (false, "Не получилось вернуть значение Windows по умолчанию. Попробуй ещё раз.");
         }
         if (!VerifyDefaultPlanWritten(plan, (hive, path, name) => Reg.Get(hive, path, name)))
-            return (false, "Не получилось вернуть значение Windows по умолчанию. Попробуйте ещё раз.");
+            return (false, "Не получилось вернуть значение Windows по умолчанию. Попробуй ещё раз.");
         Log.Ok($"Откат: настройка «{t.Name}» возвращена к значению Windows по умолчанию (копии не было)");
         return (true, "Настройка возвращена к значению Windows по умолчанию.");
     }
@@ -561,14 +561,14 @@ public static class Backup
         var data = ReadData(file);
         Log.Head($"Откат изменений от {data.Date:dd.MM.yyyy HH:mm}");
         ReplayFile(file, RestoreWithService, RestoreExtra, RestoreWithoutSnapshot);
-        Log.Ok("Настройки возвращены. Перезагрузите компьютер. Удалённые приложения автоматически не восстанавливаются.");
+        Log.Ok("Настройки возвращены. Перезагрузи компьютер. Удалённые приложения автоматически не восстанавливаются.");
     }
 
     internal static void ReplayFile(string file, Func<RegEntry, bool> registry, Func<TweakExtra, bool> extra, Func<string, bool>? withoutSnapshot = null)
     {
         var data = ReadData(file);
         int failed = Replay(data, registry, extra, withoutSnapshot);
-        if (failed != 0) throw new IOException($"Не всё удалось вернуть ({failed}). Копия сохранена; повторите откат.");
+        if (failed != 0) throw new IOException($"Не всё удалось вернуть ({failed}). Копия сохранена; повтори откат.");
         string archived = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(file)!,
             System.IO.Path.GetFileName(file).Replace("backup-", "rolledback-", StringComparison.Ordinal));
         File.Move(file, archived);
@@ -591,7 +591,7 @@ public static class Backup
             }
             catch (Exception ex)
             {
-                Log.Warn($"Откат не удался (реестр): {entry.Hive}\\{entry.Path}\\{entry.Name} — {ex.Message}");
+                Log.Warn($"Откат не удался (реестр): {entry.Hive}\\{entry.Path}\\{entry.Name} ({ex.Message})");
                 failed++;
             }
         foreach (var item in Enumerable.Reverse(data.Extras))
@@ -605,7 +605,7 @@ public static class Backup
             }
             catch (Exception ex)
             {
-                Log.Warn($"Откат не удался ({item.Kind}): {item.Value} — {ex.Message}");
+                Log.Warn($"Откат не удался ({item.Kind}): {item.Value} ({ex.Message})");
                 failed++;
             }
         foreach (var tweak in data.Tweaks.Distinct())
@@ -860,7 +860,7 @@ public static class Backup
     {
         if (freeBytes >= 0 && freeBytes < RestorePointMinFreeBytes)
         {
-            return $"На системном диске меньше 1 ГБ свободного места ({Sh.Size(freeBytes)}). Освободите место и повторите попытку.";
+            return $"На системном диске меньше 1 ГБ свободного места ({Sh.Size(freeBytes)}). Освободи место и повтори попытку.";
         }
 
         var disabled = new List<string>();
@@ -870,7 +870,7 @@ public static class Backup
 
         if (disabled.Count > 0)
         {
-            return $"Отключена системная служба (Start=4): {string.Join(", ", disabled)}. Включите её в services.msc.";
+            return $"Отключена системная служба (Start=4): {string.Join(", ", disabled)}. Включи её в services.msc.";
         }
 
         return null;
@@ -924,7 +924,7 @@ public static class Backup
         if (exitCode != 0 && text.Length > 0 && text.Length <= 180 && text.Any(c => c is >= 'А' and <= 'я' or 'Ё' or 'ё'))
             return text;
 
-        return "Не удалось создать точку восстановления Windows. Проверьте защиту системы: Пуск → «Создание точки восстановления».";
+        return "Не удалось создать точку восстановления Windows. Проверь защиту системы: Пуск → «Создание точки восстановления».";
     }
 
     private static int? ReadServiceStart(string serviceName)
@@ -989,7 +989,7 @@ public static class Backup
         if (preflightErr != null)
         {
             LastRestorePointError = preflightErr;
-            Log.Warn($"Точка восстановления: предпроверка не пройдена ({sw.ElapsedMilliseconds} мс) — {preflightErr}");
+            Log.Warn($"Точка восстановления: предпроверка не пройдена ({sw.ElapsedMilliseconds} мс): {preflightErr}");
             return false;
         }
 

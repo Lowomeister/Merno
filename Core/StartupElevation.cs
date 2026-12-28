@@ -131,7 +131,7 @@ internal static class StartupElevation
         {
             if (!startInTray)
                 MessageBox.Show(
-                    "Для работы Merno нужны права администратора. Не удалось запустить программу с повышенными правами — попробуйте запустить её от имени администратора вручную.",
+                    "Для работы Merno нужны права администратора. Не удалось запустить программу с повышенными правами, попробуй запустить её от администратора вручную.",
                     "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -158,7 +158,7 @@ internal static class StartupElevation
             if (proc == null && !startInTray)
             {
                 MessageBox.Show(
-                    "Не удалось запустить Merno с правами администратора. Попробуйте запустить программу от имени администратора вручную.",
+                    "Не удалось запустить Merno с правами администратора. Попробуй запустить программу от имени администратора вручную.",
                     "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
@@ -173,7 +173,7 @@ internal static class StartupElevation
         {
             if (!startInTray)
                 MessageBox.Show(
-                    "Не удалось запустить Merno с правами администратора. Попробуйте запустить программу от имени администратора вручную.",
+                    "Не удалось запустить Merno с правами администратора. Попробуй запустить программу от имени администратора вручную.",
                     "Merno", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }

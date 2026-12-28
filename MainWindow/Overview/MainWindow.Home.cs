@@ -214,15 +214,15 @@ public partial class MainWindow
                                 TweakExamples(todoIds) + "«Где исправить» отметит их в «Настройках Windows».", go: () => OpenTweakAdvice(todoIds), key: "tweaks");
         if (gameTodo > 0) AddResult("", B("Warn"), $"Для игр можно включить ещё {gameTodo} {Plural(gameTodo, "настройку", "настройки", "настроек")}", "Они могут помочь в отдельных играх, но результат зависит от системы. " + TweakExamples(gameIds) + "«Где исправить» отметит их в «Настройках Windows».", go: () => OpenTweakAdvice(gameIds), key: "gaming");
         if (AdvicePolicy.SuggestCleanup(_adviceJunk)) AddResult("", B("Warn"), $"Можно очистить: {Sh.Size(_adviceJunk)}",
-            "Оценка объёма временных файлов. Проверьте выбранные категории перед удалением.", "PageClean", "CleanList", key: "cleanup");
+            "Оценка объёма временных файлов. Проверь выбранные категории перед удалением.", "PageClean", "CleanList", key: "cleanup");
         var bin = _clean.FirstOrDefault(c => c.Recycle);
         if (bin != null && AdvicePolicy.SuggestRecycle(_adviceRecycle))
         {
             var empty = new Button { Content = "Очистить корзину", Style = (Style)FindResource("Outline") };
             empty.Click += (_, _) => Fire(() => CleanSelectedAsync(bin), "Корзина");
-            AddResult("", B("Warn"), $"В корзине: {Sh.Size(_adviceRecycle)}", "Перед очисткой проверьте, нет ли там нужных файлов.", action: empty, key: "recycle");
+            AddResult("", B("Warn"), $"В корзине: {Sh.Size(_adviceRecycle)}", "Перед очисткой проверь, нет ли там нужных файлов.", action: empty, key: "recycle");
         }
-        if (startupOn > 6) AddResult("", B("Warn"), $"Можно проверить {startupOn} {Plural(startupOn, "программу", "программы", "программ")} в автозагрузке", "Некоторые программы могут замедлять запуск. Нужные отметьте «Не предлагать отключать» в «Автозагрузке».", "PageStartup", "StartList", key: "startup");
+        if (startupOn > 6) AddResult("", B("Warn"), $"Можно проверить {startupOn} {Plural(startupOn, "программу", "программы", "программ")} в автозагрузке", "Некоторые программы могут замедлять запуск. Нужные отметь «Не предлагать отключать» в «Автозагрузке».", "PageStartup", "StartList", key: "startup");
         int issueIdx = 0;
         foreach (var i in AdvicePolicy.VisibleIssues(_settings, _ctx.S?.Issues ?? new()))
             AddResult(i.Severity == 0 ? "" : "", i.Severity == 2 ? B("Bad") : i.Severity == 1 ? B("Warn") : B("Ok"), i.Text, i.Advice, i.Page, i.Target, key: $"issue:{issueIdx++}:{i.Text}");
@@ -389,7 +389,7 @@ public partial class MainWindow
         {
             BtnCheck.Content = "Проверить";
         }
-        if (s == null) { Warn("Не получилось проверить компьютер. Попробуйте ещё раз."); return; }
+        if (s == null) { Warn("Не получилось проверить компьютер. Попробуй ещё раз."); return; }
         _ctx.S = s;
         HomeSys.Text = s.OneLine() + "  •  " + s.OS;
         BuildHwTags();
@@ -507,7 +507,7 @@ public partial class MainWindow
                 CheckResults.Children.Add(new Border { Height = 1, Background = B("Line"), Margin = new Thickness(0, 10, 0, 10) });
                 CheckResults.Children.Add(new TextBlock
                 {
-                    Text = "Нажмите «Проверить», чтобы также оценить объём временных файлов, автозагрузку и настройки Windows.",
+                    Text = "Нажми «Проверить», чтобы также оценить объём временных файлов, автозагрузку и настройки Windows.",
                     Style = (Style)FindResource("SubText"),
                     FontSize = 13,
                     TextWrapping = TextWrapping.Wrap
@@ -520,8 +520,8 @@ public partial class MainWindow
                 CheckResults.Visibility = Visibility.Collapsed;
                 HomeTipsEmpty.Visibility = Visibility.Visible;
                 HomeTipsEmpty.Text = PendingBox.Visibility == Visibility.Visible
-                    ? "Нажмите «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows."
-                    : "Среди доступных проверок проблем не обнаружено. Нажмите «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows.";
+                    ? "Нажми «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows."
+                    : "Среди доступных проверок проблем не обнаружено. Нажми «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows.";
             }
         }
         UpdateHomeTipsVisibility();
@@ -532,7 +532,7 @@ public partial class MainWindow
 
     private async Task OptimizeAsync()
     {
-        if (_ctx.S == null) { SetStatus("Подождите пару секунд, Merno ещё загружается"); return; }
+        if (_ctx.S == null) { SetStatus("Подожди пару секунд, Merno ещё загружается"); return; }
         if (_busy) { EnqueueOrRun("Оптимизация Windows", OptimizeAsync, "home:optimize"); return; }
         string profile = ProfGame.IsChecked == true ? "gaming" : "recommended";
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
@@ -554,9 +554,9 @@ public partial class MainWindow
         var preview = ChangePreview.Build(list, cleanList, _ctx.S, doRp);
         if (preview.Count == 0) { SetStatus("Всё уже настроено"); return; }
 
-        if (!Ask($"Перед применением проверьте, что изменится:\n\n{PreviewText(preview)}\n\n" +
+        if (!Ask($"Перед применением проверь, что изменится:\n\n{PreviewText(preview)}\n\n" +
                  (doRp ? RestorePointPolicy.ConfirmNotice + "\n\n" : "") +
-                 "Сохранённые настройки можно вернуть в «Откате изменений». Очистку файлов и удаление приложений отменить нельзя.\nСохраните документы и закройте игры.\n\nОптимизировать?",
+                 "Сохранённые настройки можно вернуть в «Откате изменений». Очистку файлов и удаление приложений отменить нельзя.\nСохрани документы и закрой игры.\n\nОптимизировать?",
                  "Что изменится", MessageBoxImage.Question, "Оптимизировать")) return;
 
         bool rpOk = true; string rpLine = "";
@@ -605,7 +605,7 @@ public partial class MainWindow
                           (doRp && !rpOk ? " Точку восстановления создать не получилось, но «Откат изменений» работает." : "") +
                           (doRp && rpOk ? rpLine : "") +
                           (_lastReport != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось, но сделанные изменения в силе.") +
-                          " Перезагрузите компьютер, чтобы всё заработало.";
+                          " Перезагрузи компьютер, чтобы всё заработало.";
         SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
         if (applied.Count > 0)
         {
@@ -636,7 +636,7 @@ public partial class MainWindow
     /// <summary>Первые несколько пунктов dry-run для диалога; полный список — в «Что будет изменено».</summary>
     private static string PreviewText(List<ChangePreviewItem> preview, int max = 12)
     {
-        var lines = preview.Take(max).Select(p => "• " + p.Name + (string.IsNullOrEmpty(p.Detail) ? "" : " — " + p.Detail)).ToList();
+        var lines = preview.Take(max).Select(p => "• " + p.Name + (string.IsNullOrEmpty(p.Detail) ? "" : ": " + p.Detail)).ToList();
         if (preview.Count > max) lines.Add($"… и ещё {preview.Count - max}");
         return string.Join("\n", lines);
     }
@@ -729,7 +729,7 @@ public partial class MainWindow
         {
             HomeTipsInline.Text = _settings.CheckDismissed
                 ? "Советов нет · скрыты до следующей проверки"
-                : "Советов нет · нажмите «Проверить», чтобы оценить систему";
+                : "Советов нет · нажми «Проверить», чтобы оценить систему";
         }
     }
 
@@ -889,7 +889,7 @@ public partial class MainWindow
             TextWrapping = TextWrapping.Wrap
         });
 
-        string sub = "Windows могла сбросить ранее применённые параметры. Ничего не возвращается автоматически: отметьте нужные и нажмите «Вернуть выбранные».";
+        string sub = "Windows могла сбросить ранее применённые параметры. Ничего не возвращается автоматически: отметь нужные и нажми «Вернуть выбранные».";
         if (_driftBuildChanged && !string.IsNullOrWhiteSpace(_driftPrevBuild) && !string.IsNullOrWhiteSpace(_driftCurBuild))
             sub += $" Сборка: {_driftPrevBuild} -> {_driftCurBuild}.";
 
@@ -992,7 +992,7 @@ public partial class MainWindow
             .ToList();
         if (selected.Count == 0)
         {
-            SetStatus("Выберите хотя бы одну настройку для возврата");
+            SetStatus("Выбери хотя бы одну настройку для возврата");
             return;
         }
 
@@ -1075,7 +1075,7 @@ public partial class MainWindow
         foreach (var p in preview)
             PlanList.Children.Add(new TextBlock
             {
-                Text = "• " + p.Name + (string.IsNullOrEmpty(p.Detail) ? "" : " — " + p.Detail),
+                Text = "• " + p.Name + (string.IsNullOrEmpty(p.Detail) ? "" : ": " + p.Detail),
                 Foreground = p.Warning ? B("Warn") : B("Sub"),
                 FontSize = 13, Margin = new Thickness(18, 0, 0, 4), TextWrapping = TextWrapping.Wrap
             });

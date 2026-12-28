@@ -345,13 +345,13 @@ public partial class MainWindow
 
         var fastMon = _frMonitors.FirstOrDefault(m => m.CanFaster);
         if (fastMon != null)
-            AddNext("Частота монитора:", $"сейчас {fastMon.Now}\u00A0Гц вместо {fastMon.Max}\u00A0Гц — поднимите в «Моём компьютере».", warn: true, pageTarget: "Monitor");
+            AddNext("Частота монитора:", $"сейчас {fastMon.Now}\u00A0Гц вместо {fastMon.Max}\u00A0Гц, подними в «Моём компьютере».", warn: true, pageTarget: "Monitor");
 
         string gpu = (_ctx.S?.Gpu ?? "").Trim();
         if (gpu.Length > 0)
             AddNext("Драйвер видеокарты:", $"посмотрите рекомендуемые версии для {gpu} в разделе «Драйверы».", warn: false, pageTarget: "PageDrivers");
 
-        AddNext("Автозагрузка:", "когда доставите свои игры и программы, проверьте «Система» → «Автозагрузка».", warn: false, pageTarget: "PageStartup");
+        AddNext("Автозагрузка:", "когда доставите свои игры и программы, проверь «Система» → «Автозагрузка».", warn: false, pageTarget: "PageStartup");
 
         card.Child = sp;
         return card;
@@ -520,7 +520,7 @@ public partial class MainWindow
         hsp.Children.Add(new TextBlock
         {
             Text = _frDoneNeedsReboot
-                ? "Чтобы все системные настройки и обновления вступили в силу, перезагрузите компьютер."
+                ? "Чтобы все системные настройки и обновления вступили в силу, перезагрузи компьютер."
                 : "Все выбранные пункты выполнены.",
             Style = (Style)FindResource("SubText"),
             Margin = new Thickness(0, 3, 0, 0)
@@ -576,7 +576,7 @@ public partial class MainWindow
             var rebootBtn = new Button { Content = "Перезагрузить компьютер", Style = (Style)FindResource("Primary"), Margin = new Thickness(0, 0, 10, 8) };
             rebootBtn.Click += (_, _) =>
             {
-                if (!Ask("Перезагрузить компьютер сейчас? Закройте открытые документы перед перезагрузкой.", "Перезагрузка", MessageBoxImage.Question, "Перезагрузить")) return;
+                if (!Ask("Перезагрузить компьютер сейчас? Закрой открытые документы перед перезагрузкой.", "Перезагрузка", MessageBoxImage.Question, "Перезагрузить")) return;
                 Sh.Run(Sh.Sys32("shutdown.exe"), "/r /t 5 /c \"Merno: перезагрузка для применения настроек\"");
                 SetStatus("Перезагрузка через 5 секунд…");
             };
@@ -633,14 +633,14 @@ public partial class MainWindow
 
         if (plan.StageCount == 0)
         {
-            SetStatus("Отметьте хотя бы один пункт на любом этапе");
+            SetStatus("Отметь хотя бы один пункт на любом этапе");
             return;
         }
 
         bool rp = plan.WillCreateRestorePoint;
 
         string timeHint = winUpdates
-            ? "В плане есть обновления Windows — настройка может занять 15–40 минут."
+            ? "В плане есть обновления Windows, настройка может занять 15–40 минут."
             : "Это займёт от пары минут до 15 минут, в зависимости от выбранных программ и драйверов.";
         if (!Ask($"Начать настройку? {timeHint}\n\nСистемные настройки можно вернуть позже в «Откате изменений». Удаление встроенных приложений отменить нельзя.",
                  "Мастер настройки", MessageBoxImage.Question, "Начать настройку")) return;

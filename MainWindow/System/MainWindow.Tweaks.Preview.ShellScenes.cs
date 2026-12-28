@@ -945,7 +945,7 @@ public partial class MainWindow
                             Children =
                             {
                                 new TextBlock { Text = "Рекомендации и советы", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text") },
-                                new TextBlock { Text = "Попробуйте приложение", FontSize = 9.5, Foreground = B("Sub") }
+                                new TextBlock { Text = "Попробуй приложение", FontSize = 9.5, Foreground = B("Sub") }
                             }
                         }
                     }

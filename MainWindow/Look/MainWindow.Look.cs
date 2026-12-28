@@ -106,6 +106,8 @@ public partial class MainWindow
             EventManager.RegisterClassHandler(typeof(Button), FrameworkElement.LoadedEvent, new RoutedEventHandler(OnButtonLoadedSnowCap));
             IsVisibleChanged += (_, _) => UpdateAppSnowTimer();
             StateChanged += (_, _) => UpdateAppSnowTimer();
+            Activated += (_, _) => UpdateAppSnowTimer();
+            Deactivated += (_, _) => UpdateAppSnowTimer();
             Closed += (_, _) => StopAppSnowRendering();
         }
 
@@ -135,7 +137,7 @@ public partial class MainWindow
     private void UpdateAppSnowTimer()
     {
         if (_appSnowTimer == null) return;
-        bool shouldRun = IsVisible && WindowState != WindowState.Minimized;
+        bool shouldRun = IsVisible && IsActive && WindowState != WindowState.Minimized;
         if (shouldRun)
         {
             if (!_appSnowTimer.IsEnabled)
@@ -962,7 +964,7 @@ public partial class MainWindow
     /// <summary>Перезапуск Merno: новая копия дождётся, пока закроется эта (Program.cs, --restart &lt;pid&gt;).</summary>
     private void RestartMerno()
     {
-        if (HasPendingOrActiveTasks) { SetStatus("Сначала дождитесь завершения текущих и отложенных задач"); return; }
+        if (HasPendingOrActiveTasks) { SetStatus("Сначала дождись завершения текущих и отложенных задач"); return; }
         if (BlockedByWinInstall("Перезапустите Merno")) return;
         try
         {
@@ -979,7 +981,7 @@ public partial class MainWindow
             };
             System.Diagnostics.Process.Start(psi);
         }
-        catch (Exception ex) { Log.Warn("Перезапуск: " + ex.Message); SetStatus("Не удалось перезапустить. Закройте и откройте Merno сами."); return; }
+        catch (Exception ex) { Log.Warn("Перезапуск: " + ex.Message); SetStatus("Не удалось перезапустить. Закрой и открой Merno сами."); return; }
         App.ForceExit = true;
         Application.Current.Shutdown();
     }

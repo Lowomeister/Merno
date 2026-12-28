@@ -243,7 +243,7 @@ public static class ProcessManager
         }
         catch (Win32Exception)
         {
-            return (false, "Недостаточно прав для завершения этого процесса. Попробуйте перезапустить Merno от имени администратора.");
+            return (false, "Недостаточно прав для завершения этого процесса. Попробуй перезапустить Merno от имени администратора.");
         }
         catch (Exception ex)
         {
@@ -275,7 +275,7 @@ public static class ProcessManager
         }
         catch (Win32Exception)
         {
-            return (false, "Недостаточно прав для изменения приоритета этого процесса. Попробуйте перезапустить Merno от имени администратора.");
+            return (false, "Недостаточно прав для изменения приоритета этого процесса. Попробуй перезапустить Merno от имени администратора.");
         }
         catch (Exception ex)
         {
@@ -310,7 +310,7 @@ public static class ProcessManager
 
         using var hProc = OpenProcess(ProcessSuspendResume, false, unchecked((uint)pid));
         if (hProc.IsInvalid)
-            return (false, "Недостаточно прав для управления этим процессом. Попробуйте перезапустить Merno от имени администратора.");
+            return (false, "Недостаточно прав для управления этим процессом. Попробуй перезапустить Merno от имени администратора.");
 
         int nt = suspend ? NtSuspendProcess(hProc) : NtResumeProcess(hProc);
         if (nt != 0)

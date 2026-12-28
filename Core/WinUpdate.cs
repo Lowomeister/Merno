@@ -152,7 +152,7 @@ public static class WinUpdate
         string o = (rawOutput ?? "").Trim();
         if (o.StartsWith("ERR:")) return (new(), new(), o[4..].Trim());
         if (o.Length == 0) return (new(), new(), code != 0 ? "Не удалось проверить обновления" : null);
-        if (o[0] != '[' && o[0] != '{') return (new(), new(), o == Sh.TimedOut ? "Windows долго не отвечает. Попробуйте позже" : o);
+        if (o[0] != '[' && o[0] != '{') return (new(), new(), o == Sh.TimedOut ? "Windows долго не отвечает. Попробуй позже" : o);
 
         var software = new List<WinPending>();
         var drivers = new List<DriverUpdate>();
@@ -316,7 +316,7 @@ public static class WinUpdate
         if (o.Contains("ERR:NOT_FOUND", StringComparison.Ordinal))
             return (false, "Обновление не найдено среди доступных.");
         if (o == Sh.TimedOut)
-            return (false, "Windows долго не отвечает. Попробуйте позже.");
+            return (false, "Windows долго не отвечает. Попробуй позже.");
         if (o.StartsWith("ERR:", StringComparison.Ordinal))
         {
             Log.Warn("Скрытие обновления Windows: " + o[4..].Trim());
@@ -335,7 +335,7 @@ public static class WinUpdate
 
         using var operation = SystemOperation.TryEnter();
         if (operation == null)
-            return (false, "Очистка или другая установка ещё выполняется. Повторите позже.");
+            return (false, "Очистка или другая установка ещё выполняется. Повтори позже.");
 
         Log.Write((hidden ? "Скрываю" : "Возвращаю") + " обновление Windows " + validId + "…");
         var (code, output) = Sh.PS(BuildSetHiddenScript(validId, hidden), 180_000);
@@ -446,7 +446,7 @@ public static class WinUpdate
 
         using var operation = SystemOperation.TryEnter();
         if (operation == null)
-            return (false, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
+            return (false, false, "Очистка или другая установка ещё выполняется. Повтори позже.");
 
         Log.Write($"Удаляю обновление Windows {normalizedKb}…");
 
@@ -465,7 +465,7 @@ public static class WinUpdate
                     Log.Write($"DISM: удаляю пакет {pkg}…");
                     var (dCode, dOut) = Sh.Run(dismExe, dismArgs, 900_000);
                     if (dCode == -1 && dOut == Sh.TimedOut)
-                        return (false, false, "Windows долго не отвечает при удалении обновления. Попробуйте позже.");
+                        return (false, false, "Windows долго не отвечает при удалении обновления. Попробуй позже.");
                     var dRes = ParseDismRemoveExitCode(dCode, dOut);
                     if (!dRes.Ok)
                         return dRes;
@@ -480,7 +480,7 @@ public static class WinUpdate
         string fallbackArgs = $"/uninstall /kb:{digits} /norestart";
         var (code, output) = Sh.Run(Sh.Sys32("wusa.exe"), fallbackArgs, 900_000);
         if (code == -1 && output == Sh.TimedOut)
-            return (false, false, "Windows долго не отвечает при удалении обновления. Попробуйте позже.");
+            return (false, false, "Windows долго не отвечает при удалении обновления. Попробуй позже.");
         var res = ParseWusaExitCode(code, output);
         if (res.Ok)
             Log.Ok($"Удалено обновление Windows {normalizedKb}" + (res.Reboot ? ", требуется перезагрузка" : ""));
@@ -530,7 +530,7 @@ public static class WinUpdate
             // текст ошибки Windows (часто на английском) — в журнал, человеку — понятная фраза
             bool slow = output == Sh.TimedOut;
             Log.Warn("Обновления Windows: " + (line.Length > 0 ? line[4..].Trim() : slow ? "нет ответа" : (string.IsNullOrWhiteSpace(output) ? "нет итога установки" : output)));
-            return (0, false, slow ? "Windows долго не отвечает. Попробуйте позже" : "Не удалось установить обновления. Попробуйте позже");
+            return (0, false, slow ? "Windows долго не отвечает. Попробуй позже" : "Не удалось установить обновления. Попробуй позже");
         }
 
         var p = line.Split(':');
@@ -558,7 +558,7 @@ public static class WinUpdate
             Log.Warn($"Обновления Windows: установлено {n} из {expected}, замечаний: {notes.Count}{skipSummary}" +
                      (notes.Count > 0 ? " (" + string.Join("; ", notes.Take(5)) + ")" : ""));
             if (n == 0)
-                return (0, reboot, "Не удалось установить обновления Windows. Попробуйте позже");
+                return (0, reboot, "Не удалось установить обновления Windows. Попробуй позже");
             return (n, reboot, skippedIds.Count > 0
                 ? $"Установлено обновлений: {n} из {expected} (не найдены среди ожидающих: {skippedIds.Count})"
                 : $"Установлено обновлений: {n} из {expected}, остальные не установились");
@@ -582,7 +582,7 @@ public static class WinUpdate
         }
 
         using var operation = SystemOperation.TryEnter();
-        if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
+        if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повтори позже.");
         Log.Write("Устанавливаю обновления Windows…");
         report?.Invoke(new WinProgress(WinStage.Searching, 0, 0, null));
         int total = 0, current = 0;

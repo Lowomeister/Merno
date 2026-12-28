@@ -324,7 +324,7 @@ public static partial class SmartAudit
         if (op == null)
         {
             result.FailedCount = selected.Count;
-            result.Messages.Add("Другая системная операция уже выполняется. Повторите попытку позже.");
+            result.Messages.Add("Другая системная операция уже выполняется. Повтори попытку позже.");
             result.DeadPathAfter = before.DeadPathCount;
             result.StartupDownloadsAfter = before.StartupDownloadsCount;
             result.DriveDeltas = BuildDriveDeltas(before.Drives, CaptureDrives());
@@ -471,18 +471,18 @@ public static partial class SmartAudit
         if (highUsed && lowFree)
         {
             reason = isSsd
-                ? $"{kind} заполнен на {drive.UsedPercent:0.0}% (свободно {freeGb:0.0} ГБ) — желательно держать свободными ≥ 20% и не менее {freeThresholdGb} ГБ, чтобы диск не терял скорость записи."
-                : $"{kind} заполнен на {drive.UsedPercent:0.0}% (свободно {freeGb:0.0} ГБ) — места критически мало, стоит перенести или очистить лишние файлы.";
+                ? $"{kind} заполнен на {drive.UsedPercent:0.0}% (свободно {freeGb:0.0} ГБ): желательно держать свободными ≥ 20% и не менее {freeThresholdGb} ГБ, чтобы диск не терял скорость записи."
+                : $"{kind} заполнен на {drive.UsedPercent:0.0}% (свободно {freeGb:0.0} ГБ): места критически мало, стоит перенести или очистить лишние файлы.";
         }
         else if (highUsed)
         {
             reason = isSsd
-                ? $"{kind} заполнен выше {pctThreshold:0}% ({drive.UsedPercent:0.0}%) — желательно держать свободными хотя бы 20%, чтобы диск не терял скорость записи."
-                : $"{kind} заполнен выше {pctThreshold:0}% ({drive.UsedPercent:0.0}%) — стоит проверить крупные файлы и папки.";
+                ? $"{kind} заполнен выше {pctThreshold:0}% ({drive.UsedPercent:0.0}%): желательно держать свободными хотя бы 20%, чтобы диск не терял скорость записи."
+                : $"{kind} заполнен выше {pctThreshold:0}% ({drive.UsedPercent:0.0}%): стоит проверить крупные файлы и папки.";
         }
         else
         {
-            reason = $"{kind}: осталось мало места — {freeGb:0.0} ГБ (меньше {freeThresholdGb} ГБ).";
+            reason = $"{kind}: осталось мало места ({freeGb:0.0} ГБ, меньше {freeThresholdGb} ГБ).";
         }
 
         return true;
@@ -617,7 +617,7 @@ public static partial class SmartAudit
                 Risk = SmartAuditRisk.Low,
                 Title = $"Очистить корзину на диске {drive.Letter}:",
                 Description = $"В корзине занято {Sh.Size(rbBytes)}. Очистка освободит место сразу.",
-                Detail = $"Путь: {root}$Recycle.Bin\nПри зависании оболочки используется безопасный сброс только для вашего SID.",
+                Detail = $"Путь: {root}$Recycle.Bin\nПри зависании оболочки используется безопасный сброс только для твоего SID.",
                 Bytes = rbBytes,
                 RequiresAdmin = false,
                 IsSelected = rbBytes >= 100L * 1024 * 1024,
@@ -828,11 +828,11 @@ public static partial class SmartAudit
         string? rbWarning = null;
         if (rbDisabled)
         {
-            rbWarning = $"Корзина на диске {drive.Letter}: отключена — отправка в Корзину недоступна (перенесите на другой диск или удалите вручную).";
+            rbWarning = $"Корзина на диске {drive.Letter}: отключена, отправка туда недоступна (перенеси на другой диск или удали вручную).";
         }
         else if (rbMaxBytes.HasValue && rbMaxBytes.Value > 0 && bytes > rbMaxBytes.Value)
         {
-            rbWarning = $"Размер ({Sh.Size(bytes)}) больше лимита Корзины ({Sh.Size(rbMaxBytes.Value)}) — Windows не поместит объект в Корзину; перенесите на другой диск или удалите вручную.";
+            rbWarning = $"Размер ({Sh.Size(bytes)}) больше лимита Корзины ({Sh.Size(rbMaxBytes.Value)}), Windows не поместит объект туда. Перенеси на другой диск или удали вручную.";
         }
 
         string driveKind = drive.IsSsd == true ? "SSD" : drive.IsSsd == false ? "HDD" : "Диск";
@@ -846,8 +846,8 @@ public static partial class SmartAudit
             : $"в «{profileCategoryLabel}»";
 
         string description = destDrive != null
-            ? $"{driveKind} {drive.Letter}: занят на {drive.UsedPercent:0.0}% ({freeText}). Найдено {locationHint} ({Sh.Size(bytes)}) — можно перенести на {(destDrive.IsSsd == false ? "HDD" : "диск")} {destDrive.Letter}: или отправить в Корзину."
-            : $"{driveKind} {drive.Letter}: занят на {drive.UsedPercent:0.0}% ({freeText}). Найдено {locationHint} ({Sh.Size(bytes)}) — подходящего свободного диска нет, можно отправить в Корзину или указать внешний диск.";
+            ? $"{driveKind} {drive.Letter}: занят на {drive.UsedPercent:0.0}% ({freeText}). Найдено {locationHint} ({Sh.Size(bytes)}), можно перенести на {(destDrive.IsSsd == false ? "HDD" : "диск")} {destDrive.Letter}: или отправить в Корзину."
+            : $"{driveKind} {drive.Letter}: занят на {drive.UsedPercent:0.0}% ({freeText}). Найдено {locationHint} ({Sh.Size(bytes)}), подходящего свободного диска нет. Можно отправить в Корзину или указать внешний диск.";
 
         string detail = $"Источник: {sourcePath}\nРазмер: {Sh.Size(bytes)}";
         if (!string.IsNullOrWhiteSpace(defaultTarget))

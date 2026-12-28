@@ -23,5 +23,5 @@ internal static class SystemVariables
     });
     internal static string Expand(string? command, IReadOnlyDictionary<string, string> system) =>
         Regex.Replace(command ?? "", "%([^%]+)%", match => system.TryGetValue(match.Groups[1].Value, out string? value) && !string.IsNullOrEmpty(value)
-            ? value : throw new IOException("Неизвестная переменная в системной команде удаления. Удалите программу через «Параметры» → «Приложения»."));
+            ? value : throw new IOException("Неизвестная переменная в системной команде удаления. Удали программу через «Параметры» → «Приложения»."));
 }

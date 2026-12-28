@@ -475,7 +475,7 @@ public class SysInfo
         else if (RamSpeed is > 0 and <= 2666 && !Laptop && Build > 0)
             Issues.Add(new Issue { Severity = 1, Text = $"Память работает на {RamSpeed}\u00A0МГц", Advice = "Возможно, память может работать быстрее. Профиль XMP или EXPO настраивается в BIOS/UEFI и поддерживается не на всех платах и модулях. Если не уверены, попросите помощь." });
         if (RamGB > 0 && RamGB < 8)
-            Issues.Add(new Issue { Severity = 2, Text = $"Небольшой объём оперативной памяти: {RamGB}\u00A0ГБ", Advice = "Программы и браузер могут работать медленнее при большом числе открытых окон. Для повседневной работы часто комфортнее 8\u00A0ГБ и больше, для игр — от 16\u00A0ГБ." });
+            Issues.Add(new Issue { Severity = 2, Text = $"Небольшой объём оперативной памяти: {RamGB}\u00A0ГБ", Advice = "Программы и браузер могут работать медленнее при большом числе открытых окон. Для обычной работы комфортнее от 8\u00A0ГБ, для игр от 16\u00A0ГБ." });
         if (SysDisk == "HDD")
             Issues.Add(new Issue { Severity = 2, Text = "Windows установлена на жёстком диске (HDD)", Advice = "Жёсткий диск обычно медленнее твердотельного накопителя (SSD). При переносе системы на SSD загрузка Windows и запуск программ могут заметно ускориться." });
         var drives = fixedDrives ?? DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed).ToArray();
@@ -487,7 +487,7 @@ public class SysInfo
             !(driver.Name?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true && Drivers.IsGood(Drivers.NvidiaVersion(driver.Version)))))
             Issues.Add(new Issue { Kind = "gpu_driver_age", DeviceId = driver.DeviceId, DriverVersion = driver.Version, Severity = 1,
                 Text = $"Драйвер видеокарты установлен больше года назад: {driver.Name}", Page = "PageDrivers", Target = "DrvCardGpu",
-                Advice = "Если всё работает стабильно, обновлять драйвер необязательно. При желании проверьте рекомендованные версии в разделе «Драйверы» или отметьте «Оставить эту версию»." });
+                Advice = "Если всё работает стабильно, обновлять драйвер необязательно. При желании проверь рекомендованные версии в разделе «Драйверы» или отметь «Оставить эту версию»." });
         if ((DateTime.Now - LastBoot).TotalDays > 7)
             Issues.Add(new Issue { Severity = 1, Text = $"Компьютер не перезагружался\n{(int)(DateTime.Now - LastBoot).TotalDays}\u00A0дн.", Advice = "При включённом «Быстром запуске» обычное выключение не всегда сбрасывает сессию полностью. Перезагрузка помогает завершить установку обновлений и обновить состояние служб." });
         if (Issues.Count == 0)

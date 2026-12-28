@@ -70,12 +70,12 @@ public partial class MainWindow
         if (appxFailed)
         {
             // список приложений не получен: «нет на компьютере» писать нельзя, мы просто не знаем
-            ShowError(StoreList, "Не удалось получить список приложений Windows. Это не значит, что их нет. Нажмите «Повторить».", () => BuildStoreAsync(force: true));
+            ShowError(StoreList, "Не удалось получить список приложений Windows. Это не значит, что их нет. Нажми «Повторить».", () => BuildStoreAsync(force: true));
             if (!_wingetOk) StoreList.Children.Add(WingetBanner(wgState));
             return;
         }
         if (store == null)
-            StoreList.Children.Add(new TextBlock { Text = "Не удалось проверить, установлен ли Microsoft Store. Попробуйте открыть страницу ещё раз.", Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
+            StoreList.Children.Add(new TextBlock { Text = "Не удалось проверить, установлен ли Microsoft Store. Попробуй открыть страницу ещё раз.", Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
         else if (store == false)
         {
             // без Магазина приложения не вернуть — сначала предлагаем поставить его
@@ -92,7 +92,7 @@ public partial class MainWindow
                 if (!await Busy("Устанавливаю Microsoft Store…", () => ok = Apps.InstallStore())) { btn.IsEnabled = true; btn.Content = "Установить Microsoft Store"; return; }
                 if (ok) await BuildStoreAsync(force: true);
                 else { btn.IsEnabled = true; btn.Content = "Установить Microsoft Store";
-                       Info("Microsoft Store не установился. Перезагрузите компьютер и попробуйте ещё раз."); }
+                       Info("Microsoft Store не установился. Перезагрузи компьютер и попробуй ещё раз."); }
             }, "Microsoft Store");
             var sp = new StackPanel { Margin = new Thickness(0, 0, 16, 0) };
             sp.Children.Add(new TextBlock { Text = "Microsoft Store не найден", FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap });

@@ -74,8 +74,8 @@ public partial class MainWindow
         {
             if (!_homeChecked && !_settings.CheckDismissed && CheckResults.Visibility != Visibility.Visible)
                 HomeTipsEmpty.Text = PendingBox.Visibility == Visibility.Visible
-                    ? "Нажмите «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows."
-                    : "Среди доступных проверок проблем не обнаружено. Нажмите «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows.";
+                    ? "Нажми «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows."
+                    : "Среди доступных проверок проблем не обнаружено. Нажми «Проверить», чтобы оценить объём временных файлов, автозагрузку и настройки Windows.";
             UpdateHomeTipsVisibility();
         };
         CheckResults.IsVisibleChanged += (_, _) => UpdateHomeTipsVisibility();
@@ -154,7 +154,7 @@ public partial class MainWindow
         var s = _ctx.S;
         if (s == null)
         {
-            Step1Text.Text = "Нажмите «Проверить», чтобы оценить состояние компьютера.";
+            Step1Text.Text = "Нажми «Проверить», чтобы оценить состояние компьютера.";
             return;
         }
 
@@ -308,15 +308,15 @@ public partial class MainWindow
         }
         if (_homeWingetAvailable == false)
         {
-            AddCompactState("\uE7BA", B("Warn"), "Установщик программ не настроен", "Откройте раздел «Программы», чтобы включить автоматическую установку и обновления.");
+            AddCompactState("\uE7BA", B("Warn"), "Установщик программ не настроен", "Открой раздел «Программы», чтобы включить автоматическую установку и обновления.");
             return;
         }
         if (_updLast == null)
         {
             if (_homeUpdCheckedOnce)
-                AddCompactState("\uE7BA", B("Warn"), "Не удалось проверить обновления", "Установщик программ не ответил. Нажмите «Проверить обновления», чтобы попробовать ещё раз.");
+                AddCompactState("\uE7BA", B("Warn"), "Не удалось проверить обновления", "Установщик программ не ответил. Нажми «Проверить обновления», чтобы попробовать ещё раз.");
             else
-                AddCompactState("\uE895", B("Sub"), "Обновления ещё не проверены", "Нажмите «Проверить обновления», чтобы узнать, для каких программ вышли новые версии.");
+                AddCompactState("\uE895", B("Sub"), "Обновления ещё не проверены", "Нажми «Проверить обновления», чтобы узнать, для каких программ вышли новые версии.");
             return;
         }
 
@@ -479,7 +479,7 @@ public partial class MainWindow
                 Padding = new Thickness(8, 6, 8, 6),
                 Margin = new Thickness(-8, 0, -8, 0),
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = $"{u.Name}: {u.From} → {u.To}\nНажмите, чтобы выбрать или снять выбор"
+                ToolTip = $"{u.Name}: {u.From} → {u.To}\nНажми, чтобы выбрать или снять выбор"
             };
             rowBorder.MouseEnter += (_, _) => rowBorder.Background = B("CardHover");
             rowBorder.MouseLeave += (_, _) => rowBorder.Background = Brushes.Transparent;
@@ -558,7 +558,7 @@ public partial class MainWindow
         });
         root.Children.Add(new TextBlock
         {
-            Text = "Укажите время в минутах или часах (например: 45, 1:30 или 2 ч, до 24 часов).",
+            Text = "Укажи время в минутах или часах (например: 45, 1:30 или 2 ч, до 24 часов).",
             Foreground = B("Sub"),
             FontSize = 13,
             TextWrapping = TextWrapping.Wrap,
@@ -772,7 +772,7 @@ public partial class MainWindow
             {
                 Margin = new Thickness(0, 0, 0, idx == shown.Count - 1 ? 0 : 14),
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = $"{label} — {freeText} из {Sh.Size(d.TotalSize)}\nНажмите, чтобы открыть анализ тяжёлых папок"
+                ToolTip = $"{label}: {freeText} из {Sh.Size(d.TotalSize)}\nНажми, чтобы открыть анализ тяжёлых папок"
             };
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             var freeTb = new TextBlock

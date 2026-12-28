@@ -418,7 +418,7 @@
                             <StackPanel>
                                 <TextBlock Text="Настройка Windows" Style="{StaticResource H2}"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,4,0,8" TextWrapping="Wrap"
-                                           Text="По шагам: оптимизация, внешний вид и очистка, компоненты и программы, драйверы и обновления. Пока вы не нажмёте «Начать настройку», ничего не меняется."/>
+                                           Text="По шагам: оптимизация, внешний вид и очистка, компоненты и программы, драйверы и обновления. Пока не нажмёшь «Начать настройку», ничего не меняется."/>
                             </StackPanel>
                         </Border>
                         <Border x:Name="Wizard" Visibility="Collapsed">
@@ -445,7 +445,7 @@
                     <!-- ПРАВЫЙ ИНСПЕКТОР ВО ВСЮ ВЫСОТУ -->
                     <GridSplitter x:Name="HomeSplitter" Grid.Column="1" Style="{StaticResource PanelSplitter}" HorizontalAlignment="Center" VerticalAlignment="Stretch"
                                   Width="8" Margin="0" Panel.ZIndex="100" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="False"
-                                  ToolTip="Потяните, чтобы изменить ширину панели (двойной клик — сброс)"/>
+                                  ToolTip="Потяни, чтобы изменить ширину панели (двойной клик сбросит)"/>
                     <Border x:Name="HomeRightInspector" Grid.Column="2" Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" Padding="24,20,24,24">
                         <StackPanel>
                             <TextBlock Text="НАКОПИТЕЛИ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,12"/>
@@ -598,7 +598,7 @@
                                             <TextBlock Text="ИЗМЕНЕНИЯ" Style="{StaticResource RailSecTitle}" Margin="0" VerticalAlignment="Center"/>
                                         </DockPanel>
                                         <TextBlock x:Name="TweakCount" Style="{StaticResource SubText}" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap"
-                                                   Text="Галочка — состояние настройки. Отметьте нужное и примените."/>
+                                                   Text="Галочка показывает состояние настройки. Отметь нужное и примени."/>
                                         <TextBlock x:Name="TweakRebootNote" FontSize="12" Foreground="{StaticResource Warn}" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed">
                                             <Run Text="&#xE777;" FontFamily="{StaticResource Icons}" FontSize="11"/><Run Text="  Часть выбранных настроек потребует перезагрузки."/>
                                         </TextBlock>
@@ -883,7 +883,7 @@
                     <TextBlock Text="Умный аудит" Style="{StaticResource H1}"/>
                     <TextBlock Style="{StaticResource SubText}" MaxWidth="760" HorizontalAlignment="Left" Margin="0,6,0,0"
                                TextWrapping="Wrap"
-                               Text="Находит то, что обычная очистка не показывает: диски с нехваткой места, ожидание перезагрузки, старые установщики и дубли в «Загрузках», раздутые диски WSL2/Docker, кэши разработки, локальные нейросети, битую автозагрузку, сломанные службы, дубликаты PATH и остатки драйверов. Проверка ничего не меняет сама — действия выполняются только по вашей кнопке."/>
+                               Text="Находит то, что обычная очистка не показывает: диски с нехваткой места, ожидание перезагрузки, старые установщики и дубли в «Загрузках», раздутые диски WSL2/Docker, кэши разработки, локальные нейросети, битую автозагрузку, сломанные службы, дубликаты PATH и остатки драйверов. Проверка ничего не меняет сама, действия идут только по твоей кнопке."/>
                 </StackPanel>
                 <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" MinHeight="38" LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
@@ -983,7 +983,7 @@
                     </Border>
                     <TextBlock Text="Настройка после переустановки Windows" Style="{StaticResource H1}"/>
                     <TextBlock x:Name="FirstRunHeaderSub"
-                               Text="Пока вы не нажали «Начать настройку», в системе ничего не меняется."
+                               Text="Пока не нажал «Начать настройку», в системе ничего не меняется."
                                Style="{StaticResource SubText}" MaxWidth="640" HorizontalAlignment="Left" Margin="0,6,0,0"/>
                 </StackPanel>
                 <ScrollViewer x:Name="FirstRunMainScroll" local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
@@ -1044,7 +1044,7 @@
                                 <Border x:Name="MonCard" Style="{StaticResource GroupedSurface}" Padding="16,14" Margin="0,0,0,18">
                                     <StackPanel>
                                         <TextBlock Style="{StaticResource SubText}" FontSize="12" Margin="0,0,0,10" TextWrapping="Wrap"
-                                                   Text="Частота измеряется в герцах (Гц — обновлений экрана в секунду): выше частота — обычно плавнее картинка. Если экран погаснет, через 15 секунд прежние настройки вернутся."/>
+                                                   Text="Частота измеряется в герцах (Гц: обновлений экрана в секунду). Чем она выше, тем плавнее картинка. Если экран погаснет, через 15 секунд прежние настройки вернутся."/>
                                         <StackPanel x:Name="MonList"/>
                                     </StackPanel>
                                 </Border>
@@ -1213,279 +1213,6 @@
                 </ScrollViewer>
             </local:PageShell>
 
-            <!-- ПРОЦЕССЫ И СЛУЖБЫ (для опытных, MainWindow.TaskMgr.cs) -->
-            <local:PageShell x:Name="PageTaskMgr" Visibility="Collapsed" SideHidden="True">
-                <local:PageShell.Resources>
-                    <Style x:Key="TaskMgrListItemStyle" TargetType="ListViewItem">
-                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                        <Setter Property="VerticalContentAlignment" Value="Center"/>
-                        <Setter Property="Padding" Value="14,9"/>
-                        <Setter Property="Margin" Value="0"/>
-                        <Setter Property="Background" Value="Transparent"/>
-                        <Setter Property="Foreground" Value="{StaticResource Text}"/>
-                        <Setter Property="BorderBrush" Value="{StaticResource Line}"/>
-                        <Setter Property="BorderThickness" Value="0,0,0,1"/>
-                        <Setter Property="Cursor" Value="Hand"/>
-                        <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
-                        <Setter Property="Template">
-                            <Setter.Value>
-                                <ControlTemplate TargetType="ListViewItem">
-                                    <Border x:Name="Bd"
-                                            Background="{TemplateBinding Background}"
-                                            BorderBrush="{TemplateBinding BorderBrush}"
-                                            BorderThickness="{TemplateBinding BorderThickness}"
-                                            Padding="{TemplateBinding Padding}"
-                                            SnapsToDevicePixels="True">
-                                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
-                                    </Border>
-                                    <ControlTemplate.Triggers>
-                                        <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource CardHover}"/>
-                                        </Trigger>
-                                        <Trigger Property="IsSelected" Value="True">
-                                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentSoft}"/>
-                                        </Trigger>
-                                        <MultiTrigger>
-                                            <MultiTrigger.Conditions>
-                                                <Condition Property="IsSelected" Value="True"/>
-                                                <Condition Property="IsMouseOver" Value="True"/>
-                                            </MultiTrigger.Conditions>
-                                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentSoft}"/>
-                                        </MultiTrigger>
-                                    </ControlTemplate.Triggers>
-                                </ControlTemplate>
-                            </Setter.Value>
-                        </Setter>
-                    </Style>
-                </local:PageShell.Resources>
-
-                <StackPanel local:PageShell.Part="Header" Margin="0,0,0,10">
-                    <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1">
-                        <DockPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <RadioButton x:Name="TaskMgrTabServices" Style="{StaticResource SubTab}" GroupName="taskMgrTab" Content="Службы" IsChecked="True"
-                                             ToolTip="Службы Windows и сторонних программ с пояснениями, какие из них обычно можно отключить"/>
-                                <RadioButton x:Name="TaskMgrTabProcesses" Style="{StaticResource SubTab}" GroupName="taskMgrTab" Content="Процессы" Margin="0"
-                                             ToolTip="Запущенные процессы, нагрузка на CPU и память, приоритет и управление"/>
-                            </StackPanel>
-                        </DockPanel>
-                    </Border>
-                </StackPanel>
-
-                <StackPanel local:PageShell.Part="Toolbar" Margin="0,0,0,10">
-                    <!-- Панель инструментов вкладки «Службы» -->
-                    <StackPanel x:Name="TaskMgrSvcToolbar">
-                        <DockPanel Height="38">
-                            <Button x:Name="BtnTaskMgrSvcRefresh" DockPanel.Dock="Right" Content="Обновить" Style="{StaticResource Ghost}" FontSize="12" Padding="10,6" Margin="8,0,0,0" VerticalAlignment="Center"
-                                    ToolTip="Перечитать список служб Windows"/>
-                            <Button x:Name="BtnTaskMgrDisableJunk" DockPanel.Dock="Right" Content="Отключить обычно не нужные" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" Margin="8,0,0,0" VerticalAlignment="Center"
-                                    ToolTip="Отключить службы из категории «Обычно можно отключить» (телеметрия и редкие компоненты; без автообновлений браузеров и родительского контроля). Перед отключением появится список; прежний тип запуска сохранится в «Откате изменений»."/>
-                            <Border x:Name="TaskMgrSvcOriginBox" DockPanel.Dock="Right" Style="{StaticResource SegBox}" Margin="10,0,0,0">
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton x:Name="TaskMgrSvcOriginAll" Style="{StaticResource Seg}" GroupName="taskMgrSvcOrigin" Content="Все" IsChecked="True"/>
-                                    <RadioButton x:Name="TaskMgrSvcOriginWin" Style="{StaticResource Seg}" GroupName="taskMgrSvcOrigin" Content="Windows"/>
-                                    <RadioButton x:Name="TaskMgrSvcOriginThird" Style="{StaticResource Seg}" GroupName="taskMgrSvcOrigin" Content="Сторонние"/>
-                                </StackPanel>
-                            </Border>
-                            <Grid>
-                                <TextBox x:Name="TaskMgrSvcSearch" Style="{StaticResource SearchBox}"
-                                         ToolTip="Поиск по названию службы, издателю или пути к файлу"/>
-                                <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                                <TextBlock x:Name="TaskMgrSvcSearchHint" Text="Поиск службы" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13" VerticalAlignment="Center" Margin="40,0,10,0"/>
-                            </Grid>
-                        </DockPanel>
-                        <Border x:Name="TaskMgrSvcFilterBox" Style="{StaticResource SegBox}"
-                                Height="Auto" HorizontalAlignment="Left" Margin="0,8,0,0">
-                            <WrapPanel Orientation="Horizontal">
-                                <RadioButton x:Name="TaskMgrSvcFilterAll" Style="{StaticResource Seg}" GroupName="taskMgrSvcFilter" Content="Все" IsChecked="True"/>
-                                <RadioButton x:Name="TaskMgrSvcFilterJunk" Style="{StaticResource Seg}" GroupName="taskMgrSvcFilter" Content="Обычно можно отключить"/>
-                                <RadioButton x:Name="TaskMgrSvcFilterOptional" Style="{StaticResource Seg}" GroupName="taskMgrSvcFilter" Content="По ситуации"/>
-                                <RadioButton x:Name="TaskMgrSvcFilterRunning" Style="{StaticResource Seg}" GroupName="taskMgrSvcFilter" Content="Запущенные"/>
-                                <RadioButton x:Name="TaskMgrSvcFilterDisabled" Style="{StaticResource Seg}" GroupName="taskMgrSvcFilter" Content="Отключённые"/>
-                            </WrapPanel>
-                        </Border>
-                    </StackPanel>
-
-                    <!-- Панель инструментов вкладки «Процессы» -->
-                    <StackPanel x:Name="TaskMgrProcToolbar" Visibility="Collapsed">
-                        <DockPanel Height="38">
-                            <Button x:Name="BtnTaskMgrProcRefresh" DockPanel.Dock="Right" Content="Обновить" Style="{StaticResource Ghost}" FontSize="12" Padding="10,6" Margin="8,0,0,0" VerticalAlignment="Center"
-                                    ToolTip="Обновить список процессов сейчас"/>
-                            <Button x:Name="BtnTaskMgrProcPause" DockPanel.Dock="Right" Content="Пауза" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" Margin="8,0,0,0" VerticalAlignment="Center"
-                                    ToolTip="Приостановить или возобновить автообновление списка процессов"/>
-                            <Border DockPanel.Dock="Right" Style="{StaticResource SegBox}" Margin="8,0,0,0" ToolTip="Сортировка процессов">
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton x:Name="TaskMgrProcSortCpu" Style="{StaticResource Seg}" GroupName="taskMgrProcSort" Content="CPU" IsChecked="True"/>
-                                    <RadioButton x:Name="TaskMgrProcSortRam" Style="{StaticResource Seg}" GroupName="taskMgrProcSort" Content="ОЗУ"/>
-                                    <RadioButton x:Name="TaskMgrProcSortName" Style="{StaticResource Seg}" GroupName="taskMgrProcSort" Content="Имя"/>
-                                </StackPanel>
-                            </Border>
-                            <Border x:Name="TaskMgrProcOriginBox" DockPanel.Dock="Right" Style="{StaticResource SegBox}" Margin="10,0,0,0" ToolTip="Фильтр по типу процессов">
-                                <StackPanel Orientation="Horizontal">
-                                    <RadioButton x:Name="TaskMgrProcOriginAll" Style="{StaticResource Seg}" GroupName="taskMgrProcOrigin" Content="Все" IsChecked="True"/>
-                                    <RadioButton x:Name="TaskMgrProcOriginApps" Style="{StaticResource Seg}" GroupName="taskMgrProcOrigin" Content="Приложения"/>
-                                    <RadioButton x:Name="TaskMgrProcOriginThird" Style="{StaticResource Seg}" GroupName="taskMgrProcOrigin" Content="Сторонние"/>
-                                    <RadioButton x:Name="TaskMgrProcOriginWin" Style="{StaticResource Seg}" GroupName="taskMgrProcOrigin" Content="Windows"/>
-                                </StackPanel>
-                            </Border>
-                            <Grid>
-                                <TextBox x:Name="TaskMgrProcSearch" Style="{StaticResource SearchBox}"
-                                         ToolTip="Поиск по имени процесса, заголовку окна, PID или пути к файлу"/>
-                                <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="13" Foreground="{StaticResource Sub}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="14,1,0,0"/>
-                                <TextBlock x:Name="TaskMgrProcSearchHint" Text="Поиск процесса" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13" VerticalAlignment="Center" Margin="40,0,10,0"/>
-                            </Grid>
-                        </DockPanel>
-                    </StackPanel>
-                </StackPanel>
-
-                <ScrollViewer x:Name="TaskMgrWorkbenchScroll" local:PageShell.Part="Main"
-                              VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
-                              Margin="0,0,0,12">
-                    <Grid x:Name="TaskMgrWorkbenchGrid">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition x:Name="TaskMgrColLeft" Width="1.15*"/>
-                            <ColumnDefinition x:Name="TaskMgrColGap" Width="18"/>
-                            <ColumnDefinition x:Name="TaskMgrColRight" Width="0.85*" MinWidth="380"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition x:Name="TaskMgrRowTop" Height="*"/>
-                            <RowDefinition x:Name="TaskMgrRowGap" Height="0"/>
-                            <RowDefinition x:Name="TaskMgrRowBottom" Height="0"/>
-                        </Grid.RowDefinitions>
-                        <GridSplitter x:Name="TaskMgrSplitter" Grid.Row="0" Grid.Column="1" Style="{StaticResource PanelSplitter}"
-                                      HorizontalAlignment="Center" VerticalAlignment="Stretch" Width="12"
-                                      ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="False"
-                                      Panel.ZIndex="100" ToolTip="Потяните, чтобы изменить ширину панелей"/>
-
-                        <!-- Левая колонка: виртуализированный список служб / процессов -->
-                        <Grid Grid.Row="0" Grid.Column="0">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock x:Name="TaskMgrListSummary" Grid.Row="0" Style="{StaticResource SubText}" FontSize="12" Margin="2,0,0,8"/>
-                            <Border Grid.Row="1" Style="{StaticResource GroupedSurface}">
-                                <Grid>
-                                    <ListView x:Name="TaskMgrSvcList"
-                                              Background="Transparent" BorderBrush="Transparent" BorderThickness="0" Padding="0"
-                                              Foreground="{StaticResource Text}"
-                                              SelectionMode="Single"
-                                              HorizontalContentAlignment="Stretch"
-                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                              ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                              ScrollViewer.CanContentScroll="True"
-                                              VirtualizingPanel.IsVirtualizing="True"
-                                              VirtualizingPanel.VirtualizationMode="Recycling"
-                                              ItemContainerStyle="{StaticResource TaskMgrListItemStyle}"/>
-                                    <ListView x:Name="TaskMgrProcList" Visibility="Collapsed"
-                                              Background="Transparent" BorderBrush="Transparent" BorderThickness="0" Padding="0"
-                                              Foreground="{StaticResource Text}"
-                                              SelectionMode="Single"
-                                              HorizontalContentAlignment="Stretch"
-                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                              ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                              ScrollViewer.CanContentScroll="True"
-                                              VirtualizingPanel.IsVirtualizing="True"
-                                              VirtualizingPanel.VirtualizationMode="Recycling"
-                                              ItemContainerStyle="{StaticResource TaskMgrListItemStyle}"/>
-                                    <TextBlock x:Name="TaskMgrEmptyNote" Visibility="Collapsed" Style="{StaticResource SubText}" Margin="16" TextWrapping="Wrap"/>
-                                </Grid>
-                            </Border>
-                        </Grid>
-
-                        <!-- Правая колонка: инспектор выбранной службы или процесса -->
-                        <Border x:Name="TaskMgrInspectorCard" Grid.Row="0" Grid.Column="2"
-                                Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                CornerRadius="8" SnapsToDevicePixels="True">
-                            <ScrollViewer x:Name="TaskMgrInspectorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                          Padding="16,16,12,18">
-                                <StackPanel Margin="0,0,4,0">
-                                    <TextBlock x:Name="TaskMgrInspectorEmpty" Style="{StaticResource SubText}" TextWrapping="Wrap"
-                                               Text="Выберите службу или процесс в списке слева, чтобы увидеть подробности и доступные действия."/>
-
-                                    <!-- Инспектор службы -->
-                                    <StackPanel x:Name="TaskMgrSvcInspector" Visibility="Collapsed">
-                                        <TextBlock x:Name="TaskMgrSvcTitle" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextWrapping="Wrap"/>
-                                        <TextBlock x:Name="TaskMgrSvcName" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
-                                        <WrapPanel x:Name="TaskMgrSvcBadges" Margin="0,8,0,0"/>
-                                        <TextBlock x:Name="TaskMgrSvcState" FontSize="12.5" Foreground="{StaticResource Text}" Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock x:Name="TaskMgrSvcDesc" Style="{StaticResource SubText}" Margin="0,8,0,0" TextWrapping="Wrap"/>
-
-                                        <Border x:Name="TaskMgrSvcImpactBox" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,10,0,0">
-                                            <StackPanel>
-                                                <TextBlock Text="ЧТО ПЕРЕСТАНЕТ РАБОТАТЬ" Style="{StaticResource RailSecTitle}" FontSize="10.5"/>
-                                                <TextBlock x:Name="TaskMgrSvcImpact" Style="{StaticResource SubText}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                                            </StackPanel>
-                                        </Border>
-
-                                        <Border Style="{StaticResource RailDivider}" Margin="0,12,0,12"/>
-
-                                        <TextBlock x:Name="TaskMgrSvcPublisher" Style="{StaticResource SubText}" FontSize="12" TextWrapping="Wrap"/>
-                                        <TextBlock x:Name="TaskMgrSvcPath" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                        <Button x:Name="BtnTaskMgrSvcOpenDir" Content="Открыть папку" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,6,0,0"/>
-
-                                        <Border Style="{StaticResource RailDivider}" Margin="0,12,0,12"/>
-
-                                        <TextBlock Text="ТИП ЗАПУСКА" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
-                                        <UniformGrid Columns="3" Margin="0,0,-6,0">
-                                            <Button x:Name="BtnTaskMgrSvcAuto" Content="Авто" Style="{StaticResource Secondary}" FontSize="12" Padding="8,6" Margin="0,0,6,0"/>
-                                            <Button x:Name="BtnTaskMgrSvcManual" Content="Вручную" Style="{StaticResource Secondary}" FontSize="12" Padding="8,6" Margin="0,0,6,0"/>
-                                            <Button x:Name="BtnTaskMgrSvcDisable" Content="Отключена" Style="{StaticResource Secondary}" FontSize="12" Padding="8,6" Margin="0,0,6,0"/>
-                                        </UniformGrid>
-
-                                        <TextBlock Text="УПРАВЛЕНИЕ" Style="{StaticResource RailSecTitle}" Margin="0,12,0,6"/>
-                                        <UniformGrid Columns="3" Margin="0,0,-6,0">
-                                            <Button x:Name="BtnTaskMgrSvcStart" Content="Запустить" Style="{StaticResource Secondary}" FontSize="12" Padding="8,6" Margin="0,0,6,0"/>
-                                            <Button x:Name="BtnTaskMgrSvcStop" Content="Остановить" Style="{StaticResource Secondary}" FontSize="12" Padding="8,6" Margin="0,0,6,0"/>
-                                            <Button x:Name="BtnTaskMgrSvcRestart" Content="Перезапуск" Style="{StaticResource Secondary}" FontSize="12" Padding="8,6" Margin="0,0,6,0"/>
-                                        </UniformGrid>
-
-                                        <TextBlock x:Name="TaskMgrSvcLockNote" Style="{StaticResource SubText}" Foreground="{StaticResource Warn}" FontSize="12" Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                                        <Button x:Name="BtnTaskMgrRollback" Content="Открыть «Откат изменений» →" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
-                                    </StackPanel>
-
-                                    <!-- Инспектор процесса -->
-                                    <StackPanel x:Name="TaskMgrProcInspector" Visibility="Collapsed">
-                                        <TextBlock x:Name="TaskMgrProcTitle" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextWrapping="Wrap"/>
-                                        <TextBlock x:Name="TaskMgrProcMeta" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
-                                        <WrapPanel x:Name="TaskMgrProcBadges" Margin="0,8,0,0"/>
-                                        <TextBlock x:Name="TaskMgrProcStats" FontSize="12.5" Foreground="{StaticResource Text}" Margin="0,8,0,0" TextWrapping="Wrap"/>
-
-                                        <Border Style="{StaticResource RailDivider}" Margin="0,12,0,12"/>
-
-                                        <TextBlock x:Name="TaskMgrProcPublisher" Style="{StaticResource SubText}" FontSize="12" TextWrapping="Wrap"/>
-                                        <TextBlock x:Name="TaskMgrProcPath" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                                        <Button x:Name="BtnTaskMgrProcOpenDir" Content="Открыть папку" Style="{StaticResource Link}" HorizontalAlignment="Left" Margin="0,6,0,0"/>
-
-                                        <Border Style="{StaticResource RailDivider}" Margin="0,12,0,12"/>
-
-                                        <TextBlock Text="ДЕЙСТВИЯ" Style="{StaticResource RailSecTitle}" Margin="0,0,0,6"/>
-                                        <WrapPanel Margin="0,0,-6,-6">
-                                            <Button x:Name="BtnTaskMgrProcKill" Content="Завершить" Style="{StaticResource Danger}" FontSize="12" Padding="10,6" Margin="0,0,6,6"/>
-                                            <Button x:Name="BtnTaskMgrProcKillTree" Content="Завершить дерево" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" Margin="0,0,6,6"/>
-                                            <Button x:Name="BtnTaskMgrProcSuspend" Content="Приостановить" Style="{StaticResource Outline}" FontSize="12" Padding="10,6" Margin="0,0,6,6"/>
-                                        </WrapPanel>
-
-                                        <TextBlock Text="ПРИОРИТЕТ" Style="{StaticResource RailSecTitle}" Margin="0,12,0,6"/>
-                                        <WrapPanel Margin="0,0,-6,-6">
-                                            <Button x:Name="BtnTaskMgrPrioHigh" Content="Высокий" Style="{StaticResource Secondary}" FontSize="12" Padding="9,5" Margin="0,0,6,6"/>
-                                            <Button x:Name="BtnTaskMgrPrioAbove" Content="Выше обычного" Style="{StaticResource Secondary}" FontSize="12" Padding="9,5" Margin="0,0,6,6"/>
-                                            <Button x:Name="BtnTaskMgrPrioNormal" Content="Обычный" Style="{StaticResource Secondary}" FontSize="12" Padding="9,5" Margin="0,0,6,6"/>
-                                            <Button x:Name="BtnTaskMgrPrioBelow" Content="Ниже обычного" Style="{StaticResource Secondary}" FontSize="12" Padding="9,5" Margin="0,0,6,6"/>
-                                            <Button x:Name="BtnTaskMgrPrioIdle" Content="Низкий" Style="{StaticResource Secondary}" FontSize="12" Padding="9,5" Margin="0,0,6,6"/>
-                                        </WrapPanel>
-
-                                        <TextBlock x:Name="TaskMgrProcLockNote" Style="{StaticResource SubText}" Foreground="{StaticResource Warn}" FontSize="12" Margin="0,10,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                                    </StackPanel>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </Border>
-                    </Grid>
-                </ScrollViewer>
-            </local:PageShell>
-
-            <!-- БЫСТРЫЙ ДОСТУП -->
             <!-- ПОИСК ПО ВСЕЙ ПРОГРАММЕ (MainWindow.SearchPage.cs) -->
             <local:PageShell x:Name="PageSearch" Visibility="Collapsed" SideHidden="True">
                 <StackPanel local:PageShell.Part="Header" Margin="0,0,0,16">
@@ -2316,7 +2043,7 @@
                         </Border>
                         <StackPanel x:Name="WinHead" Visibility="Collapsed">
                             <TextBlock Style="{StaticResource SubText}" FontSize="13" HorizontalAlignment="Left" TextWrapping="Wrap"
-                                       Text="Обновления Windows и драйверов, проверка активации — ставятся в фоне."/>
+                                       Text="Обновления Windows и драйверов, проверка активации: ставятся в фоне."/>
                         </StackPanel>
                     </Grid>
                 </DockPanel>
@@ -2422,7 +2149,7 @@
                                         <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE9E9;"/></Border>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Style="{StaticResource RowTitle}" Text="Расширенный режим"/>
-                                            <TextBlock Style="{StaticResource RowSub}" Text="Открывает ручные настройки Windows, управление контекстным меню, а для опытных — службы, процессы и расширенное управление драйверами."/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Открывает ручные настройки Windows, управление контекстным меню и расширенное управление драйверами."/>
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>
@@ -2518,7 +2245,7 @@
                                         <Border DockPanel.Dock="Left" Style="{StaticResource IconTile}"><TextBlock Style="{StaticResource IconGlyph}" Text="&#xE895;"/></Border>
                                         <StackPanel VerticalAlignment="Center">
                                             <TextBlock Style="{StaticResource RowTitle}" Text="Проверять обновления Merno автоматически"/>
-                                            <TextBlock Style="{StaticResource RowSub}" Text="Скажет, когда выйдет новая версия. Без вашего согласия ничего не ставится."/>
+                                            <TextBlock Style="{StaticResource RowSub}" Text="Скажет, когда выйдет новая версия. Без твоего согласия ничего не ставится."/>
                                         </StackPanel>
                                     </DockPanel>
                                 </Border>

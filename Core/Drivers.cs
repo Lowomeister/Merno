@@ -782,7 +782,7 @@ public static class Drivers
 
         string? root = Path.GetPathRoot(full)?.TrimEnd('\\');
         if (string.IsNullOrEmpty(root) || string.Equals(full, root, StringComparison.OrdinalIgnoreCase))
-            return (false, null, "Выберите отдельную папку, а не корень диска.");
+            return (false, null, "Выбери отдельную папку, а не корень диска.");
 
         foreach (var sys in new[]
         {
@@ -801,7 +801,7 @@ public static class Drivers
 
         var checkReparse = noReparseCheck ?? SafeFs.HasNoReparsePoints;
         if (!checkReparse(full))
-            return (false, null, "Путь содержит ссылку (symlink или junction). Выберите обычную папку.");
+            return (false, null, "Путь содержит ссылку (symlink или junction). Выбери обычную папку.");
         if (noReparseCheck == null && Directory.Exists(full) && !SafeFs.IsLocalNoLinks(full))
             return (false, null, "Папка недоступна или содержит символьную ссылку.");
 
@@ -978,8 +978,8 @@ public static class Drivers
         string details = (o ?? "").Trim();
         Log.Warn($"Драйвер «{d.Device}» ({inf}) удалить не получилось (код {code}): {details}");
         if (details.Contains("One or more devices are presently installed", StringComparison.OrdinalIgnoreCase))
-            return "Этот пакет драйвера всё ещё используется устройством, поэтому Windows не дала его удалить. Попробуйте повторить в безопасном режиме («Инструменты»). Подробности записаны в журнал.";
-        return "Windows не разрешила удалить этот пакет драйвера. Попробуйте повторить в безопасном режиме («Инструменты»). Подробности записаны в журнал.";
+            return "Этот пакет драйвера всё ещё используется устройством, поэтому Windows не дала его удалить. Попробуй повторить в безопасном режиме («Инструменты»). Подробности записаны в журнал.";
+        return "Windows не разрешила удалить этот пакет драйвера. Попробуй повторить в безопасном режиме («Инструменты»). Подробности записаны в журнал.";
     }
 
     /// <summary>Поиск обновлений драйверов в Центре обновления Windows (может занять 1–3 минуты).</summary>
@@ -994,7 +994,7 @@ public static class Drivers
       Size = [math]::Round($_.MaxDownloadSize / 1MB, 1) } }) | ConvertTo-Json -Compress
 } catch { 'ERR:' + $_.Exception.Message }", 300_000);
         if (o.StartsWith("ERR:")) return (new(), o[4..].Trim());
-        if (code != 0 || (o.Length > 0 && o[0] != '[' && o[0] != '{')) return (new(), o == Sh.TimedOut ? "Windows долго не отвечает. Попробуйте позже." : (o.Length > 0 ? o : "Не удалось найти обновления драйверов. Попробуйте позже."));
+        if (code != 0 || (o.Length > 0 && o[0] != '[' && o[0] != '{')) return (new(), o == Sh.TimedOut ? "Windows долго не отвечает. Попробуй позже." : (o.Length > 0 ? o : "Не удалось найти обновления драйверов. Попробуй позже."));
         var list = Json(o).Select(e => new DriverUpdate
         {
             Id = Str(e, "Id"), Raw = Str(e, "Title"), Title = NiceUpdateTitle(Str(e, "Title"), Str(e, "Class")), Class = Str(e, "Class"), Date = Str(e, "Date"),
@@ -1009,7 +1009,7 @@ public static class Drivers
         var raw = output ?? "";
         var line = raw.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("RES:") || l.StartsWith("ERR:")) ?? "";
         if (line.Length == 0)
-            line = "ERR:" + (raw == Sh.TimedOut ? "Windows долго не отвечает. Попробуйте позже" : (psCode != 0 && !string.IsNullOrWhiteSpace(raw) ? raw : "Не удалось установить драйверы. Попробуйте позже"));
+            line = "ERR:" + (raw == Sh.TimedOut ? "Windows долго не отвечает. Попробуй позже" : (psCode != 0 && !string.IsNullOrWhiteSpace(raw) ? raw : "Не удалось установить драйверы. Попробуй позже"));
         if (line.StartsWith("ERR:"))
         {
             var err = line[4..].Trim();
@@ -1038,8 +1038,8 @@ public static class Drivers
         {
             Log.Warn($"Драйверы: установлено 0 из {total} (ResultCode={overallRc}, itemCodes={badCodes})");
             if (badCodes.Contains("0x80246007", StringComparison.OrdinalIgnoreCase))
-                return (0, reboot, "Windows не смогла скачать пакет драйвера (код 0x80246007). Попробуйте установить его через Центр обновления Windows.");
-            return (0, reboot, "Не удалось установить драйверы. Проверьте подключение к интернету и попробуйте позже.");
+                return (0, reboot, "Windows не смогла скачать пакет драйвера (код 0x80246007). Попробуй установить его через Центр обновления Windows.");
+            return (0, reboot, "Не удалось установить драйверы. Проверь подключение к интернету и попробуй позже.");
         }
 
         if (n < total || overallRc != 2 || !string.IsNullOrEmpty(badCodes))
@@ -1064,7 +1064,7 @@ public static class Drivers
                              .ToList();
         if (validIds.Count == 0) return (0, false, "Не выбрано ни одного драйвера для установки.");
         using var operation = SystemOperation.TryEnter();
-        if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повторите позже.");
+        if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повтори позже.");
         var idList = string.Join(",", validIds.Select(i => "'" + i + "'"));
         Log.Write("Устанавливаю драйверы…");
         var (psCode, o) = Sh.PS($@"try {{
@@ -1137,8 +1137,8 @@ public static class Drivers
         public HashSet<string> NvGood = new(StringComparer.OrdinalIgnoreCase) { NvNew, NvLegacyLast, "581.80", "581.94", "591.86", "596.36", "610.88" };
         public List<BadDriver> NvBad = new()
         {
-            new("621.01", @"RTX\s*50\d\d", "По сведениям каталога Merno, на видеокартах RTX 50 с этой версией встречались чёрный экран и зависания видео. Попробуйте другую версию из списка ниже."),
-            new("595.59", null, "По сведениям каталога Merno, эта версия могла быть отозвана из-за ошибок. Попробуйте другую версию из списка ниже."),
+            new("621.01", @"RTX\s*50\d\d", "По сведениям каталога Merno, на видеокартах RTX 50 с этой версией встречались чёрный экран и зависания видео. Попробуй другую версию из списка ниже."),
+            new("595.59", null, "По сведениям каталога Merno, эта версия могла быть отозвана из-за ошибок. Попробуй другую версию из списка ниже."),
         };
         public List<GamingPick> NvGaming = new();
         public HashSet<string> AmdGood = new(StringComparer.OrdinalIgnoreCase) { "26.12.1", "26.11.2", "26.9.2", "26.6.1", "26.3.1", "25.12.1" };
@@ -1533,7 +1533,7 @@ public static class Drivers
         }
         else if (M(@"GTX\s*(9[5-8]0|10[5-8]0)|GT\s*10[13]0|TITAN\s*X|TITAN\s*V\b|GTX\s*745|GTX\s*750"))
         {
-            res.Add(new GameDriver(cat.LegacyLast, "Версия для вашей видеокарты (подборка Merno)",
+            res.Add(new GameDriver(cat.LegacyLast, "Версия для твоей видеокарты (подборка Merno)",
                 "Последняя поддерживаемая ветка из каталога Merno для GTX 900 и GTX 10 (актуальность поддержки уточняйте на сайте NVIDIA).", NvUrl(cat.LegacyLast, laptop)));
             isModern = true;
         }

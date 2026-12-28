@@ -20,7 +20,6 @@ public sealed class AppSettingsSnapshot
     public int CloseAction { get; set; }
     public bool AutoUpdateCheck { get; set; } = true;
     public bool Advanced { get; set; }
-    public int RamCleanMask { get; set; }
     public int SortStartup { get; set; }
     public int SortUninstall { get; set; }
     public int SortClean { get; set; }

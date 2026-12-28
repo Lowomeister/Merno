@@ -626,7 +626,7 @@ public static class Apps
             Log.Warn("Spotify через LoaderSpot: " + sp.Message + ". Пробую winget.");
         }
         string? winget = a.winget;
-        if (string.IsNullOrEmpty(winget)) return (false, "Эту программу нужно скачать вручную — нажмите «Сайт».");
+        if (string.IsNullOrEmpty(winget)) return (false, "Эту программу нужно скачать вручную, нажми «Сайт».");
         Log.Write($"Устанавливаю {a.name}…");
         // WebView2 «уже установлен», а файлов нет: в реестре осталась старая запись. Убираем её (с копией), иначе установщик ничего не поставит.
         if (winget.Contains("Microsoft.EdgeWebView2Runtime", StringComparison.OrdinalIgnoreCase)) WebView2.RepairStaleRegistration();
@@ -647,7 +647,7 @@ public static class Apps
                 if (code == HashMismatch)
                 {
                     Log.Warn($"{a.name}: каталог winget ещё не знает новую версию с сайта (код {code})");
-                    return (false, $"Новая версия «{a.name}» уже вышла на сайте, а каталог установщика (winget) ещё не обновился. Попробуйте через несколько часов или скачайте вручную, нажав «Сайт».");
+                    return (false, $"Новая версия «{a.name}» уже вышла на сайте, а каталог установщика (winget) ещё не обновился. Попробуй через несколько часов или скачай вручную, нажав «Сайт».");
                 }
             }
             // 0 — установлено; 0x8A15002B — обновлений нет; 0x8A150061 — уже установлено (Merno не узнал её по названию);
@@ -655,7 +655,7 @@ public static class Apps
             if (code == 0 || code == -1978335189 || code == -1978335135) continue;
             if (code == -1978334967) { Log.Ok($"{a.name}: установлено, заработает после перезагрузки"); continue; }
             Log.Warn($"{a.name}: установить не получилось (код {code})");
-            return (false, $"Не удалось установить «{a.name}». Попробуйте скачать вручную, нажав «Сайт».");
+            return (false, $"Не удалось установить «{a.name}». Попробуй скачать вручную, нажав «Сайт».");
         }
         InvalidateAppxCache();
         Log.Ok($"Установлено: {a.name}.");
@@ -1386,7 +1386,7 @@ public static class Apps
         int mod10 = mod100 % 10;
         string unit = mod10 == 1 && mod100 != 11 ? "компонента" : "компонентов";
         if (!wingetOk)
-            return new RuntimeSummary(need, false, $"Не хватает {need} {unit}. Автоматическая установка сейчас недоступна (нужен установщик программ winget). Включите его выше или скачайте вручную с сайта.", "Установка недоступна", false);
+            return new RuntimeSummary(need, false, $"Не хватает {need} {unit}. Автоматическая установка сейчас недоступна (нужен установщик программ winget). Включи его выше или скачай вручную с сайта.", "Установка недоступна", false);
 
         return new RuntimeSummary(need, true, $"Не хватает {need} {unit}. Установка может занять несколько минут.", "Установить рекомендованные", true);
     }
@@ -1466,7 +1466,7 @@ public static class Apps
         {
             var names = a.match[5..].Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                                      .Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^[A-Za-z0-9.\-]+$")).ToList();
-            if (names.Count == 0) return (false, "Удалите это в «Параметры» → «Приложения».");
+            if (names.Count == 0) return (false, "Удали это в «Параметры» → «Приложения».");
             var list = string.Join(",", names.Select(n => "'" + n + "'"));
             var (code, o) = Sh.PS($"$ok=$true; foreach ($n in @({list})) {{ try {{ Get-AppxPackage -Name $n -ErrorAction Stop | ForEach-Object {{ Remove-AppxPackage -Package $_.PackageFullName -ErrorAction Stop }} }} catch {{ $ok=$false }} }}; if ($ok) {{ 'OK' }} else {{ 'ERR' }}", 300_000);
             InvalidateAppxCache();
@@ -1476,7 +1476,7 @@ public static class Apps
                 Log.Ok($"Удалено: {a.name}.");
                 return (true, null);
             }
-            return (false, $"Не удалось удалить «{a.name}». Попробуйте удалить через «Параметры» → «Приложения».");
+            return (false, $"Не удалось удалить «{a.name}». Попробуй удалить через «Параметры» → «Приложения».");
         }
         if (!string.IsNullOrEmpty(a.winget) && WingetAvailable())
         {
@@ -1504,7 +1504,7 @@ public static class Apps
         if (string.IsNullOrEmpty(a.match) || a.match.Contains(':'))
         {
             if (CatalogPresent(a) == false) return ConfirmCatalogRemoved(a);
-            return (false, "Удалите это в «Параметры» → «Приложения».");
+            return (false, "Удали это в «Параметры» → «Приложения».");
         }
         var matches = new List<InstalledApp>();
         foreach (var hive in new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser })
@@ -1538,7 +1538,7 @@ public static class Apps
         if (matches.Count == 0)
         {
             if (CatalogPresent(a) == false) return ConfirmCatalogRemoved(a);
-            return (false, $"Не удалось найти команду удаления для «{a.name}». Удалите программу через «Параметры» → «Приложения».");
+            return (false, $"Не удалось найти команду удаления для «{a.name}». Удали программу через «Параметры» → «Приложения».");
         }
         var removeErrors = new List<string>();
         foreach (var item in matches)
@@ -1548,7 +1548,7 @@ public static class Apps
         }
         if (CatalogPresent(a) == false) return ConfirmCatalogRemoved(a);
         if (removeErrors.Count > 0) return (false, removeErrors[0]);
-        return (false, $"Не удалось удалить «{a.name}»: программа всё ещё отображается в списке установленных. Попробуйте через «Параметры» → «Приложения».");
+        return (false, $"Не удалось удалить «{a.name}»: программа всё ещё отображается в списке установленных. Попробуй через «Параметры» → «Приложения».");
     }
 
     // ---------- поиск по каталогу winget ----------

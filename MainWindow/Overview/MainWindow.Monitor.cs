@@ -70,7 +70,7 @@ public partial class MainWindow
         MonList.Children.Clear();
         if (list.Count == 0)
         {
-            var emptyRow = DrvRow("Не удалось узнать частоту монитора", "Откройте настройки экрана Windows.", OpenDisplaySettingsButton());
+            var emptyRow = DrvRow("Не удалось узнать частоту монитора", "Открой настройки экрана Windows.", OpenDisplaySettingsButton());
             emptyRow.Padding = new Thickness(0, 10, 0, 10);
             emptyRow.BorderThickness = new Thickness(0);
             MonList.Children.Add(emptyRow);
@@ -102,7 +102,7 @@ public partial class MainWindow
         MonList.Children.Add(new TextBlock
         {
             Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 8, 0, 0), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left, TextWrapping = TextWrapping.Wrap,
-            Text = Typo.Nbsp("Нет нужной частоты? Для высокой частоты обычно нужен DisplayPort или достаточно новый HDMI; точные требования зависят от разрешения и модели монитора. Проверьте кабель, переходник и настройки самого монитора.")
+            Text = Typo.Nbsp("Нет нужной частоты? Для высокой частоты обычно нужен DisplayPort или достаточно новый HDMI; точные требования зависят от разрешения и модели монитора. Проверь кабель, переходник и настройки самого монитора.")
         });
         var more = OpenDisplaySettingsButton();
         more.HorizontalAlignment = HorizontalAlignment.Left; more.Margin = new Thickness(0, 12, 0, 0);
@@ -143,7 +143,7 @@ public partial class MainWindow
             await Task.Run(() => revertErr = Display.SetRate(dev, old, persist: false));
             if (revertErr != null)
             {
-                Warn($"Не удалось автоматически вернуть {old}\u00A0Гц: {revertErr}\n\nОткройте «Параметры экрана» Windows, чтобы восстановить частоту вручную.");
+                Warn($"Не удалось автоматически вернуть {old}\u00A0Гц: {revertErr}\n\nОткрой «Параметры экрана» Windows, чтобы восстановить частоту вручную.");
                 SetStatus($"Не удалось вернуть {old}\u00A0Гц");
             }
             else SetStatus($"Возвращено {old}\u00A0Гц");

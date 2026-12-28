@@ -129,7 +129,7 @@ public partial class MainWindow
     private async Task<bool> QueueRun<T>(string title, string busyText, IList<T> items, Func<T, string> name, Func<T, (bool Ok, string? Note)> work,
                                          List<string>? failed = null, List<string>? incomplete = null)
     {
-        if (_busy) { SetStatus("Дождитесь завершения текущего действия"); return false; }
+        if (_busy) { SetStatus("Дождись завершения текущего действия"); return false; }
         QueueStart(title, items.Select(name));
         var states = new QState[items.Count];
         bool ran = await Busy(busyText, () =>
@@ -316,7 +316,7 @@ public partial class MainWindow
         bool canList = (_progressShowsQueue && !CardShown) || _requestQueue.Count > 0;
         InstToggle.Visibility = canList ? Visibility.Visible : Visibility.Collapsed;
         InstBar.Cursor = canList ? System.Windows.Input.Cursors.Hand : null;
-        InstBar.ToolTip = canList ? "Нажмите, чтобы открыть список" : null;
+        InstBar.ToolTip = canList ? "Нажми, чтобы открыть список" : null;
 
         bool live = queueActive || activityActive;
         if (live)

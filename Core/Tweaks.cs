@@ -642,7 +642,7 @@ foreach ($a in @({list})) {{
                 if (File.Exists(System.IO.Path.Combine(System.IO.Path.GetPathRoot(Environment.SystemDirectory)!, "hiberfil.sys")))
                     Backup.MarkHibernate();
                 var (code, _) = Sh.Run(Sh.Sys32("powercfg.exe"), "/hibernate off");
-                if (code != 0) throw new IOException("Windows не выключила гибернацию. Проверьте журнал и попробуйте ещё раз.");
+                if (code != 0) throw new IOException("Windows не выключила гибернацию. Проверь журнал и попробуй ещё раз.");
             } },
         new Tweak { Id="mmcss", Cat="Производительность", Risk=1,
             Name="Приоритет для игр и мультимедиа",
@@ -684,7 +684,7 @@ foreach ($a in @({list})) {{
                     vbsStatus = Wmi.Int(row, "VirtualizationBasedSecurityStatus");
                 }, @"root\Microsoft\Windows\DeviceGuard");
                 if (VbsLocked())
-                    throw new IOException("«Целостность памяти» закреплена в UEFI: Windows не даст её выключить отсюда. Выключите её в BIOS/UEFI или в «Безопасность Windows» → «Безопасность устройства».");
+                    throw new IOException("«Целостность памяти» закреплена в UEFI: Windows не даст её выключить отсюда. Выключи её в BIOS/UEFI или в «Безопасность Windows» → «Безопасность устройства».");
                 if (vbsStatus == 2) Log.Write("    после перезагрузки «Целостность памяти» выключится");
             } },
 
@@ -740,7 +740,7 @@ foreach ($a in @({list})) {{
             Reg = { Str(CU, @"Control Panel\Mouse", "MouseSpeed", "0"), Str(CU, @"Control Panel\Mouse", "MouseThreshold1", "0"), Str(CU, @"Control Panel\Mouse", "MouseThreshold2", "0") } },
         new Tweak { Id="mouse_speed_default", Cat="Ввод",
             Name="Средняя скорость курсора",
-            Desc="Задаёт стандартную среднюю скорость указателя (значение 10 из 20 — 6-е деление, 1:1 без программного масштабирования). Эффект проявится после повторного входа в Windows.",
+            Desc="Задаёт стандартную среднюю скорость указателя (значение 10 из 20, 6-е деление, 1:1 без программного масштабирования). Эффект проявится после повторного входа в Windows.",
             Hint="Заработает после повторного входа в Windows.",
             Reg = { Str(CU, @"Control Panel\Mouse", "MouseSensitivity", "10") } },
         new Tweak { Id="mouse_no_snap", Cat="Ввод",
@@ -752,7 +752,7 @@ foreach ($a in @({list})) {{
         // ================= КОНФИДЕНЦИАЛЬНОСТЬ =================
         new Tweak { Id="telemetry", Cat="Конфиденциальность", Rec=true, Game=true, Min=true,
             Name="Минимальная отправка данных в Microsoft",
-            Desc="Задаёт минимальный объём диагностических данных, доступный в вашей редакции Windows, и отключает связанные службы и задачи.",
+            Desc="Задаёт минимальный объём диагностических данных, доступный в твоей редакции Windows, и отключает связанные службы и задачи.",
             Hint="Обязательные и служебные диагностические сведения всё равно могут отправляться. Доступный минимум зависит от редакции Windows.",
             Cond = s => s.HasManagedPolicies && s.Build >= 10240,
             Reg = { D(LM, @"SOFTWARE\Policies\Microsoft\Windows\DataCollection", "AllowTelemetry", 0)
@@ -797,7 +797,7 @@ foreach ($a in @({list})) {{
                     D(LM, @"SOFTWARE\Policies\Microsoft\Windows\System", "UploadUserActivities", 0) } },
         new Tweak { Id="copilot", Cat="Конфиденциальность", Rec=true,
             Name="Отключить встроенный Copilot и снимки Recall",
-            Desc="Выключает встроенную панель Copilot и снимки экрана Recall, если они есть в вашей Windows.",
+            Desc="Выключает встроенную панель Copilot и снимки экрана Recall, если они есть в твоей Windows.",
             Hint="Отдельное приложение Copilot это не отключает. Recall бывает только в свежих версиях Windows 11.",
             Cond = s => s.SupportsLegacyCopilotPolicy || s.SupportsRecallPolicy,
             Reg = { D(CU, @"Software\Policies\Microsoft\Windows\WindowsCopilot", "TurnOffWindowsCopilot", 1)
@@ -925,7 +925,7 @@ foreach ($a in @({list})) {{
         new Tweak { Id="svc_misc", Cat="Службы", Rec=true, Game=true,
             Name="Перевести часть системных служб в запуск вручную",
             Desc="Переводит на запуск вручную службы карт, факса, геолокации, отчётов об ошибках, общего доступа к медиатеке, телефонии и родительского контроля; демо-режим магазина отключается.",
-            Hint="Если вы пользуетесь картами, геолокацией, факсом, телефонией, общим доступом к медиатеке или родительским контролем, эти функции могут запускаться с задержкой или потребовать ручного включения.",
+            Hint="Если вы пользуешься картами, геолокацией, факсом, телефонией, общим доступом к медиатеке или родительским контролем, эти функции могут запускаться с задержкой или потребовать ручного включения.",
             Svc = { ("MapsBroker", 3), ("RetailDemo", 4), ("Fax", 3), ("WerSvc", 3), ("lfsvc", 3), ("WMPNetworkSvc", 3), ("PhoneSvc", 3), ("WpcMonSvc", 3) } },
         new Tweak { Id="remote_reg", Cat="Службы", Rec=true, Game=true, Min=true,
             Name="Отключить удалённый доступ к реестру",
@@ -973,8 +973,8 @@ foreach ($a in @({list})) {{
         new Tweak { Id="defender_off", Cat="Защита Windows", Risk=2, Reboot=true,
             Name="Отключить Защитник Windows (Microsoft Defender)",
             Desc="Выключает встроенную защиту от вирусов в реальном времени.",
-            Confirm="Компьютер останется без встроенной защиты от вирусов: Защитник Windows перестанет проверять файлы, загрузки и программы. Включайте, только если у вас установлен другой антивирус.",
-            Hint="Компьютер останется без встроенной защиты от вирусов. Если Windows не даст выключить, Merno откроет нужное окно. Выключите в нём «Защиту от подделки» и попробуйте ещё раз.",
+            Confirm="Компьютер останется без встроенной защиты от вирусов: Защитник Windows перестанет проверять файлы, загрузки и программы. Включайте, только если у тебя установлен другой антивирус.",
+            Hint="Компьютер останется без встроенной защиты от вирусов. Если Windows не даст выключить, Merno откроет нужное окно. Выключи в нём «Защиту от подделки» и попробуй ещё раз.",
             Test = c => c.DefenderDisabled,
             Do = c => {
                 var def = Ctx.QueryDefenderStatus();
@@ -986,7 +986,7 @@ foreach ($a in @({list})) {{
                 {
                     c.DefenderDisabled = false;
                     Sh.Open("windowsdefender://threatsettings");
-                    throw new IOException("Включена «Защита от подделки», поэтому Windows не даёт выключить Защитник. Выключите её в открывшемся окне и нажмите ещё раз. Пока ничего не изменено.");
+                    throw new IOException("Включена «Защита от подделки», поэтому Windows не даёт выключить Защитник. Выключи её в открывшемся окне и нажми ещё раз. Пока ничего не изменено.");
                 }
                 Backup.RecordDefender();
                 // политики пишем и когда уже выключен — чтобы Защитник не включился сам
@@ -1007,9 +1007,9 @@ foreach ($a in @({list})) {{
             } },
         new Tweak { Id="uac_quiet", Cat="Защита Windows", Risk=2,
             Name="Отключить запрос прав администратора (UAC)",
-            Desc="Любая программа сможет получать права администратора и менять систему без вашего согласия.",
+            Desc="Любая программа сможет получать права администратора и менять систему без твоего согласия.",
             Hint="Контроль учётных записей (UAC) перестанет показывать окно «Разрешить этому приложению вносить изменения на вашем устройстве?».",
-            Confirm="Любая программа, включая вредоносную, сможет получить права администратора без вашего разрешения: менять системные настройки, отключать защиту и устанавливать программы. Окно подтверждения больше не появится.",
+            Confirm="Любая программа, включая вредоносную, сможет получить права администратора без твоего разрешения: менять системные настройки, отключать защиту и устанавливать программы. Окно подтверждения больше не появится.",
             Reg = { D(LM, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "ConsentPromptBehaviorAdmin", 0),
                     D(LM, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "PromptOnSecureDesktop", 0) } },
         new Tweak { Id="smartscreen_off", Cat="Защита Windows", Risk=2,
@@ -1025,7 +1025,7 @@ foreach ($a in @({list})) {{
         new Tweak { Id="edge_remove", Cat="Защита Windows", Risk=2, CanRevert=false,
             Name="Удалить Microsoft Edge",
             Desc="Сначала установите другой браузер. Кнопкой отката вернуть нельзя.",
-            Hint="Пароли и закладки заранее перенесите в новый браузер. Могут перестать работать виджеты, новый Outlook и Teams. После крупного обновления Windows браузер может установиться снова. Вернуть его можно вручную с официального сайта Microsoft.",
+            Hint="Пароли и закладки заранее перенеси в новый браузер. Могут перестать работать виджеты, новый Outlook и Teams. После крупного обновления Windows браузер может установиться снова. Вернуть его можно вручную с официального сайта Microsoft.",
             Test = c => !File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe"))
                      && !File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Microsoft\Edge\Application\msedge.exe")),
             Do = c => {
@@ -1061,7 +1061,7 @@ if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path "
                 {
                     c?.InvalidateAppxCache();
                     Apps.InvalidateAppxCache();
-                    throw new IOException("Удаление Edge не подтверждено. Проверьте журнал и повторите после перезагрузки.");
+                    throw new IOException("Удаление Edge не подтверждено. Проверь журнал и повтори после перезагрузки.");
                 }
                 c?.InvalidateAppxCache();
                 Apps.InvalidateAppxCache();
@@ -1078,7 +1078,7 @@ if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path "
             Do = c => { try { RemoveAppxUser(DebloatPackages); } finally { c?.InvalidateAppxCache(); } } },
         new Tweak { Id="widgets", Cat="Приложения", Rec=false, Game=true, CanRevert=false,
             Name="Удалить панель виджетов",
-            Desc="Удаляет пакет виджетов с погодой и новостями. Вернуть кнопкой отката нельзя — только вручную из Microsoft Store.",
+            Desc="Удаляет пакет виджетов с погодой и новостями. Вернуть кнопкой отката нельзя, только вручную из Microsoft Store.",
             Cond = s => s.IsWin11,
             Test = c => !c.HasAppx("MicrosoftWindows.Client.WebExperience"),
             Do = c => { try { RemoveAppx("MicrosoftWindows.Client.WebExperience"); } finally { c?.InvalidateAppxCache(); } } },
@@ -1090,7 +1090,7 @@ if ((Test-Path ""$pf86\Microsoft\Edge\Application\msedge.exe"") -or (Test-Path "
         new Tweak { Id="onedrive", Cat="Приложения", Risk=1, CanRevert=false,
             Name="Удалить OneDrive",
             Desc="Файлы, которые хранятся только в облаке, станут недоступны. Вернуть кнопкой отката нельзя.",
-            Hint="Сначала сохраните нужные файлы на компьютер. При необходимости OneDrive можно установить вручную с сайта Microsoft.",
+            Hint="Сначала сохрани нужные файлы на компьютер. При необходимости OneDrive можно установить вручную с сайта Microsoft.",
             Test = c => !File.Exists(Path.Combine(CleanupPaths.Profile, @"AppData\Local\Microsoft\OneDrive\OneDrive.exe"))
                         && !File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Microsoft OneDrive\OneDrive.exe")),
             Do = c => {

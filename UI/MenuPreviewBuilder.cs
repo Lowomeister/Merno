@@ -375,7 +375,7 @@ internal static class MenuPreviewBuilder
         if (!showAfter)
         {
             if (hasPending && !simulateCleanJunk)
-                return $"До ваших изменений · показано {visibleCount} из {model.TotalMatchingCount}";
+                return $"До твоих изменений · показано {visibleCount} из {model.TotalMatchingCount}";
             return model.ActiveJunkCount > 0 || model.AlreadyHiddenCount > 0
                 ? $"Исходное меню · {visibleCount} {PluralPoints(visibleCount)}"
                 : $"Текущее меню · {visibleCount} {PluralPoints(visibleCount)}";

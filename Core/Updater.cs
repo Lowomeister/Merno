@@ -109,12 +109,12 @@ public static class Updater
         {
             var text = await _json.GetStringAsync(new Uri(LatestJson)).ConfigureAwait(false);
             var info = Parse(text);
-            if (info == null) return new UpdateCheck { Message = "Не удалось проверить. Попробуйте позже" };
+            if (info == null) return new UpdateCheck { Message = "Не удалось проверить. Попробуй позже" };
             var meta = VerifyMeta(info);
             if (meta == MetaCheck.Invalid)
             {
                 Log.Warn($"Обновление {info.Version} не прошло проверку подлинности и не будет установлено");
-                return new UpdateCheck { Message = "Не удалось проверить. Попробуйте позже" };
+                return new UpdateCheck { Message = "Не удалось проверить. Попробуй позже" };
             }
             if (meta == MetaCheck.ClockBehind)
                 Log.Skip($"Обновления: выпуск {info.Version} подписан {Day(info.Published)}, а часы компьютера показывают более раннее время");
@@ -123,12 +123,12 @@ public static class Updater
             if (!UpdateMetadata.Accept(meta, info.Pinned))
             {
                 Log.Warn("Обновления: данные о выпуске не приняты");
-                return new UpdateCheck { Message = "Не удалось проверить. Попробуйте позже" };
+                return new UpdateCheck { Message = "Не удалось проверить. Попробуй позже" };
             }
             if (info.Parsed <= Current)
             {
                 Log.Skip($"Обновления: установлена последняя версия ({App.Version}, на GitHub {info.Version})");
-                return new UpdateCheck { Ok = true, Message = "У вас последняя версия" };
+                return new UpdateCheck { Ok = true, Message = "У тебя последняя версия" };
             }
             Log.Write($"Доступна новая версия Merno: {info.Version}");
             return new UpdateCheck { Ok = true, Info = info, Message = $"Вышла версия {info.Version}" };
@@ -136,15 +136,15 @@ public static class Updater
         catch (Exception ex) when (IsCertFailure(ex))
         {
             Log.Warn("Обновления: сертификат GitHub не прошёл проверку. Соединение перехвачено (антивирус с проверкой HTTPS, прокси или подмена в сети). Обновление не проверено");
-            return new UpdateCheck { Message = "Не удалось проверить: соединение с GitHub перехвачено. Обычно это делает антивирус или прокси, проверьте их настройки" };
+            return new UpdateCheck { Message = "Не удалось проверить: соединение с GitHub перехвачено. Обычно это делает антивирус или прокси, проверь их настройки" };
         }
-        catch (TaskCanceledException) { Log.Skip("Обновления: GitHub не ответил за 10 секунд"); return new UpdateCheck { Message = "Не удалось проверить. Проверьте интернет" }; }
+        catch (TaskCanceledException) { Log.Skip("Обновления: GitHub не ответил за 10 секунд"); return new UpdateCheck { Message = "Не удалось проверить. Проверь интернет" }; }
         catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound)
-        { Log.Skip("Обновления: на GitHub ещё нет выпуска с version.json"); return new UpdateCheck { Message = "Выпусков пока нет. Попробуйте позже" }; }
+        { Log.Skip("Обновления: на GitHub ещё нет выпуска с version.json"); return new UpdateCheck { Message = "Выпусков пока нет. Попробуй позже" }; }
         catch (HttpRequestException ex) when (ex.StatusCode != null)
-        { Log.Skip($"Обновления: GitHub ответил {(int)ex.StatusCode}"); return new UpdateCheck { Message = "Не удалось проверить. Попробуйте позже" }; }
-        catch (HttpRequestException ex) { Log.Skip("Обновления: нет связи с GitHub: " + ex.Message); return new UpdateCheck { Message = "Не удалось проверить. Проверьте интернет" }; }
-        catch (Exception ex) { Log.Skip("Обновления: " + ex.Message); return new UpdateCheck { Message = "Не удалось проверить. Попробуйте позже" }; }
+        { Log.Skip($"Обновления: GitHub ответил {(int)ex.StatusCode}"); return new UpdateCheck { Message = "Не удалось проверить. Попробуй позже" }; }
+        catch (HttpRequestException ex) { Log.Skip("Обновления: нет связи с GitHub: " + ex.Message); return new UpdateCheck { Message = "Не удалось проверить. Проверь интернет" }; }
+        catch (Exception ex) { Log.Skip("Обновления: " + ex.Message); return new UpdateCheck { Message = "Не удалось проверить. Попробуй позже" }; }
     }
 
     private static UpdateInfo? Parse(string text)
@@ -227,7 +227,7 @@ public static class Updater
             string? bad = await Task.Run(() => Verify(file, info)).ConfigureAwait(false);
             if (bad != null)
             {
-                Log.Warn($"Обновление {info.Version} скачалось с ошибкой и удалено. Попробуйте позже");
+                Log.Warn($"Обновление {info.Version} скачалось с ошибкой и удалено. Попробуй позже");
                 Log.Skip($"Причина: {bad}");
                 TryDelete(file);
                 return (null, "sig");
@@ -239,7 +239,7 @@ public static class Updater
         {
             Log.Warn("Не удалось скачать обновление: " + ex.Message);
             if (file != null) TryDelete(file);
-            return (null, "Не удалось скачать обновление. Проверьте интернет и попробуйте позже.");
+            return (null, "Не удалось скачать обновление. Проверь интернет и попробуй позже.");
         }
     }
 

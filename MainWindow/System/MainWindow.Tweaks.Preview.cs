@@ -215,7 +215,7 @@ public partial class MainWindow
         TweakPreviewSceneTitle.Text = "Предпросмотр";
         TweakPreviewChips.Children.Clear();
         TweakPreviewDiff.Text = "По текущему фильтру настройки не найдены.";
-        TweakPreviewDetails.Text = "Сбросьте поиск или выберите другой фильтр, чтобы увидеть интерактивный предпросмотр.";
+        TweakPreviewDetails.Text = "Сбросьте поиск или выбери другой фильтр, чтобы увидеть интерактивный предпросмотр.";
         SetPreviewStatePill("Нет совпадений", "Sub", tinted: false);
 
         TweakPreviewCanvas.Children.Clear();

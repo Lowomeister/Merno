@@ -282,7 +282,7 @@ public partial class MainWindow
                 MenuList.Children.Add(surface);
             }
             Group("Пункты Windows", items.Where(i => i.System));
-            Group("Пункты ваших программ", items.Where(i => !i.System));
+            Group("Пункты твоих программ", items.Where(i => !i.System));
             _menuEmpty = new TextBlock { Style = (Style)FindResource("SubText"), Margin = new Thickness(4, 4, 0, 0), Visibility = Visibility.Collapsed };
             FlowColumns.SetFull(_menuEmpty, true);
             MenuList.Children.Add(_menuEmpty);
@@ -336,7 +336,7 @@ public partial class MainWindow
         // «Отмеченные»: кнопки появляются вместе с первой галочкой и только нужные
         // _menuSel — пункты, где галочку изменили, но ещё не применили
         int toShow = _menuSel.Count(i => i.Hidden), toHide = _menuSel.Count(i => !i.Hidden), n = _menuSel.Count;
-        MenuSelCount.Text = n == 0 ? "Галочка — пункт в меню. Измените нужное и примените."
+        MenuSelCount.Text = n == 0 ? "Галочка означает, что пункт есть в меню. Измени нужное и примени."
             : string.Join(" · ", new[] { toShow > 0 ? $"вернуть: {toShow}" : null, toHide > 0 ? $"скрыть: {toHide}" : null }.Where(x => x != null));
         BtnMenuApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
         SetOwn(BtnMenuApply, n > 0);
@@ -855,7 +855,7 @@ public partial class MainWindow
             Child = dp,
             Padding = isClassic ? new Thickness(8, 3.5, 8, 3.5) : new Thickness(8, 4.5, 8, 4.5),
             Margin = new Thickness(0, isClassic ? 0 : 1, 0, isClassic ? 0 : 1),
-            ToolTip = "Встроенный пункт Windows — скрыть нельзя"
+            ToolTip = "Встроенный пункт Windows, скрыть нельзя"
         };
     }
 
@@ -998,10 +998,10 @@ public partial class MainWindow
         if (!string.IsNullOrWhiteSpace(entry.Source?.Where)) tipParts.Add($"Где: {entry.Source.Where}");
         tipParts.Add(state switch
         {
-            MenuPreviewItemState.PendingHide => "Отмечено к скрытию. Нажмите, чтобы оставить в меню.",
-            MenuPreviewItemState.PendingShow => "Отмечено к возврату. Нажмите, чтобы снова скрыть.",
-            MenuPreviewItemState.Hidden => "Сейчас скрыт. Нажмите, чтобы вернуть в меню.",
-            _ => "Нажмите, чтобы убрать из меню."
+            MenuPreviewItemState.PendingHide => "Отмечено к скрытию. Нажми, чтобы оставить в меню.",
+            MenuPreviewItemState.PendingShow => "Отмечено к возврату. Нажми, чтобы снова скрыть.",
+            MenuPreviewItemState.Hidden => "Сейчас скрыт. Нажми, чтобы вернуть в меню.",
+            _ => "Нажми, чтобы убрать из меню."
         });
         handle.Button.ToolTip = string.Join("\n", tipParts);
     }

@@ -97,7 +97,7 @@ public partial class MainWindow
             .ToList();
         if (selected.Count == 0)
         {
-            SetStatus("Отметьте хотя бы один пункт для выполнения");
+            SetStatus("Отметь хотя бы один пункт для выполнения");
             return;
         }
 
@@ -107,7 +107,7 @@ public partial class MainWindow
             string.IsNullOrWhiteSpace(i.TargetPath));
         if (missingTarget != null)
         {
-            SetStatus($"Выберите папку назначения для «{missingTarget.Title}» или переключите действие на «В Корзину»");
+            SetStatus($"Выбери папку назначения для «{missingTarget.Title}» или переключите действие на «В Корзину»");
             return;
         }
 
@@ -141,16 +141,16 @@ public partial class MainWindow
             lines.Add("Отмеченные для удаления объекты отправятся в Корзину (их можно восстановить). Файлы больше лимита Корзины не удаляются безвозвратно.");
 
         if (hasRbWarning)
-            lines.Add("Внимание: часть выбранных объектов превышает лимит Корзины или Корзина на диске отключена — Windows отклонит их отправку и сохранит на месте.");
+            lines.Add("Внимание: часть выбранных объектов превышает лимит Корзины или Корзина на диске отключена. Windows не отправит их туда и оставит на месте.");
 
         if (selected.Any(i => i.Category == SmartAuditCategory.WslDockerVhdx))
-            lines.Add("Внимание: перед сжатием виртуальных дисков выполнится «wsl --shutdown» — все активные дистрибутивы WSL и контейнеры Docker будут остановлены. Рекомендуется заранее закрыть Docker Desktop.");
+            lines.Add("Внимание: перед сжатием виртуальных дисков выполнится «wsl --shutdown», все активные дистрибутивы WSL и контейнеры Docker остановятся. Лучше заранее закрыть Docker Desktop.");
 
         if (selected.Any(i => i.Category == SmartAuditCategory.DevCaches))
             lines.Add("Удалённые кэши инструментов разработки (npm, pip, NuGet, Cargo, Gradle, uv, pnpm) не возвращаются через «Откат изменений», но автоматически скачаются заново при следующей сборке.");
 
         if (selected.Any(i => i.Category == SmartAuditCategory.LocalAiModels))
-            lines.Add("Удалённые файлы моделей и кэши нейросетей не возвращаются через «Откат изменений» — при необходимости их можно скачать заново.");
+            lines.Add("Удалённые файлы моделей и кэши нейросетей не возвращаются через «Откат изменений». При необходимости их можно скачать заново.");
         if (selected.Any(i => i.Category == SmartAuditCategory.DriverLeftovers))
         {
             lines.Add("Неактивные пакеты драйверов удаляются точечно через pnputil (/delete-driver <oemX.inf> /uninstall), без использования UninstallString. Активные драйверы защищены и не затрагиваются.");
@@ -417,7 +417,7 @@ public partial class MainWindow
             {
                 string list = string.Join(", ", lowSpaceDrives.Select(d => $"{d.Letter}: ({d.UsedPercent:0.0}%, свободно {FormatBytesGb(d.FreeBytes)})"));
                 statusTitle = "Безопасных автоисправлений не найдено, но на дисках мало места";
-                statusDesc = $"Нехватка места на {list}. Крупных пользовательских файлов/папок (≥ 500 МБ) для автопереноса не найдено (вероятно, место занято играми или программами) — посмотрите топ-5 папок выше или нажмите «Полный анализ диска».";
+                statusDesc = $"Нехватка места на {list}. Крупных пользовательских файлов/папок (≥ 500 МБ) для автопереноса не найдено (вероятно, место занято играми или программами). Посмотри топ-5 папок выше или нажми «Полный анализ диска».";
                 titleBrush = "Warn";
             }
             else
@@ -452,15 +452,15 @@ public partial class MainWindow
             string[] checks =
             [
                 lowSpaceDrives.Count > 0
-                    ? "Свободное место на дисках — есть нехватка места, см. топ-5 папок выше или «Полный анализ диска»"
-                    : "Свободное место на дисках — все SSD (< 80%, ≥ 25 ГБ) и HDD (< 85%, ≥ 20 ГБ) в норме",
-                "Перезагрузка Windows — отложенных обновлений и замен файлов нет",
-                "Корзины и Загрузки — перегруженных корзин, дубликатов и старых установщиков (> 30 дн.) нет",
-                "WSL2 / Docker и кэши разработки — раздутых виртуальных дисков (≥ 1 ГБ) и крупных кэшей (≥ 250 МБ) нет",
-                "Локальные нейросети — крупных моделей, кэшей и остатков ИИ-программ не найдено",
-                "Автозагрузка, планировщик и службы — запусков из «Загрузок», битых записей/задач и сломанных сторонних служб нет",
-                "PATH, переменные среды и хвосты SDK — битых записей, дубликатов и сломанных переменных не найдено",
-                "Драйверы и остатки — неактивных пакетов, папок-сирот и остатков установщиков не найдено"
+                    ? "Свободное место на дисках: есть нехватка места, см. топ-5 папок выше или «Полный анализ диска»"
+                    : "Свободное место на дисках: все SSD (< 80%, ≥ 25 ГБ) и HDD (< 85%, ≥ 20 ГБ) в норме",
+                "Перезагрузка Windows: отложенных обновлений и замен файлов нет",
+                "Корзины и Загрузки: перегруженных корзин, дубликатов и старых установщиков (> 30 дн.) нет",
+                "WSL2 / Docker и кэши разработки: раздутых виртуальных дисков (≥ 1 ГБ) и крупных кэшей (≥ 250 МБ) нет",
+                "Локальные нейросети: крупных моделей, кэшей и остатков ИИ-программ не найдено",
+                "Автозагрузка, планировщик и службы: запусков из «Загрузок», битых записей/задач и сломанных сторонних служб нет",
+                "PATH, переменные среды и хвосты SDK: битых записей, дубликатов и сломанных переменных не найдено",
+                "Драйверы и остатки: неактивных пакетов, папок-сирот и остатков установщиков не найдено"
             ];
             foreach (string line in checks)
             {
@@ -724,7 +724,7 @@ public partial class MainWindow
             var row = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
             string type = d.IsSsd == true ? "SSD" : d.IsSsd == false ? "HDD" : "Диск";
             string label = string.IsNullOrWhiteSpace(d.Label) ? "" : $" «{d.Label}»";
-            string info = $"{d.Letter}:{label} ({type}) — свободно {FormatBytesGb(d.FreeBytes)} из {FormatBytesGb(d.TotalBytes)} · занято {d.UsedPercent:0.0}%";
+            string info = $"{d.Letter}:{label} ({type}): свободно {FormatBytesGb(d.FreeBytes)} из {FormatBytesGb(d.TotalBytes)} · занято {d.UsedPercent:0.0}%";
             Brush barBrush = d.IsLowSpace
                 ? (d.IsSsd == true ? B("Bad") : B("Warn"))
                 : B("ProgressFill");
@@ -815,7 +815,7 @@ public partial class MainWindow
         {
             boxStack.Children.Add(new TextBlock
             {
-                Text = "Крупных доступных папок не найдено — откройте «Полный анализ диска» для детальной проверки.",
+                Text = "Крупных доступных папок не найдено. Открой «Полный анализ диска» для детальной проверки.",
                 Style = (Style)FindResource("RowSub"),
                 TextWrapping = TextWrapping.Wrap
             });
@@ -1261,7 +1261,7 @@ public partial class MainWindow
 
                 var dlg = new OpenFolderDialog
                 {
-                    Title = "Выберите папку назначения на другом диске",
+                    Title = "Выбери папку назначения на другом диске",
                     InitialDirectory = initialDir
                 };
                 if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
@@ -1271,7 +1271,7 @@ public partial class MainWindow
                         SafeFs.IsLocal(dlg.FolderName) &&
                         char.ToUpperInvariant(item.SourcePath[0]) == char.ToUpperInvariant(dlg.FolderName[0]))
                     {
-                        SetStatus("Выберите папку на другом диске — перенос на тот же диск не освободит место");
+                        SetStatus("Выбери папку на другом диске: перенос на тот же диск не освободит место");
                         return;
                     }
 
@@ -1296,7 +1296,7 @@ public partial class MainWindow
             var recyclePanel = new TextBlock
             {
                 Text = string.IsNullOrWhiteSpace(item.RecycleBinWarning)
-                    ? "Объект переместится в Корзину — его можно будет восстановить."
+                    ? "Объект переместится в Корзину, его можно будет восстановить."
                     : item.RecycleBinWarning,
                 FontSize = 12,
                 Foreground = string.IsNullOrWhiteSpace(item.RecycleBinWarning) ? B("Sub") : B("Warn"),
@@ -1355,7 +1355,7 @@ public partial class MainWindow
             {
                 var dlg = new OpenFolderDialog
                 {
-                    Title = "Выберите папку назначения",
+                    Title = "Выбери папку назначения",
                     InitialDirectory = !string.IsNullOrWhiteSpace(item.TargetPath) && Directory.Exists(item.TargetPath)
                         ? item.TargetPath
                         : null
@@ -1400,7 +1400,7 @@ public partial class MainWindow
 
     private static string FormatMoveTargetLabel(string? targetPath) =>
         string.IsNullOrWhiteSpace(targetPath)
-            ? "Назначение: выберите папку на другом/внешнем диске"
+            ? "Назначение: выбери папку на другом/внешнем диске"
             : $"Назначение: {targetPath}";
 
     private static string FormatBytesGb(long bytes)

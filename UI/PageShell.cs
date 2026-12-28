@@ -250,7 +250,7 @@ public class PageShell : Grid
                     ShowsPreview = false,
                     Cursor = Cursors.SizeWE,
                     Visibility = _sideHidden ? Visibility.Collapsed : Visibility.Visible,
-                    ToolTip = "Потяните, чтобы изменить ширину панели (двойной клик — сброс)"
+                    ToolTip = "Потяни, чтобы изменить ширину панели (двойной клик сбросит)"
                 };
                 if (TryFindResource("PanelSplitter") is Style splitterStyle)
                     _splitter.Style = splitterStyle;

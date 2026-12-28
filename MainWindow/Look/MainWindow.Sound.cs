@@ -175,7 +175,7 @@ public partial class MainWindow : Window
             if (!r.Ok)
             {
                 guard = true; cb.IsChecked = !want; guard = false;
-                SetStatus(r.Error ?? "Не удалось изменить звук. Попробуйте ещё раз.");
+                SetStatus(r.Error ?? "Не удалось изменить звук. Попробуй ещё раз.");
                 return;
             }
             d.Disabled = !want; d.Error = false; d.Pending = r.Reboot;
@@ -193,7 +193,7 @@ public partial class MainWindow : Window
         row.MouseLeftButtonUp += (_, e) =>
         {
             if (!d.Present) return;
-            if (_busy) { SetStatus("Дождитесь завершения текущей задачи"); return; }
+            if (_busy) { SetStatus("Дождись завершения текущей задачи"); return; }
             if (e.OriginalSource is FrameworkElement fe && IsInside(fe, cb)) return;
             cb.IsChecked = !cb.IsChecked;
         };
@@ -276,7 +276,7 @@ public partial class MainWindow : Window
             var fresh = d.Endpoints.FirstOrDefault(x => x.Id == e.Id) ?? e;
             guard = true; cb.IsChecked = !fresh.Off; guard = false;
             Show(fresh);
-            if (!r.Ok) { SetStatus(r.Error ?? "Не удалось изменить звук. Попробуйте ещё раз."); return; }
+            if (!r.Ok) { SetStatus(r.Error ?? "Не удалось изменить звук. Попробуй ещё раз."); return; }
             SetStatus($"{Sound.PartName(fresh)}: {(want ? "включено" : "отключено")}");
         }
         void Apply()

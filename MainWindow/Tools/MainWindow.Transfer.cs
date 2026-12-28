@@ -23,7 +23,7 @@ public partial class MainWindow
         });
         sp.Children.Add(new TextBlock
         {
-            Text = Typo.Nbsp("Сохраните настройки и список программ в один файл. Откройте его в Merno на новом компьютере."),
+            Text = Typo.Nbsp("Сохрани настройки и список программ в один файл. Открой его в Merno на новом компьютере."),
             Style = (Style)FindResource("SubText")
         });
         var save = new Button { Content = "Сохранить в файл", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 14, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
@@ -43,7 +43,7 @@ public partial class MainWindow
         });
         sp.Children.Add(new TextBlock
         {
-            Text = Typo.Nbsp("Сохраните свой набор настроек из мастера в файл или загрузите ранее сохранённый набор."),
+            Text = Typo.Nbsp("Сохрани свой набор настроек из мастера в файл или загрузите ранее сохранённый набор."),
             Style = (Style)FindResource("SubText")
         });
         var savePreset = new Button { Content = "Сохранить набор в файл", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
@@ -67,23 +67,23 @@ public partial class MainWindow
             try { d = Transfer.Collect(_ctx, tweaks); Transfer.Save(dlg.FileName, d); }
             catch (Exception ex) { err = ex.ToString(); }
         })) return;
-        if (err != null || d == null) { if (err != null) Log.Warn("Перенос, сохранение: " + err); Warn("Не удалось сохранить файл переноса. Выберите другую папку."); return; }
+        if (err != null || d == null) { if (err != null) Log.Warn("Перенос, сохранение: " + err); Warn("Не удалось сохранить файл переноса. Выбери другую папку."); return; }
         Log.Ok("Файл переноса сохранён: " + System.IO.Path.GetFileName(dlg.FileName));
         Info($"Сохранено. Настроек: {d.appliedTweaks.Count}, программ: {d.installedCatalogApps.Count}, пунктов меню: {d.hiddenContextMenu.Count}.\n\n" +
-             "Скопируйте файл на новый компьютер и нажмите там «Загрузить из файла».\n\n" +
-             "Не переносятся: оформление (тема и значок), лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа» — их нужно настроить отдельно.");
+             "Скопируйте файл на новый компьютер и нажми там «Загрузить из файла».\n\n" +
+             "Не переносятся: оформление (тема и значок), лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа», их нужно настроить отдельно.");
     }
 
     private async Task ImportTransferAsync()
     {
         if (_busy) { EnqueueOrRun("Загрузка настроек из файла", ImportTransferAsync, "transfer:import"); return; }
-        if (_ctx.S == null) { SetStatus("Подождите пару секунд, Merno ещё загружается"); return; }
+        if (_ctx.S == null) { SetStatus("Подожди пару секунд, Merno ещё загружается"); return; }
         var dlg = new Microsoft.Win32.OpenFileDialog { Filter = Transfer.Filter };
         if (dlg.ShowDialog(this) != true) return;
         TransferData d;
         try { d = Transfer.Load(dlg.FileName); }
         catch (Exception ex) { Log.Warn("Перенос, чтение: " + ex.Message); Warn("Не удалось прочитать файл. Возможно, это не файл переноса Merno."); return; }
-        if (d == null) { Warn("Файл пустой или испорчен. Сохраните его заново."); return; }
+        if (d == null) { Warn("Файл пустой или испорчен. Сохрани его заново."); return; }
 
         var ids = (d.appliedTweaks ?? new()).ToHashSet();
         // рискованное и необратимое (удаление приложений, Edge, OneDrive) при переносе не применяем
@@ -100,7 +100,7 @@ public partial class MainWindow
                  (skipped > 0 ? $"• Пропущено рискованных: {skipped}\n" : "") +
                  $"• Программ: {apps.Count} (установленные будут пропущены)\n" +
                  $"• Скрыть пунктов меню: {menu.Count}\n" +
-                 "\nОформление, лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа» не переносятся — их нужно настроить отдельно.\n\n" +
+                 "\nОформление, лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа» не переносятся, их нужно настроить отдельно.\n\n" +
                  "Продолжить?",
                  "Перенос", MessageBoxImage.Question, "Перенести")) return;
 
@@ -179,7 +179,7 @@ public partial class MainWindow
 
         var msg = $"Применено настроек: {tOk} из {tweaks.Count}.\n" +
                   (noWinget ? "Программы не установлены. Скачайте «Установщик приложения» из Microsoft Store.\n" : $"Установлено программ: {aOk.Count}." + (aFail.Count > 0 ? " Не удалось: " + string.Join(", ", aFail) + "." : "") + "\n") +
-                  $"Скрыто пунктов меню: {hidden}." + (menuFail > 0 ? $" Не удалось скрыть: {menuFail}." : "") + "\n\nПерезагрузите компьютер, чтобы всё заработало.";
+                  $"Скрыто пунктов меню: {hidden}." + (menuFail > 0 ? $" Не удалось скрыть: {menuFail}." : "") + "\n\nПерезагрузи компьютер, чтобы всё заработало.";
         if (aFail.Count > 0 || menuFail > 0) Warn(msg, "Перенос"); else Info(msg, "Перенос");
         _appsBuilt = false;
         await BuildTweaksAsync();

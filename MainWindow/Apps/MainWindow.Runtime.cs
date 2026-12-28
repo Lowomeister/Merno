@@ -189,7 +189,7 @@ public partial class MainWindow
             if (visibleCount == 0)
             {
                 _runtimeEmptyNote.Text = q.Length > 0
-                    ? $"По запросу «{q}» компоненты не найдены. Проверьте название компонента или имя DLL."
+                    ? $"По запросу «{q}» компоненты не найдены. Проверь название компонента или имя DLL."
                     : mode == RuntimeFilterMode.Missing
                         ? "Все компоненты из списка уже установлены."
                         : mode == RuntimeFilterMode.Installed
@@ -266,13 +266,13 @@ public partial class MainWindow
     private async Task RemoveRuntimeAsync(AppItem a, Border row)
     {
         if (_busy) { EnqueueOrRun($"Удаление компонента {a.name}", () => RemoveRuntimeAsync(a, row), $"runtime:remove:{a.name}"); return; }
-        if (BlockedByWinInstall("Удалите компонент")) return;
+        if (BlockedByWinInstall("Удали компонент")) return;
         if (!MernoDialog("Без этого компонента некоторые игры и программы могут перестать запускаться. Удалить?", $"Удалить {a.name}?", "Удалить", "Отмена", true, B("Warn"))) return;
         if (!await ConfirmCloseRunningAsync(a)) return;
         (bool Ok, string? Message) r = (false, null);
         bool still = true;
         if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); })) return;
-        if (!r.Ok) Warn(string.IsNullOrEmpty(r.Message) ? "Не получилось удалить компонент. Попробуйте ещё раз." : r.Message);
+        if (!r.Ok) Warn(string.IsNullOrEmpty(r.Message) ? "Не получилось удалить компонент. Попробуй ещё раз." : r.Message);
         // обновляем только эту строку
         if (!still)
         {
@@ -322,7 +322,7 @@ public partial class MainWindow
             _runtimeBuilt = false;
             await BuildRuntimeAsync();
         }
-        RuntimeAllNote.Text = failed.Count == 0 ? "Готово: все рекомендованные компоненты установлены." : "Не установилось: " + string.Join(", ", failed) + ". Нажмите «Сайт» и скачайте вручную.";
+        RuntimeAllNote.Text = failed.Count == 0 ? "Готово: все рекомендованные компоненты установлены." : "Не установилось: " + string.Join(", ", failed) + ". Нажми «Сайт» и скачайте вручную.";
         SetStatus(failed.Count == 0 ? "Рекомендованные компоненты установлены" : "Часть компонентов не установилась");
     }
 

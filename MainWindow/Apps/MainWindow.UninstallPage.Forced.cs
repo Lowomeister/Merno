@@ -18,7 +18,7 @@ public partial class MainWindow
         string name = string.IsNullOrWhiteSpace(app.Name) ? "Программа" : app.Name;
         string msg = $"Обычное удаление «{name}» не завершилось.\n\n" +
                      "Запустить принудительное удаление? Merno покажет список процессов, служб, файлов, ярлыков и записей реестра перед удалением. " +
-                     "Ничего не удалится без вашего подтверждения.";
+                     "Ничего не удалится без твоего подтверждения.";
         if (!Ask(msg, "Принудительное удаление", MessageBoxImage.Warning, "Показать список", "Не сейчас"))
             return;
 
@@ -254,7 +254,7 @@ public partial class MainWindow
             {
                 string label = item.DisplayName;
                 if (item.Bytes > 0) label += $" ({Uninstall.Size(item.Bytes)})";
-                if (item.MatchKind == ForcedMatchKind.Ambiguous) label += " [проверьте вручную]";
+                if (item.MatchKind == ForcedMatchKind.Ambiguous) label += " [проверь вручную]";
                 else if (!string.IsNullOrWhiteSpace(item.Detail) && !string.Equals(item.Detail, item.DisplayName, StringComparison.OrdinalIgnoreCase))
                     label += $" ({item.Detail})";
 
