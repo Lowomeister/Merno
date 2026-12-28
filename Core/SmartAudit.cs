@@ -20,7 +20,13 @@ public enum SmartAuditCategory
     StartupFromDownloads,
     PathHygiene,
     SdkLeftovers,
-    LocalAiModels
+    LocalAiModels,
+    DriverLeftovers,
+    BrokenStartupAndTasks,
+    BrokenServices,
+    DownloadsInstallers,
+    WslDockerVhdx,
+    DevCaches
 }
 
 public enum SmartAuditActionKind
@@ -30,7 +36,14 @@ public enum SmartAuditActionKind
     DeleteDirectories,
     UninstallAppAndClean,
     MoveToDrive,
-    DeleteToRecycleBin
+    DeleteToRecycleBin,
+    DeleteStartupEntry,
+    DisableTask,
+    DisableService,
+    DeduplicatePath,
+    DeleteEnvVar,
+    CompactVhdx,
+    ClearDevCache
 }
 
 public enum SmartAuditRisk
@@ -70,6 +83,18 @@ public sealed class SmartAuditItem
     public string? OffloadCategoryLabel { get; set; }
     public string? RecycleBinWarning { get; set; }
     public string? DefaultMoveTargetPath { get; set; }
+    public DriverFindingKind? DriverKind { get; set; }
+    public string? DriverInf { get; set; }
+    public string? DriverVersion { get; set; }
+    public string? DriverDate { get; set; }
+    public bool IsProtected { get; set; }
+    public bool IsNewerThanActiveGpu { get; set; }
+    public string? ServiceName { get; set; }
+    public string? TaskPath { get; set; }
+    public string? NormalizedPathKey { get; set; }
+    public bool IsCrossHivePathDuplicate { get; set; }
+    public StartupBrokenKind? StartupBrokenKind { get; set; }
+    public string? MissingTarget { get; set; }
 }
 
 public sealed record SmartAuditDriveSnapshot(
@@ -92,6 +117,8 @@ public sealed class SmartAuditReport
     public int DeadPathCount { get; set; }
     public int TotalPathCount { get; set; }
     public int StartupDownloadsCount { get; set; }
+    public DriverAuditReport? DriverAudit { get; set; }
+    public List<string> PendingRebootReasons { get; set; } = new();
     public DateTime ScannedAt { get; set; } = DateTime.Now;
 }
 
@@ -118,6 +145,8 @@ public sealed class SmartAuditApplyResult
     public int StartupDownloadsAfter { get; set; }
     public long BytesFreedTotal { get; set; }
     public long BytesRecycledTotal { get; set; }
+    public List<string> ActiveDriversAfter { get; set; } = new();
+    public List<string> NvidiaSmiAfter { get; set; } = new();
 }
 
 /// <summary>
@@ -381,17 +410,27 @@ public static class SmartAudit
         var report = new SmartAuditReport
         {
             Drives = CaptureDrives(),
+            PendingRebootReasons = WinUpdate.GetPendingRebootReasons(),
             ScannedAt = DateTime.Now
         };
 
         var fixedDrives = report.Drives.Select(d => d.Letter).ToHashSet();
+        var envMap = BuildSoftEnvMap();
 
         ScanRecycleBins(report, ct);
         ScanLocalAiModels(report, ct);
-        ScanLowSpaceDrives(report, ct);
         ScanStartupFromDownloads(report, ct);
-        ScanPathHygiene(report, fixedDrives, ct);
+        ScanDownloadsInstallers(report, ct);
+        ScanDevCaches(report, envMap, ct);
+        ScanWslDockerVhdx(report, envMap, ct);
+        ScanLowSpaceDrives(report, ct);
+        ScanBrokenStartupAndTasks(report, fixedDrives, envMap, ct);
+        ScanBrokenServices(report, fixedDrives, ct);
+        ScanPathHygiene(report, fixedDrives, envMap, ct);
+        ScanPathDuplicates(report, envMap, ct);
+        ScanBrokenDevEnvVars(report, fixedDrives, envMap, ct);
         ScanSdkLeftovers(report, ct);
+        ScanDriverLeftovers(report, ct);
 
         return report;
     }
@@ -462,9 +501,28 @@ public static class SmartAudit
                 case SmartAuditCategory.LocalAiModels:
                     ApplyLocalAiItem(item, result, ct);
                     break;
+                case SmartAuditCategory.DriverLeftovers:
+                    ApplyDriverLeftoverItem(item, result);
+                    break;
+                case SmartAuditCategory.DownloadsInstallers:
+                    ApplyDeleteToRecycleBin(item, result, ct);
+                    break;
+                case SmartAuditCategory.WslDockerVhdx:
+                    ApplyWslVhdxCompact(item, result);
+                    break;
+                case SmartAuditCategory.DevCaches:
+                    ApplyDevCacheClear(item, result, ct);
+                    break;
+                case SmartAuditCategory.BrokenStartupAndTasks:
+                    ApplyBrokenStartupItem(item, result);
+                    break;
+                case SmartAuditCategory.BrokenServices:
+                    ApplyBrokenServiceItem(item, result);
+                    break;
             }
         }
 
+        bool touchedDrivers = otherItems.Any(i => i.Category == SmartAuditCategory.DriverLeftovers);
         var afterDrives = CaptureDrives();
         result.DriveDeltas = BuildDriveDeltas(before.Drives, afterDrives);
 
@@ -473,6 +531,21 @@ public static class SmartAudit
             var afterScan = Scan(CancellationToken.None);
             result.DeadPathAfter = afterScan.DeadPathCount;
             result.StartupDownloadsAfter = afterScan.StartupDownloadsCount;
+            if (touchedDrivers && afterScan.DriverAudit != null)
+            {
+                result.ActiveDriversAfter = afterScan.DriverAudit.Findings
+                    .Where(f => f.Kind == DriverFindingKind.ActiveProtected)
+                    .Select(f =>
+                    {
+                        string ver = !string.IsNullOrEmpty(f.MarketingVersion) ? f.MarketingVersion : f.Version;
+                        string inf = !string.IsNullOrEmpty(f.OemInf) ? $" ({f.OemInf})" : "";
+                        return $"{f.DisplayName}: {ver}{inf}".Trim();
+                    })
+                    .ToList();
+                result.NvidiaSmiAfter = afterScan.DriverAudit.NvidiaSmiGpus
+                    .Select(g => $"{g.Name}: {g.DriverVersion}")
+                    .ToList();
+            }
         }
         catch
         {
@@ -489,16 +562,21 @@ public static class SmartAudit
     /// </summary>
     internal static List<SmartAuditItem> OrderNonPathApplyItems(IEnumerable<SmartAuditItem> items) =>
         items
-            .OrderBy(i => i.Category switch
-            {
-                SmartAuditCategory.RecycleBin => 0,
-                SmartAuditCategory.StartupFromDownloads => 1,
-                SmartAuditCategory.SdkLeftovers => 2,
-                SmartAuditCategory.LocalAiModels => 3,
-                SmartAuditCategory.SsdPressure when i.ActionKind != SmartAuditActionKind.DeleteToRecycleBin => 4,
-                SmartAuditCategory.SsdPressure => 5,
-                _ => 6
-            })
+            .OrderBy(i => i.Category == SmartAuditCategory.RecycleBin ? 0
+                : i.ActionKind == SmartAuditActionKind.DeleteToRecycleBin ? 5
+                : i.Category switch
+                {
+                    SmartAuditCategory.StartupFromDownloads => 1,
+                    SmartAuditCategory.BrokenStartupAndTasks => 1,
+                    SmartAuditCategory.BrokenServices => 2,
+                    SmartAuditCategory.SdkLeftovers => 2,
+                    SmartAuditCategory.DevCaches => 2,
+                    SmartAuditCategory.LocalAiModels => 3,
+                    SmartAuditCategory.DriverLeftovers => 3,
+                    SmartAuditCategory.WslDockerVhdx => 3,
+                    SmartAuditCategory.SsdPressure => 4,
+                    _ => 6
+                })
             .ToList();
 
     /// <summary>
@@ -958,9 +1036,17 @@ public static class SmartAudit
         var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in report.Items)
         {
-            if (item.Category != SmartAuditCategory.LocalAiModels)
+            if (item.Category is not (SmartAuditCategory.LocalAiModels
+                or SmartAuditCategory.DownloadsInstallers
+                or SmartAuditCategory.DevCaches))
                 continue;
-            AddCanonical(covered, item.SourcePath);
+
+            bool fileOnlyTargets = item.TargetPaths is { Count: > 0 } &&
+                item.ActionKind is SmartAuditActionKind.DeleteFiles or SmartAuditActionKind.DeleteToRecycleBin;
+
+            if (!fileOnlyTargets)
+                AddCanonical(covered, item.SourcePath);
+
             if (item.TargetPaths != null)
             {
                 foreach (var p in item.TargetPaths)
@@ -1171,9 +1257,317 @@ public static class SmartAudit
         }
     }
 
-    private static void ScanPathHygiene(SmartAuditReport report, HashSet<char> fixedDrives, CancellationToken ct)
+    private static void ScanDownloadsInstallers(SmartAuditReport report, CancellationToken ct)
     {
-        var envVars = BuildSoftEnvMap();
+        ct.ThrowIfCancellationRequested();
+
+        var excluded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in report.Items)
+        {
+            if (item.Category == SmartAuditCategory.LocalAiModels && item.TargetPaths != null)
+            {
+                foreach (var p in item.TargetPaths)
+                {
+                    string c = TryCanonicalPath(p);
+                    if (!string.IsNullOrEmpty(c)) excluded.Add(c);
+                }
+            }
+            else if (item.Category == SmartAuditCategory.StartupFromDownloads)
+            {
+                string c = TryCanonicalPath(item.SourcePath);
+                if (!string.IsNullOrEmpty(c)) excluded.Add(c);
+            }
+        }
+
+        List<DownloadsInstallerFinding> findings;
+        try { findings = DevDiskAudit.ScanOldAndDuplicateDownloadsInstallers(excluded, ct); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Log.Skip("Smart Audit (установщики в Загрузках): " + ex.Message);
+            return;
+        }
+
+        var rbLimitsByDrive = new Dictionary<char, (bool Disabled, long? MaxBytes)>();
+        foreach (var f in findings)
+        {
+            if (f.FilePaths == null || f.FilePaths.Count == 0)
+                continue;
+
+            char letter = char.ToUpperInvariant(f.DriveLetter);
+            if (!rbLimitsByDrive.TryGetValue(letter, out var rbLimit))
+            {
+                rbLimit = QueryRecycleBinLimits(letter);
+                rbLimitsByDrive[letter] = rbLimit;
+            }
+
+            string? rbWarning = null;
+            if (rbLimit.Disabled)
+            {
+                rbWarning = $"Корзина на диске {letter}: отключена — отправка в Корзину недоступна (удалите вручную).";
+            }
+            else if (rbLimit.MaxBytes.HasValue && rbLimit.MaxBytes.Value > 0 && f.Bytes > rbLimit.MaxBytes.Value)
+            {
+                rbWarning = $"Размер ({Sh.Size(f.Bytes)}) больше лимита Корзины ({Sh.Size(rbLimit.MaxBytes.Value)}) — Windows отклонит отправку в Корзину.";
+            }
+
+            bool singleFile = f.FilePaths.Count == 1;
+            report.Items.Add(new SmartAuditItem
+            {
+                Id = f.Id,
+                Category = SmartAuditCategory.DownloadsInstallers,
+                Risk = SmartAuditRisk.Low,
+                Title = f.Title,
+                Description = f.Description,
+                Detail = f.Detail,
+                Bytes = f.Bytes,
+                RequiresAdmin = false,
+                IsSelected = f.IsDuplicate,
+                SourcePath = singleFile ? f.FilePaths[0] : Path.GetDirectoryName(f.FilePaths[0]),
+                IsFileItem = singleFile,
+                TargetPaths = f.FilePaths,
+                RecycleBinWarning = rbWarning,
+                ActionKind = SmartAuditActionKind.DeleteToRecycleBin
+            });
+        }
+    }
+
+    private static void ScanDevCaches(SmartAuditReport report, IReadOnlyDictionary<string, string> envMap, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        List<DevCacheFinding> findings;
+        try { findings = DevDiskAudit.ScanLargeDevCaches(envMap, ct); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Log.Skip("Smart Audit (кэши инструментов разработки): " + ex.Message);
+            return;
+        }
+
+        foreach (var f in findings)
+        {
+            report.Items.Add(new SmartAuditItem
+            {
+                Id = f.Id,
+                Category = SmartAuditCategory.DevCaches,
+                Risk = SmartAuditRisk.Low,
+                Title = f.Title,
+                Description = f.Description,
+                Detail = f.Detail,
+                Bytes = f.Bytes,
+                RequiresAdmin = false,
+                IsSelected = false,
+                SourcePath = f.CacheDirs.FirstOrDefault(),
+                TargetPaths = f.CacheDirs,
+                ActionKind = SmartAuditActionKind.ClearDevCache
+            });
+        }
+    }
+
+    private static void ScanWslDockerVhdx(SmartAuditReport report, IReadOnlyDictionary<string, string> envMap, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        List<WslVhdxFinding> findings;
+        try { findings = DevDiskAudit.ScanWslDockerVhdx(envMap, ct); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Log.Skip("Smart Audit (виртуальные диски WSL2/Docker): " + ex.Message);
+            return;
+        }
+
+        foreach (var f in findings)
+        {
+            report.Items.Add(new SmartAuditItem
+            {
+                Id = f.Id,
+                Category = SmartAuditCategory.WslDockerVhdx,
+                Risk = SmartAuditRisk.Medium,
+                Title = $"Сжать виртуальный диск {f.Label}",
+                Description = f.Description,
+                Detail = f.Detail,
+                Bytes = f.Bytes,
+                RequiresAdmin = f.RequiresAdmin,
+                IsSelected = false,
+                SourcePath = f.VhdxPath,
+                IsFileItem = true,
+                ActionKind = SmartAuditActionKind.CompactVhdx
+            });
+        }
+    }
+
+    private static void ScanBrokenStartupAndTasks(
+        SmartAuditReport report,
+        ISet<char> fixedDrives,
+        IReadOnlyDictionary<string, string> envMap,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        List<BrokenStartupFinding> findings;
+        try
+        {
+            findings = SystemHygieneAudit.ScanBrokenStartupAndTasks(
+                fixedDrives,
+                envMap,
+                report.PendingRebootReasons.Count > 0,
+                ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Log.Skip("Smart Audit (битая автозагрузка и планировщик): " + ex.Message);
+            return;
+        }
+
+        foreach (var f in findings)
+        {
+            bool isTask = f.Kind == StartupBrokenKind.ScheduledTask;
+            report.Items.Add(new SmartAuditItem
+            {
+                Id = f.Id,
+                Category = SmartAuditCategory.BrokenStartupAndTasks,
+                Risk = SmartAuditRisk.Low,
+                Title = f.Title,
+                Description = f.Description,
+                Detail = f.Detail,
+                Bytes = 0,
+                RequiresAdmin = f.RequiresAdmin,
+                IsSelected = false,
+                RegistryHive = f.Hive,
+                RegistryPath = f.RegistryPath,
+                RegistryName = f.ValueName,
+                TaskPath = f.TaskPath,
+                OriginalCommand = f.RawCommand,
+                StartupBrokenKind = f.Kind,
+                MissingTarget = f.MissingTarget,
+                ActionKind = isTask
+                    ? SmartAuditActionKind.DisableTask
+                    : SmartAuditActionKind.DeleteStartupEntry
+            });
+        }
+    }
+
+    private static void ScanBrokenServices(SmartAuditReport report, ISet<char> fixedDrives, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        List<BrokenServiceFinding> findings;
+        try { findings = SystemHygieneAudit.ScanBrokenThirdPartyServices(fixedDrives, ct); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Log.Skip("Smart Audit (сломанные сторонние службы): " + ex.Message);
+            return;
+        }
+
+        foreach (var f in findings)
+        {
+            report.Items.Add(new SmartAuditItem
+            {
+                Id = f.Id,
+                Category = SmartAuditCategory.BrokenServices,
+                Risk = SmartAuditRisk.Medium,
+                Title = $"Отключить сломанную службу «{f.DisplayName}»",
+                Description = f.Description,
+                Detail = f.Detail,
+                Bytes = 0,
+                RequiresAdmin = f.RequiresAdmin,
+                IsSelected = false,
+                ServiceName = f.ServiceName,
+                ActionKind = SmartAuditActionKind.DisableService
+            });
+        }
+    }
+
+    private static void ScanPathDuplicates(SmartAuditReport report, IReadOnlyDictionary<string, string> envMap, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        List<PathDuplicateFinding> findings;
+        try { findings = SystemHygieneAudit.ScanPathDuplicates(envMap, ct); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Log.Skip("Smart Audit (дубликаты PATH): " + ex.Message);
+            return;
+        }
+
+        foreach (var f in findings)
+        {
+            bool isHklm = string.Equals(f.Hive, "HKLM", StringComparison.OrdinalIgnoreCase);
+            string title = f.IsCrossHiveShadow
+                ? "Убрать дубль System PATH из User PATH"
+                : (isHklm ? "Убрать дубликат из System PATH" : "Убрать дубликат из User PATH");
+
+            report.Items.Add(new SmartAuditItem
+            {
+                Id = f.Id,
+                Category = SmartAuditCategory.PathHygiene,
+                Risk = f.RequiresAdmin ? SmartAuditRisk.Medium : SmartAuditRisk.Low,
+                Title = title,
+                Description = f.Description,
+                Detail = f.Detail,
+                Bytes = 0,
+                RequiresAdmin = f.RequiresAdmin,
+                IsSelected = !f.RequiresAdmin,
+                RegistryHive = f.Hive,
+                RegistryPath = f.RegistryPath,
+                RegistryName = "Path",
+                PathEntry = f.RawEntry,
+                NormalizedPathKey = f.NormalizedKey,
+                IsCrossHivePathDuplicate = f.IsCrossHiveShadow,
+                ActionKind = SmartAuditActionKind.DeduplicatePath
+            });
+        }
+    }
+
+    private static void ScanBrokenDevEnvVars(
+        SmartAuditReport report,
+        ISet<char> fixedDrives,
+        IReadOnlyDictionary<string, string> envMap,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        List<BrokenDevEnvFinding> findings;
+        try { findings = SystemHygieneAudit.ScanBrokenDevEnvVars(fixedDrives, envMap, ct); }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Log.Skip("Smart Audit (битые переменные среды): " + ex.Message);
+            return;
+        }
+
+        foreach (var f in findings)
+        {
+            report.Items.Add(new SmartAuditItem
+            {
+                Id = f.Id,
+                Category = SmartAuditCategory.PathHygiene,
+                Risk = f.RequiresAdmin ? SmartAuditRisk.Medium : SmartAuditRisk.Low,
+                Title = $"Удалить нерабочую переменную {f.VarName}",
+                Description = f.Description,
+                Detail = f.Detail,
+                Bytes = 0,
+                RequiresAdmin = f.RequiresAdmin,
+                IsSelected = false,
+                RegistryHive = f.Hive,
+                RegistryPath = f.RegistryPath,
+                RegistryName = f.VarName,
+                ActionKind = SmartAuditActionKind.DeleteEnvVar
+            });
+        }
+    }
+
+    private static void ScanPathHygiene(
+        SmartAuditReport report,
+        HashSet<char> fixedDrives,
+        IReadOnlyDictionary<string, string> envVars,
+        CancellationToken ct)
+    {
         var targets = new[]
         {
             (Hive: "HKCU", Path: HkcuEnvPath, Label: "User PATH", NeedsAdmin: false),
@@ -3169,6 +3563,13 @@ public static class SmartAudit
     private static void ApplyDeleteToRecycleBin(SmartAuditItem item, SmartAuditApplyResult result, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+
+        if (item.TargetPaths is { Count: > 0 } multiTargets)
+        {
+            ApplyDeleteMultipleToRecycleBin(item, multiTargets, result, ct);
+            return;
+        }
+
         string? src = item.SourcePath;
         if (string.IsNullOrWhiteSpace(src) ||
             !SafeFs.IsLocalNoLinks(src) ||
@@ -3218,6 +3619,102 @@ public static class SmartAudit
         {
             result.FailedCount++;
             result.Messages.Add($"{item.Title}: {error ?? "не удалось переместить в Корзину."} Исходный объект сохранён на месте.");
+        }
+    }
+
+    private static void ApplyDeleteMultipleToRecycleBin(
+        SmartAuditItem item,
+        IReadOnlyList<string> multiTargets,
+        SmartAuditApplyResult result,
+        CancellationToken ct)
+    {
+        long recycledBytes = 0;
+        int recycledCount = 0;
+        int alreadyAbsent = 0;
+        int failedCount = 0;
+        string? firstError = null;
+        bool canceled = false;
+
+        foreach (var raw in multiTargets)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                canceled = true;
+                break;
+            }
+
+            if (string.IsNullOrWhiteSpace(raw) ||
+                !SafeFs.IsLocalNoLinks(raw) ||
+                SafeFs.IsProtectedSystemPath(raw) ||
+                IsProtectedUserFolderRoot(raw))
+            {
+                failedCount++;
+                firstError ??= "небезопасный или защищённый путь.";
+                continue;
+            }
+
+            string fullPath;
+            try { fullPath = Path.GetFullPath(raw).TrimEnd('\\'); }
+            catch
+            {
+                failedCount++;
+                firstError ??= "недопустимый путь.";
+                continue;
+            }
+
+            bool isFile = File.Exists(fullPath);
+            bool isDir = !isFile && Directory.Exists(fullPath);
+            if (!isFile && !isDir)
+            {
+                alreadyAbsent++;
+                continue;
+            }
+
+            if (isFile && !SafeFs.IsPlainOrWofFile(fullPath))
+            {
+                failedCount++;
+                firstError ??= "файл является ссылкой и пропущен.";
+                continue;
+            }
+
+            long bytesBefore = isFile ? GetFileLengthSafe(fullPath) : DiskAnalyzer.MeasureFolder(fullPath, ct);
+            var (ok, error) = TrySendToRecycleBin(fullPath);
+            if (ok)
+            {
+                recycledBytes += bytesBefore;
+                recycledCount++;
+                RecordTouchedDrive(result, fullPath);
+            }
+            else
+            {
+                failedCount++;
+                firstError ??= error ?? "не удалось переместить в Корзину.";
+            }
+        }
+
+        if (recycledBytes > 0)
+            result.BytesRecycledTotal += recycledBytes;
+
+        if (canceled)
+        {
+            result.FailedCount++;
+            result.Messages.Add(recycledBytes > 0
+                ? $"{item.Title}: отменено (успело отправиться в Корзину {Sh.Size(recycledBytes)})."
+                : $"{item.Title}: отменено.");
+        }
+        else if (failedCount == 0)
+        {
+            result.AppliedCount++;
+            result.Messages.Add(recycledCount > 0
+                ? $"{item.Title}: перемещено в Корзину ({recycledCount} шт., {Sh.Size(recycledBytes)}). Можно восстановить из Корзины."
+                : $"{item.Title}: файлы уже отсутствуют ({alreadyAbsent} шт.).");
+        }
+        else
+        {
+            result.FailedCount++;
+            result.Messages.Add(recycledCount > 0
+                ? $"{item.Title}: в Корзину отправлено {recycledCount} шт. ({Sh.Size(recycledBytes)}), ошибок: {failedCount} ({firstError})."
+                : $"{item.Title}: {firstError ?? "не удалось переместить в Корзину."} Исходные файлы сохранены на месте.");
         }
     }
 
@@ -3463,23 +3960,55 @@ public static class SmartAudit
         SmartAuditApplyResult result,
         CancellationToken ct)
     {
-        var grouped = pathItems
-            .Where(i => !string.IsNullOrWhiteSpace(i.RegistryHive) &&
-                        !string.IsNullOrWhiteSpace(i.RegistryPath) &&
-                        !string.IsNullOrWhiteSpace(i.PathEntry))
-            .GroupBy(i => (Hive: i.RegistryHive!, Path: i.RegistryPath!));
+        // 1. Delete broken allowlisted developer environment variables (each recorded in Backup).
+        var envVarItems = pathItems
+            .Where(i => i.ActionKind == SmartAuditActionKind.DeleteEnvVar)
+            .ToList();
 
+        foreach (var envItem in envVarItems)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                result.Messages.Add("Выполнение отменено пользователем.");
+                return;
+            }
+
+            var (ok, msg) = SystemHygieneAudit.DeleteDevEnvVar(
+                envItem.RegistryHive ?? "",
+                envItem.RegistryPath ?? "",
+                envItem.RegistryName ?? "");
+            if (ok)
+                result.AppliedCount++;
+            else
+                result.FailedCount++;
+            result.Messages.Add(msg);
+        }
+
+        // 2. Dead PATH entry removal & PATH deduplication per hive (HKCU / HKLM).
+        var grouped = pathItems
+            .Where(i => i.ActionKind != SmartAuditActionKind.DeleteEnvVar &&
+                        !string.IsNullOrWhiteSpace(i.RegistryHive) &&
+                        !string.IsNullOrWhiteSpace(i.RegistryPath))
+            .GroupBy(i => (Hive: i.RegistryHive!, Path: i.RegistryPath!))
+            .ToList();
+
+        if (grouped.Count == 0)
+            return;
+
+        var envMap = BuildSoftEnvMap();
         bool anyChanged = false;
         try
         {
             using var session = Backup.Session();
             if (Backup.Current != null)
-                Backup.Current.Title = "Умный аудит: очистка нерабочих записей PATH";
+                Backup.Current.Title = "Умный аудит: очистка и дедупликация PATH";
 
             foreach (var group in grouped)
             {
                 ct.ThrowIfCancellationRequested();
                 bool isHklm = string.Equals(group.Key.Hive, "HKLM", StringComparison.OrdinalIgnoreCase);
+                string scope = isHklm ? "System PATH" : "User PATH";
+
                 if (isHklm && !Environment.IsPrivilegedProcess)
                 {
                     result.FailedCount += group.Count();
@@ -3494,41 +4023,83 @@ public static class SmartAudit
                     continue;
                 }
 
-                var toRemove = new HashSet<string>(
-                    group.Select(i => i.PathEntry!.Trim()),
-                    StringComparer.OrdinalIgnoreCase);
+                var deadItems = group
+                    .Where(i => i.ActionKind == SmartAuditActionKind.Default && !string.IsNullOrWhiteSpace(i.PathEntry))
+                    .ToList();
+                var dedupeItems = group
+                    .Where(i => i.ActionKind == SmartAuditActionKind.DeduplicatePath && !string.IsNullOrWhiteSpace(i.NormalizedPathKey))
+                    .ToList();
 
-                var currentParts = rawPath.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                var kept = new List<string>();
-                var removedEntries = new List<string>();
+                string workingPath = rawPath;
+                var removedDeadEntries = new List<string>();
 
-                foreach (var p in currentParts)
+                if (deadItems.Count > 0)
                 {
-                    if (toRemove.Contains(p))
+                    var toRemove = new HashSet<string>(
+                        deadItems.Select(i => i.PathEntry!.Trim()),
+                        StringComparer.OrdinalIgnoreCase);
+
+                    var currentParts = workingPath.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    var kept = new List<string>(currentParts.Length);
+
+                    foreach (var p in currentParts)
                     {
-                        removedEntries.Add(p);
-                        continue;
+                        if (toRemove.Contains(p))
+                        {
+                            removedDeadEntries.Add(p);
+                            continue;
+                        }
+                        kept.Add(p);
                     }
-                    kept.Add(p);
+
+                    workingPath = string.Join(";", kept);
                 }
 
-                int removed = removedEntries.Count;
-                if (removed == 0)
+                int dedupeRemoved = 0;
+                if (dedupeItems.Count > 0)
+                {
+                    var dedupeKeys = dedupeItems
+                        .Where(i => !i.IsCrossHivePathDuplicate)
+                        .Select(i => i.NormalizedPathKey!)
+                        .ToList();
+                    var crossHiveDropKeys = dedupeItems
+                        .Where(i => i.IsCrossHivePathDuplicate)
+                        .Select(i => i.NormalizedPathKey!)
+                        .ToList();
+
+                    workingPath = SystemHygieneAudit.DeduplicatePathValue(
+                        workingPath,
+                        dedupeKeys,
+                        crossHiveDropKeys,
+                        envMap,
+                        out dedupeRemoved);
+                }
+
+                if (removedDeadEntries.Count == 0 && dedupeRemoved == 0)
                     continue;
 
-                string updated = string.Join(";", kept);
-                if (Reg.Set(group.Key.Hive, group.Key.Path, "Path", updated, RegistryValueKind.ExpandString))
+                if (Reg.Set(group.Key.Hive, group.Key.Path, "Path", workingPath, RegistryValueKind.ExpandString))
                 {
-                    result.AppliedCount += removed;
                     anyChanged = true;
-                    string scope = isHklm ? "System PATH" : "User PATH";
-                    string detailMsg = removed switch
+
+                    if (removedDeadEntries.Count > 0)
                     {
-                        1 => $"{scope}: удалён нерабочий путь «{removedEntries[0]}».",
-                        <= 3 => $"{scope}: удалены нерабочие пути ({removed}): {string.Join(", ", removedEntries)}.",
-                        _ => $"{scope}: удалено нерабочих путей: {removed} ({string.Join(", ", removedEntries.Take(2))} и ещё {removed - 2})."
-                    };
-                    result.Messages.Add(detailMsg);
+                        int removed = removedDeadEntries.Count;
+                        result.AppliedCount += removed;
+                        string detailMsg = removed switch
+                        {
+                            1 => $"{scope}: удалён нерабочий путь «{removedDeadEntries[0]}».",
+                            <= 3 => $"{scope}: удалены нерабочие пути ({removed}): {string.Join(", ", removedDeadEntries)}.",
+                            _ => $"{scope}: удалено нерабочих путей: {removed} ({string.Join(", ", removedDeadEntries.Take(2))} и ещё {removed - 2})."
+                        };
+                        result.Messages.Add(detailMsg);
+                    }
+
+                    if (dedupeRemoved > 0)
+                    {
+                        result.AppliedCount += dedupeItems.Count;
+                        result.Messages.Add($"{scope}: удалено лишних дубликатов записей: {dedupeRemoved}.");
+                    }
                 }
                 else
                 {
@@ -3547,6 +4118,87 @@ public static class SmartAudit
 
         if (anyChanged)
             BroadcastEnvironmentChange();
+    }
+
+    private static void ApplyWslVhdxCompact(SmartAuditItem item, SmartAuditApplyResult result)
+    {
+        var (ok, freed, msg) = DevDiskAudit.CompactVhdx(item.SourcePath);
+        if (freed > 0)
+        {
+            result.BytesFreedTotal += freed;
+            RecordTouchedDrive(result, item.SourcePath);
+        }
+
+        if (ok)
+            result.AppliedCount++;
+        else
+            result.FailedCount++;
+
+        result.Messages.Add($"{item.Title}: {msg}");
+    }
+
+    private static void ApplyDevCacheClear(SmartAuditItem item, SmartAuditApplyResult result, CancellationToken ct)
+    {
+        var dirs = item.TargetPaths != null && item.TargetPaths.Count > 0
+            ? item.TargetPaths
+            : (!string.IsNullOrWhiteSpace(item.SourcePath) ? new List<string> { item.SourcePath } : new List<string>());
+
+        var (ok, freed, msg) = DevDiskAudit.ClearDevCache(dirs, item.Title, ct);
+        if (freed > 0)
+        {
+            result.BytesFreedTotal += freed;
+            RecordLocalAiTouchedDrives(result, item);
+        }
+
+        if (ok)
+        {
+            result.AppliedCount++;
+            RecordLocalAiTouchedDrives(result, item);
+        }
+        else
+        {
+            result.FailedCount++;
+        }
+
+        result.Messages.Add(msg);
+    }
+
+    private static void ApplyBrokenStartupItem(SmartAuditItem item, SmartAuditApplyResult result)
+    {
+        var finding = new BrokenStartupFinding
+        {
+            Id = item.Id,
+            Kind = item.StartupBrokenKind ?? (item.ActionKind == SmartAuditActionKind.DisableTask
+                ? StartupBrokenKind.ScheduledTask
+                : StartupBrokenKind.RegistryRun),
+            Title = item.Title,
+            Description = item.Description,
+            Detail = item.Detail,
+            Hive = item.RegistryHive,
+            RegistryPath = item.RegistryPath,
+            ValueName = item.RegistryName,
+            TaskPath = item.TaskPath,
+            RawCommand = item.OriginalCommand ?? "",
+            MissingTarget = item.MissingTarget ?? "",
+            RequiresAdmin = item.RequiresAdmin
+        };
+
+        var (ok, msg) = SystemHygieneAudit.ApplyBrokenStartupOrTask(finding);
+        if (ok)
+            result.AppliedCount++;
+        else
+            result.FailedCount++;
+        result.Messages.Add(msg);
+    }
+
+    private static void ApplyBrokenServiceItem(SmartAuditItem item, SmartAuditApplyResult result)
+    {
+        var (ok, msg) = SystemHygieneAudit.DisableBrokenService(item.ServiceName ?? "");
+        if (ok)
+            result.AppliedCount++;
+        else
+            result.FailedCount++;
+        result.Messages.Add(msg);
     }
 
     private static void ApplySdkLeftoverDelete(SmartAuditItem item, SmartAuditApplyResult result)
@@ -4319,5 +4971,137 @@ public static class SmartAudit
                 out _);
         }
         catch { }
+    }
+
+    private static void ScanDriverLeftovers(SmartAuditReport report, CancellationToken ct)
+    {
+        DriverAuditReport drvReport;
+        try
+        {
+            drvReport = DriverAudit.Scan(ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Log.Skip("Smart Audit (драйверы): " + ex.Message);
+            return;
+        }
+
+        report.DriverAudit = drvReport;
+        bool isAdmin = drvReport.IsAdmin;
+        bool wmiOk = drvReport.ActiveQuerySucceeded;
+
+        foreach (var f in drvReport.Findings)
+        {
+            bool isProtected = f.IsProtected || f.Kind == DriverFindingKind.ActiveProtected;
+            bool isRemovableStorePkg = f.Kind is DriverFindingKind.OldInactive or DriverFindingKind.InactiveAltGpuVersion;
+            bool blockedByWmi = isRemovableStorePkg && !wmiOk;
+            bool requiresAdmin = !isProtected && !isAdmin;
+
+            string verText = !string.IsNullOrEmpty(f.MarketingVersion) && !string.IsNullOrEmpty(f.Version) && f.MarketingVersion != f.Version
+                ? $"{f.MarketingVersion} ({f.Version})"
+                : (!string.IsNullOrEmpty(f.MarketingVersion) ? f.MarketingVersion : f.Version);
+
+            var descParts = new List<string>();
+            if (!string.IsNullOrEmpty(f.OemInf)) descParts.Add(f.OemInf);
+            if (!string.IsNullOrEmpty(verText)) descParts.Add($"версия {verText}");
+            if (!string.IsNullOrEmpty(f.Date)) descParts.Add($"от {f.Date}");
+            string description = descParts.Count > 0
+                ? string.Join(" · ", descParts)
+                : (f.Note ?? "");
+
+            if (!string.IsNullOrEmpty(f.Note) && descParts.Count > 0)
+                description += "\n" + f.Note;
+
+            var detailLines = new List<string>();
+            if (!string.IsNullOrEmpty(f.OemInf)) detailLines.Add($"Пакет: {f.OemInf}");
+            if (!string.IsNullOrEmpty(f.OriginalInfName)) detailLines.Add($"Исходный INF: {f.OriginalInfName}");
+            if (!string.IsNullOrEmpty(verText)) detailLines.Add($"Версия: {verText}");
+            if (!string.IsNullOrEmpty(f.Date)) detailLines.Add($"Дата: {f.Date}");
+            if (!string.IsNullOrEmpty(f.RepositoryPath)) detailLines.Add($"Путь: {f.RepositoryPath}");
+            if (!string.IsNullOrEmpty(f.Note)) detailLines.Add(f.Note);
+
+            SmartAuditRisk risk = f.Kind switch
+            {
+                DriverFindingKind.ActiveProtected => SmartAuditRisk.Low,
+                DriverFindingKind.InstallerLeftover => SmartAuditRisk.Low,
+                DriverFindingKind.OrphanFolder => SmartAuditRisk.Low,
+                DriverFindingKind.InactiveAltGpuVersion => SmartAuditRisk.Medium,
+                DriverFindingKind.OldInactive => f.IsSuperseded ? SmartAuditRisk.Low : SmartAuditRisk.Medium,
+                _ => SmartAuditRisk.Medium
+            };
+
+            // Safe defaults: never pre-select protected packages, newer/alt GPU versions, or non-superseded standalone packages.
+            bool preSelect = !isProtected
+                && !requiresAdmin
+                && !blockedByWmi
+                && (f.Kind == DriverFindingKind.OrphanFolder
+                    || f.Kind == DriverFindingKind.InstallerLeftover
+                    || (f.Kind == DriverFindingKind.OldInactive && f.IsSuperseded));
+
+            report.Items.Add(new SmartAuditItem
+            {
+                Id = f.Id,
+                Category = SmartAuditCategory.DriverLeftovers,
+                Risk = risk,
+                Title = f.DisplayName,
+                Description = description,
+                Detail = string.Join("\n", detailLines),
+                Bytes = f.Bytes,
+                RequiresAdmin = requiresAdmin || blockedByWmi,
+                IsSelected = preSelect,
+                SourcePath = f.RepositoryPath,
+                DriverKind = f.Kind,
+                DriverInf = f.OemInf,
+                DriverVersion = verText,
+                DriverDate = f.Date,
+                IsProtected = isProtected,
+                IsNewerThanActiveGpu = f.IsNewerThanActiveGpu
+            });
+        }
+    }
+
+    private static void ApplyDriverLeftoverItem(SmartAuditItem item, SmartAuditApplyResult result)
+    {
+        if (item.IsProtected || item.DriverKind == DriverFindingKind.ActiveProtected)
+        {
+            result.FailedCount++;
+            result.Messages.Add($"Пропущен защищённый активный драйвер: {item.Title}");
+            return;
+        }
+
+        if (!DriverAudit.IsCurrentProcessAdmin())
+        {
+            result.FailedCount++;
+            result.Messages.Add($"Нужны права администратора для удаления: {item.Title}");
+            return;
+        }
+
+        (bool Ok, string Message) outcome = item.DriverKind switch
+        {
+            DriverFindingKind.OldInactive or DriverFindingKind.InactiveAltGpuVersion
+                => DriverAudit.DeleteDriverPackage(item.DriverInf),
+            DriverFindingKind.OrphanFolder
+                => DriverAudit.DeleteOrphanFolder(item.SourcePath),
+            DriverFindingKind.InstallerLeftover
+                => DriverAudit.DeleteInstallerLeftover(item.SourcePath),
+            _ => (false, $"Неизвестный тип элемента драйвера: {item.Title}")
+        };
+
+        if (outcome.Ok)
+        {
+            result.AppliedCount++;
+            result.BytesFreedTotal += item.Bytes;
+            char driveLetter = !string.IsNullOrWhiteSpace(item.SourcePath) && item.SourcePath.Length >= 2 && item.SourcePath[1] == ':'
+                ? char.ToUpperInvariant(item.SourcePath[0])
+                : 'C';
+            result.TouchedDrives.Add(driveLetter);
+            result.Messages.Add(outcome.Message);
+        }
+        else
+        {
+            result.FailedCount++;
+            result.Messages.Add(outcome.Message);
+        }
     }
 }

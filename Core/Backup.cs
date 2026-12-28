@@ -291,6 +291,29 @@ public static class Backup
         AddExtra("hibernate", "on");
     }
 
+    private static readonly HashSet<string> AllowedDevEnvVars = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "JAVA_HOME",
+        "CUDA_PATH",
+        "ANDROID_HOME",
+        "ANDROID_SDK_ROOT",
+        "NVM_HOME",
+        "NVM_SYMLINK",
+        "PYTHONHOME",
+        "GOROOT",
+        "GOPATH",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "DOTNET_ROOT",
+        "GRADLE_HOME",
+        "MAVEN_HOME",
+        "VCPKG_ROOT",
+        "PNPM_HOME"
+    };
+
+    internal static bool IsAllowedDevEnvVarName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && AllowedDevEnvVars.Contains(name.Trim());
+
     // Значения из файла копии идут в командную строку schtasks/powercfg/sc — пропускаем только то, что Merno сам туда пишет:
     // имя задачи без кавычек, «/setacvalueindex схема раздел параметр число», схема/служба — буквы, цифры, {}-._
     static bool TaskOk(string? t) => !string.IsNullOrWhiteSpace(t) && t.Length < 260 && t.IndexOfAny(new[] { '"', '\r', '\n' }) < 0;
@@ -314,14 +337,16 @@ public static class Backup
             Eq(e.Path, @"SOFTWARE\Policies\Microsoft\Windows Defender\Spynet") && new[] { "SpynetReporting", "SubmitSamplesConsent" }.Contains(e.Name, StringComparer.OrdinalIgnoreCase))) return true;
         const string approved = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
         if (new[] { "Run", "Run32", "StartupFolder" }.Any(end => Eq(e.Path, approved + end))) return true;
-        // «Убрать из автозагрузки»: запись Run возвращается при откате
+        // «Убрать из автозагрузки»: запись Run/RunOnce возвращается при откате
         const string runCU = @"Software\Microsoft\Windows\CurrentVersion\Run";
         const string run32 = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
-        if (Eq(e.Hive, "HKCU") && Eq(e.Path, runCU)) return true;
-        if (e.Hive == "HKLM" && (Eq(e.Path, runCU) || Eq(e.Path, run32))) return true;
-        // «Умный аудит»: откат переменной Path для пользователя и системы
-        if (Eq(e.Hive, "HKCU") && Eq(e.Path, "Environment") && Eq(e.Name, "Path")) return true;
-        if (Eq(e.Hive, "HKLM") && Eq(e.Path, @"SYSTEM\CurrentControlSet\Control\Session Manager\Environment") && Eq(e.Name, "Path")) return true;
+        const string runOnceCU = @"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+        const string runOnce32 = @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce";
+        if (Eq(e.Hive, "HKCU") && (Eq(e.Path, runCU) || Eq(e.Path, runOnceCU))) return true;
+        if (e.Hive == "HKLM" && (Eq(e.Path, runCU) || Eq(e.Path, run32) || Eq(e.Path, runOnceCU) || Eq(e.Path, runOnce32))) return true;
+        // «Умный аудит»: откат переменной Path и разрешённых переменных разработки для пользователя и системы
+        if (Eq(e.Hive, "HKCU") && Eq(e.Path, "Environment") && (Eq(e.Name, "Path") || IsAllowedDevEnvVarName(e.Name))) return true;
+        if (Eq(e.Hive, "HKLM") && Eq(e.Path, @"SYSTEM\CurrentControlSet\Control\Session Manager\Environment") && (Eq(e.Name, "Path") || IsAllowedDevEnvVarName(e.Name))) return true;
         // состояние приложения Store: Merno включает/выключает его в автозагрузке
         if (e.Hive == "HKCU" && Eq(e.Name, "State") &&
             e.Path.StartsWith(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\", StringComparison.OrdinalIgnoreCase)) return true;
@@ -675,12 +700,46 @@ public static class Backup
         {
             string service = path.Split('\\').Last();
             if (!NameOk(service)) return false;
+            if (IsServiceBinaryMissingOnDisk(path, out string? missingExe))
+            {
+                Log.Warn($"Откат: служба {service} возвращена к исходному типу запуска, но запуск пропущен (файл не найден: {missingExe})");
+                return true;
+            }
             var result = Sh.Run(Sh.Sys32("sc.exe"), $"start {service}", 15_000);
             if (result.Code is 0 or 1056) return true;
+            if (result.Code is 2 or 3)
+            {
+                Log.Warn($"Откат: служба {service} возвращена к исходному типу запуска, но файл службы отсутствует (код {result.Code})");
+                return true;
+            }
             Log.Warn($"Откат: не удалось запустить службу {service} (код {result.Code}): {(result.Output ?? "").Trim()}");
             return false;
         }
         return true;
+    }
+
+    private static bool IsServiceBinaryMissingOnDisk(string serviceRegPath, out string? exePath)
+    {
+        exePath = null;
+        try
+        {
+            if (Reg.Get("HKLM", serviceRegPath, "ImagePath") is not string rawImagePath ||
+                string.IsNullOrWhiteSpace(rawImagePath))
+                return false;
+
+            string candidate = ServiceManager.ExtractExecutablePath(rawImagePath);
+            if (string.IsNullOrEmpty(candidate) || candidate.Contains('%') ||
+                !candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (SystemHygieneAudit.ProbeFileExistence(candidate) == SystemHygieneAudit.FileProbeResult.NotFound)
+            {
+                exePath = candidate;
+                return true;
+            }
+        }
+        catch { }
+        return false;
     }
 
     private static bool RestoreExtra(TweakExtra item) => item.Kind switch

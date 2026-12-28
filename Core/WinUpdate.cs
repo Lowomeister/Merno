@@ -69,24 +69,32 @@ public static class WinUpdate
 
     public static void OpenActivationSettings() => Sh.Open("ms-settings:activation");
 
-    /// <summary>Windows ждёт перезагрузку после обновлений или установки программ.</summary>
-    public static bool RebootPending()
+    /// <summary>Returns human-readable reasons why Windows is waiting for a reboot, or an empty list if none.</summary>
+    public static List<string> GetPendingRebootReasons()
     {
         static bool KeyExists(string path)
         {
             try { using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(path); return k != null; }
             catch { return false; }
         }
-        if (KeyExists(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending")) return true;
-        if (KeyExists(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired")) return true;
+
+        var reasons = new List<string>(3);
+        if (KeyExists(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending"))
+            reasons.Add("Ожидается перезагрузка после установки компонентов Windows (CBS)");
+        if (KeyExists(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"))
+            reasons.Add("Ожидается перезагрузка для завершения обновлений Windows");
         try
         {
             using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager");
-            if (k?.GetValue("PendingFileRenameOperations") is string[] ops && HasPendingFileReplacement(ops)) return true;
+            if (k?.GetValue("PendingFileRenameOperations") is string[] ops && HasPendingFileReplacement(ops))
+                reasons.Add("Запланирована замена занятых файлов после перезагрузки");
         }
         catch { }
-        return false;
+        return reasons;
     }
+
+    /// <summary>Windows ждёт перезагрузку после обновлений или установки программ.</summary>
+    public static bool RebootPending() => GetPendingRebootReasons().Count > 0;
 
     /// <summary>
     /// Checks PendingFileRenameOperations pairs and returns true only when at least one pair specifies

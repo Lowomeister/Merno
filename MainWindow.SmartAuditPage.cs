@@ -21,6 +21,8 @@ public partial class MainWindow
     private bool _smartAuditScanning;
     private bool _smartAuditApplying;
     private bool _smartAuditCloseHooked;
+    private bool _smartAuditBulkSelecting;
+    private readonly List<(SmartAuditItem Item, CheckBox Box)> _smartAuditCheckBoxes = new();
 
     private void OnSmartAuditVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
@@ -56,12 +58,42 @@ public partial class MainWindow
         StartSmartAuditScan();
     }
 
+    private void OnSmartAuditSelectAllClick(object sender, RoutedEventArgs e)
+    {
+        if (_smartAuditScanning || _smartAuditApplying || _smartAuditReport == null) return;
+
+        var selectable = _smartAuditReport.Items
+            .Where(i => !i.RequiresAdmin && !i.IsProtected)
+            .ToList();
+        if (selectable.Count == 0) return;
+
+        bool selectAll = selectable.Any(i => !i.IsSelected);
+        _smartAuditBulkSelecting = true;
+        try
+        {
+            foreach (var item in selectable)
+                item.IsSelected = selectAll;
+
+            foreach (var (item, box) in _smartAuditCheckBoxes)
+            {
+                if (!item.RequiresAdmin && !item.IsProtected)
+                    box.IsChecked = selectAll;
+            }
+        }
+        finally
+        {
+            _smartAuditBulkSelecting = false;
+        }
+
+        UpdateSmartAuditButtons();
+    }
+
     private void OnSmartAuditApplyClick(object sender, RoutedEventArgs e)
     {
         if (_smartAuditScanning || _smartAuditApplying || _smartAuditReport == null) return;
 
         var selected = _smartAuditReport.Items
-            .Where(i => i.IsSelected && !i.RequiresAdmin)
+            .Where(i => i.IsSelected && !i.RequiresAdmin && !i.IsProtected)
             .ToList();
         if (selected.Count == 0)
         {
@@ -87,7 +119,7 @@ public partial class MainWindow
         foreach (var item in selected.Take(12))
         {
             string line = "• " + item.Title;
-            if (item.Category == SmartAuditCategory.SsdPressure && item.ActionKind == SmartAuditActionKind.DeleteToRecycleBin)
+            if (item.ActionKind == SmartAuditActionKind.DeleteToRecycleBin)
                 line += " → в Корзину";
             else if (!string.IsNullOrWhiteSpace(item.TargetPath))
                 line += $" → {item.TargetPath}";
@@ -98,9 +130,8 @@ public partial class MainWindow
 
         lines.Add("");
         bool hasEmptyRb = selected.Any(i => i.Category == SmartAuditCategory.RecycleBin);
-        bool hasSendToRb = selected.Any(i => i.Category == SmartAuditCategory.SsdPressure && i.ActionKind == SmartAuditActionKind.DeleteToRecycleBin);
+        bool hasSendToRb = selected.Any(i => i.ActionKind == SmartAuditActionKind.DeleteToRecycleBin);
         bool hasRbWarning = selected.Any(i =>
-            i.Category == SmartAuditCategory.SsdPressure &&
             i.ActionKind == SmartAuditActionKind.DeleteToRecycleBin &&
             !string.IsNullOrWhiteSpace(i.RecycleBinWarning));
 
@@ -112,9 +143,32 @@ public partial class MainWindow
         if (hasRbWarning)
             lines.Add("Внимание: часть выбранных объектов превышает лимит Корзины или Корзина на диске отключена — Windows отклонит их отправку и сохранит на месте.");
 
+        if (selected.Any(i => i.Category == SmartAuditCategory.WslDockerVhdx))
+            lines.Add("Внимание: перед сжатием виртуальных дисков выполнится «wsl --shutdown» — все активные дистрибутивы WSL и контейнеры Docker будут остановлены. Рекомендуется заранее закрыть Docker Desktop.");
+
+        if (selected.Any(i => i.Category == SmartAuditCategory.DevCaches))
+            lines.Add("Удалённые кэши инструментов разработки (npm, pip, NuGet, Cargo, Gradle, uv, pnpm) не возвращаются через «Откат изменений», но автоматически скачаются заново при следующей сборке.");
+
         if (selected.Any(i => i.Category == SmartAuditCategory.LocalAiModels))
             lines.Add("Удалённые файлы моделей и кэши нейросетей не возвращаются через «Откат изменений» — при необходимости их можно скачать заново.");
-        lines.Add("Перед изменением PATH и автозагрузки Merno сохраняет резервную копию для раздела «Откат изменений».");
+        if (selected.Any(i => i.Category == SmartAuditCategory.DriverLeftovers))
+        {
+            lines.Add("Неактивные пакеты драйверов удаляются точечно через pnputil (/delete-driver <oemX.inf> /uninstall), без использования UninstallString. Активные драйверы защищены и не затрагиваются.");
+            var protectedDrivers = _smartAuditReport.Items
+                .Where(i => i.Category == SmartAuditCategory.DriverLeftovers && i.IsProtected)
+                .Take(4)
+                .Select(i => !string.IsNullOrEmpty(i.DriverInf) ? $"{i.Title} ({i.DriverInf})" : i.Title)
+                .ToList();
+            if (protectedDrivers.Count > 0)
+                lines.Add("Останутся активными: " + string.Join(", ", protectedDrivers));
+        }
+        if (selected.Any(i => i.Category is SmartAuditCategory.PathHygiene
+            or SmartAuditCategory.StartupFromDownloads
+            or SmartAuditCategory.BrokenStartupAndTasks
+            or SmartAuditCategory.BrokenServices))
+        {
+            lines.Add("Перед изменением автозагрузки, задач планировщика, служб, PATH и переменных среды Merno сохраняет резервную копию для раздела «Откат изменений».");
+        }
 
         bool confirmed = MernoDialog(
             string.Join("\n", lines),
@@ -146,7 +200,7 @@ public partial class MainWindow
         _smartAuditScanning = true;
         _smartAuditLastResult = null;
         UpdateSmartAuditButtons();
-        SmartAuditSub.Text = "Проверяю диски, корзины, нейросети, автозагрузку и PATH";
+        SmartAuditSub.Text = "Проверяю диски, перезагрузку, Загрузки, WSL2/Docker, кэши, автозагрузку, службы, PATH и драйверы";
         RenderSmartAuditLoading("Выполняю безопасную проверку без изменений в системе.");
 
         Fire(async () =>
@@ -236,16 +290,27 @@ public partial class MainWindow
         if (BtnSmartAuditScan != null)
             BtnSmartAuditScan.IsEnabled = !busy;
 
+        int selectableCount = _smartAuditReport?.Items.Count(i => !i.RequiresAdmin && !i.IsProtected) ?? 0;
+        int selectedCount = _smartAuditReport?.Items.Count(i => i.IsSelected && !i.RequiresAdmin && !i.IsProtected) ?? 0;
+
+        if (BtnSmartAuditSelectAll != null)
+        {
+            BtnSmartAuditSelectAll.IsEnabled = !busy && selectableCount > 0;
+            BtnSmartAuditSelectAll.Content = selectableCount > 0 && selectedCount == selectableCount
+                ? "Снять выбор"
+                : "Выбрать всё";
+        }
+
         if (BtnSmartAuditApply != null)
         {
-            int count = _smartAuditReport?.Items.Count(i => i.IsSelected && !i.RequiresAdmin) ?? 0;
-            BtnSmartAuditApply.IsEnabled = !busy && count > 0;
-            BtnSmartAuditApply.Content = count > 0 ? $"Выполнить выбранное ({count})" : "Выполнить выбранное";
+            BtnSmartAuditApply.IsEnabled = !busy && selectedCount > 0;
+            BtnSmartAuditApply.Content = selectedCount > 0 ? $"Выполнить выбранное ({selectedCount})" : "Выполнить выбранное";
         }
     }
 
     private void RenderSmartAuditLoading(string text)
     {
+        _smartAuditCheckBoxes.Clear();
         SmartAuditList.Children.Clear();
         var card = new Border
         {
@@ -264,6 +329,7 @@ public partial class MainWindow
 
     private void RenderSmartAuditMessage(string text, bool isError)
     {
+        _smartAuditCheckBoxes.Clear();
         SmartAuditList.Children.Clear();
         var card = new Border
         {
@@ -283,6 +349,7 @@ public partial class MainWindow
 
     private void RenderSmartAudit()
     {
+        _smartAuditCheckBoxes.Clear();
         SmartAuditList.Children.Clear();
         if (_smartAuditLastResult != null)
             SmartAuditList.Children.Add(BuildSmartAuditSummaryCard(_smartAuditLastResult));
@@ -297,11 +364,24 @@ public partial class MainWindow
         if (report.Drives.Count > 0)
             SmartAuditList.Children.Add(BuildSmartAuditDrivesCard(report));
 
+        bool hasPendingReboot = report.PendingRebootReasons.Count > 0;
+        if (hasPendingReboot)
+            SmartAuditList.Children.Add(BuildPendingRebootBannerCard(report.PendingRebootReasons));
+
         var offloadItems = report.Items
             .Where(i => i.Category == SmartAuditCategory.SsdPressure)
             .ToList();
         var recycleItems = report.Items
             .Where(i => i.Category == SmartAuditCategory.RecycleBin)
+            .ToList();
+        var downloadsInstallerItems = report.Items
+            .Where(i => i.Category == SmartAuditCategory.DownloadsInstallers)
+            .ToList();
+        var wslVhdxItems = report.Items
+            .Where(i => i.Category == SmartAuditCategory.WslDockerVhdx)
+            .ToList();
+        var devCacheItems = report.Items
+            .Where(i => i.Category == SmartAuditCategory.DevCaches)
             .ToList();
         var localAiItems = report.Items
             .Where(i => i.Category == SmartAuditCategory.LocalAiModels)
@@ -309,11 +389,22 @@ public partial class MainWindow
         var startupItems = report.Items
             .Where(i => i.Category == SmartAuditCategory.StartupFromDownloads)
             .ToList();
+        var brokenStartupItems = report.Items
+            .Where(i => i.Category == SmartAuditCategory.BrokenStartupAndTasks)
+            .ToList();
+        var brokenServiceItems = report.Items
+            .Where(i => i.Category == SmartAuditCategory.BrokenServices)
+            .ToList();
         var devItems = report.Items
             .Where(i => i.Category is SmartAuditCategory.PathHygiene or SmartAuditCategory.SdkLeftovers)
             .ToList();
+        var driverItems = report.Items
+            .Where(i => i.Category == SmartAuditCategory.DriverLeftovers)
+            .ToList();
 
-        if (report.Items.Count == 0)
+        bool hasDriverWarnings = (report.DriverAudit?.GpuMismatchWarnings.Count ?? 0) > 0
+            || (report.DriverAudit?.ScanWarnings.Count ?? 0) > 0;
+        if (report.Items.Count == 0 && !hasDriverWarnings && !hasPendingReboot)
         {
             var lowSpaceDrives = report.Drives
                 .Where(d => d.IsLowSpace)
@@ -332,7 +423,7 @@ public partial class MainWindow
             else
             {
                 statusTitle = "Проблем не найдено";
-                statusDesc = "Свободного места на дисках достаточно, корзины не перегружены, лишних локальных моделей нейросетей нет, автозагрузка и системные пути в порядке.";
+                statusDesc = "Свободного места на дисках достаточно, перезагрузка не требуется, корзины и Загрузки в порядке, раздутых дисков WSL2/Docker, лишних кэшей, битой автозагрузки, сломанных служб и проблем PATH не найдено.";
                 titleBrush = "Ok";
             }
 
@@ -363,10 +454,13 @@ public partial class MainWindow
                 lowSpaceDrives.Count > 0
                     ? "Свободное место на дисках — есть нехватка места, см. топ-5 папок выше или «Полный анализ диска»"
                     : "Свободное место на дисках — все SSD (< 80%, ≥ 25 ГБ) и HDD (< 85%, ≥ 20 ГБ) в норме",
-                "Корзины на всех дисках — крупных скоплений мусора нет",
+                "Перезагрузка Windows — отложенных обновлений и замен файлов нет",
+                "Корзины и Загрузки — перегруженных корзин, дубликатов и старых установщиков (> 30 дн.) нет",
+                "WSL2 / Docker и кэши разработки — раздутых виртуальных дисков (≥ 1 ГБ) и крупных кэшей (≥ 250 МБ) нет",
                 "Локальные нейросети — крупных моделей, кэшей и остатков ИИ-программ не найдено",
-                "Автозагрузка — программ, запускающихся напрямую из «Загрузок», нет",
-                "Системные пути (PATH) и остатки инструментов — битых записей и пустых хвостов нет"
+                "Автозагрузка, планировщик и службы — запусков из «Загрузок», битых записей/задач и сломанных сторонних служб нет",
+                "PATH, переменные среды и хвосты SDK — битых записей, дубликатов и сломанных переменных не найдено",
+                "Драйверы и остатки — неактивных пакетов, папок-сирот и остатков установщиков не найдено"
             ];
             foreach (string line in checks)
             {
@@ -394,8 +488,10 @@ public partial class MainWindow
             return;
         }
 
-        int selectable = report.Items.Count(i => !i.RequiresAdmin);
-        SmartAuditSub.Text = $"Найдено пунктов: {report.Items.Count} (доступно к выполнению: {selectable}) · проверено в {report.ScannedAt:HH:mm:ss}";
+        int selectable = report.Items.Count(i => !i.RequiresAdmin && !i.IsProtected);
+        SmartAuditSub.Text = report.Items.Count == 0 && hasPendingReboot
+            ? $"Проверено в {report.ScannedAt:HH:mm:ss}: ожидается перезагрузка Windows, других пунктов нет"
+            : $"Найдено пунктов: {report.Items.Count} (доступно к выполнению: {selectable}) · проверено в {report.ScannedAt:HH:mm:ss}";
 
         if (offloadItems.Count > 0)
             AddSmartAuditSection("Разгрузка дисков (мало места)", offloadItems);
@@ -403,17 +499,74 @@ public partial class MainWindow
         if (recycleItems.Count > 0)
             AddSmartAuditSection("Корзина", recycleItems);
 
+        if (downloadsInstallerItems.Count > 0)
+            AddSmartAuditSection("Старые установщики и дубли в Загрузках", downloadsInstallerItems);
+
+        if (wslVhdxItems.Count > 0)
+            AddSmartAuditSection("Виртуальные диски WSL2 / Docker", wslVhdxItems);
+
+        if (devCacheItems.Count > 0)
+            AddSmartAuditSection("Кэши инструментов разработки", devCacheItems);
+
+        if (driverItems.Count > 0 || (report.DriverAudit?.GpuMismatchWarnings.Count ?? 0) > 0 || (report.DriverAudit?.ScanWarnings.Count ?? 0) > 0)
+            AddDriverAuditSection(report.DriverAudit, driverItems);
+
         if (localAiItems.Count > 0)
             AddSmartAuditSection("Локальные нейросети", localAiItems);
 
         if (startupItems.Count > 0)
             AddSmartAuditSection("Автозагрузка из Загрузок", startupItems);
 
-        // Секция показывается только если реально найдены проблемы PATH или остатки SDK.
+        if (brokenStartupItems.Count > 0)
+            AddSmartAuditSection("Битая автозагрузка и планировщик", brokenStartupItems);
+
+        if (brokenServiceItems.Count > 0)
+            AddSmartAuditSection("Сломанные сторонние службы", brokenServiceItems);
+
         if (devItems.Count > 0)
-            AddSmartAuditSection("PATH и хвосты SDK", devItems);
+            AddSmartAuditSection("PATH, переменные среды и хвосты SDK", devItems);
 
         UpdateSmartAuditButtons();
+    }
+
+    private FrameworkElement BuildPendingRebootBannerCard(IReadOnlyList<string> reasons)
+    {
+        var stack = new StackPanel();
+        stack.Children.Add(new TextBlock
+        {
+            Text = "Ожидается перезагрузка Windows",
+            Style = (Style)FindResource("H2"),
+            Foreground = B("Warn"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        stack.Children.Add(new TextBlock
+        {
+            Text = "Система ожидает перезагрузки для завершения изменений. Очистку драйверов, кэша обновлений и записей RunOnce лучше выполнять после перезагрузки ПК.",
+            Style = (Style)FindResource("SubText"),
+            Margin = new Thickness(0, 6, 0, 8),
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        foreach (var reason in reasons)
+        {
+            stack.Children.Add(new TextBlock
+            {
+                Text = "• " + reason,
+                Foreground = B("Text"),
+                FontSize = 12.5,
+                Margin = new Thickness(0, 2, 0, 2),
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
+
+        return new Border
+        {
+            Style = (Style)FindResource("CardBorder"),
+            BorderBrush = B("Warn"),
+            Padding = new Thickness(18, 14, 18, 14),
+            Margin = new Thickness(0, 0, 0, 14),
+            Child = stack
+        };
     }
 
     private FrameworkElement BuildSmartAuditSummaryCard(SmartAuditApplyResult result)
@@ -497,6 +650,22 @@ public partial class MainWindow
             {
                 Text = $"Автозагрузка из Загрузок: {result.StartupDownloadsBefore} → {result.StartupDownloadsAfter}",
                 Foreground = B(result.StartupDownloadsAfter == 0 ? "Ok" : "Text"),
+                FontSize = 13,
+                Margin = new Thickness(0, 2, 0, 2),
+                TextWrapping = TextWrapping.Wrap
+            });
+            hasMetrics = true;
+        }
+
+        if (result.NvidiaSmiAfter.Count > 0 || result.ActiveDriversAfter.Count > 0)
+        {
+            string activeSummary = result.NvidiaSmiAfter.Count > 0
+                ? string.Join(" · ", result.NvidiaSmiAfter)
+                : string.Join(" · ", result.ActiveDriversAfter.Take(4));
+            stack.Children.Add(new TextBlock
+            {
+                Text = $"Остались активными: {activeSummary}",
+                Foreground = B("Ok"),
                 FontSize = 13,
                 Margin = new Thickness(0, 2, 0, 2),
                 TextWrapping = TextWrapping.Wrap
@@ -774,6 +943,69 @@ public partial class MainWindow
         return btn;
     }
 
+    private void AddDriverAuditSection(DriverAuditReport? driverReport, IReadOnlyList<SmartAuditItem> items)
+    {
+        int removableCount = items.Count(i => !i.IsProtected);
+        string title = removableCount > 0
+            ? $"ДРАЙВЕРЫ И ОСТАТКИ ({removableCount} к очистке, всего {items.Count})"
+            : $"ДРАЙВЕРЫ И ОСТАТКИ ({items.Count})";
+
+        SmartAuditList.Children.Add(new TextBlock
+        {
+            Text = title,
+            Style = (Style)FindResource("RailSecTitle"),
+            Margin = new Thickness(2, 6, 2, 8)
+        });
+
+        if (driverReport != null)
+        {
+            foreach (var warn in driverReport.GpuMismatchWarnings)
+            {
+                SmartAuditList.Children.Add(new Border
+                {
+                    Style = (Style)FindResource("CardBorder"),
+                    BorderBrush = B("Warn"),
+                    Padding = new Thickness(14, 10, 14, 10),
+                    Margin = new Thickness(0, 0, 0, 10),
+                    Child = new TextBlock
+                    {
+                        Text = warn,
+                        Foreground = B("Warn"),
+                        FontSize = 12.5,
+                        TextWrapping = TextWrapping.Wrap
+                    }
+                });
+            }
+
+            foreach (var warn in driverReport.ScanWarnings)
+            {
+                SmartAuditList.Children.Add(new Border
+                {
+                    Style = (Style)FindResource("CardBorder"),
+                    BorderBrush = B("Bad"),
+                    Padding = new Thickness(14, 10, 14, 10),
+                    Margin = new Thickness(0, 0, 0, 10),
+                    Child = new TextBlock
+                    {
+                        Text = warn,
+                        Foreground = B("Bad"),
+                        FontSize = 12.5,
+                        TextWrapping = TextWrapping.Wrap
+                    }
+                });
+            }
+        }
+
+        if (items.Count > 0)
+        {
+            var surface = MakeGroupedSurface(out var stack);
+            foreach (var item in items)
+                stack.Children.Add(BuildSmartAuditRow(item));
+            UpdateGroupDividers(stack);
+            SmartAuditList.Children.Add(surface);
+        }
+    }
+
     private void AddSmartAuditSection(string title, IReadOnlyList<SmartAuditItem> items)
     {
         SmartAuditList.Children.Add(new TextBlock
@@ -803,13 +1035,14 @@ public partial class MainWindow
         var cb = new CheckBox
         {
             Style = (Style)FindResource("Check"),
-            IsChecked = item.IsSelected && !item.RequiresAdmin,
-            IsEnabled = !item.RequiresAdmin,
+            IsChecked = item.IsSelected && !item.RequiresAdmin && !item.IsProtected,
+            IsEnabled = !item.RequiresAdmin && !item.IsProtected,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 12, 0)
         };
-        cb.Checked += (_, _) => { item.IsSelected = true; UpdateSmartAuditButtons(); };
-        cb.Unchecked += (_, _) => { item.IsSelected = false; UpdateSmartAuditButtons(); };
+        cb.Checked += (_, _) => { item.IsSelected = true; if (!_smartAuditBulkSelecting) UpdateSmartAuditButtons(); };
+        cb.Unchecked += (_, _) => { item.IsSelected = false; if (!_smartAuditBulkSelecting) UpdateSmartAuditButtons(); };
+        _smartAuditCheckBoxes.Add((item, cb));
         DockPanel.SetDock(cb, Dock.Left);
         dp.Children.Add(cb);
 
@@ -833,8 +1066,10 @@ public partial class MainWindow
         }
 
         if (!string.IsNullOrWhiteSpace(item.SourcePath) &&
-            item.Category != SmartAuditCategory.RecycleBin &&
-            item.Category != SmartAuditCategory.PathHygiene)
+            item.Category is not (SmartAuditCategory.RecycleBin
+                or SmartAuditCategory.PathHygiene
+                or SmartAuditCategory.BrokenServices
+                or SmartAuditCategory.BrokenStartupAndTasks))
         {
             var revealBtn = BuildSmartAuditRevealButton(
                 item.SourcePath,
@@ -846,9 +1081,29 @@ public partial class MainWindow
         var badgeHost = new ContentControl { VerticalAlignment = VerticalAlignment.Center };
         void RefreshRowBadge()
         {
+            if (item.IsProtected || item.DriverKind == DriverFindingKind.ActiveProtected)
+            {
+                badgeHost.Content = Chip("Активный / Защищён", "Ok");
+                return;
+            }
+
             if (item.RequiresAdmin)
             {
                 badgeHost.Content = Chip("Нужны права администратора", "Warn");
+                return;
+            }
+
+            if (item.Category == SmartAuditCategory.DriverLeftovers && item.DriverKind.HasValue)
+            {
+                var (drvText, drvBrush) = item.DriverKind.Value switch
+                {
+                    DriverFindingKind.OldInactive => ("Старый неактивный", "Ok"),
+                    DriverFindingKind.InactiveAltGpuVersion => (item.IsNewerThanActiveGpu ? "Новее активного GPU" : "Альтернативный GPU", "Warn"),
+                    DriverFindingKind.OrphanFolder => ("Папка-сирота", "Warn"),
+                    DriverFindingKind.InstallerLeftover => ("Остаток установщика", "Ok"),
+                    _ => ("Остаток", "Sub")
+                };
+                badgeHost.Content = Chip(drvText, drvBrush);
                 return;
             }
 
@@ -858,6 +1113,34 @@ public partial class MainWindow
                     ? Chip("В Корзину", string.IsNullOrWhiteSpace(item.RecycleBinWarning) ? "Ok" : "Warn")
                     : Chip("Перенос", "Warn");
                 return;
+            }
+
+            switch (item.ActionKind)
+            {
+                case SmartAuditActionKind.DeleteToRecycleBin:
+                    badgeHost.Content = Chip("В Корзину", string.IsNullOrWhiteSpace(item.RecycleBinWarning) ? "Ok" : "Warn");
+                    return;
+                case SmartAuditActionKind.CompactVhdx:
+                    badgeHost.Content = Chip("Сжать VHDX", "Warn");
+                    return;
+                case SmartAuditActionKind.ClearDevCache:
+                    badgeHost.Content = Chip("Кэш", "Ok");
+                    return;
+                case SmartAuditActionKind.DeleteStartupEntry:
+                    badgeHost.Content = Chip("Удалить запись", "Ok");
+                    return;
+                case SmartAuditActionKind.DisableTask:
+                    badgeHost.Content = Chip("Отключить задачу", "Ok");
+                    return;
+                case SmartAuditActionKind.DisableService:
+                    badgeHost.Content = Chip("Отключить службу", "Warn");
+                    return;
+                case SmartAuditActionKind.DeduplicatePath:
+                    badgeHost.Content = Chip("Дубликат PATH", "Ok");
+                    return;
+                case SmartAuditActionKind.DeleteEnvVar:
+                    badgeHost.Content = Chip("Битая переменная", "Warn");
+                    return;
             }
 
             string riskText = item.Risk switch
@@ -894,6 +1177,20 @@ public partial class MainWindow
             Margin = new Thickness(0, 2, 0, 0),
             TextWrapping = TextWrapping.Wrap
         });
+
+        if (!item.CanSwitchMoveOrDelete &&
+            item.ActionKind == SmartAuditActionKind.DeleteToRecycleBin &&
+            !string.IsNullOrWhiteSpace(item.RecycleBinWarning))
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = item.RecycleBinWarning,
+                FontSize = 12,
+                Foreground = B("Warn"),
+                Margin = new Thickness(0, 4, 0, 0),
+                TextWrapping = TextWrapping.Wrap
+            });
+        }
 
         if (item.CanSwitchMoveOrDelete && !item.RequiresAdmin)
         {
