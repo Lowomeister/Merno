@@ -424,7 +424,7 @@ public partial class MainWindow
                 System.Windows.Controls.DockPanel.SetDock(whenTb, System.Windows.Controls.Dock.Right);
                 dp.Children.Add(whenTb);
                 dp.Children.Add(new System.Windows.Controls.TextBlock { Text = "✓", FontSize = 12, Foreground = B("Ok"), Margin = new Thickness(0, 0, 8, 0) });
-                dp.Children.Add(new System.Windows.Controls.TextBlock { Text = what, FontSize = 12, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
+                dp.Children.Add(new System.Windows.Controls.TextBlock { Text = what, FontSize = 12, Foreground = B("Text"), TextWrapping = TextWrapping.Wrap });
                 HomeRecent.Children.Add(dp);
             }
         }
