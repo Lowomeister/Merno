@@ -1043,6 +1043,7 @@ public partial class MainWindow
         cb.Checked += (_, _) => { item.IsSelected = true; if (!_smartAuditBulkSelecting) UpdateSmartAuditButtons(); };
         cb.Unchecked += (_, _) => { item.IsSelected = false; if (!_smartAuditBulkSelecting) UpdateSmartAuditButtons(); };
         _smartAuditCheckBoxes.Add((item, cb));
+        AttachRowCheckboxToggle(row, cb);
         DockPanel.SetDock(cb, Dock.Left);
         dp.Children.Add(cb);
 

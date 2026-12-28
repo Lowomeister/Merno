@@ -1250,6 +1250,7 @@ public partial class MainWindow
                     cb.Checked += (_, _) => OnSelChanged(a.name, selectableSet, true);
                     cb.Unchecked += (_, _) => OnSelChanged(a.name, selectableSet, false);
                     register?.Invoke(cb);
+                    AttachRowCheckboxToggle(row, cb);
                 }
                 tile.Children.Add(cb);
             }
@@ -1309,6 +1310,7 @@ public partial class MainWindow
                 cb.Checked += (_, _) => OnSelChanged(a.name, selectableSet, true);
                 cb.Unchecked += (_, _) => OnSelChanged(a.name, selectableSet, false);
                 register?.Invoke(cb);
+                AttachRowCheckboxToggle(row, cb);
             }
         }
         var icon = AppIcon(a);

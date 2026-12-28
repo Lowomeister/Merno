@@ -1561,6 +1561,27 @@ public partial class MainWindow : Window
         return false;
     }
 
+    private static void AttachRowCheckboxToggle(FrameworkElement row, CheckBox cb)
+    {
+        void SyncCursor() => row.Cursor = cb.Visibility == Visibility.Visible && cb.IsEnabled
+            ? System.Windows.Input.Cursors.Hand
+            : null;
+        SyncCursor();
+        cb.IsEnabledChanged += (_, _) => SyncCursor();
+        cb.IsVisibleChanged += (_, _) => SyncCursor();
+        row.MouseLeftButtonUp += (_, e) =>
+        {
+            if (cb.Visibility != Visibility.Visible || !cb.IsEnabled) return;
+            for (var el = e.OriginalSource as DependencyObject; el != null && el != row; el = ParentOf(el))
+            {
+                if (el == cb || el is System.Windows.Controls.Primitives.ButtonBase or TextBox or ComboBox)
+                    return;
+            }
+            cb.IsChecked = cb.IsChecked != true;
+            e.Handled = true;
+        };
+    }
+
     // ================================================================== МОЙ КОМПЬЮТЕР
     private bool _sysHeroWired;
     private int _sysHeroCols;

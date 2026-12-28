@@ -284,6 +284,7 @@ public partial class MainWindow
                         DockPanel.SetDock(cb, Dock.Left);
                         dp.Children.Add(cb);
                         _builtinChecks[item.Builtin] = cb;
+                        AttachRowCheckboxToggle(row, cb);
                     }
                 }
                 else if (item.StoreApp != null && !string.IsNullOrWhiteSpace(item.StoreApp.winget))

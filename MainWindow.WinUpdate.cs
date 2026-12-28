@@ -792,6 +792,7 @@ public partial class MainWindow
             };
             cb.Checked += (_, _) => { _drvUpdSel.Add(u.Id); UpdateDrvSel(); };
             cb.Unchecked += (_, _) => { _drvUpdSel.Remove(u.Id); UpdateDrvSel(); };
+            AttachRowCheckboxToggle(row, cb);
             DockPanel.SetDock(cb, Dock.Left);
             dp.Children.Add(cb);
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };

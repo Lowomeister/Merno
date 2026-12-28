@@ -1075,6 +1075,7 @@ public partial class MainWindow
             cb.Checked += (_, _) => { _drvOemSelected.Add(drv.Inf); SyncOemSelectionUi(); };
             cb.Unchecked += (_, _) => { _drvOemSelected.Remove(drv.Inf); SyncOemSelectionUi(); };
             _drvOemChecks[drv.Inf] = cb;
+            AttachRowCheckboxToggle(row, cb);
             DockPanel.SetDock(cb, Dock.Left);
             dp.Children.Add(cb);
 
