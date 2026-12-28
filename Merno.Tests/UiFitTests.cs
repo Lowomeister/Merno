@@ -28,7 +28,7 @@ public class UiFitTests
             if (desc.Length > 38) tooLong.Add($"apps.json: {app.GetProperty("name").GetString()} ({desc.Length})");
         }
 
-        string quickSource = File.ReadAllText(Path.Combine(root, "MainWindow.Quick.cs"));
+        string quickSource = File.ReadAllText(Path.Combine(root, "MainWindow", "Tools", "MainWindow.Quick.cs"));
         var quickBlock = Regex.Match(quickSource, @"QuickInfo\s*=\s*new\(\)\s*\{(?<b>.*?)\n    \};", RegexOptions.Singleline).Groups["b"].Value;
         var quickItems = Regex.Matches(quickBlock, @"\[""(?<id>[^""]+)""\]\s*=\s*""(?<text>[^""]+)""");
         Assert.Equal(44, quickItems.Count);
@@ -95,6 +95,9 @@ public class UiFitTests
             Path.Combine(root, "Themes", "Dark.xaml")
         };
         files.AddRange(Directory.GetFiles(root, "MainWindow*.cs", SearchOption.TopDirectoryOnly));
+        string mainWindowDir = Path.Combine(root, "MainWindow");
+        if (Directory.Exists(mainWindowDir))
+            files.AddRange(Directory.GetFiles(mainWindowDir, "MainWindow*.cs", SearchOption.AllDirectories));
 
         var offenders = files
             .Where(file => File.ReadAllText(file).Contains("TextTrimming", StringComparison.Ordinal))
