@@ -363,7 +363,7 @@ public partial class MainWindow
 
         if (vendor == "NVIDIA")
         {
-            var list = Drivers.GameDrivers(g.Device, _ctx.S?.Laptop == true, _settings.Advanced);
+            var list = Drivers.GameDrivers(g.Device ?? "", _ctx.S?.Laptop == true, _settings.Advanced);
             if (nvCurrent != null && Drivers.BadFor(nvCurrent, g.Device) is string bad)
                 items.Children.Add(BuildGpuWarnStrip($"У вас драйвер {nvCurrent}, с которым есть известные проблемы", bad));
             else if (!AdvicePolicy.DriverKept(_settings, g.DeviceId, g.Version)
@@ -380,7 +380,7 @@ public partial class MainWindow
         else if (vendor == "AMD")
         {
             items.Children.Add(AmdLockRow());
-            var list = Drivers.AmdGameDrivers(g.Device, _settings.Advanced);
+            var list = Drivers.AmdGameDrivers(g.Device ?? "", _settings.Advanced);
             if (list.Count > 0)
                 items.Children.Add(BuildDriverTilesGrid(
                     list,

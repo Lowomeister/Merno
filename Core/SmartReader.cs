@@ -217,7 +217,7 @@ internal static class SmartReader
                 case 0xC5: // Current Pending Sector Count
                 case 0xC6: // Uncorrectable Sector Count
                     ushort cnt = BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(off + 5, 2));
-                    if (cnt > 0 && cnt < 100_000) errorSum += cnt;
+                    if (cnt > 0) errorSum += cnt;
                     break;
             }
         }
