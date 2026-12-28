@@ -887,8 +887,8 @@
                 </StackPanel>
                 <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" MinHeight="38" LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                        <Button x:Name="BtnSmartAuditSelectAll" Content="Выбрать всё" Style="{StaticResource Outline}" Margin="0,0,8,0" IsEnabled="False" Click="OnSmartAuditSelectAllClick" ToolTip="Отметить или снять все доступные к выполнению пункты (защищённые активные драйверы не затрагиваются)"/>
-                        <Button x:Name="BtnSmartAuditScan" Content="Проверить снова" Style="{StaticResource Outline}" Margin="0,0,8,0" Click="OnSmartAuditScanClick"/>
+                        <Button x:Name="BtnSmartAuditSelectAll" Content="Выбрать всё" Style="{StaticResource Ghost}" Margin="0,0,6,0" IsEnabled="False" Click="OnSmartAuditSelectAllClick" ToolTip="Отметить или снять все доступные к выполнению пункты (защищённые активные драйверы не затрагиваются)"/>
+                        <Button x:Name="BtnSmartAuditScan" Content="Проверить снова" Style="{StaticResource Ghost}" Margin="0,0,8,0" Click="OnSmartAuditScanClick"/>
                         <Button x:Name="BtnSmartAuditApply" Content="Выполнить выбранное" Style="{StaticResource Primary}" IsEnabled="False" Click="OnSmartAuditApplyClick"/>
                     </StackPanel>
                     <TextBlock x:Name="SmartAuditSub" FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center"
@@ -1723,7 +1723,7 @@
                             <RadioButton Style="{StaticResource Seg}" GroupName="appsSort" Content="Статус" Tag="3" ToolTip="Сначала установленные" Checked="OnCatalogSortChanged"/>
                         </StackPanel>
                     </Border>
-                    <Button x:Name="BtnAppSearch" DockPanel.Dock="Right" Content="Найти" Margin="8,0,0,0" VerticalAlignment="Stretch" Padding="20,0"/>
+                    <Button x:Name="BtnAppSearch" DockPanel.Dock="Right" Content="Найти" Style="{StaticResource Ghost}" Margin="8,0,0,0" VerticalAlignment="Stretch" Padding="14,0"/>
                     <Grid>
                         <TextBox x:Name="AppSearch" Style="{StaticResource SearchBox}"
                                  ToolTip="Например: Visual Studio Code, OBS, qBittorrent"/>

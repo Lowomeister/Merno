@@ -96,6 +96,11 @@ public partial class MainWindow
                 await RunStatusDemoAsync();
                 return;
             }
+            if (string.Equals(shotPages, "showcase", StringComparison.OrdinalIgnoreCase))
+            {
+                await RunShowcaseAsync();
+                return;
+            }
             foreach (var (w, h) in new[] { (860, 600), (1100, 700), (1366, 768), (1920, 1080), (2560, 1440) })
             {
                 Width = w; Height = h;
@@ -231,5 +236,265 @@ public partial class MainWindow
             samples.Add($"{animationClock.ElapsedMilliseconds} мс: {InstProgressBar.Value:0.0}");
         }
         File.WriteAllText(Path.Combine(dir, "status-animation.txt"), string.Join(Environment.NewLine, samples));
+    }
+
+    /// <summary>Saves a sharp HiDPI PNG of the window content at the given logical size and pixel scale.</summary>
+    private async Task SaveShotHiDpiAsync(string dir, string name, int w, int h, double scale = 2.0)
+    {
+        var root = (FrameworkElement)Content;
+        UpdateHubIndicator(animate: false);
+        UpdateSubNavIndicator(animate: false);
+        root.Measure(new Size(w, h));
+        root.Arrange(new Rect(0, 0, w, h));
+        root.UpdateLayout();
+        await Task.Delay(300);
+        UpdateHubIndicator(animate: false);
+        UpdateSubNavIndicator(animate: false);
+        root.Measure(new Size(w, h));
+        root.Arrange(new Rect(0, 0, w, h));
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(Background is SolidColorBrush sb && sb.Color.A > 0 ? sb : B("Bg"), null, new Rect(0, 0, w, h));
+            dc.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, w, h));
+        }
+        int pw = (int)Math.Round(w * scale), ph = (int)Math.Round(h * scale);
+        double dpi = 96.0 * scale;
+        var rtb = new RenderTargetBitmap(pw, ph, dpi, dpi, PixelFormats.Pbgra32);
+        rtb.Render(dv);
+        var enc = new PngBitmapEncoder();
+        enc.Frames.Add(BitmapFrame.Create(rtb));
+        using var fs = File.Create(Path.Combine(dir, name + ".png"));
+        enc.Save(fs);
+    }
+
+    /// <summary>
+    /// Showcase capture preset (--shot dir showcase) for README and banner assets.
+    /// Captures home, apps, clean, and tweaks at crisp 2x HiDPI with anonymized in-memory demo state.
+    /// Never modifies Windows settings or user files.
+    /// </summary>
+    private async Task RunShowcaseAsync()
+    {
+        if (ShotDir == null) return;
+        string dir = ShotDir;
+        const int w = 1366, h = 768;
+        Width = w; Height = h;
+        EnsureIdleStatus();
+        if (LoadLogo("logo.png") is { } brandLogo)
+            SideLogo.Source = brandLogo;
+
+        // 1. Overview (home) with fully anonymized demo state
+        ShowPageByName("PageHome");
+        await Task.Delay(1200);
+        ApplyShowcaseHomeDemo();
+        await SaveShotHiDpiAsync(dir, "home", w, h, 2.0);
+
+        // 2. Apps catalog (apps)
+        ShowPageByName("PageApps");
+        await Task.Delay(4500);
+        await SaveShotHiDpiAsync(dir, "apps", w, h, 2.0);
+
+        // 3. Disk cleanup & heavy folders (clean) with populated anonymized demo data
+        ShowPageByName("PageClean");
+        await Task.Delay(1500);
+        ApplyShowcaseCleanDemo();
+        await SaveShotHiDpiAsync(dir, "clean", w, h, 2.0);
+
+        // 4. Windows settings (tweaks)
+        ShowPageByName("PageTweaks");
+        await Task.Delay(1500);
+        await SaveShotHiDpiAsync(dir, "tweaks", w, h, 2.0);
+    }
+
+    private void ApplyShowcaseHomeDemo()
+    {
+        if (HomeStateText != null) HomeStateText.Text = "Система в порядке · критичных замечаний нет";
+        if (HomeStateDot != null) HomeStateDot.Fill = B("Ok");
+        if (HomeTipsInline != null) HomeTipsInline.Text = "Проверка выполнена сегодня · советов нет";
+        if (Step1Text != null)
+            Step1Text.Text = "AMD Ryzen 5 5600X · 32 ГБ ОЗУ · NVIDIA GeForce RTX 4060 · NVMe SSD · работает 4 ч 12 мин";
+        if (QaRecycleSub != null) QaRecycleSub.Text = "1,4 ГБ · очистить";
+        if (QaShutdownSub != null) QaShutdownSub.Text = "Выкл";
+
+        // Generic popular open-source updates instead of the developer's real installed apps
+        _homeWingetAvailable = true;
+        _updLast = new List<Apps.WingetUpdate>
+        {
+            new("7-Zip 24.08 (x64)", "7zip.7zip", "24.08", "25.01"),
+            new("Mozilla Firefox 136.0", "Mozilla.Firefox", "136.0", "137.0"),
+            new("Notepad++ 8.7.5", "Notepad++.Notepad++", "8.7.5", "8.7.9"),
+            new("VLC media player 3.0.20", "VideoLAN.VLC", "3.0.20", "3.0.21"),
+        };
+        RenderHomeUpdates();
+
+        // Anonymized drives panel (no real drive sizes or "run as admin" notice)
+        if (HomeDisksList != null)
+        {
+            HomeDisksList.Children.Clear();
+            void AddDemoDrive(string label, string freeText, double usedRatio, string statsText, bool last)
+            {
+                var box = new System.Windows.Controls.StackPanel { Margin = new Thickness(0, 0, 0, last ? 0 : 14) };
+                var head = new System.Windows.Controls.DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+                var freeTb = new System.Windows.Controls.TextBlock
+                {
+                    Text = freeText,
+                    FontSize = 12,
+                    FontFamily = new FontFamily("Consolas, Segoe UI"),
+                    Foreground = B("Text"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(10, 0, 0, 0)
+                };
+                System.Windows.Controls.DockPanel.SetDock(freeTb, System.Windows.Controls.Dock.Right);
+                head.Children.Add(freeTb);
+                head.Children.Add(new System.Windows.Controls.TextBlock
+                {
+                    Text = label,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = B("Text")
+                });
+                box.Children.Add(head);
+
+                var barGrid = new System.Windows.Controls.Grid { Height = 6, Margin = new Thickness(0, 0, 0, 6) };
+                barGrid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(usedRatio, GridUnitType.Star) });
+                barGrid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(Math.Max(0.01, 1.0 - usedRatio), GridUnitType.Star) });
+                var track = new System.Windows.Controls.Border { Background = B("Line"), CornerRadius = new CornerRadius(3) };
+                System.Windows.Controls.Grid.SetColumnSpan(track, 2);
+                barGrid.Children.Add(track);
+                barGrid.Children.Add(new System.Windows.Controls.Border { Background = B("Accent"), CornerRadius = new CornerRadius(3) });
+                box.Children.Add(barGrid);
+
+                box.Children.Add(new System.Windows.Controls.TextBlock
+                {
+                    Text = statsText,
+                    FontSize = 11.5,
+                    FontFamily = MonoFont,
+                    Foreground = B("Sub")
+                });
+                HomeDisksList.Children.Add(box);
+            }
+            AddDemoDrive("Диск C: (Система)", "384 ГБ свободно", 0.61, "NVMe SSD 1 ТБ · 36 °C · износ 2%", last: false);
+            AddDemoDrive("Диск D: (Игры)", "512 ГБ свободно", 0.49, "NVMe SSD 1 ТБ · 34 °C · износ 1%", last: true);
+        }
+
+        // Anonymized status panel
+        if (HomeStatusList != null)
+        {
+            HomeStatusList.Children.Clear();
+            void AddRow(string key, string value, Brush? dotBrush = null)
+            {
+                var grid = new System.Windows.Controls.Grid { Margin = new Thickness(0, 0, 0, 9) };
+                grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = GridLength.Auto });
+                grid.ColumnDefinitions.Add(new System.Windows.Controls.ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                var keyTb = new System.Windows.Controls.TextBlock { Text = key, FontSize = 12, Foreground = B("Sub"), Margin = new Thickness(0, 0, 12, 0) };
+                System.Windows.Controls.Grid.SetColumn(keyTb, 0);
+                grid.Children.Add(keyTb);
+                var right = new System.Windows.Controls.DockPanel { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+                if (dotBrush != null)
+                {
+                    var dot = new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, Fill = dotBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 7, 0) };
+                    System.Windows.Controls.DockPanel.SetDock(dot, System.Windows.Controls.Dock.Left);
+                    right.Children.Add(dot);
+                }
+                right.Children.Add(new System.Windows.Controls.TextBlock { Text = value, FontSize = 12, Foreground = B("Text") });
+                System.Windows.Controls.Grid.SetColumn(right, 1);
+                grid.Children.Add(right);
+                HomeStatusList.Children.Add(grid);
+            }
+            AddRow("Видеокарта", "RTX 4060 · 41 °C");
+            AddRow("Драйверы", "В порядке", B("Ok"));
+            AddRow("Windows", "Активирована", B("Ok"));
+            AddRow("Точка восстановления", "Сегодня", B("Ok"));
+        }
+
+        // Anonymized recent actions
+        if (HomeRecent != null)
+        {
+            HomeRecent.Children.Clear();
+            foreach (var (what, when) in new[]
+            {
+                ("Высокая производительность", "Сегодня 10:15"),
+                ("Очистка временных файлов", "Сегодня 10:12"),
+                ("Отключение фоновой записи игр", "Вчера 21:40"),
+                ("Обновление 7-Zip", "Вчера 21:32"),
+            })
+            {
+                var dp = new System.Windows.Controls.DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+                var whenTb = new System.Windows.Controls.TextBlock { Text = when, FontSize = 11.5, Foreground = B("Sub"), Margin = new Thickness(10, 0, 0, 0) };
+                System.Windows.Controls.DockPanel.SetDock(whenTb, System.Windows.Controls.Dock.Right);
+                dp.Children.Add(whenTb);
+                dp.Children.Add(new System.Windows.Controls.TextBlock { Text = "✓", FontSize = 12, Foreground = B("Ok"), Margin = new Thickness(0, 0, 8, 0) });
+                dp.Children.Add(new System.Windows.Controls.TextBlock { Text = what, FontSize = 12, Foreground = B("Text"), TextTrimming = TextTrimming.CharacterEllipsis });
+                HomeRecent.Children.Add(dp);
+            }
+        }
+    }
+
+    private void ApplyShowcaseCleanDemo()
+    {
+        // Populate realistic demo sizes on existing cleanup categories so left panel looks alive
+        long mb = 1L << 20;
+        long[] demoSizes =
+        {
+            1840 * mb, 640 * mb, 128 * mb, 95 * mb, 42 * mb, 410 * mb,
+            1320 * mb, 280 * mb, 75 * mb, 0, 520 * mb, 190 * mb, 36 * mb
+        };
+        for (int i = 0; i < _clean.Count; i++)
+        {
+            var c = _clean[i];
+            c.Size = i < demoSizes.Length ? demoSizes[i] : 0;
+            SetCleanSize(c);
+        }
+        HighlightBiggestClean();
+        UpdateCleanSummary(allowAnimation: false);
+
+        // Anonymize the top storage bar and drive selector tabs
+        if (DiskDriveTabs != null)
+        {
+            DiskDriveTabs.Children.Clear();
+            DiskDriveTabsBox.Visibility = Visibility.Visible;
+            foreach (var (label, isChecked) in new[] { ("Диск C: (Система · 1 ТБ)", true), ("Диск D: (Игры · 1 ТБ)", false) })
+            {
+                DiskDriveTabs.Children.Add(new System.Windows.Controls.RadioButton
+                {
+                    Style = (Style)FindResource("Seg"),
+                    GroupName = "showcaseDrive",
+                    Content = label,
+                    FontSize = 12,
+                    Padding = new Thickness(12, 5, 12, 5),
+                    IsChecked = isChecked
+                });
+            }
+        }
+        if (DiskFreeValue != null) DiskFreeValue.Text = "384,00 ГБ";
+        if (DiskTotalValue != null) DiskTotalValue.Text = "из 1000,00 ГБ";
+        ApplyBarShares(0.031, 0, 0.583, 0.002, 0.384, keepVisibleForTransition: false);
+        if (DiskBarLegend != null)
+        {
+            DiskBarLegend.Children.Clear();
+            DiskBarLegend.Children.Add(LegendItem(B("Sub"), 0.45, false, "Система / Windows · 31,00 ГБ"));
+            DiskBarLegend.Children.Add(LegendItem(B("Accent"), 0.72, false, "Программы и данные · 582,58 ГБ"));
+            DiskBarLegend.Children.Add(LegendItem(B("Warn"), 0.90, false, "Можно очистить · 2,42 ГБ"));
+            DiskBarLegend.Children.Add(LegendItem(B("Bg"), 1.0, true, "Свободно · 384,00 ГБ"));
+        }
+
+        // Populate right panel heavy folders cache with realistic anonymized entries
+        const string root = "C:\\";
+        long gb = 1L << 30;
+        var demoFolders = new List<DiskFolderInfo>
+        {
+            new(@"C:\Program Files (x86)\Steam", "Steam", 214 * gb),
+            new(@"C:\Users\User", "Users\\User", 118 * gb),
+            new(@"C:\Games", "Games", 86 * gb),
+            new(@"C:\Program Files", "Program Files", 42 * gb),
+            new(@"C:\Windows", "Windows", 31 * gb),
+            new(@"C:\ProgramData", "ProgramData", 19 * gb),
+            new(@"C:\Users\User\Downloads", "Downloads", 14 * gb),
+            new(@"C:\Projects", "Projects", 9 * gb),
+        };
+        _selectedAnalyzeDrive = root;
+        _diskAnalyzeCache[root] = demoFolders;
+        _diskRootDirectFilesCache[root] = 0;
+        RenderDiskAnalyzeResults(root, demoFolders);
     }
 }

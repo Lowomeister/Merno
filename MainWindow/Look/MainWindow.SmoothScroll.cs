@@ -5,12 +5,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
-using System.Windows.Threading;
 
 namespace Merno;
 
@@ -18,11 +18,14 @@ namespace Merno;
 public partial class MainWindow
 {
     private const double SmoothScrollWheelScale = 0.85;
-    private const double SmoothScrollLerpFactor = 0.24;
+    private const double SmoothScrollDecayRate = 16.5; // matches ~0.24 lerp/frame at 60 Hz
     private const double SmoothScrollSnapEpsilon = 0.5;
+    private const double SmoothScrollMaxDeltaSeconds = 0.05;
 
     private bool _smoothScrollWired;
-    private DispatcherTimer? _smoothScrollTimer;
+    private bool _smoothScrollRunning;
+    private long _smoothScrollLastTimestamp;
+    private TimeSpan _smoothScrollLastRenderingTime = TimeSpan.MinValue;
     private readonly Dictionary<ScrollViewer, double> _smoothScrollTargets = new();
     private readonly List<ScrollViewer> _smoothScrollKeys = new();
 
@@ -37,9 +40,9 @@ public partial class MainWindow
 
     private void OnSmoothScrollWindowClosed(object? sender, EventArgs e)
     {
+        StopSmoothScrollLoop();
         _smoothScrollTargets.Clear();
         _smoothScrollKeys.Clear();
-        _smoothScrollTimer?.Stop();
     }
 
     private void OnSmoothScrollPreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -51,26 +54,26 @@ public partial class MainWindow
         if ((modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0) return;
 
         var source = e.OriginalSource as DependencyObject;
+        var sv = FindScrollableViewer(source, e.Delta);
+        if (sv == null) return;
+
+        // Logical/item-based ScrollViewers (e.g. virtualized ListViews) measure offsets in rows, not pixels.
+        // Let WPF handle their wheel scrolling natively instead of scaling by pixel factor.
+        if (sv.CanContentScroll) return;
+
         if (!_settings.SmoothAnimations)
         {
             if (IsInsideWorkbenchScroll(source))
             {
-                var targetSv = FindScrollableViewer(source, e.Delta);
-                if (targetSv != null)
+                double nextOffset = Math.Clamp(sv.VerticalOffset - e.Delta * SmoothScrollWheelScale, 0.0, sv.ScrollableHeight);
+                if (Math.Abs(nextOffset - sv.VerticalOffset) >= SmoothScrollSnapEpsilon)
                 {
-                    double nextOffset = Math.Clamp(targetSv.VerticalOffset - e.Delta * SmoothScrollWheelScale, 0.0, targetSv.ScrollableHeight);
-                    if (Math.Abs(nextOffset - targetSv.VerticalOffset) >= SmoothScrollSnapEpsilon)
-                    {
-                        targetSv.ScrollToVerticalOffset(nextOffset);
-                        e.Handled = true;
-                    }
+                    sv.ScrollToVerticalOffset(nextOffset);
+                    e.Handled = true;
                 }
             }
             return;
         }
-
-        var sv = FindScrollableViewer(source, e.Delta);
-        if (sv == null) return;
 
         double baseOffset = _smoothScrollTargets.TryGetValue(sv, out double existing)
             ? existing
@@ -80,12 +83,14 @@ public partial class MainWindow
         if (Math.Abs(target - sv.VerticalOffset) < SmoothScrollSnapEpsilon)
         {
             _smoothScrollTargets.Remove(sv);
+            if (_smoothScrollTargets.Count == 0)
+                StopSmoothScrollLoop();
             return;
         }
 
         _smoothScrollTargets[sv] = target;
         e.Handled = true;
-        EnsureSmoothScrollTimerRunning();
+        EnsureSmoothScrollLoopRunning();
     }
 
     private bool IsInsideWorkbenchScroll(DependencyObject? source)
@@ -114,14 +119,15 @@ public partial class MainWindow
                 && sv.IsVisible
                 && sv.IsEnabled
                 && sv.VerticalScrollBarVisibility != ScrollBarVisibility.Disabled
-                && sv.ScrollableHeight > SmoothScrollSnapEpsilon)
+                && sv.ScrollableHeight > (sv.CanContentScroll ? 0.0 : SmoothScrollSnapEpsilon))
             {
+                double epsilon = sv.CanContentScroll ? 0.001 : SmoothScrollSnapEpsilon;
                 double effectiveOffset = _smoothScrollTargets.TryGetValue(sv, out double existing)
                     ? existing
                     : sv.VerticalOffset;
 
-                bool atTopScrollingUp = wheelDelta > 0 && effectiveOffset <= SmoothScrollSnapEpsilon;
-                bool atBottomScrollingDown = wheelDelta < 0 && effectiveOffset >= sv.ScrollableHeight - SmoothScrollSnapEpsilon;
+                bool atTopScrollingUp = wheelDelta > 0 && effectiveOffset <= epsilon;
+                bool atBottomScrollingDown = wheelDelta < 0 && effectiveOffset >= sv.ScrollableHeight - epsilon;
 
                 if (!atTopScrollingUp && !atBottomScrollingDown)
                     return sv;
@@ -145,30 +151,49 @@ public partial class MainWindow
         return LogicalTreeHelper.GetParent(child);
     }
 
-    private void EnsureSmoothScrollTimerRunning()
+    private void EnsureSmoothScrollLoopRunning()
     {
-        if (_smoothScrollTimer == null)
-        {
-            _smoothScrollTimer = new DispatcherTimer(DispatcherPriority.Render, Dispatcher)
-            {
-                Interval = TimeSpan.FromMilliseconds(16)
-            };
-            _smoothScrollTimer.Tick += OnSmoothScrollTick;
-        }
-
-        if (!_smoothScrollTimer.IsEnabled)
-            _smoothScrollTimer.Start();
+        if (_smoothScrollRunning) return;
+        _smoothScrollRunning = true;
+        _smoothScrollLastTimestamp = Stopwatch.GetTimestamp();
+        _smoothScrollLastRenderingTime = TimeSpan.MinValue;
+        CompositionTarget.Rendering += OnSmoothScrollRendering;
     }
 
-    private void OnSmoothScrollTick(object? sender, EventArgs e)
+    private void StopSmoothScrollLoop()
     {
+        if (!_smoothScrollRunning) return;
+        _smoothScrollRunning = false;
+        _smoothScrollLastRenderingTime = TimeSpan.MinValue;
+        CompositionTarget.Rendering -= OnSmoothScrollRendering;
+    }
+
+    private void OnSmoothScrollRendering(object? sender, EventArgs e)
+    {
+        if (e is RenderingEventArgs args)
+        {
+            if (args.RenderingTime == _smoothScrollLastRenderingTime)
+                return;
+            _smoothScrollLastRenderingTime = args.RenderingTime;
+        }
+
         if (!_settingsLoaded || !_settings.SmoothAnimations || _smoothScrollTargets.Count == 0)
         {
             _smoothScrollTargets.Clear();
             _smoothScrollKeys.Clear();
-            _smoothScrollTimer?.Stop();
+            StopSmoothScrollLoop();
             return;
         }
+
+        long now = Stopwatch.GetTimestamp();
+        double dt = Math.Clamp(
+            (now - _smoothScrollLastTimestamp) / (double)Stopwatch.Frequency,
+            0.0,
+            SmoothScrollMaxDeltaSeconds);
+        _smoothScrollLastTimestamp = now;
+        if (dt <= 0.0) return;
+
+        double alpha = 1.0 - Math.Exp(-SmoothScrollDecayRate * dt);
 
         _smoothScrollKeys.Clear();
         _smoothScrollKeys.AddRange(_smoothScrollTargets.Keys);
@@ -181,6 +206,7 @@ public partial class MainWindow
             if (!sv.IsLoaded
                 || !sv.IsVisible
                 || !sv.IsEnabled
+                || sv.CanContentScroll
                 || sv.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled
                 || sv.ScrollableHeight <= SmoothScrollSnapEpsilon)
             {
@@ -202,13 +228,13 @@ public partial class MainWindow
             }
             else
             {
-                sv.ScrollToVerticalOffset(current + delta * SmoothScrollLerpFactor);
+                sv.ScrollToVerticalOffset(current + delta * alpha);
             }
         }
 
         _smoothScrollKeys.Clear();
 
         if (_smoothScrollTargets.Count == 0)
-            _smoothScrollTimer?.Stop();
+            StopSmoothScrollLoop();
     }
 }

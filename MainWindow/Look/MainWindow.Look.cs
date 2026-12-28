@@ -15,7 +15,9 @@ namespace Merno;
 /// </summary>
 public partial class MainWindow
 {
-    private Theme ActiveTheme => Theme.Get(_activeThemeId ??= (_settingsLoaded ? _settings.Theme : AppSettings.Load().Theme));
+    private Theme ActiveTheme => Theme.Get(_activeThemeId ??= (ShotDir != null && Environment.GetEnvironmentVariable("MERNO_SHOT_THEME") is { Length: > 0 } envTheme
+        ? envTheme
+        : (_settingsLoaded ? _settings.Theme : AppSettings.Load().Theme)));
     private string? _activeThemeId;
 
     /// <summary>Значки на выбор (Настройки → Внешний вид): id, название, описание, файл. Первый — базовый, он же у exe.</summary>
@@ -33,6 +35,8 @@ public partial class MainWindow
     {
         get
         {
+            if (ShotDir != null && Environment.GetEnvironmentVariable("MERNO_SHOT_LOGO") is { Length: > 0 } envLogo && Icons.Any(i => i.Id == envLogo))
+                return envLogo;
             string id = _settingsLoaded ? _settings.Logo : AppSettings.Load().Logo;
             return Icons.Any(i => i.Id == id) ? id : Icons[0].Id;
         }
