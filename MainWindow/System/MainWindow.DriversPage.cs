@@ -348,11 +348,12 @@ public partial class MainWindow
     {
         host.Children.Clear();
         var items = new StackPanel();
+        string deviceName = g.Device ?? "";
         bool missingVendorDriver = string.IsNullOrWhiteSpace(g.Version);
 
         if (missingVendorDriver)
         {
-            string warnTitle = (g.Device ?? "").Contains("базовый драйвер", StringComparison.OrdinalIgnoreCase)
+            string warnTitle = deviceName.Contains("базовый драйвер", StringComparison.OrdinalIgnoreCase)
                 ? "Работает базовый драйвер Windows"
                 : "Драйвер видеокарты не установлен";
             string warnText = vendor != null
@@ -363,12 +364,12 @@ public partial class MainWindow
 
         if (vendor == "NVIDIA")
         {
-            var list = Drivers.GameDrivers(g.Device ?? "", _ctx.S?.Laptop == true, _settings.Advanced);
-            if (nvCurrent != null && Drivers.BadFor(nvCurrent, g.Device) is string bad)
+            var list = Drivers.GameDrivers(deviceName, _ctx.S?.Laptop == true, _settings.Advanced);
+            if (nvCurrent != null && Drivers.BadFor(nvCurrent, deviceName) is string bad)
                 items.Children.Add(BuildGpuWarnStrip($"У вас драйвер {nvCurrent}, с которым есть известные проблемы", bad));
             else if (!AdvicePolicy.DriverKept(_settings, g.DeviceId, g.Version)
                      && !list.Any(d => d.Version == nvCurrent)
-                     && Drivers.OldFpsNote(nvCurrent, g.Device) is string old)
+                     && Drivers.OldFpsNote(nvCurrent, deviceName) is string old)
                 items.Children.Add(BuildGpuWarnStrip($"У вас старый драйвер {nvCurrent}", old));
 
             if (list.Count > 0)
@@ -380,7 +381,7 @@ public partial class MainWindow
         else if (vendor == "AMD")
         {
             items.Children.Add(AmdLockRow());
-            var list = Drivers.AmdGameDrivers(g.Device ?? "", _settings.Advanced);
+            var list = Drivers.AmdGameDrivers(deviceName, _settings.Advanced);
             if (list.Count > 0)
                 items.Children.Add(BuildDriverTilesGrid(
                     list,
