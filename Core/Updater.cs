@@ -252,7 +252,7 @@ public static class Updater
             if (fi.Length != info.Size) return $"размер {fi.Length} вместо {info.Size}";
             byte[] hash;
             using (var fs = File.OpenRead(file)) hash = SHA256.HashData(fs);
-            if (!string.Equals(Convert.ToHexString(hash), info.Sha256, StringComparison.OrdinalIgnoreCase)) return "SHA-256 не совпадает";
+            if (!string.Equals(Convert.ToHexString(hash), info.Sha256, StringComparison.OrdinalIgnoreCase)) return "Файл обновления повреждён или не прошёл проверку";
             if (!UpdateMetadata.Accept(VerifyMeta(info), info.Pinned)) return "подпись version.json неверна или срок истёк";
             using var rsa = LoadKey();
             if (info.SigExe is not string sigExe) return "подпись файла неверна";
@@ -274,7 +274,7 @@ public static class Updater
         return install != null && file != null && file.StartsWith(Path.Combine(install, "versions") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
             ProtectedCode.IsTrustedInstalledFile(file);
     }
-    internal const string ManualUpdateMessage = "Автоматически обновляется только установленная версия Merno. Скачайте Merno-Setup.exe с GitHub: он установит новую версию, и дальше обновления будут приходить автоматически.";
+    internal const string ManualUpdateMessage = "Автообновление работает только в установленной версии Merno. Скачай Merno-Setup.exe с GitHub: он поставит новую версию, и дальше обновления будут приходить сами.";
 
     internal static void ExtractKit(string archive, string destination)
     {

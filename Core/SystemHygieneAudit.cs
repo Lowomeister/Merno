@@ -190,9 +190,9 @@ public static class SystemHygieneAudit
 
         if (!rebootPending)
         {
-            targets.Add(("HKCU", HkcuRunOncePath, StartupBrokenKind.RegistryRunOnce, "Однократный запуск пользователя (RunOnce)", false));
-            targets.Add(("HKLM", HklmRunOncePath, StartupBrokenKind.RegistryRunOnce, "Однократный запуск системы (HKLM RunOnce)", !isAdmin));
-            targets.Add(("HKLM", HklmRunOnce32Path, StartupBrokenKind.RegistryRunOnce, "Однократный запуск 32-разрядных программ (WOW6432Node RunOnce)", !isAdmin));
+            targets.Add(("HKCU", HkcuRunOncePath, StartupBrokenKind.RegistryRunOnce, "Разовый запуск (пользователь)", false));
+            targets.Add(("HKLM", HklmRunOncePath, StartupBrokenKind.RegistryRunOnce, "Разовый запуск (система)", !isAdmin));
+            targets.Add(("HKLM", HklmRunOnce32Path, StartupBrokenKind.RegistryRunOnce, "Разовый запуск (32-бит)", !isAdmin));
         }
 
         foreach (var target in targets)

@@ -965,7 +965,7 @@ public partial class MainWindow
     private void RestartMerno()
     {
         if (HasPendingOrActiveTasks) { SetStatus("Сначала дождись завершения текущих и отложенных задач"); return; }
-        if (BlockedByWinInstall("Перезапустите Merno")) return;
+        if (BlockedByWinInstall("Перезапусти Merno")) return;
         try
         {
             string? exe = StartupElevation.TryGetTarget();

@@ -199,7 +199,7 @@ public partial class MainWindow
                 Padding = new Thickness(10, 8, 10, 8)
             };
             var dlgStack = new StackPanel();
-            dlgStack.Children.Add(new TextBlock { Text = "Подтвердите действие", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text") });
+            dlgStack.Children.Add(new TextBlock { Text = "Подтверди действие", FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = B("Text") });
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
             btnRow.Children.Add(new Border
             {
@@ -818,7 +818,7 @@ public partial class MainWindow
         };
         string rightGlyph = id == "delivery_opt" ? "\uE7F4" : "\uE753";
 
-        var leftNode = NetworkNode("\uE7F4", "Ваш ПК", "Accent");
+        var leftNode = NetworkNode("\uE7F4", "Твой ПК", "Accent");
         var rightNode = NetworkNode(rightGlyph, rightTitle, "Sub");
         Grid.SetColumn(leftNode, 0);
         Grid.SetColumn(rightNode, 2);
@@ -861,7 +861,7 @@ public partial class MainWindow
             AnimDouble(shieldBadge, UIElement.OpacityProperty, after ? 1 : 0, animate, 240);
             subNote.Text = id switch
             {
-                "delivery_opt" => after ? "Загрузка только с серверов Microsoft" : "Ваш канал тратится на раздачу другим ПК",
+                "delivery_opt" => after ? "Загрузка только с серверов Microsoft" : "Твой канал тратится на раздачу другим ПК",
                 "activity" => after ? "Публикация журнала действий ограничена" : "Синхронизация открытых программ включена",
                 _ => after ? "Минимум для редакции; службы и задачи отключены" : "Фоновая отправка диагностических пакетов"
             };

@@ -468,7 +468,7 @@ public static partial class SmartAudit
                 Risk = SmartAuditRisk.Medium,
                 Title = spec.Title,
                 Description = $"{spec.EngineNote} занимают {Sh.Size(totalBytes)}. При следующем запуске нужные файлы можно скачать заново.",
-                Detail = $"{pathsDetail}\nЕсли вы больше не используешь эти модели, папку можно безопасно очистить.",
+                Detail = $"{pathsDetail}\nЕсли больше не пользуешься этими моделями, папку можно почистить.",
                 Bytes = totalBytes,
                 RequiresAdmin = false,
                 IsSelected = false,

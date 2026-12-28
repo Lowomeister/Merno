@@ -49,7 +49,7 @@ public static class Cleaner
                     },
                     Hint="Ранее скачанные файлы обновлений. При необходимости Windows загрузит их снова. При активной установке обновлений пропускается." },
             new() { Id="recycle", Name="Корзина (удаляется навсегда)", Default=false, Recycle=true,
-                    Hint="Файлы, которые вы уже удалили. Восстановить после очистки нельзя." },
+                    Hint="Файлы, которые ты уже удалил. Восстановить после очистки нельзя." },
             new() { Id="browser_cache", Name="Кэш браузеров", Default=false, SkipBusy=true,
                     Paths=CleanupPaths.BrowserCachePaths(profile, windows, programData),
                     Hint="Кэш картинок и скриптов Chrome, Edge, Brave, Opera и Vivaldi (включая каналы Beta, Dev, Canary и Nightly), а также скачанные установщики обновлений EdgeUpdate. Вкладки, пароли и входы на сайты не трогаются." },
@@ -369,7 +369,7 @@ public static class Cleaner
                 using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
                 string? sid = identity.User?.Value;
                 if (!IsValidUserSid(sid))
-                    return (false, "Не удалось определить SID текущего пользователя для очистки корзины.", false);
+                    return (false, "Не удалось очистить корзину для текущей учётной записи.", false);
 
                 string sidPath = Path.Combine(root, "$Recycle.Bin", sid!);
                 if (!SafeFs.IsLocal(sidPath))
@@ -1444,7 +1444,7 @@ public static class Tools
         if (on)
         {
             SafeBoot.CleanupStored();
-            if (File.Exists(SafeBoot.PendingFile)) throw new IOException("Прошлый запуск в безопасном режиме ещё не завершён. Сначала загрузите Windows в обычном режиме.");
+            if (File.Exists(SafeBoot.PendingFile)) throw new IOException("Прошлый запуск в безопасном режиме ещё не завершён. Сначала загрузи Windows в обычном режиме.");
             temporary = SafeBoot.Prepare(Run, SafeBoot.Remember);
         }
         else if (Run("/deletevalue {current} safeboot").Code != 0)

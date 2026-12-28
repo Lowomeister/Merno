@@ -1115,6 +1115,6 @@ public partial class MainWindow
         bool restart = _menuNeedsRestart;
         await BuildMenuAsync();
         _menuNeedsRestart = restart; UpdateMenuSummary();
-        SetStatus(fail > 0 ? $"Изменено {todo.Count - fail} из {todo.Count}. Подробности в журнале." : restart ? $"Изменено: {todo.Count}. Чтобы увидеть изменения, перезапустите Проводник." : $"Изменено: {todo.Count}.");
+        SetStatus(fail > 0 ? $"Изменено {todo.Count - fail} из {todo.Count}. Подробности в журнале." : restart ? $"Изменено: {todo.Count}. Чтобы увидеть изменения, перезапусти Проводник." : $"Изменено: {todo.Count}.");
     }
 }

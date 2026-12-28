@@ -31,7 +31,7 @@ public static partial class SmartAudit
             result.AppliedCount++;
             result.BytesFreedTotal += item.Bytes;
             RecordTouchedDrive(result, root);
-            string note = usedFallback ? " (быстрая очистка по SID)" : "";
+            string note = usedFallback ? " (быстрая очистка)" : "";
             result.Messages.Add($"{item.Title}: готово{note}.");
         }
         else

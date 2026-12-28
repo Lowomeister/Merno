@@ -1214,7 +1214,7 @@ public partial class MainWindow
                 Children =
                 {
                     SceneGlyph("\uE774", 18, B("Ok")),
-                    new TextBlock { Text = "Ваш браузер", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 0) },
+                    new TextBlock { Text = "Твой браузер", FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = B("Text"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 0) },
                     new TextBlock { Text = "Остаётся основным", FontSize = 9.5, Foreground = B("Ok"), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) }
                 }
             }

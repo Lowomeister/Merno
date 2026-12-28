@@ -64,7 +64,7 @@ public partial class MainWindow
             if (own.IsChecked != true) return;
             if (!int.TryParse(NetLimitCustom.Text.Trim(), out int v) || v < 1 || v > 1000)
             {
-                SetStatus("Введите скорость от 1 до 1000 Мбит/с");
+                SetStatus("Введи скорость от 1 до 1000 Мбит/с");
                 NetLimitCustom.Text = _settings.DownloadLimitMbps > 0 ? _settings.DownloadLimitMbps.ToString() : "";
                 return;
             }

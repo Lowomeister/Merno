@@ -471,7 +471,7 @@ public class SysInfo
         if (RamSticks == 1 && !Laptop && !IsVM)
             Issues.Add(new Issue { Severity = 2, Text = "Установлена одна планка оперативной памяти", Advice = "Игры и программы могут работать медленнее. Если планируете обновление компьютера, вторая совместимая планка может помочь." });
         if (RamMaxSpeed > 0 && RamSpeed > 0 && RamSpeed < RamMaxSpeed)
-            Issues.Add(new Issue { Severity = 1, Text = $"Память работает на {RamSpeed}\u00A0МГц вместо {RamMaxSpeed}", Advice = "Возможно, память работает не на максимальной скорости. Профиль XMP или EXPO включается в BIOS/UEFI, но поддерживается не на всех платах и не для всех модулей. Если не уверены, попросите помощь; при сбоях отключите профиль обратно." });
+            Issues.Add(new Issue { Severity = 1, Text = $"Память работает на {RamSpeed}\u00A0МГц вместо {RamMaxSpeed}", Advice = "Возможно, память работает не на полной скорости. Профиль XMP или EXPO включается в BIOS/UEFI, но есть не на всех платах. Если не уверен, лучше не трогать; при сбоях выключи обратно." });
         else if (RamSpeed is > 0 and <= 2666 && !Laptop && Build > 0)
             Issues.Add(new Issue { Severity = 1, Text = $"Память работает на {RamSpeed}\u00A0МГц", Advice = "Возможно, память может работать быстрее. Профиль XMP или EXPO настраивается в BIOS/UEFI и поддерживается не на всех платах и модулях. Если не уверены, попросите помощь." });
         if (RamGB > 0 && RamGB < 8)

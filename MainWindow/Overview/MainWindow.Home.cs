@@ -1001,7 +1001,7 @@ public partial class MainWindow
         var risky = selected.Where(t => t.Risk == 2).ToList();
         if (risky.Count > 0 && !Ask("Эти настройки могут сломать Windows:\n\n" + string.Join("\n", risky.Select(r => "• " + r.Name)) + "\n\nВключить всё равно?", "Merno", MessageBoxImage.Warning, "Включить")) return;
         foreach (var t in selected)
-            if (t.Confirm is string confirm && !MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", "Да, включить", "Отмена", true, B("Bad"), confirm)) return;
+            if (t.Confirm is string confirm && !MernoDialog("Точно включить «" + t.Name + "»?", "Точно?", "Да, включить", "Отмена", true, B("Bad"), confirm)) return;
 
         bool rp = RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, selected);
         if (!rp && !Ask($"Вернуть выбранные настройки ({selected.Count})?", "Слетевшие настройки", MessageBoxImage.Question, "Вернуть")) return;

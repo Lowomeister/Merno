@@ -276,7 +276,7 @@ public partial class MainWindow
         var q = AppSearch.Text.Trim();
         if (_searchBox == null) { SetStatus("Подожди, список ещё загружается"); return; }
         if (q.Length == 0) { _searchBox.Children.Clear(); return; }   // пустой запрос + «Найти» = скрыть результаты
-        if (q.Length < 2) { SetStatus("Введите хотя бы две буквы"); return; }
+        if (q.Length < 2) { SetStatus("Введи хотя бы две буквы"); return; }
         if (_busy) { EnqueueOrRun($"Поиск: {q}", () => SearchAppsAsync(CancellationToken.None), $"apps:search:{q}"); return; }
         int sgen = ++_appsSearchGen;
         _searchBox.Children.Clear();
@@ -354,7 +354,7 @@ public partial class MainWindow
         }
         _searchBox.Children.Add(new TextBlock
         {
-            Text = picks != null ? "Программы из подборки Merno для этой задачи. Если ищете конкретную программу, напишите её название."
+            Text = picks != null ? "Программы из подборки Merno для этой задачи. Если ищешь конкретную программу, напиши её название."
                  : found.Any(a => a.trusted) ? "Метка «Подборка Merno» отмечает программы из каталога Merno. Остальные не входят в подборку: устанавливайте только те программы, которым доверяете."
                  : "Эти программы не входят в подборку Merno. Устанавливайте только те, которым доверяете.",
             Style = (Style)FindResource("SubText"), Foreground = picks != null || found.Any(a => a.trusted) ? B("Sub") : B("Warn"), Margin = new Thickness(0, 0, 0, 8)
@@ -384,7 +384,7 @@ public partial class MainWindow
         string why = state switch
         {
             WingetSetup.State.Old => "Компонент Windows для автоматической установки программ устарел. Merno обновит его автоматически.",
-            WingetSetup.State.Unsupported => "На этой версии Windows 10 автоматическую установку программ не включить (нужна 1809 или новее). Открой сайт программы через кнопку «⋯» и скачайте её вручную.",
+            WingetSetup.State.Unsupported => "На этой версии Windows 10 автоустановку программ не включить (нужна 1809 или новее). Открой сайт программы через «⋯» и скачай её вручную.",
             _ => "Для автоматической установки программ нужен компонент Windows (winget). Merno установит его автоматически (около 300 МБ, от Microsoft)."
         };
         sp.Children.Add(new TextBlock { Text = Typo.Nbsp(why), Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
@@ -1373,7 +1373,7 @@ public partial class MainWindow
             EnqueueOrRun($"Установка {a.name}", () => RunSingleAppInstallAsync(a, triggerBtn, restoreLabel, selectableSet, canAuto), $"apps:install:{a.winget ?? a.name}");
             return false;
         }
-        if (BlockedByWinInstall("Установите программу")) return false;
+        if (BlockedByWinInstall("Установи программу")) return false;
         try
         {
             if (triggerBtn != null) { triggerBtn.IsEnabled = false; triggerBtn.Content = "Устанавливаю…"; }

@@ -187,7 +187,7 @@ public static class WingetSetup
             var appx = packages
                 .Where(f => Path.GetDirectoryName(f)!.Split(Path.DirectorySeparatorChar).Any(p => p.Equals(arch, StringComparison.OrdinalIgnoreCase)))
                 .ToList();
-            if (appx.Count == 0) return (false, "В выпуске установщика нет библиотек для твоей версии Windows. Установите «Установщик приложения» из Microsoft Store.");
+            if (appx.Count == 0) return (false, "В выпуске установщика нет библиотек для твоей версии Windows. Установи «Установщик приложения» из Microsoft Store.");
 
             foreach (var package in appx.Append(bundle))
             {
@@ -224,7 +224,7 @@ try {{
                 Thread.Sleep(2000);
                 Apps.ResetWinget();
             }
-            if (Check() != State.Ok) return (false, "Компонент установлен, но пока не отвечает. Перезапустите Merno.");
+            if (Check() != State.Ok) return (false, "Компонент установлен, но пока не отвечает. Перезапусти Merno.");
             Log.Ok($"winget установлен: {Version()}");
             return (true, null);
         }
@@ -232,7 +232,7 @@ try {{
         {
             // подпись не Microsoft, пакет не прошёл проверку Windows или архив повреждён — дело не в интернете
             Log.Warn("Установка winget: " + ex.Message);
-            return (false, "Скачанные файлы установщика не прошли проверку подписи. Попробуй ещё раз или установите «Установщик приложения» из Microsoft Store.");
+            return (false, "Скачанные файлы установщика не прошли проверку. Попробуй ещё раз или установи «Установщик приложения» из Microsoft Store.");
         }
         catch (Exception ex)
         {

@@ -22,7 +22,7 @@ public partial class MainWindow
         {
             ("rec", "Обычный", "По умолчанию", "Отключает часть телеметрии, рекламных блоков и фоновых задач. Подойдёт большинству."),
             ("gaming", "Игровой", "Для игр", "Добавляет настройки для игр и питания. Прирост кадров не гарантируется."),
-            ("custom", "Свой набор", "Вручную", "Выбери пункты с нуля, сохрани в файл или загрузите готовый набор.")
+            ("custom", "Свой набор", "Вручную", "Выбери пункты с нуля, сохрани в файл или загрузи готовый набор.")
         };
 
         for (int i = 0; i < defs.Length; i++)
@@ -154,7 +154,7 @@ public partial class MainWindow
             cdp.Children.Add(cBtns);
             cdp.Children.Add(new TextBlock
             {
-                Text = "Свой набор: отметь нужные пункты на четырёх этапах с нуля или загрузите сохранённый файл настроек Merno.",
+                Text = "Свой набор: отметь нужные пункты на четырёх этапах с нуля или загрузи сохранённый файл настроек Merno.",
                 FontSize = 12,
                 Foreground = B("Sub"),
                 TextWrapping = TextWrapping.Wrap,
@@ -589,7 +589,7 @@ public partial class MainWindow
                 {
                     appsBody.Children.Add(new TextBlock
                     {
-                        Text = "Введите минимум 2 символа для поиска в winget.",
+                        Text = "Введи минимум 2 символа для поиска в winget.",
                         Style = (Style)FindResource("SubText"),
                         Margin = new Thickness(2, 4, 0, 8)
                     });

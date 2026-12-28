@@ -153,7 +153,7 @@ public partial class MainWindow
             lines.Add("Удалённые файлы моделей и кэши нейросетей не возвращаются через «Откат изменений». При необходимости их можно скачать заново.");
         if (selected.Any(i => i.Category == SmartAuditCategory.DriverLeftovers))
         {
-            lines.Add("Неактивные пакеты драйверов удаляются точечно через pnputil (/delete-driver <oemX.inf> /uninstall), без использования UninstallString. Активные драйверы защищены и не затрагиваются.");
+            lines.Add("Удаляются только неиспользуемые старые драйверы. Активные драйверы защищены и не трогаются.");
             var protectedDrivers = _smartAuditReport.Items
                 .Where(i => i.Category == SmartAuditCategory.DriverLeftovers && i.IsProtected)
                 .Take(4)

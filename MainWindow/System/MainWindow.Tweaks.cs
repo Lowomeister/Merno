@@ -830,7 +830,7 @@ public partial class MainWindow
         {
             if (t.Confirm is not string confirm) continue;
             string confirmBtn = t.Id == "uac_quiet" ? "Отключить запрос прав" : "Отключить защиту";
-            if (!MernoDialog("Точно включить «" + t.Name + "»?", "Вы уверены?", confirmBtn, "Отмена", true, B("Bad"), confirm)) return;
+            if (!MernoDialog("Точно включить «" + t.Name + "»?", "Точно?", confirmBtn, "Отмена", true, B("Bad"), confirm)) return;
         }
         // точка восстановления — если среди изменений есть «Осторожно»/«Риск» или необратимое действие:
         // обычные настройки и так откатываются из копии Merno, а точка — это минута ожидания и место на диске

@@ -539,7 +539,7 @@ public static class FirstRunRunner
 
         if (tFail.Count > 0) errors.AddRange(tFail);
         if (noWinget && plan.Runtimes.Count + plan.Apps.Count > 0)
-            errors.Add("Не удалось настроить установщик программ. Установите «Установщик приложения» из Microsoft Store.");
+            errors.Add("Не удалось настроить установщик программ. Установи «Установщик приложения» из Microsoft Store.");
         else
         {
             if (rtFail.Count > 0) errors.Add("Компоненты не встали: " + string.Join(", ", rtFail));

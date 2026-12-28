@@ -670,7 +670,7 @@ foreach ($a in @({list})) {{
         new Tweak { Id="vbs_off", Cat="Производительность", Risk=2, Reboot=true, DoFirst=true,
             Name="Отключить «Целостность памяти»",
             Desc="Снижает защиту системы. Некоторые античиты могут перестать работать.",
-            Confirm="Снижает защиту системы: отключаются изоляция ядра и проверка целостности памяти. Некоторые античиты, игры и программы могут перестать работать.\n\nПродолжайте, только если точно знаете, зачем это нужно.",
+            Confirm="Снижает защиту системы: отключаются изоляция ядра и проверка целостности памяти. Некоторые античиты, игры и программы могут перестать работать.\n\nПродолжай, только если точно знаешь, зачем это нужно.",
             Test = c => !VbsLocked() &&
                         Reg.Equal(Reg.Get(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity", "Enabled"), 0) &&
                         Reg.Equal(Reg.Get(LM, @"SYSTEM\CurrentControlSet\Control\DeviceGuard", "EnableVirtualizationBasedSecurity"), 0),
@@ -711,7 +711,7 @@ foreach ($a in @({list})) {{
         new Tweak { Id="windowed_opt", Cat="Игры", Rec=true, Game=true,
             Name="Оптимизация игр в оконном режиме",
             Desc="Оптимизирует вывод DirectX 10/11 в окне и без рамки.",
-            Hint="Результат зависит от игры. После изменения перезапустите игру.",
+            Hint="Результат зависит от игры. После изменения перезапусти игру.",
             Cond = s => s.Build >= 22621,
             Test = c => (Reg.Get(CU, @"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings")?.ToString() ?? "")
                 .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Contains("SwapEffectUpgradeEnable=1", StringComparer.Ordinal),
@@ -925,7 +925,7 @@ foreach ($a in @({list})) {{
         new Tweak { Id="svc_misc", Cat="Службы", Rec=true, Game=true,
             Name="Перевести часть системных служб в запуск вручную",
             Desc="Переводит на запуск вручную службы карт, факса, геолокации, отчётов об ошибках, общего доступа к медиатеке, телефонии и родительского контроля; демо-режим магазина отключается.",
-            Hint="Если вы пользуешься картами, геолокацией, факсом, телефонией, общим доступом к медиатеке или родительским контролем, эти функции могут запускаться с задержкой или потребовать ручного включения.",
+            Hint="Если пользуешься картами, геолокацией, факсом, телефонией, общим доступом к медиатеке или родительским контролем, эти функции могут запускаться с задержкой или потребовать ручного включения.",
             Svc = { ("MapsBroker", 3), ("RetailDemo", 4), ("Fax", 3), ("WerSvc", 3), ("lfsvc", 3), ("WMPNetworkSvc", 3), ("PhoneSvc", 3), ("WpcMonSvc", 3) } },
         new Tweak { Id="remote_reg", Cat="Службы", Rec=true, Game=true, Min=true,
             Name="Отключить удалённый доступ к реестру",
@@ -939,8 +939,8 @@ foreach ($a in @({list})) {{
         // ================= ОБНОВЛЕНИЯ =================
         new Tweak { Id="no_auto_reboot", Cat="Обновления", Rec=true, Game=true, Min=true,
             Name="Не перезагружать при плановой установке обновлений",
-            Desc="Пока вы работаете в системе, Windows не перезагрузит компьютер автоматически после установки обновлений.",
-            Hint="Действует, когда в политиках Windows настроена установка обновлений по расписанию. Перезагрузку, которую вы назначили сами, Windows выполнит.",
+            Desc="Пока ты работаешь за ПК, Windows не перезагрузит его сама после установки обновлений.",
+            Hint="Действует, когда в политиках Windows настроена установка обновлений по расписанию. Перезагрузку, которую ты назначил сам, Windows выполнит.",
             Cond = s => s.HasManagedPolicies && s.Build >= 10240 &&
                 Reg.Equal(Reg.Get(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU", "AUOptions"), 4),
             Reg = { D(LM, @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU", "NoAutoRebootWithLoggedOnUsers", 1) } },
@@ -967,8 +967,8 @@ foreach ($a in @({list})) {{
         // ================= ЗАЩИТА WINDOWS (только вручную, мастер не трогает) =================
         new Tweak { Id="wpbt_block", Cat="Защита Windows", Risk=1, Reboot=true,
             Name="Заблокировать WPBT (тихую установку ПО от производителя)",
-            Desc="Запрещает Windows запускать программу из таблицы WPBT прошивки UEFI при загрузке. Помогает избежать скрытой установки OEM-утилит.",
-            Hint="Меняет параметр HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\DisableWpbtExecution (значение 1). Не используйте, если вам нужна встроенная в BIOS защита от кражи или фирменные утилиты ноутбука. Действует после перезагрузки.",
+            Desc="Запрещает Windows автоматически ставить программы, зашитые в материнскую плату при загрузке.",
+            Hint="Меняет параметр HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\DisableWpbtExecution (значение 1). Не включай, если нужна встроенная защита ноутбука или фирменные утилиты. Действует после перезагрузки.",
             Reg = { D(LM, @"SYSTEM\CurrentControlSet\Control\Session Manager", "DisableWpbtExecution", 1) } },
         new Tweak { Id="defender_off", Cat="Защита Windows", Risk=2, Reboot=true,
             Name="Отключить Защитник Windows (Microsoft Defender)",
@@ -1024,7 +1024,7 @@ foreach ($a in @({list})) {{
                     D(LM, @"SOFTWARE\Policies\Microsoft\Edge", "SmartScreenEnabled", 0) } },
         new Tweak { Id="edge_remove", Cat="Защита Windows", Risk=2, CanRevert=false,
             Name="Удалить Microsoft Edge",
-            Desc="Сначала установите другой браузер. Кнопкой отката вернуть нельзя.",
+            Desc="Сначала установи другой браузер. Кнопкой отката вернуть нельзя.",
             Hint="Пароли и закладки заранее перенеси в новый браузер. Могут перестать работать виджеты, новый Outlook и Teams. После крупного обновления Windows браузер может установиться снова. Вернуть его можно вручную с официального сайта Microsoft.",
             Test = c => !File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe"))
                      && !File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"Microsoft\Edge\Application\msedge.exe")),

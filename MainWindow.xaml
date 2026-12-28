@@ -763,7 +763,7 @@
                                                     </Button>
                                                     <Button x:Name="BtnDiskWinSxS" Style="{StaticResource Outline}" Padding="12,10" Margin="0,0,8,0"
                                                             HorizontalContentAlignment="Left"
-                                                            ToolTip="Удаляет старые копии системных компонентов Windows (WinSxS, DISM). Обычно занимает 5–30 минут.">
+                                                            ToolTip="Удаляет старые копии системных компонентов Windows. Обычно занимает 5–30 минут.">
                                                         <StackPanel>
                                                             <TextBlock Text="Глубокая очистка обновлений Windows" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
                                                             <TextBlock Text="Обычно 5–30 минут" FontSize="11.5" Foreground="{StaticResource Sub}" Margin="0,2,0,0"/>
@@ -883,7 +883,7 @@
                     <TextBlock Text="Умный аудит" Style="{StaticResource H1}"/>
                     <TextBlock Style="{StaticResource SubText}" MaxWidth="760" HorizontalAlignment="Left" Margin="0,6,0,0"
                                TextWrapping="Wrap"
-                               Text="Находит то, что обычная очистка не показывает: диски с нехваткой места, ожидание перезагрузки, старые установщики и дубли в «Загрузках», раздутые диски WSL2/Docker, кэши разработки, локальные нейросети, битую автозагрузку, сломанные службы, дубликаты PATH и остатки драйверов. Проверка ничего не меняет сама, действия идут только по твоей кнопке."/>
+                               Text="Находит то, что обычная очистка не показывает: переполненные диски, старые установщики в «Загрузках», битую автозагрузку, сломанные службы, остатки драйверов и кэши программ. Ничего не меняет само, только по твоей кнопке."/>
                 </StackPanel>
                 <DockPanel local:PageShell.Part="Toolbar" Margin="0,0,0,12" MinHeight="38" LastChildFill="True">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
@@ -893,7 +893,7 @@
                     </StackPanel>
                     <TextBlock x:Name="SmartAuditSub" FontSize="13" Foreground="{StaticResource Sub}" VerticalAlignment="Center"
                                TextWrapping="Wrap"
-                               Text="Готово к проверке дисков, Загрузок, WSL2/Docker, кэшей, автозагрузки, служб, PATH и драйверов."/>
+                               Text="Готово к проверке. Нажми «Проверить»."/>
                 </DockPanel>
                 <ScrollViewer x:Name="SmartAuditScroll" local:PageShell.Part="Main" VerticalScrollBarVisibility="Auto" Padding="0,0,12,0">
                     <StackPanel x:Name="SmartAuditList" Margin="0,0,0,28"/>
@@ -2018,7 +2018,7 @@
                             <DockPanel LastChildFill="False">
                                 <StackPanel x:Name="DrvViewTabs" DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed" Margin="0,0,12,0">
                                     <RadioButton x:Name="DrvViewMain" Style="{StaticResource SubTab}" GroupName="drvViewTabs" Content="Устройства и драйверы" IsChecked="True"/>
-                                    <RadioButton x:Name="DrvViewOem" Style="{StaticResource SubTab}" GroupName="drvViewTabs" Content="Пакеты oem.inf" Margin="14,0,0,0"/>
+                                    <RadioButton x:Name="DrvViewOem" Style="{StaticResource SubTab}" GroupName="drvViewTabs" Content="Старые драйверы" Margin="14,0,0,0"/>
                                 </StackPanel>
                                 <Button x:Name="BtnDrvRefresh" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Padding="10,6" VerticalAlignment="Center" ToolTip="Проверить устройства и драйверы ещё раз">
                                     <StackPanel Orientation="Horizontal">

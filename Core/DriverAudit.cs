@@ -171,7 +171,7 @@ public static class DriverAudit
         report.ActiveDevices = activeDevices;
         if (!wmiOk)
         {
-            report.ScanWarnings.Add("Не удалось получить список активных драйверов через WMI: удаление пакетов DriverStore заблокировано для безопасности.");
+            report.ScanWarnings.Add("Не удалось проверить активные драйверы. Удаление старых драйверов остановлено для безопасности.");
         }
 
         ct.ThrowIfCancellationRequested();
@@ -188,7 +188,7 @@ public static class DriverAudit
         var stagedPackages = Drivers.DriverStorePackagesOrNull();
         if (stagedPackages == null)
         {
-            report.ScanWarnings.Add("Не удалось получить список пакетов DriverStore через pnputil.");
+            report.ScanWarnings.Add("Не удалось получить список драйверов.");
             stagedPackages = new List<DriverInfo>();
         }
 
@@ -278,7 +278,7 @@ public static class DriverAudit
                     report.GpuMismatchWarnings.Add(
                         $"Рассинхрон драйвера {vendor}: активен {activeLabel}"
                         + (string.IsNullOrEmpty(activeGpu.InfName) ? "" : $" ({activeGpu.InfName})")
-                        + $", а более новая версия {altLabel} ({inf}) не используется видеокартой. Вы можешь удалить неактивный пакет или выполнить чистую переустановку новой версии.");
+                        + $", а более новая версия {altLabel} ({inf}) не используется видеокартой. Можно удалить неактивный пакет или сделать чистую переустановку новой версии.");
                 }
                 else
                 {
@@ -386,7 +386,7 @@ public static class DriverAudit
                 Bytes = sizeBytes,
                 RepositoryPath = folderPath,
                 IsProtected = false,
-                Note = "В папке нет .inf-файла и она не видна в pnputil: остаток от старого обновления."
+                Note = "Остаток от старого обновления драйвера."
             });
         }
 
@@ -457,23 +457,23 @@ public static class DriverAudit
     public static (bool Ok, string Message) DeleteOrphanFolder(string? folderPath)
     {
         if (!IsCurrentProcessAdmin())
-            return (false, "Для удаления папок-сирот из FileRepository нужны права администратора.");
+            return (false, "Для удаления старых папок драйверов нужны права администратора.");
 
         if (string.IsNullOrWhiteSpace(folderPath))
-            return (false, "Путь к папке-сироте не указан.");
+            return (false, "Путь к папке не указан.");
 
         string full;
         try { full = Path.GetFullPath(folderPath).TrimEnd('\\'); }
-        catch { return (false, "Некорректный путь к папке-сироте."); }
+        catch { return (false, "Некорректный путь к папке."); }
 
         if (!IsDirectChildOf(full, FileRepositoryDir))
-            return (false, "Удаление разрешено только для прямых подпапок DriverStore\\FileRepository.");
+            return (false, "Удалять можно только старые подпапки драйверов Windows.");
 
         if (!Directory.Exists(full))
             return (true, $"Папка уже отсутствует: {Path.GetFileName(full)}.");
 
         if (!SafeFs.IsLocalNoLinks(full) || !SafeFs.HasNoReparsePoints(full))
-            return (false, "Папка содержит символьную ссылку, удаление заблокировано.");
+            return (false, "Папка содержит ссылку, удаление остановлено.");
 
         // Re-check right before deletion: never touch a folder containing an .inf file.
         if (ContainsAnyInfAtRoot(full))
@@ -501,7 +501,7 @@ public static class DriverAudit
         catch (Exception ex)
         {
             Log.Warn($"Smart Audit: не удалось удалить папку-сироту {name}: {ex.Message}");
-            return (false, $"Не удалось удалить папку-сироту {name}: {ex.Message}");
+            return (false, $"Не удалось удалить папку {name}: {ex.Message}");
         }
     }
 
@@ -529,7 +529,7 @@ public static class DriverAudit
             return (true, $"Остаток уже отсутствует: {leaf}.");
 
         if (!SafeFs.IsLocalNoLinks(full) || !SafeFs.HasNoReparsePoints(full))
-            return (false, "Путь содержит символьную ссылку, удаление заблокировано.");
+            return (false, "Путь содержит ссылку, удаление остановлено.");
 
         try
         {

@@ -43,7 +43,7 @@ public partial class MainWindow
         });
         sp.Children.Add(new TextBlock
         {
-            Text = Typo.Nbsp("Сохрани свой набор настроек из мастера в файл или загрузите ранее сохранённый набор."),
+            Text = Typo.Nbsp("Сохрани свой набор настроек из мастера в файл или загрузи сохранённый набор."),
             Style = (Style)FindResource("SubText")
         });
         var savePreset = new Button { Content = "Сохранить набор в файл", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
@@ -70,7 +70,7 @@ public partial class MainWindow
         if (err != null || d == null) { if (err != null) Log.Warn("Перенос, сохранение: " + err); Warn("Не удалось сохранить файл переноса. Выбери другую папку."); return; }
         Log.Ok("Файл переноса сохранён: " + System.IO.Path.GetFileName(dlg.FileName));
         Info($"Сохранено. Настроек: {d.appliedTweaks.Count}, программ: {d.installedCatalogApps.Count}, пунктов меню: {d.hiddenContextMenu.Count}.\n\n" +
-             "Скопируйте файл на новый компьютер и нажми там «Загрузить из файла».\n\n" +
+             "Скопируй файл на новый компьютер и нажми там «Загрузить из файла».\n\n" +
              "Не переносятся: оформление (тема и значок), лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа», их нужно настроить отдельно.");
     }
 
@@ -178,7 +178,7 @@ public partial class MainWindow
         if (!ran) return;
 
         var msg = $"Применено настроек: {tOk} из {tweaks.Count}.\n" +
-                  (noWinget ? "Программы не установлены. Скачайте «Установщик приложения» из Microsoft Store.\n" : $"Установлено программ: {aOk.Count}." + (aFail.Count > 0 ? " Не удалось: " + string.Join(", ", aFail) + "." : "") + "\n") +
+                  (noWinget ? "Программы не установлены. Скачай «Установщик приложения» из Microsoft Store.\n" : $"Установлено программ: {aOk.Count}." + (aFail.Count > 0 ? " Не удалось: " + string.Join(", ", aFail) + "." : "") + "\n") +
                   $"Скрыто пунктов меню: {hidden}." + (menuFail > 0 ? $" Не удалось скрыть: {menuFail}." : "") + "\n\nПерезагрузи компьютер, чтобы всё заработало.";
         if (aFail.Count > 0 || menuFail > 0) Warn(msg, "Перенос"); else Info(msg, "Перенос");
         _appsBuilt = false;

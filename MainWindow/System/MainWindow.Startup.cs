@@ -423,7 +423,7 @@ public partial class MainWindow
 
         StartCountInfo.Text = total == 0 ? "Записей автозагрузки не найдено."
             : on == 0 ? "Все найденные программы автозагрузки выключены."
-            : AdvicePolicy.StartupCandidates(_settings, _startup) == 0 ? "Включены только защищённые программы и те, которые вы решили оставить."
+            : AdvicePolicy.StartupCandidates(_settings, _startup) == 0 ? "Включены только защищённые программы и те, которые ты решил оставить."
             : "Нужную программу можно оставить: в её меню «⋯» выбери «Не предлагать отключать».";
     }
 

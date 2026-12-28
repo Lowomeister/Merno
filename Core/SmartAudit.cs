@@ -617,7 +617,7 @@ public static partial class SmartAudit
                 Risk = SmartAuditRisk.Low,
                 Title = $"Очистить корзину на диске {drive.Letter}:",
                 Description = $"В корзине занято {Sh.Size(rbBytes)}. Очистка освободит место сразу.",
-                Detail = $"Путь: {root}$Recycle.Bin\nПри зависании оболочки используется безопасный сброс только для твоего SID.",
+                Detail = $"Путь: {root}$Recycle.Bin\nПри зависании корзины используется безопасная очистка.",
                 Bytes = rbBytes,
                 RequiresAdmin = false,
                 IsSelected = rbBytes >= 100L * 1024 * 1024,

@@ -259,7 +259,7 @@ public partial class MainWindow
     private async Task BatchAppsAsync(bool install)
     {
         if (_busy) { EnqueueOrRun(install ? "Массовая установка программ" : "Массовое удаление программ", () => BatchAppsAsync(install), $"batch:apps:{install}"); return; }
-        if (BlockedByWinInstall(install ? "Установите программы" : "Удали программы")) return;
+        if (BlockedByWinInstall(install ? "Установи программы" : "Удали программы")) return;
         var picked = _appsAll.Where(a => _appSel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !_appsInstalled.Contains(a.name) && AutoInstallable(a)).ToList()
                            : picked.Where(a => _appsInstalled.Contains(a.name)).ToList();
@@ -321,7 +321,7 @@ public partial class MainWindow
     private async Task BatchRuntimeAsync(bool install)
     {
         if (_busy) { EnqueueOrRun(install ? "Установка компонентов" : "Удаление компонентов", () => BatchRuntimeAsync(install), $"batch:runtime:{install}"); return; }
-        if (BlockedByWinInstall(install ? "Установите компоненты" : "Удали компоненты")) return;
+        if (BlockedByWinInstall(install ? "Установи компоненты" : "Удали компоненты")) return;
         var picked = _runtimeAll.Where(a => _runtimeSel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !_runtimeInstalled.Contains(a.name) && AutoInstallable(a)).ToList()
                            : picked.Where(a => _runtimeInstalled.Contains(a.name)).ToList();
@@ -422,7 +422,7 @@ public partial class MainWindow
     private async Task BatchGroupAsync(AppSelGroup g, bool install)
     {
         if (_busy) { EnqueueOrRun(install ? "Установка отмеченного" : "Удаление отмеченного", () => BatchGroupAsync(g, install), $"batch:group:{g.What}:{install}"); return; }
-        if (BlockedByWinInstall(install ? "Установите отмеченное" : "Удали отмеченное")) return;
+        if (BlockedByWinInstall(install ? "Установи отмеченное" : "Удали отмеченное")) return;
         var picked = g.All.Where(a => g.Sel.Contains(a.name)).ToList();
         var todo = install ? picked.Where(a => !g.Installed.Contains(a.name) && AutoInstallable(a)).ToList()
                            : picked.Where(a => g.Installed.Contains(a.name)).ToList();

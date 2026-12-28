@@ -349,7 +349,7 @@ public partial class MainWindow
 
         string gpu = (_ctx.S?.Gpu ?? "").Trim();
         if (gpu.Length > 0)
-            AddNext("Драйвер видеокарты:", $"посмотрите рекомендуемые версии для {gpu} в разделе «Драйверы».", warn: false, pageTarget: "PageDrivers");
+            AddNext("Драйвер видеокарты:", $"посмотри рекомендуемые версии для {gpu} в разделе «Драйверы».", warn: false, pageTarget: "PageDrivers");
 
         AddNext("Автозагрузка:", "когда доставите свои игры и программы, проверь «Система» → «Автозагрузка».", warn: false, pageTarget: "PageStartup");
 

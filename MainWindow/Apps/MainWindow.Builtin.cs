@@ -292,7 +292,7 @@ public partial class MainWindow
                     var ret = new Button { Content = "Вернуть", Style = (Style)FindResource("Outline"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
                     ret.Click += (_, _) => EnqueueOrRun($"Возврат «{item.Name}»", async () =>
                     {
-                        if (BlockedByWinInstall("Установите приложение")) return;
+                        if (BlockedByWinInstall("Установи приложение")) return;
                         ret.IsEnabled = false; ret.Content = "Возвращаю…";
                         bool ok = false; string? msg = null;
                         await Busy($"Возвращаю «{item.Name}»…", () => (ok, msg) = Apps.Install(item.StoreApp));
@@ -482,7 +482,7 @@ public partial class MainWindow
         if (_busy) { EnqueueOrRun($"Возврат «{builtin.Name}»", () => RestoreBuiltinAsync(builtin, ret), $"builtin:restore:{builtin.Name}"); return; }
         string? id = builtin.RestoreWingetId;
         if (string.IsNullOrWhiteSpace(id)) return;
-        if (BlockedByWinInstall("Установите приложение")) return;
+        if (BlockedByWinInstall("Установи приложение")) return;
         ret.IsEnabled = false; ret.Content = "Возвращаю…";
         bool ok = false;
         string? message = null;

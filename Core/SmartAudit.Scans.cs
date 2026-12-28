@@ -53,7 +53,7 @@ public static partial class SmartAudit
                 Category = SmartAuditCategory.StartupFromDownloads,
                 Risk = SmartAuditRisk.Medium,
                 Title = $"Перенести автозапуск «{valueName}» из Загрузок",
-                Description = $"Программа запускается из Downloads. Перенос в {Path.GetDirectoryName(targetExe)} защитит автозапуск при очистке Загрузок.",
+                Description = $"Программа запускается из «Загрузок». Перенос в {Path.GetDirectoryName(targetExe)} защитит автозапуск при очистке.",
                 Detail = $"Текущий путь: {fullExe}\nКоманда: {rawCmd}\nНовый путь: {targetExe}",
                 Bytes = size,
                 RequiresAdmin = false,

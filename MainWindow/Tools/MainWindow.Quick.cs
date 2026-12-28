@@ -646,7 +646,7 @@ public partial class MainWindow
             foreach (var grp in QuickCatalog.Where(p => !chosen.Contains(p.Id)).GroupBy(p => p.Group))
             {
                 if (!CategoryVisible(grp.Key)) continue;
-                AddGroup("Нет в вашем списке · " + grp.Key, grp.Select(p =>
+                AddGroup("Нет в твоём списке · " + grp.Key, grp.Select(p =>
                 {
                     var id = p.Id;
                     var tip = QuickTip.GetValueOrDefault(id);
@@ -699,7 +699,7 @@ public partial class MainWindow
             bool web = QuickAddWeb.IsChecked == true;
             QuickAddBrowse.Visibility = web ? Visibility.Collapsed : Visibility.Visible;
             QuickAddTargetLabel.Text = web ? "Адрес сайта" : QuickAddDir.IsChecked == true ? "Папка" : "Программа или ярлык";
-            QuickAddTarget.ToolTip = web ? "Например: https://www.youtube.com" : "Нажми «Обзор…» или вставьте путь";
+            QuickAddTarget.ToolTip = web ? "Например: https://www.youtube.com" : "Нажми «Обзор…» или вставь путь";
             QuickAddValidate();
         }
         foreach (var rb in new[] { QuickAddExe, QuickAddDir, QuickAddWeb }) rb.Checked += (_, _) => Kind();

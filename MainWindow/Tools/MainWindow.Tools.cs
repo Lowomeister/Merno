@@ -276,7 +276,7 @@ public partial class MainWindow
     internal static bool TryParseShutdownDuration(string? raw, out int minutes, out string error)
     {
         minutes = 0;
-        error = "Введите время от 1 минуты до 24 часов (например: 45, 1:30 или 2 ч).";
+        error = "Введи время от 1 минуты до 24 часов (например: 45, 1:30 или 2 ч).";
         if (string.IsNullOrWhiteSpace(raw)) return false;
 
         string s = raw.Trim().ToLowerInvariant();

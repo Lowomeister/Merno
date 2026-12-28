@@ -270,7 +270,7 @@ public static class Sound
     /// <summary>Короткое пояснение под названием устройства.</summary>
     public static string Advice(SoundDevice d)
     {
-        if (!d.Present) return "Не подключено к компьютеру. Подключите его, чтобы оно появилось в списке.";
+        if (!d.Present) return "Не подключено к компьютеру. Подключи его, чтобы оно появилось в списке.";
         if (d.Pending) return "Изменение применится после перезагрузки компьютера.";
         if (d.Error) return "Устройство работает с ошибкой. Поможет переустановка драйвера звука или перезагрузка.";
         if (!d.Video) return d.Disabled

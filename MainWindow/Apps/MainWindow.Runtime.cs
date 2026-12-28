@@ -297,7 +297,7 @@ public partial class MainWindow
     private async Task InstallRuntimeAllAsync()
     {
         if (_busy) { EnqueueOrRun("Установка компонентов", InstallRuntimeAllAsync, "runtime:install-all"); return; }
-        if (BlockedByWinInstall("Установите компоненты")) return;
+        if (BlockedByWinInstall("Установи компоненты")) return;
         var todo = _runtimeRows.Where(r => r.App.rec && r.MarkDone != null).ToList();
         if (todo.Count == 0) { UpdateRuntimeAll(); return; }
         SetOwn(BtnRuntimeAll, false);
@@ -322,7 +322,7 @@ public partial class MainWindow
             _runtimeBuilt = false;
             await BuildRuntimeAsync();
         }
-        RuntimeAllNote.Text = failed.Count == 0 ? "Готово: все рекомендованные компоненты установлены." : "Не установилось: " + string.Join(", ", failed) + ". Нажми «Сайт» и скачайте вручную.";
+        RuntimeAllNote.Text = failed.Count == 0 ? "Готово: все рекомендованные компоненты установлены." : "Не установилось: " + string.Join(", ", failed) + ". Нажми «Сайт» и скачай вручную.";
         SetStatus(failed.Count == 0 ? "Рекомендованные компоненты установлены" : "Часть компонентов не установилась");
     }
 

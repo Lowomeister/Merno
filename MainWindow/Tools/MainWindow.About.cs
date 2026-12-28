@@ -26,7 +26,7 @@ public partial class MainWindow
                 SetShell.SideHidden = p != SetPanelMain;
                 // шапка страницы: заголовок и одна строка о вкладке
                 (SetTitle.Text, SetSubtitle.Text) = p == SetPanelLook ? ("Внешний вид", "Цвета программы и значка.")
-                    : p == SetPanelContact ? ("Связаться с нами", "Нашли ошибку или есть идея? Напишите нам.")
+                    : p == SetPanelContact ? ("Связаться с нами", "Нашёл ошибку или есть идея? Напиши.")
                     : ("Настройки", "Как выглядит и работает Merno.");
                 PageSettings.ScrollToTop();
                 // подсветка в меню: «Связаться с нами» — своим пунктом, остальные вкладки — «Настройки»
@@ -43,7 +43,7 @@ public partial class MainWindow
         BtnFbGitHub.Click += (_, _) => Sh.Open(Feedback.GitHubIssuesUrl);
         BtnFbCopy.Click += (_, _) =>
         {
-            if (TryCopy(Feedback.CollectInfo(_ctx.S?.OneLine() ?? ""))) FbSay("Скопировано. Вставьте сведения в сообщение в Telegram или на GitHub.", "Ok");
+            if (TryCopy(Feedback.CollectInfo(_ctx.S?.OneLine() ?? ""))) FbSay("Скопировано. Вставь сведения в сообщение в Telegram или на GitHub.", "Ok");
             else FbSay("Не получилось скопировать. Попробуй ещё раз.", "Warn");
         };
 
@@ -83,7 +83,7 @@ public partial class MainWindow
             if (report == null) return;
             if (!Ask("Во время прошлого запуска Merno произошёл сбой. Отчёт (без путей к личным папкам и учётных данных) можно скопировать и отправить нам в Telegram. Так мы быстрее исправим проблему.",
                      "Merno закрылся с ошибкой", yes: "Скопировать и написать", no: "Не сейчас")) return;
-            if (TryCopy(report)) SetStatus("Отчёт скопирован. Вставьте его в сообщение в Telegram.");
+            if (TryCopy(report)) SetStatus("Отчёт скопирован. Вставь его в сообщение в Telegram.");
             // ошибка есть и в errors.log — её соберёт «Скопировать сведения»
             else Warn("Не получилось скопировать отчёт. Открой «Связаться с нами» и нажми «Скопировать сведения».");
             OpenTelegram();

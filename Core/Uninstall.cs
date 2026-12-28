@@ -628,7 +628,7 @@ public static class Uninstall
         new() { Pkgs = new[] { "Microsoft.MSPaint" }, IconStoreId = "9NBLGGH5FV99", Name = "Paint 3D", Desc = "Редактор 3D-рисунков. Обычный Paint остаётся." },
         new() { Pkgs = new[] { "Microsoft.Office.OneNote" }, IconStoreId = "9WZDNCRFHVJL", Name = "OneNote для Windows 10", Desc = "Старая версия заметок OneNote." },
         new() { Pkgs = new[] { "MicrosoftTeams", "MSTeams" }, Name = "Teams", Desc = "Чат и звонки Microsoft Teams." },
-        new() { Pkgs = new[] { "Microsoft.OutlookForWindows" }, Name = "Outlook (новый)", Desc = "Почтовый клиент Microsoft. Если вы пользуешься почтой в браузере или другой программе, это приложение можно удалить." },
+        new() { Pkgs = new[] { "Microsoft.OutlookForWindows" }, Name = "Outlook (новый)", Desc = "Почтовый клиент Microsoft. Если пользуешься почтой в браузере или другой программе, это приложение можно удалить." },
         new() { Pkgs = new[] { "Microsoft.Todos" }, Name = "Microsoft To Do", Desc = "Списки дел Microsoft." },
         new() { Pkgs = new[] { "Microsoft.MicrosoftStickyNotes" }, Name = "Записки", Desc = "Заметки-стикеры на рабочем столе." },
         new() { Pkgs = new[] { "Microsoft.WindowsAlarms" }, Name = "Часы", Desc = "Будильник, таймер и секундомер." },
@@ -645,9 +645,9 @@ public static class Uninstall
         new() { Pkgs = new[] { "Microsoft.MicrosoftOfficeHub" }, Name = "Microsoft 365 (Office)", Desc = "Единое окно для запуска Word, Excel и других приложений Office. Сами установленные приложения Office останутся." },
         new() { Pkgs = new[] { "Microsoft.PowerAutomateDesktop" }, Name = "Power Automate", Desc = "Автоматизация повторяющихся задач в Windows (в основном для опытных пользователей)." },
         new() { TweakId = "edge_remove", RestoreWingetId = "Microsoft.Edge", IconUrl = "https://www.microsoft.com/edge", Name = "Microsoft Edge", Desc = "Браузер Microsoft. Пароли и закладки заранее перенеси в другой браузер.",
-                Danger = "Могут перестать работать виджеты, новый Outlook и Teams. Сначала установите другой браузер. При необходимости Edge можно снова скачать на официальном сайте Microsoft." },
+                Danger = "Могут перестать работать виджеты, новый Outlook и Teams. Сначала установи другой браузер. При желании Edge можно снова скачать на сайте Microsoft." },
         new() { TweakId = "onedrive", RestoreWingetId = "Microsoft.OneDrive", IconStoreId = "9WZDNCRFJ1P3", Name = "OneDrive", Desc = "Облачное хранилище Microsoft.",
-                Danger = "Файлы, которые лежат только в облаке, станут недоступны с этого компьютера. Сначала скачайте нужные." },
+                Danger = "Файлы, которые лежат только в облаке, станут недоступны с этого компьютера. Сначала скачай нужные." },
     };
 
     /// <summary>Имя пакета → название для человека: из списка встроенных, иначе «WindowsTerminal» → «Windows Terminal».</summary>
@@ -1367,7 +1367,7 @@ public static class Uninstall
                 NotifyMutated();
                 return new(true, null, false);
             }
-            return new(false, "Команда удаления передана в Steam. Если окно Steam запросит подтверждение, подтвердите его, затем нажми «Обновить».", false);
+            return new(false, "Команда удаления передана в Steam. Если окно Steam попросит подтверждение, подтверди его, затем нажми «Обновить».", false);
         }
         if (quiet)
         {

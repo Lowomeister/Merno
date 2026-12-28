@@ -707,7 +707,7 @@ public partial class MainWindow
                 TextWrapping = TextWrapping.Wrap,
                 Text = Apps.IsYandex(q)
                     ? Typo.Nbsp($"Ничего не нашлось по «{q}».")
-                    : Typo.Nbsp($"Ничего не нашлось по «{q}». Введите от 3 букв для поиска в winget.")
+                    : Typo.Nbsp($"Ничего не нашлось по «{q}». Введи от 3 букв для поиска в winget.")
             });
         }
 

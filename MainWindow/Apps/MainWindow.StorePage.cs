@@ -86,7 +86,7 @@ public partial class MainWindow
             DockPanel.SetDock(btn, Dock.Right);
             btn.Click += (_, _) => EnqueueOrRun("Установка Microsoft Store", async () =>
             {
-                if (BlockedByWinInstall("Установите Microsoft Store")) return;
+                if (BlockedByWinInstall("Установи Microsoft Store")) return;
                 btn.IsEnabled = false; btn.Content = "Устанавливаю…";
                 bool ok = false;
                 if (!await Busy("Устанавливаю Microsoft Store…", () => ok = Apps.InstallStore())) { btn.IsEnabled = true; btn.Content = "Установить Microsoft Store"; return; }
