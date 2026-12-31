@@ -56,7 +56,7 @@ public partial class MainWindow
     private readonly Dictionary<string, long> _diskRootDirectFilesCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DiskFolderContents> _diskDrillCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DriveBreakdownState> _driveBreakdownCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _driveBreakdownMeasuring = new(StringComparer.OrdinalIgnoreCase);
+    private string? _driveBreakdownRoot;
     private List<DriveInfo> _fixedDrives = new();
     private bool _cleanMeasuring, _cleanDone, _cleaning, _diskAnalyzing, _suppressCleanCheck, _suppressDriveTab;
     private bool? _diskWorkbenchStacked, _diskStorageTopStacked, _cleanHeaderStacked, _diskAnalyzeHeaderStacked;
@@ -69,7 +69,6 @@ public partial class MainWindow
     private long _cleanSelectedTotalBytes;
     private bool _cleanAnyMeasured;
     private long _windowsFolderBytes;
-    private bool _windowsMeasureStarted;
     private string _selectedAnalyzeDrive = "";
     private string? _diskCurrentFolderPath;
     private CancellationTokenSource? _diskAnalyzeCts;
@@ -146,23 +145,27 @@ public partial class MainWindow
         PageClean.ModeChanged += _ => ApplyDiskWorkbenchLayout(DiskWorkbenchGrid.ActualWidth);
         DiskStorageTopGrid.SizeChanged += (_, e) => ApplyDiskStorageTopLayout(e.NewSize.Width);
         CleanPaneHeaderGrid.SizeChanged += (_, e) => ApplyCleanPaneHeaderLayout(e.NewSize.Width);
+        Closed += (_, _) => _cleanScans.Dispose();
         PageClean.IsVisibleChanged += (_, _) =>
         {
             if (!PageClean.IsVisible)
                 CancelCleanBackgroundScans();
         };
 
-        Fire(UpdateCleanDiskAsync, "Диск");
         UpdateDiskAnalyzeHeader();
     }
 
     private void CancelCleanBackgroundScans()
     {
         StopCleanAnimations();
-        try { _diskAnalyzeCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _cleanDiskGen++;
+        _cleanRecheckTimer?.Stop();
+        CancelCleanMeasurements();
+        foreach (var box in _cleanSizeBox.Values) StopSpinners(box);
+        _diskAnalyzeCts?.Cancel();
         CancelDiskDrillScan();
-        try { _driveBreakdownCts?.Cancel(); } catch (ObjectDisposedException) { }
-        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _driveBreakdownCts?.Cancel();
+        _windowsMeasureCts?.Cancel();
     }
 
     private bool ShouldAnimateCleanUi() =>
@@ -748,14 +751,14 @@ public partial class MainWindow
         UpdateStorageBar();
 
         _diskAnalyzeCts?.Cancel();
-        try { _driveBreakdownCts?.Cancel(); } catch (ObjectDisposedException) { }
-        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _driveBreakdownCts?.Cancel();
+        _windowsMeasureCts?.Cancel();
         CancelDiskDrillScan();
         _diskCurrentFolderPath = null;
         _diskDrillRenderCap = DiskDrillChunkSize;
         ClearDiskSubfolderStateForDrive(root);
         SetDiskRootModeChrome(isRoot: true);
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         _diskAnalyzeCts = cts;
         _diskAnalyzing = true;
         _diskAnalyzeRenderGen++;
@@ -809,7 +812,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             if (_diskAnalyzeCts != cts) return;
-            Log.Warn("Анализ диска: " + ex.Message);
+            Log.Warn("Анализ диска: " + ex.GetType().Name);
             DiskAnalyzeStatus.Text = $"Не удалось просканировать диск {letter}.";
             BtnDiskAnalyzeEmpty.Visibility = Visibility.Visible;
             DiskAnalyzeEmpty.Visibility = Visibility.Visible;
@@ -819,6 +822,7 @@ public partial class MainWindow
         {
             if (_diskAnalyzeCts == cts)
             {
+                _diskAnalyzeCts = null;
                 _diskAnalyzing = false;
                 BtnDiskAnalyze.IsEnabled = true;
                 BtnDiskAnalyze.Content = _diskAnalyzeCache.ContainsKey(_selectedAnalyzeDrive) ? "Пересканировать ↻" : "Просканировать";
@@ -896,8 +900,7 @@ public partial class MainWindow
         CancellationTokenSource? cts = _diskDrillCts;
         _diskDrillCts = null;
         if (cts == null) return;
-        try { cts.Cancel(); }
-        catch (ObjectDisposedException) { }
+        cts.Cancel();
     }
 
     private void ClearDiskSubfolderStateForDrive(string driveRoot)
@@ -1198,7 +1201,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            Log.Warn("Подпапки диска: " + ex.Message);
+            Log.Warn("Подпапки диска: " + ex.GetType().Name);
             if (_diskAnalyzeRenderGen == renderGen)
             {
                 DiskAnalyzeStatus.Text = $"Не удалось прочитать папку «{GetFolderDisplayName(folderPath)}».";
@@ -1750,12 +1753,16 @@ public partial class MainWindow
         Fire(UpdateCleanDiskAsync, "Диск");
         EnsureDriveBreakdownMeasured(_selectedAnalyzeDrive);
         Fire(MeasureCleanAndThenWindowsAsync, "Очистка: размер");
+        foreach (var c in _clean)
+            if (_cleanExpandedIds.Contains(c.Id) && CachedCleanPreview(c.Id) == null
+                && _cleanPreviewPanels.TryGetValue(c.Id, out var panel))
+                RenderCleanPreviewState(c, panel);
     }
 
     private async Task MeasureCleanAndThenWindowsAsync()
     {
         await MeasureCleanAsync(false);
-        if (PageClean.IsVisible && !_windowsMeasureStarted && _windowsFolderBytes <= 0 && !_cleaning && !_diskAnalyzing)
+        if (PageClean.IsVisible && !_cleanMeasuring && _windowsFolderBytes <= 0 && !_cleaning && !_diskAnalyzing)
             await MeasureWindowsFolderAsync();
     }
 
@@ -1765,25 +1772,26 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(root)) return;
 
         string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
-        if (string.Equals(root, sysRoot, StringComparison.OrdinalIgnoreCase)) return;
-        if (_driveBreakdownCache.ContainsKey(root) || _driveBreakdownMeasuring.Contains(root)) return;
+        if (string.Equals(_driveBreakdownRoot, root, StringComparison.OrdinalIgnoreCase)
+            && _driveBreakdownCts is { IsCancellationRequested: false }) return;
+        _driveBreakdownCts?.Cancel();
+        if (string.Equals(root, sysRoot, StringComparison.OrdinalIgnoreCase) || _driveBreakdownCache.ContainsKey(root)) return;
 
         Fire(() => MeasureDriveBreakdownAsync(root), $"Диск {root.TrimEnd('\\')}: состав");
     }
 
     private async Task MeasureDriveBreakdownAsync(string root)
     {
-        _driveBreakdownCts?.Cancel();
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         _driveBreakdownCts = cts;
-        _driveBreakdownMeasuring.Add(root);
-        UpdateStorageBar(animate: false);
-
+        _driveBreakdownRoot = root;
         try
         {
+            UpdateStorageBar(animate: false);
             var result = await Task.Run(() =>
             {
                 var breakdown = DiskAnalyzer.AnalyzeDriveBreakdown(root, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
                 long recycle = Cleaner.MeasureRecycleBin(root);
                 return new DriveBreakdownState(breakdown.SystemBytes, breakdown.AppsBytes, recycle);
             }, cts.Token);
@@ -1791,30 +1799,33 @@ public partial class MainWindow
             if (cts.IsCancellationRequested || _driveBreakdownCts != cts) return;
             _driveBreakdownCache[root] = result;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+            // Выбран другой диск или страница закрыта.
         }
         catch (Exception ex)
         {
-            Log.Skip($"Состав диска {root}: {ex.Message}");
+            Log.Skip($"Состав диска {root}: {ex.GetType().Name}");
         }
         finally
         {
-            _driveBreakdownMeasuring.Remove(root);
-            UpdateStorageBar();
+            if (_driveBreakdownCts == cts)
+            {
+                _driveBreakdownCts = null;
+                _driveBreakdownRoot = null;
+                if (PageClean.IsVisible) UpdateStorageBar();
+            }
         }
     }
 
     private async Task MeasureWindowsFolderAsync()
     {
-        if (_windowsMeasureStarted || _windowsFolderBytes > 0) return;
+        if (_windowsMeasureCts is { IsCancellationRequested: false } || _windowsFolderBytes > 0) return;
         string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         if (string.IsNullOrWhiteSpace(winDir)) return;
 
-        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
         using var cts = new CancellationTokenSource();
         _windowsMeasureCts = cts;
-        _windowsMeasureStarted = true;
 
         try
         {
@@ -1826,16 +1837,13 @@ public partial class MainWindow
                 UpdateStorageBar();
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
-            // Cancelled when leaving PageClean or starting Disk Analyze — allow retry next time.
-            if (_windowsFolderBytes <= 0)
-                _windowsMeasureStarted = false;
+            // Уход со страницы или запуск анализа диска.
         }
-        catch
+        catch (Exception ex)
         {
-            if (_windowsFolderBytes <= 0)
-                _windowsMeasureStarted = false;
+            Log.Skip($"Размер папки Windows недоступен ({ex.GetType().Name}).");
         }
         finally
         {
@@ -2024,11 +2032,10 @@ public partial class MainWindow
     /// <summary>Крупные категории (от 100 МБ) выделяем Warn + SemiBold, остальные — спокойный Sub.</summary>
     private void HighlightBiggestClean()
     {
-        var sizes = _clean.ToDictionary(c => c.Id, c => c.Size);
-        foreach (var (id, tb) in _cleanSizes)
+        foreach (var c in _clean)
         {
-            if (tb.Text.StartsWith("✓")) continue;
-            bool big = sizes.TryGetValue(id, out var sz) && sz >= 100L << 20;
+            if (!_cleanSizes.TryGetValue(c.Id, out var tb) || tb.Text.StartsWith("✓")) continue;
+            bool big = c.Size >= 100L << 20;
             tb.Foreground = B(big ? "Warn" : "Sub");
             tb.FontWeight = big ? FontWeights.SemiBold : FontWeights.Normal;
         }
@@ -2107,7 +2114,7 @@ public partial class MainWindow
             UpdateDiskAnalyzeHeader();
             UpdateStorageBar(animate: true);
         }
-        catch (Exception ex) { Log.Skip("Диск: " + ex.Message); }
+        catch (Exception ex) { Log.Skip("Диск: " + ex.GetType().Name); }
     }
 
     private void RebuildDiskDriveTabs(List<DriveInfo> drives, string sysRoot)
@@ -2309,7 +2316,7 @@ public partial class MainWindow
         }
         else
         {
-            string busySuffix = _driveBreakdownMeasuring.Contains(current) ? " (анализ…)" : "";
+            string busySuffix = string.Equals(_driveBreakdownRoot, current, StringComparison.OrdinalIgnoreCase) ? " (анализ…)" : "";
             DiskBarLegend.Children.Add(LegendItem(B("Accent"), 0.72, false, $"Занято · {Sh.Size(used)}{busySuffix}"));
         }
 
@@ -2350,39 +2357,23 @@ public partial class MainWindow
     /// </summary>
     private async Task MeasureCleanAsync(bool force)
     {
-        if (_cleaning || (_cleanMeasuring && !force)) return;
+        if (_cleaning || _cleanMeasuring) return;
         var todo = _clean.Where(c => force || c.Size == -2 || !_cleanMeasuredAt.TryGetValue(c.Id, out var at) || DateTime.Now - at > TimeSpan.FromMinutes(2)).ToList();
         if (todo.Count == 0) { UpdateCleanSummary(); return; }
         int gen = ++_cleanMeasureGen;
         _cleanMeasuring = true;
-        if (force)
+        InvalidateCleanPreviewCache(todo.Select(c => c.Id));
+        foreach (var c in todo)
         {
-            foreach (var c in todo) c.Size = -2;
-            InvalidateCleanPreviewCache(todo.Select(c => c.Id));
+            if (force) c.Size = -2;
+            if (c.Size == -2) SetCleanSize(c);
+            if (_cleanExpandedIds.Contains(c.Id) && _cleanPreviewPanels.TryGetValue(c.Id, out var panel))
+                ShowCleanScanning(panel);
         }
-        foreach (var c in todo) if (c.Size == -2) SetCleanSize(c);
         UpdateCleanSummary(allowAnimation: false);
         try
         {
-            using var sem = new SemaphoreSlim(Math.Min(4, Math.Max(1, Environment.ProcessorCount)));
-            await Task.WhenAll(todo.Select(async cc =>
-            {
-                await sem.WaitAsync();
-                try
-                {
-                    if (gen != _cleanMeasureGen) return;
-                    long size = await Task.Run(() => { try { return Cleaner.Measure(cc); } catch (Exception ex) { Log.Skip($"{cc.Name}: {ex.Message}"); return -1L; } });
-                    if (gen != _cleanMeasureGen) return;
-                    cc.Size = size; _cleanMeasuredAt[cc.Id] = DateTime.Now;
-                    SetCleanSize(cc);
-                    HighlightBiggestClean();
-                    UpdateCleanSummary(allowAnimation: false);
-                }
-                finally
-                {
-                    sem.Release();
-                }
-            }));
+            await Task.WhenAll(todo.Select(c => ScanCleanTargetAsync(c, measuring: true)));
         }
         finally
         {
@@ -2394,6 +2385,13 @@ public partial class MainWindow
                 UpdateCleanSummary();
             }
         }
+    }
+
+    private void CancelCleanMeasurements()
+    {
+        _cleanMeasureGen++;
+        _cleanMeasuring = false;
+        _cleanScans.CancelAll();
     }
 
     /// <summary>«Пересчитать» — после того как что-то удалили.</summary>
@@ -2445,27 +2443,44 @@ public partial class MainWindow
         box.Children.Add(sp);
     }
 
-    private void CleanRowDone(CleanTarget c, long freed)
+    private void CleanRowDone(CleanTarget c, Cleaner.CleanOutcome outcome)
     {
         if (!_cleanSizeBox.TryGetValue(c.Id, out var box) || !_cleanSizes.TryGetValue(c.Id, out var tb)) return;
         foreach (var x in box.Children.OfType<UIElement>().Where(x => x != tb).ToList()) box.Children.Remove(x);
         tb.Visibility = Visibility.Visible; tb.ToolTip = null;
-        tb.Text = "✓ " + Sh.Size(freed);
-        tb.Foreground = B("Ok"); tb.FontWeight = FontWeights.Normal;
+        tb.Text = outcome.Failed ? "Ошибка" : outcome.Skipped ? "Пропущено" : "✓ " + Sh.Size(outcome.Freed);
+        tb.Foreground = B(outcome.Failed ? "Bad" : outcome.Skipped ? "Sub" : "Ok");
+        tb.FontWeight = FontWeights.Normal;
     }
 
     private Task CleanAsync() => CleanSelectedAsync(null);
-    private async Task CleanSelectedAsync(CleanTarget? only)
+    private Task CleanSelectedAsync(CleanTarget? only)
     {
-        if (_busy) { EnqueueOrRun(only != null ? $"Очистка: {only.Name}" : "Очистка диска", () => CleanSelectedAsync(only), only != null ? $"clean:{only.Id}" : "clean:selected"); return; }
         var sel = AdvicePolicy.CleanupSelection(_clean, only, c => _cleanChecks.TryGetValue(c.Id, out var cb) && cb.IsChecked == true).ToList();
-        if (sel.Count == 0) { SetStatus("Отметь хотя бы один пункт для очистки"); return; }
+        if (sel.Count == 0) { SetStatus("Отметь хотя бы один пункт для очистки"); return Task.CompletedTask; }
+        if (!_busy) return RunCleanupAsync(sel);
+
+        // Не перечитываем флажки после ожидания в очереди. Размер и содержимое папок могут измениться.
+        string title = only != null ? $"Очистка: {only.Name}" : "Очистка диска";
+        string preview = string.Join("\n", sel.Select(c => "• " + CleanName(c)));
+        EnqueueOrRun(title, TaskQueue.WithConfirmation(
+            () => MernoDialog($"Удалить файлы из выбранных категорий?\n\n{preview}\n\nСостав файлов мог измениться. Отменить удаление нельзя.",
+                title, "Очистить", "Отмена", safe: true),
+            () => RunCleanupAsync(sel)), "clean:" + string.Join(",", sel.Select(c => c.Id)));
+        return Task.CompletedTask;
+    }
+
+    private async Task RunCleanupAsync(List<CleanTarget> sel)
+    {
         if (sel.Any(c => c.Recycle) && !Ask("Удалённые из Корзины файлы вернуть нельзя. Очистить Корзину?", "Корзина", MessageBoxImage.Warning, "Очистить Корзину")) return;
         if (sel.Any(c => c.Leftovers) && !Ask("Папки остатков могут содержать настройки и сохранения, в том числе от переносных программ. Удалённые папки нельзя вернуть через откат. Продолжить?",
             "Остатки программ", MessageBoxImage.Warning, "Удалить остатки")) return;
         if (sel.Any(c => !c.NeedsAdmin) && BlockIfForeignProfile("Очистка профиля")) return;
-        _cleanMeasureGen++; _cleanMeasuring = false;
-        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
+        CancelCleanMeasurements();
+        foreach (var c in _clean)
+            if (_cleanExpandedIds.Contains(c.Id) && (sel.Contains(c) || CachedCleanPreview(c.Id) == null))
+                ToggleCleanPreview(c);
+        _windowsMeasureCts?.Cancel();
         foreach (var c in _clean) if (c.Size == -2) SetCleanSize(c);
         long freed = 0;
         int failedCount = 0, skippedCount = 0;
@@ -2474,6 +2489,7 @@ public partial class MainWindow
         UpdateCleanSummary(allowAnimation: false);
         bool started;
         QueueStart("Очистка", sel.Select(c => c.Name));
+        var stop = QueueStopToken;
         try
         {
             started = await Busy("Чищу…", () =>
@@ -2481,7 +2497,7 @@ public partial class MainWindow
                 Log.Head("Очистка");
                 for (int i = 0; i < sel.Count; i++)
                 {
-                    if (_qStop) break;
+                    if (stop.IsCancellationRequested) break;
                     var c = sel[i];
                     int k = i;
                     QueueSet(i, QState.Now);
@@ -2493,8 +2509,8 @@ public partial class MainWindow
                     try { outcome = Cleaner.CleanDetailed(c, Progress); }
                     catch (Exception ex)
                     {
-                        Log.Warn($"{c.Name}: {ex.Message}");
-                        outcome = new Cleaner.CleanOutcome(0, false, true, ex.Message);
+                        Log.Warn($"Очистка ({c.Id}): {ex.GetType().Name}");
+                        outcome = new Cleaner.CleanOutcome(0, false, true, "Не удалось очистить категорию");
                     }
                     freed += outcome.Freed;
                     summary.Add((c.Name, outcome.Freed));
@@ -2506,14 +2522,13 @@ public partial class MainWindow
                     else if (outcome.Skipped)
                     {
                         skippedCount++;
-                        QueueSet(i, QState.Fail, outcome.Message ?? "Пропущено");
+                        QueueSet(i, QState.Skipped, outcome.Message ?? "Пропущено");
                     }
                     else
                     {
                         QueueSet(i, QState.Done, Sh.Size(outcome.Freed));
                     }
-                    long ff = outcome.Freed;
-                    Dispatcher.BeginInvoke(() => CleanRowDone(c, ff));
+                    Dispatcher.BeginInvoke(() => CleanRowDone(c, outcome));
                 }
                 Log.Head($"Всего освобождено: {Sh.Size(freed)}");
                 foreach (var (n, f) in summary) Log.Write($"  {n}: {Sh.Size(f)}");
@@ -2522,11 +2537,13 @@ public partial class MainWindow
         finally { _cleaning = false; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
         if (!started) { foreach (var c in _clean) SetCleanSize(c); HighlightBiggestClean(); UpdateCleanSummary(allowAnimation: false); return; }
         var top = summary.Where(x => x.Freed > 0).OrderByDescending(x => x.Freed).Select(x => $"{x.Name}: {Sh.Size(x.Freed)}").ToList();
-        string prefix = failedCount > 0
+        string prefix = stop.IsCancellationRequested && summary.Count < sel.Count
+            ? $"Очистка остановлена. Обработано {summary.Count} из {sel.Count}, ошибок {failedCount}, пропущено {skippedCount}."
+            : failedCount > 0
             ? $"Очистка завершена с ошибками ({failedCount})."
             : skippedCount > 0 ? $"Очистка завершена (пропущено: {skippedCount})." : "Очистка завершена.";
         string status = top.Count == 0 ? $"{prefix} Освобождено {Sh.Size(freed)}." : $"{prefix} Освобождено {Sh.Size(freed)}: " + string.Join("; ", top);
-        await FinishCleanAsync(sel, freed, rebuildList: false, status);
+        await FinishCleanAsync(sel.Take(summary.Count).ToList(), freed, rebuildList: false, status);
     }
 
     internal static int ResetCleanedTargets(IEnumerable<CleanTarget>? targets, ConcurrentDictionary<string, DateTime>? measuredAt)

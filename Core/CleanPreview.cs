@@ -22,7 +22,47 @@ public static class CleanPreview
     public const int DefaultMaxItems = 200;
     public const int DefaultMaxScanFiles = 20_000;
 
-    /// <summary>Pure sorting, totaling, and capping helper for preview items.</summary>
+    // The heap root is the worst retained item, including the original order for exact ties.
+    private readonly record struct Candidate(long Bytes, string Path, int Index) : IComparable<Candidate>
+    {
+        public int CompareTo(Candidate other)
+        {
+            int size = Bytes.CompareTo(other.Bytes);
+            if (size != 0) return size;
+            int path = StringComparer.OrdinalIgnoreCase.Compare(other.Path, Path);
+            return path != 0 ? path : other.Index.CompareTo(Index);
+        }
+    }
+
+    private sealed class LargestEntries(int maxItems)
+    {
+        private readonly int _cap = Math.Max(1, maxItems);
+        private readonly PriorityQueue<CleanPreviewItem, Candidate> _heap = new();
+        private long _total;
+        public int Count { get; private set; }
+
+        public void Add(string path, long bytes, CleanPreviewItem? existing = null)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            _total += Math.Max(0, bytes);
+            var candidate = new Candidate(bytes, path, Count++);
+            if (_heap.Count == _cap && _heap.TryPeek(out _, out var worst))
+            {
+                if (candidate.CompareTo(worst) <= 0) return;
+                _heap.DequeueEnqueue(existing ?? new(path, bytes, false), candidate);
+            }
+            else _heap.Enqueue(existing ?? new(path, bytes, false), candidate);
+        }
+
+        public CleanPreviewResult Finish(string id, string name, string? note, bool truncated = false)
+        {
+            var items = new CleanPreviewItem[_heap.Count];
+            for (int i = items.Length - 1; i >= 0; --i) items[i] = _heap.Dequeue();
+            return new(id, name, items, Count, _total, truncated || Count > _cap, note);
+        }
+    }
+
+    /// <summary>Single pass, retaining only the largest entries and the overall totals.</summary>
     public static CleanPreviewResult BuildFromEntries(
         string targetId,
         string targetName,
@@ -31,37 +71,20 @@ public static class CleanPreview
         string? note = null,
         bool scanTruncated = false)
     {
-        int cap = Math.Max(1, maxItems);
-        var list = entries
-            .Where(e => e != null && !string.IsNullOrWhiteSpace(e.Path))
-            .OrderByDescending(e => e.Bytes)
-            .ThenBy(e => e.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        long totalBytes = 0;
-        foreach (var item in list)
-            totalBytes += Math.Max(0, item.Bytes);
-
-        int totalCount = list.Count;
-        bool truncated = scanTruncated || totalCount > cap;
-        var capped = totalCount > cap ? list.Take(cap).ToList() : list;
-
-        return new CleanPreviewResult(
-            targetId,
-            targetName,
-            capped,
-            totalCount,
-            totalBytes,
-            truncated,
-            note);
+        var largest = new LargestEntries(maxItems);
+        foreach (var item in entries)
+            if (item != null) largest.Add(item.Path, item.Bytes, item);
+        return largest.Finish(targetId, targetName, note, scanTruncated);
     }
 
     /// <summary>Enumerates concrete files/folders for a cleanup category strictly read-only and respecting safe local path rules.</summary>
     public static CleanPreviewResult Preview(
         CleanTarget? requested,
         int maxItems = DefaultMaxItems,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int maxScanFiles = DefaultMaxScanFiles)
     {
+        ct.ThrowIfCancellationRequested();
         var catalog = Cleaner.Targets();
         var target = Cleaner.CanonicalTarget(requested, catalog);
         if (target == null)
@@ -79,6 +102,7 @@ public static class CleanPreview
         if (target.Recycle)
         {
             long rbBytes = Cleaner.MeasureRecycleBin();
+            ct.ThrowIfCancellationRequested();
             string note = rbBytes > 0
                 ? $"Содержимое корзины Windows ({Sh.Size(rbBytes)}). Просмотр отдельных файлов недоступен без прав оболочки; при очистке корзина будет полностью опустошена."
                 : "Корзина Windows пуста.";
@@ -90,77 +114,33 @@ public static class CleanPreview
 
         if (target.Leftovers)
         {
-            var (entries, dirs) = Leftovers.Scan();
-            var items = new List<CleanPreviewItem>(entries.Count + dirs.Count);
+            var (entries, dirs) = Leftovers.Scan(ct);
+            var items = new LargestEntries(maxItems);
             foreach (var dir in dirs)
             {
-                if (ct.IsCancellationRequested) break;
-                long dirBytes = SafeDirBytes(dir, ct);
-                items.Add(new CleanPreviewItem(dir, dirBytes, true));
+                ct.ThrowIfCancellationRequested();
+                long dirBytes = Leftovers.DirSize(dir, ct);
+                items.Add(dir, dirBytes, new(dir, dirBytes, true));
             }
             foreach (var reg in entries)
             {
-                if (ct.IsCancellationRequested) break;
+                ct.ThrowIfCancellationRequested();
                 string fullKey = string.IsNullOrWhiteSpace(reg.Hive) ? (reg.Path ?? "") : $"{reg.Hive}\\{reg.Path}";
-                items.Add(new CleanPreviewItem(fullKey, 0, true, "Раздел реестра"));
+                items.Add(fullKey, 0, new(fullKey, 0, true, "Раздел реестра"));
             }
             string? note = items.Count == 0 ? "Остатки удалённых программ не найдены." : null;
-            return BuildFromEntries(target.Id, target.Name, items, maxItems, note);
+            return items.Finish(target.Id, target.Name, note);
         }
 
-        var allowedRoots = catalog.SelectMany(c => c.Paths).ToArray();
-        var found = new List<CleanPreviewItem>();
-        bool scanTruncated = false;
-
-        foreach (var dir in target.Paths)
+        var found = new LargestEntries(maxItems);
+        foreach (var (path, bytes) in Cleaner.MeasureFiles(target, ct))
         {
-            if (ct.IsCancellationRequested) break;
-            if (!Cleaner.Safe(dir, allowedRoots)) continue;
-
-            foreach (var fi in Cleaner.Files(dir, target, allowedRoots, checkLock: false))
-            {
-                if (ct.IsCancellationRequested) break;
-                long len;
-                try { len = Math.Max(0, fi.Length); }
-                catch { continue; }
-
-                found.Add(new CleanPreviewItem(fi.FullName, len, false));
-                if (found.Count >= DefaultMaxScanFiles)
-                {
-                    scanTruncated = true;
-                    break;
-                }
-            }
-            if (scanTruncated) break;
+            if (found.Count >= maxScanFiles)
+                return found.Finish(target.Id, target.Name, "Показаны данные по части файлов.", truncated: true);
+            found.Add(path, bytes);
         }
-
+        ct.ThrowIfCancellationRequested();
         string? emptyNote = found.Count == 0 ? "Нет подходящих файлов для очистки." : null;
-        return BuildFromEntries(target.Id, target.Name, found, maxItems, emptyNote, scanTruncated);
-    }
-
-    private static long SafeDirBytes(string dir, CancellationToken ct)
-    {
-        try
-        {
-            if (!SafeFs.IsLocalNoLinks(dir) || !Directory.Exists(dir)) return 0;
-            var opts = new EnumerationOptions
-            {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                AttributesToSkip = FileAttributes.ReparsePoint
-            };
-            long sum = 0;
-            int seen = 0;
-            foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("*", opts))
-            {
-                if (ct.IsCancellationRequested || ++seen > DefaultMaxScanFiles) break;
-                try { sum += Math.Max(0, fi.Length); } catch { }
-            }
-            return sum;
-        }
-        catch
-        {
-            return 0;
-        }
+        return found.Finish(target.Id, target.Name, emptyNote);
     }
 }
