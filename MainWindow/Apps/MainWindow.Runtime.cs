@@ -262,68 +262,185 @@ public partial class MainWindow
         }
     }
 
-    /// <summary>Удаление установленного компонента (после предупреждения) и обновление его строки.</summary>
-    private async Task RemoveRuntimeAsync(AppItem a, Border row)
+    private sealed record RuntimeUninstallRequest(AppItem App, Border Row);
+
+    /// <summary>Удаление установленного компонента (после проверки актуальности и предупреждения) и обновление его строки.</summary>
+    private Task RemoveRuntimeAsync(AppItem a, Border row)
     {
-        if (_busy) { EnqueueOrRun($"Удаление компонента {a.name}", () => RemoveRuntimeAsync(a, row), $"runtime:remove:{a.name}"); return; }
-        if (BlockedByWinInstall("Удали компонент")) return;
-        if (!MernoDialog("Без этого компонента некоторые игры и программы могут перестать запускаться. Удалить?", $"Удалить {a.name}?", "Удалить", "Отмена", true, B("Warn"))) return;
-        if (!await ConfirmCloseRunningAsync(a)) return;
-        (bool Ok, string? Message) r = (false, null);
-        bool still = true;
-        if (!await Busy($"Удаляю {a.name}…", () => { r = Apps.Uninstall(a); still = Apps.Installed(new[] { a }, onDisk: false).Contains(a.name); })) return;
-        if (!r.Ok) Warn(string.IsNullOrEmpty(r.Message) ? "Не получилось удалить компонент. Попробуй ещё раз." : r.Message);
-        // обновляем только эту строку
-        if (!still)
+        var req = new RuntimeUninstallRequest(a, row);
+        if (_busy)
         {
-            _runtimeInstalled.Remove(a.name);
-            UpdateSelBars();
+            EnqueueOrRunSnapshot(
+                $"Удаление компонента {a.name}",
+                "runtime:uninstall",
+                req,
+                new[] { CatalogAppTargetId(a) },
+                RemoveRuntimeCoreAsync);
+            return Task.CompletedTask;
         }
-        if (row.Parent is not Panel host) return;
-        int idx = host.Children.IndexOf(row);
-        if (idx < 0) return;
-        _runtimeRows.RemoveAll(x => x.App == a);
-        host.Children.RemoveAt(idx);
-        var newRow = BuildRuntimeRow(a, still);
-        host.Children.Insert(idx, newRow);
-        UpdateGroupDividers(host);
-        UpdateRuntimeAll();
-        UpdateRuntimeFilterCounts();
-        FilterRuntime();
-        if (r.Ok) SetStatus(still ? $"{a.name}: не удалено" : $"{a.name}: удалено");
-        if (!still) await OfferLeftoverScanAsync(a.name, null, null);
+        return RemoveRuntimeCoreAsync(req);
     }
 
-    private async Task InstallRuntimeAllAsync()
+    private async Task RemoveRuntimeCoreAsync(RuntimeUninstallRequest req)
     {
-        if (_busy) { EnqueueOrRun("Установка компонентов", InstallRuntimeAllAsync, "runtime:install-all"); return; }
-        if (BlockedByWinInstall("Установи компоненты")) return;
-        var todo = _runtimeRows.Where(r => r.App.rec && r.MarkDone != null).ToList();
-        if (todo.Count == 0) { UpdateRuntimeAll(); return; }
-        SetOwn(BtnRuntimeAll, false);
-        var failed = new List<string>();
-        int i = 0, okCount = 0;
-        QueueStart("Установка компонентов", todo.Select(t => t.App.name));
-        foreach (var (app, done) in todo)
+        await TaskQueue.ExecuteGuardedAsync(
+            req,
+            isApplicableAsync: r => Task.Run(() => Apps.Installed(new[] { r.App }, onDisk: false, forceAppxRefresh: true).Contains(r.App.name)),
+            confirmAsync: r => Task.FromResult(MernoDialog(
+                "Без этого компонента некоторые игры и программы могут перестать запускаться. Удалить?",
+                $"Удалить {r.App.name}?", "Удалить", "Отмена", true, B("Warn"))),
+            executeAsync: async r =>
+            {
+                (bool Ok, string? Message) res = (false, null);
+                bool still = true;
+                if (!await Busy($"Удаляю {r.App.name}…", () =>
+                {
+                    res = Apps.Uninstall(r.App);
+                    still = Apps.Installed(new[] { r.App }, onDisk: false, forceAppxRefresh: true).Contains(r.App.name);
+                })) return;
+
+                if (!res.Ok) Warn(string.IsNullOrEmpty(res.Message) ? "Не получилось удалить компонент. Попробуй ещё раз." : res.Message);
+                if (!still)
+                {
+                    _runtimeInstalled.Remove(r.App.name);
+                    UpdateSelBars();
+                }
+
+                if (r.Row.Parent is Panel host)
+                {
+                    int idx = host.Children.IndexOf(r.Row);
+                    if (idx >= 0)
+                    {
+                        _runtimeRows.RemoveAll(x => x.App == r.App);
+                        host.Children.RemoveAt(idx);
+                        var newRow = BuildRuntimeRow(r.App, still);
+                        host.Children.Insert(idx, newRow);
+                        UpdateGroupDividers(host);
+                    }
+                    UpdateRuntimeAll();
+                    UpdateRuntimeFilterCounts();
+                    FilterRuntime();
+                }
+                else
+                {
+                    _runtimeBuilt = false;
+                    await BuildRuntimeAsync();
+                }
+
+                if (res.Ok) SetStatus(still ? $"{r.App.name}: не удалено" : $"{r.App.name}: удалено");
+                if (!still) await OfferLeftoverScanAsync(r.App.name, null, null);
+            },
+            isBlockedByWindowsAsync: () => Task.FromResult(BlockedByWinInstall("Удали компонент")),
+            ensureProcessesClosedAsync: r => ConfirmCloseRunningAsync(r.App),
+            onNotApplicableAsync: async r =>
+            {
+                _runtimeInstalled.Remove(r.App.name);
+                UpdateSelBars();
+                SetStatus($"Компонент «{r.App.name}» уже удалён", detectError: false);
+                _runtimeBuilt = false;
+                await BuildRuntimeAsync();
+            });
+    }
+
+    private Task InstallRuntimeAllAsync()
+    {
+        var snapshot = _runtimeRows
+            .Where(r => r.App.rec && r.MarkDone != null)
+            .Select(r => r.App)
+            .ToList();
+        if (snapshot.Count == 0)
         {
-            i++;
-            if (_qStop) break;
-            (bool Ok, string? Message) r = (false, "");
-            QueueSet(i - 1, QState.Now);
-            if (!await Busy($"Устанавливаю {app.name} ({i} из {todo.Count})…", () => r = Apps.Install(app))) { failed.Add(app.name); QueueSet(i - 1, QState.Fail); continue; }
-            QueueSet(i - 1, r.Ok ? QState.Done : QState.Fail, r.Ok ? null : r.Message);
-            if (r.Ok) { okCount++; done?.Invoke(); _runtimeRows.RemoveAll(x => x.App == app); _runtimeInstalled.Add(app.name); } else failed.Add(app.name);
+            snapshot = _runtimeAll
+                .Where(a => a.rec && !_runtimeInstalled.Contains(a.name) && AutoInstallable(a))
+                .ToList();
         }
-        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-        QueueFinish();
-        SetOwn(BtnRuntimeAll, _wingetOk);
-        if (okCount > 0)
+        if (snapshot.Count == 0)
+        {
+            UpdateRuntimeAll();
+            return Task.CompletedTask;
+        }
+        if (_busy)
+        {
+            EnqueueOrRunSnapshot(
+                "Установка компонентов",
+                "runtime:install-all",
+                snapshot,
+                snapshot.Select(CatalogAppTargetId),
+                InstallRuntimeBatchAsync);
+            return Task.CompletedTask;
+        }
+        return InstallRuntimeBatchAsync(snapshot);
+    }
+
+    private static QState MapRuntimeQueueState(Apps.RuntimeQueueVisualState state) => state switch
+    {
+        Apps.RuntimeQueueVisualState.Done => QState.Done,
+        Apps.RuntimeQueueVisualState.Fail => QState.Fail,
+        _ => QState.Wait
+    };
+
+    private async Task InstallRuntimeBatchAsync(List<AppItem> snapshot)
+    {
+        if (BlockedByWinInstall("Установи компоненты")) return;
+        if (snapshot == null || snapshot.Count == 0) { UpdateRuntimeAll(); return; }
+
+        SetOwn(BtnRuntimeAll, false);
+        QueueStart("Установка компонентов", snapshot.Select(a => a.name));
+
+        Apps.RuntimeBatchInstallSummary summary;
+        try
+        {
+            summary = await Apps.RunRuntimeBatchAsync(
+                snapshot,
+                isStillNeededAsync: app => Task.Run(() => !Apps.Installed(new[] { app }, onDisk: false, forceAppxRefresh: true).Contains(app.name)),
+                canAutoInstall: app => _wingetOk && AutoInstallable(app),
+                installOneAsync: async (index, app) =>
+                {
+                    (bool Ok, string? Message) r = (false, null);
+                    bool ran = await Busy($"Устанавливаю {app.name} ({index + 1} из {snapshot.Count})…", () => r = Apps.Install(app));
+                    return (ran, r.Ok, r.Message);
+                },
+                isStopRequested: () => _qStop,
+                onItemVisualState: (index, visualState, note) => QueueSet(index, MapRuntimeQueueState(visualState), note),
+                onItemStarting: (index, _) => QueueSet(index, QState.Now),
+                onItemInstalled: app =>
+                {
+                    var match = _runtimeRows.FirstOrDefault(x => x.App == app || string.Equals(x.App.name, app.name, StringComparison.OrdinalIgnoreCase));
+                    match.MarkDone?.Invoke();
+                    _runtimeRows.RemoveAll(x => x.App == app || string.Equals(x.App.name, app.name, StringComparison.OrdinalIgnoreCase));
+                    _runtimeInstalled.Add(app.name);
+                });
+        }
+        finally
+        {
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            QueueFinish();
+            SetOwn(BtnRuntimeAll, _wingetOk);
+        }
+
+        if (summary.InstalledCount > 0)
         {
             _runtimeBuilt = false;
             await BuildRuntimeAsync();
         }
-        RuntimeAllNote.Text = failed.Count == 0 ? "Готово: все рекомендованные компоненты установлены." : "Не установилось: " + string.Join(", ", failed) + ". Нажми «Сайт» и скачай вручную.";
-        SetStatus(failed.Count == 0 ? "Рекомендованные компоненты установлены" : "Часть компонентов не установилась");
+
+        int missingAfter = Apps.CountMissingRecommended(_runtimeAll, _runtimeInstalled);
+        if (summary.IsGreenSuccess && missingAfter <= 0)
+        {
+            RuntimeAllNote.Text = summary.NoteText;
+            RuntimeAllNote.Foreground = B("Ok");
+        }
+        else if (!summary.IsGreenSuccess)
+        {
+            RuntimeAllNote.Text = summary.NoteText;
+            RuntimeAllNote.Foreground = B(summary.NoteBrushKey);
+        }
+        else
+        {
+            UpdateRuntimeAll(missingAfter);
+        }
+
+        SetStatus(summary.StatusText, detectError: summary.IsErrorStatus);
     }
 
     private void UpdateRuntimeAll() => UpdateRuntimeAll(Apps.CountMissingRecommended(_runtimeAll, _runtimeInstalled));

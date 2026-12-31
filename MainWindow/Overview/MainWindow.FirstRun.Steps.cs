@@ -108,6 +108,7 @@ public partial class MainWindow
                 {
                     bool wasCustom = _frMode == "custom";
                     _frMode = d.Id;
+                    _frPresetSkippedIrreversible.Clear();
                     if (d.Id == "custom")
                     {
                         ApplyFirstRunEmptyCustomMode();
@@ -274,6 +275,28 @@ public partial class MainWindow
         }
 
         host.Children.Add(FrGroupHeader("Встроенные приложения Windows", "Удаление нельзя отменить в «Откате изменений»", warn: true, topMargin: 14));
+        if (_frPresetSkippedIrreversible.Count > 0)
+        {
+            var note = new Border
+            {
+                Background = B("Surface2"),
+                BorderBrush = B("Warn"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            note.Child = new TextBlock
+            {
+                Text = Typo.Nbsp("Из загруженного файла не отмечены автоматически необратимые действия: " +
+                                 string.Join(", ", _frPresetSkippedIrreversible) +
+                                 ". Если они нужны, отметь их вручную ниже."),
+                FontSize = 12,
+                Foreground = B("Sub"),
+                TextWrapping = TextWrapping.Wrap
+            };
+            host.Children.Add(note);
+        }
         var debTodo = _frDebloatTweaks.Where(t => !_frAppliedTweaks.Contains(t.Id)).ToList();
         if (debTodo.Count == 0)
         {

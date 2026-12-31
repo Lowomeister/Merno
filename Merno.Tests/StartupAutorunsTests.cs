@@ -17,7 +17,7 @@ public class StartupAutorunsTests
         ["APPDATA"] = @"C:\Users\Test\AppData\Roaming"
     };
 
-    private static string? LookupEnv(string name) => TestEnv.TryGetValue(name, out var val) ? val : null;
+    private static string LookupEnv(string name) => TestEnv.TryGetValue(name, out var val) ? val : null;
 
     [Theory]
     [InlineData("\"C:\\Program Files\\My App\\app.exe\" --minimized", @"C:\Program Files\My App\app.exe")]
@@ -44,7 +44,7 @@ public class StartupAutorunsTests
     [InlineData("\"unterminated")]
     [InlineData("shell:AppsFolder\\Some.App!App")]
     [InlineData(@"\\server\share\app.exe")]
-    public void ParseCommandExecutableReturnsNullForInvalidOrNonLocalCommands(string? command)
+    public void ParseCommandExecutableReturnsNullForInvalidOrNonLocalCommands(string command)
     {
         Assert.Null(StartupInspector.ParseCommandExecutable(command, LookupEnv));
     }
@@ -132,7 +132,7 @@ public class StartupAutorunsTests
             @"C:\Apps\Valid\app.exe"
         };
         Func<string, bool> exists = p => existing.Contains(p);
-        Func<string, string?> lnkResolver = p => p.Contains("Valid", StringComparison.OrdinalIgnoreCase)
+        Func<string, string> lnkResolver = p => p.Contains("Valid", StringComparison.OrdinalIgnoreCase)
             ? @"C:\Apps\Valid\app.exe"
             : @"C:\Apps\Removed\app.exe";
 

@@ -1259,33 +1259,43 @@ public static class Apps
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _releaseHighlightCache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Queries winget show for a package release highlight.
+    /// Separates transient failures (Ok == false, never cached) from valid responses (Ok == true, Highlight may be null).
+    /// </summary>
+    internal static (bool Ok, string? Highlight) FetchReleaseHighlight(string wingetId, string version)
+    {
+        if (!IsWingetId(wingetId)) return (true, null);
+        try
+        {
+            if (!WingetAvailable()) return (false, null);
+            var (code, output) = Sh.Run(Exe, $"show --id {wingetId} --exact --accept-source-agreements --disable-interactivity", 8_000, quiet: true);
+            if (code != 0 || string.IsNullOrWhiteSpace(output))
+                return (false, null);
+
+            string? notes = ExtractReleaseNotes(output);
+            string? highlight = FilterReleaseHighlight(notes);
+            return (true, highlight);
+        }
+        catch
+        {
+            return (false, null);
+        }
+    }
+
+    /// <summary>
     /// Запрашивает краткую сводку нововведений из winget show.
     /// Возвращает null, если в релизе только фиксы багов/мелкие правки или заметок нет.
     /// </summary>
     public static string? GetReleaseHighlight(string wingetId, string version)
     {
         if (!IsWingetId(wingetId)) return null;
-        string key = wingetId + "@" + version;
+        string key = WingetUpdateCoordinator.BuildDescriptionKey(wingetId, version);
         if (_releaseHighlightCache.TryGetValue(key, out var cached)) return cached;
 
-        try
-        {
-            if (!WingetAvailable()) return null;
-            var (code, output) = Sh.Run(Exe, $"show --id {wingetId} --exact --accept-source-agreements --disable-interactivity", 8_000, quiet: true);
-            if (code != 0 || string.IsNullOrWhiteSpace(output))
-            {
-                _releaseHighlightCache[key] = null;
-                return null;
-            }
-            string? notes = ExtractReleaseNotes(output);
-            string? highlight = FilterReleaseHighlight(notes);
+        var (ok, highlight) = FetchReleaseHighlight(wingetId, version);
+        if (ok)
             _releaseHighlightCache[key] = highlight;
-            return highlight;
-        }
-        catch
-        {
-            return null;
-        }
+        return highlight;
     }
 
     internal static string? ExtractReleaseNotes(string wingetShowOutput)
@@ -1366,6 +1376,237 @@ public static class Apps
 
     /// <summary>Result of summarizing recommended runtime components for the UI header card.</summary>
     internal sealed record RuntimeSummary(int MissingRecommended, bool CanAutoInstall, string NoteText, string ButtonText, bool ButtonEnabled);
+
+    internal enum RuntimeItemInstallState
+    {
+        Installed,
+        Failed,
+        Skipped,
+        NotStarted
+    }
+
+    internal enum RuntimeQueueVisualState
+    {
+        Wait,
+        Done,
+        Fail
+    }
+
+    internal sealed record RuntimeItemInstallResult(
+        AppItem App,
+        RuntimeItemInstallState State,
+        RuntimeQueueVisualState QueueVisualState,
+        bool IsGreenSuccess,
+        string? Note);
+
+    internal sealed record RuntimeBatchInstallSummary(
+        IReadOnlyList<RuntimeItemInstallResult> Items,
+        int InstalledCount,
+        int FailedCount,
+        int SkippedCount,
+        int NotStartedCount,
+        bool IsGreenSuccess,
+        string NoteText,
+        string NoteBrushKey,
+        string StatusText,
+        bool IsErrorStatus);
+
+    /// <summary>
+    /// Runs a snapshotted runtime-component batch installation and classifies every item strictly:
+    /// only actually started and succeeded installations receive green success (QueueVisualState.Done).
+    /// Errors, skips, and unstarted/stopped items never get green success status.
+    /// </summary>
+    internal static async Task<RuntimeBatchInstallSummary> RunRuntimeBatchAsync(
+        IReadOnlyList<AppItem> snapshot,
+        Func<AppItem, Task<bool>> isStillNeededAsync,
+        Func<AppItem, bool> canAutoInstall,
+        Func<int, AppItem, Task<(bool Ran, bool Ok, string? Message)>> installOneAsync,
+        Func<bool> isStopRequested,
+        Action<int, RuntimeQueueVisualState, string?>? onItemVisualState = null,
+        Action<int, AppItem>? onItemStarting = null,
+        Action<AppItem>? onItemInstalled = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(isStillNeededAsync);
+        ArgumentNullException.ThrowIfNull(canAutoInstall);
+        ArgumentNullException.ThrowIfNull(installOneAsync);
+        ArgumentNullException.ThrowIfNull(isStopRequested);
+
+        var results = new List<RuntimeItemInstallResult>(snapshot.Count);
+        for (int i = 0; i < snapshot.Count; i++)
+        {
+            if (isStopRequested())
+            {
+                for (int j = i; j < snapshot.Count; j++)
+                {
+                    var pendingApp = snapshot[j];
+                    const string stopNote = "остановлено";
+                    onItemVisualState?.Invoke(j, RuntimeQueueVisualState.Wait, stopNote);
+                    results.Add(new RuntimeItemInstallResult(
+                        pendingApp,
+                        RuntimeItemInstallState.NotStarted,
+                        RuntimeQueueVisualState.Wait,
+                        IsGreenSuccess: false,
+                        Note: stopNote));
+                }
+                break;
+            }
+
+            var app = snapshot[i];
+            if (!canAutoInstall(app))
+            {
+                const string skipNote = "пропущено: нужна ручная установка с сайта";
+                onItemVisualState?.Invoke(i, RuntimeQueueVisualState.Wait, skipNote);
+                results.Add(new RuntimeItemInstallResult(
+                    app,
+                    RuntimeItemInstallState.Skipped,
+                    RuntimeQueueVisualState.Wait,
+                    IsGreenSuccess: false,
+                    Note: skipNote));
+                continue;
+            }
+
+            bool needed;
+            try { needed = await isStillNeededAsync(app); }
+            catch { needed = true; }
+
+            if (!needed)
+            {
+                const string alreadyNote = "пропущено: уже установлен";
+                onItemVisualState?.Invoke(i, RuntimeQueueVisualState.Wait, alreadyNote);
+                results.Add(new RuntimeItemInstallResult(
+                    app,
+                    RuntimeItemInstallState.Skipped,
+                    RuntimeQueueVisualState.Wait,
+                    IsGreenSuccess: false,
+                    Note: alreadyNote));
+                continue;
+            }
+
+            onItemStarting?.Invoke(i, app);
+            (bool Ran, bool Ok, string? Message) r;
+            try { r = await installOneAsync(i, app); }
+            catch (Exception ex) { r = (false, false, ex.Message); }
+
+            if (r.Ran && r.Ok)
+            {
+                onItemVisualState?.Invoke(i, RuntimeQueueVisualState.Done, null);
+                onItemInstalled?.Invoke(app);
+                results.Add(new RuntimeItemInstallResult(
+                    app,
+                    RuntimeItemInstallState.Installed,
+                    RuntimeQueueVisualState.Done,
+                    IsGreenSuccess: true,
+                    Note: null));
+            }
+            else
+            {
+                string failNote = string.IsNullOrWhiteSpace(r.Message)
+                    ? (r.Ran ? "Не получилось установить" : "Операция не выполнена")
+                    : r.Message!;
+                onItemVisualState?.Invoke(i, RuntimeQueueVisualState.Fail, failNote);
+                results.Add(new RuntimeItemInstallResult(
+                    app,
+                    RuntimeItemInstallState.Failed,
+                    RuntimeQueueVisualState.Fail,
+                    IsGreenSuccess: false,
+                    Note: failNote));
+            }
+        }
+
+        return SummarizeRuntimeBatch(results);
+    }
+
+    internal static RuntimeBatchInstallSummary SummarizeRuntimeBatch(IReadOnlyList<RuntimeItemInstallResult> results)
+    {
+        int installedCount = results.Count(x => x.State == RuntimeItemInstallState.Installed);
+        int failedCount = results.Count(x => x.State == RuntimeItemInstallState.Failed);
+        int skippedCount = results.Count(x => x.State == RuntimeItemInstallState.Skipped);
+        int notStartedCount = results.Count(x => x.State == RuntimeItemInstallState.NotStarted);
+
+        var failedNames = results.Where(x => x.State == RuntimeItemInstallState.Failed).Select(x => x.App.name).ToList();
+        var skippedNames = results.Where(x => x.State == RuntimeItemInstallState.Skipped).Select(x => x.App.name).ToList();
+        var notStartedNames = results.Where(x => x.State == RuntimeItemInstallState.NotStarted).Select(x => x.App.name).ToList();
+
+        bool isGreenSuccess = results.Count > 0 &&
+            installedCount == results.Count &&
+            failedCount == 0 &&
+            skippedCount == 0 &&
+            notStartedCount == 0;
+
+        string noteText;
+        string noteBrushKey;
+        string statusText;
+        bool isErrorStatus;
+
+        if (results.Count == 0)
+        {
+            noteText = "Все рекомендованные компоненты уже установлены.";
+            noteBrushKey = "Sub";
+            statusText = "Нет компонентов для установки";
+            isErrorStatus = false;
+        }
+        else if (isGreenSuccess)
+        {
+            noteText = "Готово: все рекомендованные компоненты установлены.";
+            noteBrushKey = "Ok";
+            statusText = "Рекомендованные компоненты установлены";
+            isErrorStatus = false;
+        }
+        else if (failedCount > 0)
+        {
+            var noteParts = new List<string>
+            {
+                "Не установилось: " + string.Join(", ", failedNames) + ". Нажми «Сайт» и скачай вручную."
+            };
+            if (skippedCount > 0) noteParts.Add("Пропущено: " + string.Join(", ", skippedNames) + ".");
+            if (notStartedCount > 0) noteParts.Add("Остановлено, остались: " + string.Join(", ", notStartedNames) + ".");
+            noteText = string.Join(" ", noteParts);
+            noteBrushKey = "Bad";
+            statusText = notStartedCount > 0
+                ? "Установка остановлена, часть компонентов не установилась"
+                : "Часть компонентов не установилась";
+            isErrorStatus = true;
+        }
+        else if (notStartedCount > 0)
+        {
+            var noteParts = new List<string>
+            {
+                installedCount > 0
+                    ? $"Установка остановлена: установлено {installedCount} из {results.Count}."
+                    : "Установка остановлена."
+            };
+            if (skippedCount > 0) noteParts.Add("Пропущено: " + string.Join(", ", skippedNames) + ".");
+            noteParts.Add("Остались: " + string.Join(", ", notStartedNames) + ".");
+            noteText = string.Join(" ", noteParts);
+            noteBrushKey = "Warn";
+            statusText = $"Установка компонентов остановлена ({installedCount} из {results.Count})";
+            isErrorStatus = false;
+        }
+        else
+        {
+            noteText = installedCount > 0
+                ? $"Установлено {installedCount} из {results.Count}. Пропущено: {string.Join(", ", skippedNames)}."
+                : $"Установка пропущена: {string.Join(", ", skippedNames)}.";
+            noteBrushKey = "Warn";
+            statusText = installedCount > 0
+                ? $"Компоненты установлены частично ({installedCount} из {results.Count})"
+                : "Установка компонентов пропущена";
+            isErrorStatus = false;
+        }
+
+        return new RuntimeBatchInstallSummary(
+            Items: results,
+            InstalledCount: installedCount,
+            FailedCount: failedCount,
+            SkippedCount: skippedCount,
+            NotStartedCount: notStartedCount,
+            IsGreenSuccess: isGreenSuccess,
+            NoteText: noteText,
+            NoteBrushKey: noteBrushKey,
+            StatusText: statusText,
+            IsErrorStatus: isErrorStatus);
+    }
 
     /// <summary>Counts missing recommended runtime components regardless of winget availability.</summary>
     internal static int CountMissingRecommended(IEnumerable<AppItem>? runtimeAll, IReadOnlySet<string>? installed) =>

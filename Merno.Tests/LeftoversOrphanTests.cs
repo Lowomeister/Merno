@@ -22,7 +22,7 @@ public class LeftoversOrphanTests
     [InlineData("winget uninstall --product-code Test.App", null)]
     [InlineData("", null)]
     [InlineData("   ", null)]
-    public void ExtractExecutablePathHandlesQuotesArgsEnvVarsAndSchemes(string cmd, string? expected)
+    public void ExtractExecutablePathHandlesQuotesArgsEnvVarsAndSchemes(string cmd, string expected)
     {
         static string Expand(string s) => s
             .Replace("%ProgramFiles%", @"C:\Program Files", StringComparison.OrdinalIgnoreCase)
@@ -249,7 +249,7 @@ public class LeftoversOrphanTests
     [InlineData("HKLM", @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run\Evil", false)]
     [InlineData("HKCR", @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MyApp", false)]
     [InlineData(null, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MyApp", false)]
-    public void IsAllowedUninstallKeyStrictlyValidatesRoots(string? hive, string? path, bool expected)
+    public void IsAllowedUninstallKeyStrictlyValidatesRoots(string hive, string path, bool expected)
     {
         Assert.Equal(expected, Leftovers.IsAllowedUninstallKey(hive, path));
     }

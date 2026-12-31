@@ -35,6 +35,8 @@ public partial class MainWindow : Window
     private AppSettings _settings = new();
     private bool _appsBuilt;
     private bool _tweaksBuilt, _cleanBuilt, _systemBuilt, _startupBuilt;
+    private bool _windowClosed, _sysInfoUiApplied;
+    private readonly StartupSysInfoCoordinator<SysInfo> _sysInfoCoordinator = new();
     private Task? _appxInitTask;
     private bool _isResizing;
     private bool? _homeCardTight;
@@ -77,6 +79,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Closed += (_, _) =>
+        {
+            _windowClosed = true;
+            _sysInfoCoordinator.Dispose();
+        };
         VerText.Text = App.Version;
         Title = $"Merno {App.Version}";
         Log.Written += OnLog;
@@ -589,7 +596,7 @@ public partial class MainWindow : Window
         if (page == PageRuntime && !_runtimeBuilt) Fire(BuildRuntimeAsync, "Компоненты");
         if (page == PageStore) Fire(BuildStoreAsync, "Приложения Windows");
         if (page == PageMenu && _menuItems.Count == 0) Fire(BuildMenuAsync, "Контекстное меню");
-        if (page == PageTweaks && !_tweaksBuilt) Fire(EnsureTweaksBuiltAsync, "Настройки Windows");
+        if (page == PageTweaks && NeedsTweaksUiBuild()) Fire(() => EnsureTweaksBuiltAsync(), "Настройки Windows");
         if (page == PageClean) { EnsureCleanBuilt(); OnCleanShown(); }   // MainWindow.Clean.cs: пересортировка и подсчёт размера в фоне
         if (page == PageDrivers)
         {
@@ -845,18 +852,6 @@ public partial class MainWindow : Window
         BuildCleanList();
     }
 
-    private async Task EnsureTweaksBuiltAsync()
-    {
-        if (_tweaksBuilt) return;
-        _tweaksBuilt = true;
-        if (_appxInitTask != null)
-        {
-            try { await _appxInitTask; } catch { }
-        }
-        await BuildTweaksAsync();
-        UpdatePlan();
-    }
-
     private Task<SysInfo>? _sysTask;
 
     private Task<SysInfo> GetOrStartSysInfoTask()
@@ -873,9 +868,45 @@ public partial class MainWindow : Window
         if (s.IsVM) Log.Warn("Обнаружена виртуальная машина. Часть настроек недоступна");
     }
 
+    private void PostToUiIfOpen(Action action)
+    {
+        if (_windowClosed || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        try
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_windowClosed || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                action();
+            });
+        }
+        catch (OperationCanceledException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private void OnLateSysInfoArrived(SysInfo s)
+    {
+        if (_windowClosed) return;
+        // Keep a fresher SysInfo if manual CheckAsync already finished first.
+        if (_ctx.S != null && !ReferenceEquals(_ctx.S, s)) return;
+        if (_ctx.S == null) ApplySysInfo(s);
+        if (_sysInfoUiApplied) return;
+        _sysInfoUiApplied = true;
+
+        BuildHwTags();
+        UpdateIssueHealth();
+        UpdateHomeState();
+        RefreshHomeStatusFromCache();
+        UpdatePlan();
+        if (PageSystem.IsVisible) BuildSystem();
+        else _systemBuilt = false;
+        if (!_busy) ShowIdle();
+        Fire(() => CheckTweakDriftAsync(manualCheck: false), "Проверка настроек");
+        Fire(RefreshTweaksForLateSysInfoAsync, "Настройки Windows");
+    }
+
     private async Task InitAsync()
     {
-        SetBusy(true, "Смотрю, что у вас за компьютер…");
+        SetBusy(true, "Смотрю, что у тебя за компьютер…");
         UpdateSplashStatus("Собираю сведения о системе…");
         string done = "Готово к работе";
         try
@@ -893,30 +924,43 @@ public partial class MainWindow : Window
             });
             var pendingTask = RefreshPendingAsync();
 
-            try
-            {
-                var completed = await Task.WhenAny(sysTask, Task.Delay(TimeSpan.FromSeconds(12)));
-                if (completed == sysTask) ApplySysInfo(await sysTask);
-                else
+            var sysOutcome = await _sysInfoCoordinator.LoadAsync(
+                sysTask,
+                ct => Task.Delay(TimeSpan.FromSeconds(12), ct),
+                onInitial: s =>
                 {
-                    _ = sysTask.ContinueWith(t =>
-                    {
-                        if (t.IsFaulted) { _ = t.Exception; return; }
-                        if (t.IsCompletedSuccessfully)
-                            Dispatcher.BeginInvoke(() => { if (_ctx.S == null) ApplySysInfo(t.Result); });
-                    });
-                    Log.Warn("Сведения о компьютере собираются слишком долго; продолжаю запуск.");
-                    done = "Сведения о компьютере ещё загружаются…";
-                }
+                    ApplySysInfo(s);
+                    _sysInfoUiApplied = true;
+                },
+                postToUi: PostToUiIfOpen,
+                onLate: OnLateSysInfoArrived,
+                onError: ex =>
+                {
+                    Log.Warn("Сведения о компьютере: " + ex.Message);
+                    Log.Skip(ex.ToString());
+                    done = "Не получилось узнать сведения о компьютере. Нажми «Проверить».";
+                },
+                onLateError: ex =>
+                {
+                    Log.Warn("Сведения о компьютере (отложенно): " + ex.Message);
+                    Log.Skip(ex.ToString());
+                    if (!_busy && _ctx.S == null)
+                        SetStatus("Не получилось узнать сведения о компьютере. Нажми «Проверить».");
+                });
+            if (sysOutcome == StartupSysInfoCoordinator<SysInfo>.InitialOutcome.TimedOut)
+            {
+                Log.Warn("Сведения о компьютере собираются слишком долго; продолжаю запуск.");
+                done = "Сведения о компьютере ещё загружаются…";
             }
-            catch (Exception ex) { Log.Warn("Сведения о компьютере: " + ex.Message); Log.Skip(ex.ToString()); done = "Не получилось узнать сведения о компьютере. Нажмите «Проверить»."; }
 
+            if (_windowClosed) return;
             UpdateSplashStatus("Готовлю главную страницу…");
             BuildHwTags();
             UpdateIssueHealth();
             UpdateHomeState();
             BuildHomeRecent();
             await pendingTask;
+            if (_windowClosed) return;
             UpdatePlan();
             _ready = true;
             _ = CheckTweakDriftAsync(manualCheck: false);
@@ -929,14 +973,116 @@ public partial class MainWindow : Window
             }
             HelpLine.Visibility = Visibility.Collapsed;
 
-            // Фоновый прогрев «Настроек Windows» после первого показа Главной (для UpdatePlan и быстрого открытия раздела)
-            _ = Dispatcher.BeginInvoke(() => Fire(EnsureTweaksBuiltAsync, "Настройки Windows"), System.Windows.Threading.DispatcherPriority.Background);
+            // Lightweight background scan of tweak states for Home plan/advice/export;
+            // WPF rows on PageTweaks are built lazily only when PageTweaks is actually opened.
+            _ = Dispatcher.BeginInvoke(() => Fire(WarmTweaksStateAsync, "Настройки Windows"), System.Windows.Threading.DispatcherPriority.Background);
         }
         finally
         {
             DismissStartupSplash();
-            SetBusy(false, done);
+            if (!_windowClosed)
+                SetBusy(false, _sysInfoUiApplied && done == "Сведения о компьютере ещё загружаются…" ? "Готово к работе" : done);
         }
     }
 
+}
+
+/// <summary>
+/// Coordinates bounded-wait startup SysInfo loading with safe late arrival handling.
+/// If SysInfo finishes after the startup timeout, delivers the result on the UI dispatcher
+/// unless the window has been closed or superseded by a newer SysInfo instance.
+/// </summary>
+internal sealed class StartupSysInfoCoordinator<T> where T : class
+{
+    public enum InitialOutcome { Completed, TimedOut, Faulted }
+
+    private int _disposed;
+    private int _applied;
+    private T? _current;
+
+    public T? Current => Volatile.Read(ref _current);
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    internal Task? LateObservationTask { get; private set; }
+
+    public void SetExternal(T value)
+    {
+        Volatile.Write(ref _current, value);
+        Volatile.Write(ref _applied, 1);
+    }
+
+    public void Dispose() => Interlocked.Exchange(ref _disposed, 1);
+
+    public async Task<InitialOutcome> LoadAsync(
+        Task<T> sysInfoTask,
+        Func<CancellationToken, Task> delayFactory,
+        Action<T> onInitial,
+        Action<Action> postToUi,
+        Action<T> onLate,
+        Action<Exception>? onError = null,
+        Action<Exception>? onLateError = null)
+    {
+        using var delayCts = new CancellationTokenSource();
+        Task delayTask = delayFactory(delayCts.Token);
+        Task completed = await Task.WhenAny(sysInfoTask, delayTask).ConfigureAwait(true);
+
+        if (completed == sysInfoTask)
+        {
+            delayCts.Cancel();
+            try
+            {
+                T result = await sysInfoTask.ConfigureAwait(true);
+                if (IsDisposed) return InitialOutcome.Completed;
+                Volatile.Write(ref _current, result);
+                Volatile.Write(ref _applied, 1);
+                onInitial(result);
+                return InitialOutcome.Completed;
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed) onError?.Invoke(ex);
+                return InitialOutcome.Faulted;
+            }
+        }
+
+        LateObservationTask = ObserveLateAsync(sysInfoTask, postToUi, onLate, onLateError);
+        return InitialOutcome.TimedOut;
+    }
+
+    private async Task ObserveLateAsync(
+        Task<T> sysInfoTask,
+        Action<Action> postToUi,
+        Action<T> onLate,
+        Action<Exception>? onLateError)
+    {
+        try
+        {
+            T late = await sysInfoTask.ConfigureAwait(false);
+            if (IsDisposed) return;
+
+            SafePost(postToUi, () =>
+            {
+                if (IsDisposed) return;
+                var existing = Volatile.Read(ref _current);
+                if (existing != null && !ReferenceEquals(existing, late)) return;
+                if (Interlocked.Exchange(ref _applied, 1) != 0) return;
+                Volatile.Write(ref _current, late);
+                onLate(late);
+            });
+        }
+        catch (Exception ex)
+        {
+            if (IsDisposed || onLateError == null) return;
+            SafePost(postToUi, () =>
+            {
+                if (!IsDisposed) onLateError(ex);
+            });
+        }
+    }
+
+    private static void SafePost(Action<Action> postToUi, Action work)
+    {
+        try { postToUi(work); }
+        catch (OperationCanceledException) { }
+        catch (InvalidOperationException) { }
+    }
 }

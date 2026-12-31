@@ -1,6 +1,8 @@
 ﻿// SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable
+
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -13,48 +15,161 @@ namespace Merno;
 #pragma warning disable CA5394
 
 /// <summary>
+/// Lazy materialization and animation controller for the home pixel-art banner.
+/// Defers scene and water-frame creation until the banner actually becomes visible,
+/// reuses materialized frames across visibility toggles, and supports static screenshot mode.
+/// </summary>
+internal sealed class BannerLazyController<TScene, TFrame>
+{
+    private readonly int _frameCount;
+    private readonly Func<TScene> _createScene;
+    private readonly Func<int, TFrame> _createFrame;
+    private readonly Action<TScene> _applyScene;
+    private readonly Action<TFrame> _applyFrame;
+    private readonly Action _startTimer;
+    private readonly Action _stopTimer;
+    private readonly bool _allowAnimation;
+    private readonly Action<Exception>? _onError;
+
+    private TFrame[]? _frames;
+    private bool _failed;
+    private bool _disposed;
+
+    public BannerLazyController(
+        int frameCount,
+        Func<TScene> createScene,
+        Func<int, TFrame> createFrame,
+        Action<TScene> applyScene,
+        Action<TFrame> applyFrame,
+        Action startTimer,
+        Action stopTimer,
+        bool allowAnimation = true,
+        Action<Exception>? onError = null)
+    {
+        if (frameCount <= 0) throw new ArgumentOutOfRangeException(nameof(frameCount));
+        _frameCount = frameCount;
+        _createScene = createScene ?? throw new ArgumentNullException(nameof(createScene));
+        _createFrame = createFrame ?? throw new ArgumentNullException(nameof(createFrame));
+        _applyScene = applyScene ?? throw new ArgumentNullException(nameof(applyScene));
+        _applyFrame = applyFrame ?? throw new ArgumentNullException(nameof(applyFrame));
+        _startTimer = startTimer ?? throw new ArgumentNullException(nameof(startTimer));
+        _stopTimer = stopTimer ?? throw new ArgumentNullException(nameof(stopTimer));
+        _allowAnimation = allowAnimation;
+        _onError = onError;
+    }
+
+    public bool IsMaterialized { get; private set; }
+    public bool IsRunning { get; private set; }
+    public int CurrentFrameIndex { get; private set; }
+    public int MaterializedFrameCount => _frames?.Length ?? 0;
+
+    public void Update(bool bannerVisible, bool windowVisible, bool isMinimized, bool isResizing)
+    {
+        if (_disposed) return;
+
+        bool visible = bannerVisible && windowVisible && !isMinimized;
+        if (visible && !IsMaterialized && !_failed)
+        {
+            if (!TryMaterialize()) return;
+        }
+
+        bool wantTimer = _allowAnimation && IsMaterialized && visible && !isResizing;
+        if (wantTimer == IsRunning) return;
+        IsRunning = wantTimer;
+        if (wantTimer) _startTimer();
+        else _stopTimer();
+    }
+
+    public void Tick()
+    {
+        if (_disposed || !IsRunning || _frames == null || _frames.Length == 0) return;
+        CurrentFrameIndex = (CurrentFrameIndex + 1) % _frames.Length;
+        _applyFrame(_frames[CurrentFrameIndex]);
+    }
+
+    public void Close()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        IsRunning = false;
+        _stopTimer();
+    }
+
+    private bool TryMaterialize()
+    {
+        try
+        {
+            var scene = _createScene();
+            int count = _allowAnimation ? _frameCount : 1;
+            var frames = new TFrame[count];
+            for (int i = 0; i < count; i++)
+                frames[i] = _createFrame(i);
+
+            _frames = frames;
+            CurrentFrameIndex = 0;
+            _applyScene(scene);
+            _applyFrame(frames[0]);
+            IsMaterialized = true;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _failed = true;
+            _onError?.Invoke(ex);
+            return false;
+        }
+    }
+}
+
+/// <summary>
 /// Баннер Главной в пиксельном стиле старых аркадных игр: сцена рисуется по точкам (130×70) и растягивается
 /// без сглаживания (NearestNeighbor). Небо, звёзды, луна и горы неподвижны — двигается только вода:
 /// отражение луны мерцает, по воде бегает рябь (кадры по кругу, 8 в секунду — как в старых играх).
 /// Цвета — из палитры темы (ActiveTheme.Map), поэтому баннер перекрашивается вместе с Merno.
-/// Экономия: кадры воды готовятся один раз, таймер работает только пока баннер виден. В режиме снимков — без анимации.
+/// Экономия: сцена и кадры воды создаются лениво только при первом показе баннера, таймер работает лишь пока баннер виден. В режиме снимков — без анимации.
 /// </summary>
 public partial class MainWindow
 {
     private const int PxW = 130, PxH = 70, Horizon = 48, WaterFrames = 16;
-    private WriteableBitmap[]? _waterFrames;
+    private BannerLazyController<WriteableBitmap, WriteableBitmap>? _banner;
     private DispatcherTimer? _waterTimer;
-    private int _waterFrame;
-    private bool _bannerRunning;
 
     private void InitBanner()
     {
-        try
-        {
-            BannerScene.Source = DrawScene();
-            _waterFrames = Enumerable.Range(0, WaterFrames).Select(DrawWater).ToArray();
-            BannerWater.Source = _waterFrames[0];
-        }
-        catch (Exception ex) { Log.Skip("Баннер: " + ex.Message); return; }
-        if (ShotDir != null) return;
+        _banner = new BannerLazyController<WriteableBitmap, WriteableBitmap>(
+            frameCount: WaterFrames,
+            createScene: DrawScene,
+            createFrame: DrawWater,
+            applyScene: scene => BannerScene.Source = scene,
+            applyFrame: frame => BannerWater.Source = frame,
+            startTimer: StartBannerTimer,
+            stopTimer: StopBannerTimer,
+            allowAnimation: ShotDir == null,
+            onError: ex => Log.Skip("Баннер: " + ex.Message));
 
-        _waterTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(125) };
-        _waterTimer.Tick += (_, _) => { _waterFrame = (_waterFrame + 1) % WaterFrames; if (_waterFrames != null) BannerWater.Source = _waterFrames[_waterFrame]; };
         HomeStateCard.IsVisibleChanged += (_, _) => UpdateBanner();
         StateChanged += (_, _) => UpdateBanner();
         IsVisibleChanged += (_, _) => UpdateBanner();
-        Closed += (_, _) => _waterTimer?.Stop();
+        Closed += (_, _) => _banner?.Close();
         UpdateBanner();
     }
 
-    private void UpdateBanner()
+    private void StartBannerTimer()
     {
-        if (_waterTimer == null) return;
-        bool want = !_isResizing && HomeStateCard.IsVisible && IsVisible && WindowState != WindowState.Minimized;
-        if (want == _bannerRunning) return;
-        _bannerRunning = want;
-        if (want) _waterTimer.Start(); else _waterTimer.Stop();
+        if (ShotDir != null) return;
+        if (_waterTimer == null)
+        {
+            _waterTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(125) };
+            _waterTimer.Tick += (_, _) => _banner?.Tick();
+        }
+        if (!_waterTimer.IsEnabled)
+            _waterTimer.Start();
     }
+
+    private void StopBannerTimer() => _waterTimer?.Stop();
+
+    private void UpdateBanner() =>
+        _banner?.Update(HomeStateCard.IsVisible, IsVisible, WindowState == WindowState.Minimized, _isResizing);
 
     // ---------------------------------------------------------------- палитра
     private Color Pal(string hex) => ActiveTheme.Map((Color)ColorConverter.ConvertFromString(hex));

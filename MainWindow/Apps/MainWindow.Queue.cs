@@ -64,6 +64,23 @@ public partial class MainWindow
         EnqueueOrRun(title, () => { work(); return Task.CompletedTask; }, key, onCancel, showBalloon);
 
     /// <summary>
+    /// Submits an already-snapshotted request with a normalized operation+targets deduplication key,
+    /// routing both immediate and queued execution through one unified handler.
+    /// </summary>
+    private bool EnqueueOrRunSnapshot<TRequest>(
+        string title,
+        string operation,
+        TRequest snapshot,
+        IEnumerable<string>? targetIds,
+        Func<TRequest, Task> unifiedHandler,
+        Action? onCancel = null,
+        bool showBalloon = false)
+    {
+        string key = TaskQueue.BuildKey(operation, targetIds);
+        return EnqueueOrRun(title, () => unifiedHandler(snapshot), key, onCancel, showBalloon);
+    }
+
+    /// <summary>
     /// Schedules draining the next queued item on the UI thread at Background priority so the
     /// previous task can finish its post-Busy cleanup (QueueFinish, summaries, UI refresh) first.
     /// </summary>

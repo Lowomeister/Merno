@@ -255,6 +255,21 @@ public partial class MainWindow
             sp.Children.Add(row);
         }
 
+        _frRunStopBtn = null;
+        if (_qCanStop)
+        {
+            _frRunStopBtn = new Button
+            {
+                Content = _qStop ? "Остановлю после текущей" : "Остановить после текущей",
+                Style = (Style)FindResource("Outline"),
+                IsEnabled = !_qStop,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+            _frRunStopBtn.Click += (_, _) => RequestQueueStop();
+            sp.Children.Add(_frRunStopBtn);
+        }
+
         card.Child = sp;
         FirstRunPanel.Children.Add(card);
 
@@ -419,13 +434,17 @@ public partial class MainWindow
         {
             if (st.Row == null || st.Icon == null || st.TitleTb == null || st.DetailTb == null) continue;
             st.Row.Background = st.State == FrStageState.Now ? B("AccentSoft") : B("Bg");
-            st.Row.BorderBrush = st.State == FrStageState.Now ? B("Accent") : st.State == FrStageState.Fail ? B("Bad") : B("Line");
+            st.Row.BorderBrush = st.State == FrStageState.Now ? B("Accent")
+                : st.State == FrStageState.Fail ? B("Bad")
+                : st.State == FrStageState.Stopped ? B("Warn")
+                : B("Line");
 
             st.Icon.Text = st.State switch
             {
                 FrStageState.Done => "\uE73E",
                 FrStageState.Now => "\uE895",
                 FrStageState.Fail => "\uE711",
+                FrStageState.Stopped => "\uE7BA",
                 _ => "\uE915"
             };
             st.Icon.Foreground = st.State switch
@@ -433,6 +452,7 @@ public partial class MainWindow
                 FrStageState.Done => B("Ok"),
                 FrStageState.Now => B("Accent"),
                 FrStageState.Fail => B("Bad"),
+                FrStageState.Stopped => B("Warn"),
                 _ => B("Sub")
             };
             st.TitleTb.Foreground = st.State switch
@@ -440,6 +460,7 @@ public partial class MainWindow
                 FrStageState.Now => B("Text"),
                 FrStageState.Done => B("Sub"),
                 FrStageState.Fail => B("Text"),
+                FrStageState.Stopped => B("Text"),
                 _ => B("Sub")
             };
             st.DetailTb.Text = st.Detail;
@@ -449,6 +470,7 @@ public partial class MainWindow
                 FrStageState.Done => B("Ok"),
                 FrStageState.Now => B("Accent"),
                 FrStageState.Fail => B("Bad"),
+                FrStageState.Stopped => B("Warn"),
                 _ => B("Sub")
             };
         }
@@ -485,6 +507,7 @@ public partial class MainWindow
         };
         var sp = new StackPanel();
 
+        bool hasWarn = _frDoneStopped || _frDoneErrors.Count > 0;
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
         var icoBox = new Border
         {
@@ -492,16 +515,16 @@ public partial class MainWindow
             Height = 36,
             CornerRadius = new CornerRadius(8),
             Background = B("Bg"),
-            BorderBrush = _frDoneErrors.Count > 0 ? B("Warn") : B("Ok"),
+            BorderBrush = hasWarn ? B("Warn") : B("Ok"),
             BorderThickness = new Thickness(1),
             Margin = new Thickness(0, 2, 14, 0),
             VerticalAlignment = VerticalAlignment.Top,
             Child = new TextBlock
             {
-                Text = _frDoneErrors.Count > 0 ? "\uE7BA" : "\uE73E",
+                Text = hasWarn ? "\uE7BA" : "\uE73E",
                 FontFamily = (FontFamily)FindResource("Icons"),
                 FontSize = 18,
-                Foreground = _frDoneErrors.Count > 0 ? B("Warn") : B("Ok"),
+                Foreground = hasWarn ? B("Warn") : B("Ok"),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             }
@@ -510,18 +533,26 @@ public partial class MainWindow
         head.Children.Add(icoBox);
 
         var hsp = new StackPanel();
+        string doneTitle = _frDoneStopped
+            ? (!string.IsNullOrWhiteSpace(_frDoneSummary) ? _frDoneSummary : "Настройка остановлена")
+            : (_frDoneErrors.Count > 0 ? "Настройка завершена с замечаниями" : "Настройка завершена");
+        string doneSub = _frDoneStopped
+            ? (_frDoneNeedsReboot
+                ? "Оставшиеся пункты не запускались. Чтобы применённые настройки вступили в силу, перезагрузи компьютер."
+                : "Оставшиеся пункты не запускались. Можно вернуться к мастеру и продолжить позже.")
+            : (_frDoneNeedsReboot
+                ? "Чтобы все системные настройки и обновления вступили в силу, перезагрузи компьютер."
+                : "Все выбранные пункты выполнены.");
         hsp.Children.Add(new TextBlock
         {
-            Text = _frDoneErrors.Count > 0 ? "Настройка завершена с замечаниями" : "Настройка завершена",
+            Text = doneTitle,
             FontSize = 18,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text")
         });
         hsp.Children.Add(new TextBlock
         {
-            Text = _frDoneNeedsReboot
-                ? "Чтобы все системные настройки и обновления вступили в силу, перезагрузи компьютер."
-                : "Все выбранные пункты выполнены.",
+            Text = doneSub,
             Style = (Style)FindResource("SubText"),
             Margin = new Thickness(0, 3, 0, 0)
         });
@@ -665,13 +696,17 @@ public partial class MainWindow
         _frDoneErrors = new();
         _frDoneNeedsReboot = false;
         _frDoneAppliedTweaks = false;
-        _frView = FrView.Running;
-        RenderFirstRunAll();
-        if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();
+        _frDoneStopped = false;
+        _frDoneSummary = "";
 
         // Пошаговое живое выполнение + нижняя полоска Merno
         var queueLayout = FirstRunRunner.BuildQueueLayout(plan);
-        QueueStart("Мастер настройки", queueLayout.Items);
+        QueueStart("Мастер настройки", queueLayout.Items, canStop: plan.TotalActionCount > 1);
+        var stopToken = QueueStopToken;
+
+        _frView = FrView.Running;
+        RenderFirstRunAll();
+        if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();
 
         var callbacks = new FirstRunCallbacks
         {
@@ -680,12 +715,15 @@ public partial class MainWindow
                 FirstRunStageState.Now => FrStageState.Now,
                 FirstRunStageState.Done => FrStageState.Done,
                 FirstRunStageState.Fail => FrStageState.Fail,
+                FirstRunStageState.Stopped => FrStageState.Stopped,
                 _ => FrStageState.Wait
             }, detail),
             OnQueue = (index, state, note) => QueueSet(index, state switch
             {
                 FirstRunQueueState.Now => QState.Now,
                 FirstRunQueueState.Done => QState.Done,
+                FirstRunQueueState.Stopped => QState.Stopped,
+                FirstRunQueueState.Wait => QState.Wait,
                 _ => QState.Fail
             }, string.IsNullOrEmpty(note) ? null : note)
         };
@@ -693,11 +731,12 @@ public partial class MainWindow
         FirstRunResult? result = null;
         bool ran = await Busy("Настраиваю компьютер…", () =>
         {
-            result = FirstRunRunner.Run(plan, FirstRunOps.CreateDefault(_ctx, ForPerson), callbacks, queueLayout);
+            result = FirstRunRunner.Run(plan, FirstRunOps.CreateDefault(_ctx, ForPerson), callbacks, queueLayout, stopToken);
         });
 
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
         QueueFinish();
+        _frRunStopBtn = null;
         if (!ran || result == null)
         {
             _frView = FrView.Wizard;
@@ -709,13 +748,17 @@ public partial class MainWindow
         _frDoneErrors.AddRange(result.Errors);
         _frDoneAppliedTweaks = result.AppliedTweaks;
         _frDoneNeedsReboot = result.NeedsReboot;
+        _frDoneStopped = result.Stopped;
+        _frDoneSummary = result.SummaryMessage;
         await FinishFirstRunAsync();
     }
 
     private async Task FinishFirstRunAsync()
     {
-        SetStatus("Настройка завершена");
-        if (!_settings.FirstRunDone) { _settings.FirstRunDone = true; _settings.Save(); }
+        SetStatus(_frDoneStopped && !string.IsNullOrWhiteSpace(_frDoneSummary)
+            ? _frDoneSummary
+            : _frDoneErrors.Count > 0 ? "Настройка завершена с замечаниями" : "Настройка завершена");
+        if (!_frDoneStopped && !_settings.FirstRunDone) { _settings.FirstRunDone = true; _settings.Save(); }
         _frView = FrView.Done;
         RenderFirstRunAll();
         if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();

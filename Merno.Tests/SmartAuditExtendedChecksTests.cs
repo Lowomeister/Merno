@@ -197,7 +197,7 @@ public class SmartAuditExtendedChecksTests
             @"C:\Apps\Live\app.exe",
             @"C:\Windows\System32\rundll32.exe"
         };
-        Func<string, string?> envLookup = _ => null;
+        Func<string, string> envLookup = _ => null;
         Func<string, bool> existsProbe = p => existing.Contains(p);
         var searchDirs = new[] { @"C:\Windows\System32" };
 

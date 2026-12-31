@@ -20,7 +20,7 @@ namespace Merno;
 // Обычные фоновые действия без счётчика тоже получают полосу: бегущую, если времени пока не знаем, или с оценкой по прошлым запускам.
 public partial class MainWindow
 {
-    private enum QState { Wait, Now, Done, Fail }
+    private enum QState { Wait, Now, Done, Fail, Stopped }
     private sealed class QItem { public string Name = ""; public QState State; public string? Note; }
     private sealed class InstPopRowHandle
     {
@@ -39,7 +39,22 @@ public partial class MainWindow
     private readonly List<InstPopRowHandle> _instPopRows = new();
     private int _instPopGen = -1;
     private string _qTitle = "";
-    private bool _qRunning, _qStop, _qWired, _qCard;   // _qCard — очередь программ: есть карточка в «Программах»
+    private bool _qRunning, _qWired, _qCard;   // _qCard — очередь программ: есть карточка в «Программах»
+    private volatile bool _qStop;
+    private bool _qCanStop;
+    private bool _qWasStopped;
+    private CancellationTokenSource? _qStopCts;
+
+    private CancellationToken QueueStopToken
+    {
+        get
+        {
+            var cts = _qStopCts;
+            if (cts == null) return CancellationToken.None;
+            try { return cts.Token; }
+            catch (ObjectDisposedException) { return CancellationToken.None; }
+        }
+    }
     private string _qDetail = "";
     private Func<List<string>, Task>? _qRetry;
     private int _qGen;
@@ -66,20 +81,11 @@ public partial class MainWindow
         if (_qWired) return;
         _qWired = true;
         InitRequestQueue();
-        BtnInstPopStop.Click += (_, _) =>
-        {
-            if (!_qRunning) return;
-            _qStop = true;
-            BtnInstPopStop.IsEnabled = false;
-            BtnInstPopStop.Content = "Остановлю после текущей";
-            SetStatus("Очередь остановится после завершения текущей задачи");
-            RenderInstAll();
-            if (InstPop.IsOpen) RenderInstPop();
-        };
+        BtnInstPopStop.Click += (_, _) => RequestQueueStop();
         // 4 раза в секунду: короткая анимация каждого шага перетекает в следующий, полоса едет непрерывно.
         _progressClock = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
         _progressClock.Tick += (_, _) => OnProgressClockTick();
-        Closed += (_, _) => _progressClock?.Stop();
+        Closed += (_, _) => { _progressClock?.Stop(); DisposeQueueStopCts(); };
         StatusBar.SizeChanged += (_, _) => UpdateStatusBarLayout();
         Loaded += (_, _) => UpdateStatusBarLayout();
         // вернулись в «Программы» — карточку перерисовываем один раз; список внизу там не нужен
@@ -105,14 +111,57 @@ public partial class MainWindow
     /// <summary>Карточка справа сейчас на экране: очередь программ, открыты «Программы» и правая колонка не скрыта.</summary>
     private bool CardShown => _qCard && PageApps.IsVisible && !PageApps.SideHidden;
 
+    private void DisposeQueueStopCts()
+    {
+        var old = _qStopCts;
+        _qStopCts = null;
+        if (old != null)
+        {
+            try { old.Dispose(); } catch { }
+        }
+    }
+
+    private void RequestQueueStop()
+    {
+        if (!_qRunning || !_qCanStop || _qStop) return;
+        _qStop = true;
+        try { _qStopCts?.Cancel(); } catch (ObjectDisposedException) { }
+        BtnInstPopStop.IsEnabled = false;
+        BtnInstPopStop.Content = "Остановлю после текущей";
+        if (_frRunStopBtn != null)
+        {
+            _frRunStopBtn.IsEnabled = false;
+            _frRunStopBtn.Content = "Остановлю после текущей";
+        }
+        SetStatus("Очередь остановится после завершения текущей задачи");
+        RenderInstAll();
+    }
+
     /// <summary>Новая очередь (из потока окна) — для любого массового действия: полоска внизу будет всегда.
-    /// card — это программы: ещё и карточка в «Программах»; retry — чем повторить для неудавшихся (null — кнопки нет).</summary>
+    /// card — это программы: ещё и карточка в «Программах»; retry — чем повторить для неудавшихся (null — кнопки нет);
+    /// canStop — можно ли остановить очередь между шагами (по умолчанию true при более чем одном пункте).</summary>
     private readonly System.Threading.AsyncLocal<int?> _queueOperation = new();
-    private void QueueStart(string title, IEnumerable<string> names, Func<List<string>, Task>? retry = null, bool card = false)
+    private void QueueStart(string title, IEnumerable<string> names, Func<List<string>, Task>? retry = null, bool card = false, bool? canStop = null)
     {
         _q = names.Select(n => new QItem { Name = n, State = QState.Wait }).ToList();
-        if (_q.Count == 0) { _q = null; return; }
-        _qTitle = title; _qRunning = true; _qStop = false; _qDetail = ""; _qRetry = retry; _qCard = card; _qGen++;
+        if (_q.Count == 0)
+        {
+            _q = null;
+            _qCanStop = false;
+            _qStop = false;
+            _qWasStopped = false;
+            DisposeQueueStopCts();
+            return;
+        }
+        var prevCts = _qStopCts;
+        _qStopCts = new CancellationTokenSource();
+        if (prevCts != null)
+        {
+            try { prevCts.Dispose(); } catch { }
+        }
+        _qTitle = title; _qRunning = true; _qStop = false; _qWasStopped = false;
+        _qCanStop = canStop ?? (_q.Count > 1);
+        _qDetail = ""; _qRetry = retry; _qCard = card; _qGen++;
         _queueOperation.Value = _qGen;
         _qStartedUtc = DateTime.UtcNow;
         _qStepStartedUtc = DateTime.UtcNow;
@@ -130,13 +179,14 @@ public partial class MainWindow
                                          List<string>? failed = null, List<string>? incomplete = null)
     {
         if (_busy) { SetStatus("Дождись завершения текущего действия"); return false; }
-        QueueStart(title, items.Select(name));
+        QueueStart(title, items.Select(name), canStop: items.Count > 1);
+        var stopToken = QueueStopToken;
         var states = new QState[items.Count];
         bool ran = await Busy(busyText, () =>
         {
             for (int i = 0; i < items.Count; i++)
             {
-                if (_qStop) break;
+                if (stopToken.IsCancellationRequested || _qStop) break;
                 states[i] = QState.Now;
                 QueueSet(i, QState.Now);
                 try
@@ -158,7 +208,7 @@ public partial class MainWindow
         if (incomplete != null)
         {
             for (int i = 0; i < items.Count; i++)
-                if (states[i] == QState.Wait || states[i] == QState.Now) incomplete.Add(name(items[i]));
+                if (states[i] is QState.Wait or QState.Now or QState.Stopped) incomplete.Add(name(items[i]));
         }
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);   // дождаться последних QueueSet
         QueueFinish();
@@ -167,7 +217,7 @@ public partial class MainWindow
 
     /// <summary>Один долгий шаг без деления на пункты (драйверы и обновления Windows ставятся одной командой).</summary>
     /// Идёт в фоне, пока можно начать другое — поэтому возвращает номер очереди: если за это время началась новая, её не трогаем.
-    private int QueueSingle(string title, string what) { QueueStart(title, new[] { what }); QueueSet(0, QState.Now); return _qGen; }
+    private int QueueSingle(string title, string what) { QueueStart(title, new[] { what }, canStop: false); QueueSet(0, QState.Now); return _qGen; }
     private void QueueSingleDetail(int gen, string text) { if (gen == _qGen) QueueDetail(text); }
     private void QueueSingleDone(int gen, bool ok, string? note = null)
     {
@@ -205,10 +255,18 @@ public partial class MainWindow
     private void QueueFinish()
     {
         if (_queueOperation.Value is int generation && generation != _qGen) return;
-        if (_q == null) return;
-        _qRunning = false; _qDetail = ""; _qBarHidden = false;
+        if (_q == null)
+        {
+            _qCanStop = false;
+            _qStop = false;
+            DisposeQueueStopCts();
+            return;
+        }
+        _qWasStopped = _qStop || _q.Any(x => x.State == QState.Stopped);
+        _qRunning = false; _qCanStop = false; _qStop = false; _qDetail = ""; _qBarHidden = false;
+        DisposeQueueStopCts();
         if (_qAvgStepSeconds is double avg && _qStepSamples > 0) _qPaceByTitle[_qTitle] = avg;
-        foreach (var it in _q.Where(x => x.State == QState.Now)) it.State = QState.Wait;   // остановили посреди — не «сейчас»
+        foreach (var it in _q.Where(x => x.State == QState.Now)) it.State = _qWasStopped ? QState.Stopped : QState.Wait;   // остановили посреди — не «сейчас»
         RenderInstAll();
         // строка внизу гаснет сама через 10 секунд, если ничего нового не началось; карточка остаётся до «Скрыть»
         int gen = _qGen;
@@ -350,6 +408,7 @@ public partial class MainWindow
                 case QState.Done: processed++; break;
                 case QState.Fail: processed++; failed++; break;
                 case QState.Wait: waiting++; break;
+                case QState.Stopped: waiting++; break;
                 case QState.Now: if (currentIndex < 0) currentIndex = i; break;
             }
         }
@@ -386,7 +445,8 @@ public partial class MainWindow
         InstProgressBar.ClearValue(Control.ForegroundProperty);
         if (!running)
         {
-            bool fullSuccess = view.Failed == 0 && view.Waiting == 0 && view.Processed == n;
+            bool stopped = _qWasStopped || view.Waiting > 0;
+            bool fullSuccess = !stopped && view.Failed == 0 && view.Processed == n;
             InstProgressBar.Foreground = view.Failed > 0 ? B("Bad") : fullSuccess ? B("Accent") : B("Warn");
         }
 
@@ -394,7 +454,7 @@ public partial class MainWindow
         InstCount.Visibility = running || !CompactStatusBar ? Visibility.Visible : Visibility.Collapsed;
         InstCount.Text = running
             ? $"{(view.CurrentIndex >= 0 ? view.CurrentIndex + 1 : view.Processed)} из {n}"
-            : (view.Failed + view.Waiting == 0 ? $"готово {view.Processed} из {n}" : $"обработано {view.Processed} из {n}");
+            : (!_qWasStopped && view.Failed + view.Waiting == 0 ? $"готово {view.Processed} из {n}" : $"обработано {view.Processed} из {n}");
         InstPercent.Visibility = estimating ? Visibility.Collapsed : Visibility.Visible;
         if (estimating)
         {
@@ -406,7 +466,7 @@ public partial class MainWindow
         {
             InstPercent.Text = StatusProgressMath.FormatPercent(view.Percent, running);
             TimeSpan waited = DateTime.UtcNow - _qStartedUtc;
-            InstEta.Text = "· " + (running ? StatusProgressMath.FormatEtaOrElapsed(view.Eta, waited) : QueueOutcomeText(view));
+            InstEta.Text = "· " + (running ? StatusProgressMath.FormatEtaOrElapsed(view.Eta, waited) : QueueOutcomeText(view, _qWasStopped));
             InstProgressBar.GoTo(view.Percent, animate: true);
         }
 
@@ -421,9 +481,9 @@ public partial class MainWindow
         }
     }
 
-    private static string QueueOutcomeText(QueueProgressView view) =>
-        view.Waiting > 0 && view.Failed > 0 ? "остановлено, есть ошибки"
-        : view.Waiting > 0 ? "остановлено"
+    private static string QueueOutcomeText(QueueProgressView view, bool wasStopped = false) =>
+        (wasStopped || view.Waiting > 0) && view.Failed > 0 ? "остановлено, есть ошибки"
+        : (wasStopped || view.Waiting > 0) ? "остановлено"
         : view.Failed > 0 ? "есть ошибки"
         : "завершено";
 
@@ -575,8 +635,8 @@ public partial class MainWindow
         }
         else
         {
-            InstPopMeta.Text = (view.Failed + view.Waiting == 0 ? $"готово {view.Processed} из {_q.Count}" : $"обработано {view.Processed} из {_q.Count}") +
-                               " · " + QueueOutcomeText(view);
+            InstPopMeta.Text = (!_qWasStopped && view.Failed + view.Waiting == 0 ? $"готово {view.Processed} из {_q.Count}" : $"обработано {view.Processed} из {_q.Count}") +
+                               " · " + QueueOutcomeText(view, _qWasStopped);
         }
 
         InstPopBar.ClearValue(Control.ForegroundProperty);
@@ -585,13 +645,13 @@ public partial class MainWindow
         InstPopBar.IsActive = _qRunning && !estimating;
         if (!_qRunning)
         {
-            bool fullSuccess = view.Failed == 0 && view.Waiting == 0 && view.Processed == _q.Count;
+            bool fullSuccess = !_qWasStopped && view.Failed == 0 && view.Waiting == 0 && view.Processed == _q.Count;
             InstPopBar.Foreground = view.Failed > 0 ? B("Bad") : fullSuccess ? B("Accent") : B("Warn");
         }
         InstPopBar.GoTo(estimating ? 0 : view.Percent, animate: !estimating);
 
         SyncInstPopRows(_q);
-        bool canStop = _qRunning && _q.Count > 1;
+        bool canStop = _qRunning && _qCanStop;
         BtnInstPopStop.Visibility = canStop ? Visibility.Visible : Visibility.Collapsed;
         if (canStop)
         {
@@ -656,9 +716,20 @@ public partial class MainWindow
     {
         var (glyph, brush) = it.State switch
         {
-            QState.Done => (Glyph.Check, "Ok"), QState.Fail => (Glyph.Warn, "Bad"), QState.Now => ("\uE895", "Accent"), _ => ("\uEA3A", "Sub")
+            QState.Done => (Glyph.Check, "Ok"),
+            QState.Fail => (Glyph.Warn, "Bad"),
+            QState.Stopped => (Glyph.Warn, "Warn"),
+            QState.Now => ("\uE895", "Accent"),
+            _ => ("\uEA3A", "Sub")
         };
-        string tail = it.State switch { QState.Done => "готово", QState.Fail => "не получилось", QState.Now => "сейчас", _ => "в очереди" };
+        string tail = it.State switch
+        {
+            QState.Done => "готово",
+            QState.Fail => "не получилось",
+            QState.Stopped => "остановлено",
+            QState.Now => "сейчас",
+            _ => "в очереди"
+        };
         h.Icon.Text = glyph;
         h.Icon.Foreground = B(brush);
         h.NameRun.Text = it.Name;
@@ -712,11 +783,11 @@ public partial class MainWindow
         InstCard.Visibility = Visibility.Visible;
         InstCardBody.Children.Clear();
         int n = _q.Count, done = _q.Count(x => x.State == QState.Done), fails = _q.Count(x => x.State == QState.Fail),
-            wait = _q.Count(x => x.State == QState.Wait), idx = _q.FindIndex(x => x.State == QState.Now);
+            wait = _q.Count(x => x.State is QState.Wait or QState.Stopped), idx = _q.FindIndex(x => x.State == QState.Now);
 
         var card = SummarizeQueueCard(_qTitle, _qRunning, done, fails, wait, idx, NowLine(),
             _q.Where(x => x.State == QState.Fail).Select(x => x.Name).ToList(),
-            _q.Where(x => x.State == QState.Wait).Select(x => x.Name).ToList());
+            _q.Where(x => x.State is QState.Wait or QState.Stopped).Select(x => x.Name).ToList());
         var view = BuildQueueProgress();
 
         var head = new DockPanel();
@@ -739,13 +810,16 @@ public partial class MainWindow
         var btns = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         if (_qRunning)
         {
-            var stop = new Button { Content = _qStop ? "Остановка после текущей" : "Остановить после текущей", Style = (Style)FindResource("ActionNeutral"), IsEnabled = !_qStop, Margin = new Thickness(0, 0, 8, 0) };
-            stop.Click += (_, _) => { _qStop = true; RenderInstCard(); };
-            btns.Children.Add(stop);
+            if (_qCanStop)
+            {
+                var stop = new Button { Content = _qStop ? "Остановлю после текущей" : "Остановить после текущей", Style = (Style)FindResource("ActionNeutral"), IsEnabled = !_qStop, Margin = new Thickness(0, 0, 8, 0) };
+                stop.Click += (_, _) => RequestQueueStop();
+                btns.Children.Add(stop);
+            }
         }
         else
         {
-            var failed = _q.Where(x => x.State == QState.Fail || x.State == QState.Wait).Select(x => x.Name).ToList();
+            var failed = _q.Where(x => x.State is QState.Fail or QState.Wait or QState.Stopped).Select(x => x.Name).ToList();
             if (failed.Count > 0 && _qRetry != null)
             {
                 var again = new Button { Content = "Повторить для неудавшихся", Style = (Style)FindResource("ActionInstall"), Margin = new Thickness(0, 0, 8, 0) };
@@ -766,11 +840,22 @@ public partial class MainWindow
         var dp = new DockPanel { Margin = new Thickness(0, 4, 0, 4) };
         var (glyph, brush) = it.State switch
         {
-            QState.Done => (Glyph.Check, "Ok"), QState.Fail => (Glyph.Warn, "Bad"), QState.Now => ("", "Accent"), _ => ("", "Sub")
+            QState.Done => (Glyph.Check, "Ok"),
+            QState.Fail => (Glyph.Warn, "Bad"),
+            QState.Stopped => (Glyph.Warn, "Warn"),
+            QState.Now => ("", "Accent"),
+            _ => ("", "Sub")
         };
         var ic = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("Icons"), FontSize = 12, Foreground = B(brush), Width = 18, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
         DockPanel.SetDock(ic, Dock.Left); dp.Children.Add(ic);
-        string tail = it.State switch { QState.Done => "готово", QState.Fail => "не получилось", QState.Now => "сейчас", _ => "в очереди" };
+        string tail = it.State switch
+        {
+            QState.Done => "готово",
+            QState.Fail => "не получилось",
+            QState.Stopped => "остановлено",
+            QState.Now => "сейчас",
+            _ => "в очереди"
+        };
         var tb = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
                                  Foreground = it.State == QState.Now ? B("Text") : B("Sub"), FontWeight = it.State == QState.Now ? FontWeights.SemiBold : FontWeights.Normal,
                                  ToolTip = string.IsNullOrEmpty(it.Note) ? null : it.Note };

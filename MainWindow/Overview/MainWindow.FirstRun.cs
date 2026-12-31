@@ -14,7 +14,7 @@ namespace Merno;
 public partial class MainWindow
 {
     private enum FrView { Wizard, Running, Done }
-    private enum FrStageState { Wait, Now, Done, Fail }
+    private enum FrStageState { Wait, Now, Done, Fail, Stopped }
 
     private sealed class FrRunStage
     {
@@ -173,6 +173,10 @@ public partial class MainWindow
     private StackPanel? _frTipDotsPanel;
     private bool _frDoneNeedsReboot;
     private bool _frDoneAppliedTweaks;
+    private bool _frDoneStopped;
+    private string _frDoneSummary = "";
+    private Button? _frRunStopBtn;
+    private List<string> _frPresetSkippedIrreversible = new();
     private List<string> _frDoneLines = new();
     private List<string> _frDoneErrors = new();
 
@@ -226,8 +230,7 @@ public partial class MainWindow
         else if (_frBuilt && _frView == FrView.Wizard) RenderFirstRunAll();
     }
 
-    internal static bool IsFirstRunLookTweakId(string id) =>
-        id.StartsWith("conv_", StringComparison.Ordinal) || id is "classic_menu" or "file_ext" or "this_pc";
+    internal static bool IsFirstRunLookTweakId(string id) => FirstRunPreset.IsLookTweakId(id);
 
     internal static List<Tweak> FilterFirstRunModeTweaks(IEnumerable<Tweak> allTweaks, string mode, SysInfo? sysInfo)
     {
@@ -418,7 +421,7 @@ public partial class MainWindow
         }
         if (_frDebloatTweaks.Any(t => t.Id == id))
         {
-            if (isChecked) _frSelectedDebloat.Add(id);
+            if (isChecked && !_frAppliedTweaks.Contains(id)) _frSelectedDebloat.Add(id);
             else _frSelectedDebloat.Remove(id);
         }
         if (FrModeTweaks("custom").Any(t => t.Id == id))
@@ -428,54 +431,71 @@ public partial class MainWindow
         }
     }
 
+    private Dictionary<string, (bool Applicable, bool Applied)> CollectTweakStatesForPreset()
+    {
+        var result = new Dictionary<string, (bool Applicable, bool Applied)>(_tweaks.Count, StringComparer.Ordinal);
+        foreach (var (id, st) in _state)
+            result[id] = (st.ok, st.applied);
+
+        var sys = _ctx.S;
+        foreach (var t in _tweaks)
+        {
+            if (result.ContainsKey(t.Id)) continue;
+            if (_frBuilt && _frAppliedTweaks.Contains(t.Id))
+            {
+                result[t.Id] = (true, true);
+                continue;
+            }
+            bool ok = false;
+            bool applied = false;
+            try
+            {
+                ok = t.Applicable(sys);
+                applied = ok && t.IsApplied(_ctx);
+            }
+            catch { }
+            result[t.Id] = (ok, applied);
+        }
+        return result;
+    }
+
+    private HashSet<string> CollectAppliedTweaksForImport(FirstRunPreset preset)
+    {
+        var applied = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (id, st) in _state)
+            if (st.applied) applied.Add(id);
+        foreach (var id in _frAppliedTweaks)
+            applied.Add(id);
+
+        var candidates = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in preset.SelectedTweaks ?? Enumerable.Empty<string>()) candidates.Add(id);
+        foreach (var id in preset.SelectedModeTweaks ?? Enumerable.Empty<string>()) candidates.Add(id);
+        foreach (var id in preset.SelectedLook ?? Enumerable.Empty<string>()) candidates.Add(id);
+        foreach (var id in preset.SelectedDebloat ?? Enumerable.Empty<string>()) candidates.Add(id);
+        foreach (var id in preset.ExplicitIrreversibleTweaks ?? Enumerable.Empty<string>()) candidates.Add(id);
+
+        var sys = _ctx.S;
+        foreach (var t in _tweaks)
+        {
+            if (!candidates.Contains(t.Id)) continue;
+            if (_state.ContainsKey(t.Id) || (_frBuilt && (_frLookTweaks.Any(x => x.Id == t.Id) || _frDebloatTweaks.Any(x => x.Id == t.Id))))
+                continue;
+            try
+            {
+                if (t.Applicable(sys) && t.IsApplied(_ctx))
+                    applied.Add(t.Id);
+            }
+            catch { }
+        }
+        return applied;
+    }
+
     private FirstRunPreset BuildCurrentFirstRunPreset()
     {
-        var allSelectedTweaks = new HashSet<string>(StringComparer.Ordinal);
-        if (_tweakChecks.Count > 0)
-        {
-            foreach (var (id, cb) in _tweakChecks)
-                if (cb.IsChecked == true) allSelectedTweaks.Add(id);
-        }
-        else
-        {
-            foreach (var (id, st) in _state)
-                if (st.applied) allSelectedTweaks.Add(id);
-            foreach (var id in _tweakSel)
-                allSelectedTweaks.Add(id);
-        }
-
-        List<string> modeTweaks;
-        List<string> lookTweaks;
-        List<string> debloatTweaks;
-        var selectedRuntimes = new HashSet<string>(_runtimeSel, StringComparer.OrdinalIgnoreCase);
-        var selectedApps = new HashSet<string>(_appSel, StringComparer.OrdinalIgnoreCase);
-        bool installRuntimes = _frInstallRuntimes;
-        bool installWinUpdates = _frWinUpdates;
-        bool installDrivers = _frDriversWu;
-        bool muteGpuSound = _frMuteGpuSound;
-
-        if (_frBuilt)
-        {
-            var plan = BuildFirstRunPlan();
-            modeTweaks = plan.ModeTweaks.Select(t => t.Id).ToList();
-            lookTweaks = plan.LookTweaks.Select(t => t.Id).ToList();
-            debloatTweaks = plan.DebloatTweaks.Select(t => t.Id).ToList();
-            foreach (var id in modeTweaks.Concat(lookTweaks).Concat(debloatTweaks))
-                allSelectedTweaks.Add(id);
-            foreach (var r in plan.Runtimes) selectedRuntimes.Add(r.name);
-            foreach (var a in plan.Apps) selectedApps.Add(a.name);
-            installRuntimes = _frInstallRuntimes && selectedRuntimes.Count > 0;
-            installWinUpdates = plan.InstallWindowsUpdates;
-            installDrivers = plan.InstallDrivers;
-            muteGpuSound = plan.MuteGpuSound;
-        }
-        else
-        {
-            modeTweaks = allSelectedTweaks.ToList();
-            lookTweaks = new List<string>();
-            debloatTweaks = new List<string>();
-            installRuntimes = selectedRuntimes.Count > 0;
-        }
+        var tweakStates = CollectTweakStatesForPreset();
+        var uiChecks = new Dictionary<string, (bool IsChecked, bool IsEnabled)>(_tweakChecks.Count, StringComparer.Ordinal);
+        foreach (var (id, cb) in _tweakChecks)
+            uiChecks[id] = (cb.IsChecked == true, cb.IsEnabled);
 
         var startupDisabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (_startChecks.Count > 0)
@@ -497,24 +517,24 @@ public partial class MainWindow
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        return new FirstRunPreset
+        return FirstRunPreset.Build(new FirstRunPresetExportInput
         {
-            Version = 2,
-            Name = _frMode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" },
             Mode = _frMode,
-            SelectedModeTweaks = modeTweaks,
-            SelectedTweaks = allSelectedTweaks.OrderBy(x => x, StringComparer.Ordinal).ToList(),
             RestorePoint = _frRestorePoint,
-            SelectedLook = lookTweaks,
-            SelectedDebloat = debloatTweaks,
-            InstallRuntimes = installRuntimes,
-            SelectedRuntimes = selectedRuntimes.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(),
-            SelectedApps = selectedApps.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(),
-            StartupDisabled = startupDisabled.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(),
+            InstallRuntimes = _frInstallRuntimes,
+            InstallWindowsUpdates = _frWinUpdates,
+            InstallDrivers = _frDriversWu,
+            MuteGpuSound = _frMuteGpuSound,
+            WizardBuilt = _frBuilt,
+            CatalogTweaks = _tweaks,
+            TweakStates = tweakStates,
+            TweakUiChecks = uiChecks,
+            PendingUserTweakToggles = new HashSet<string>(_tweakSel, StringComparer.Ordinal),
+            WizardPlan = _frBuilt ? BuildFirstRunPlan() : null,
+            SelectedRuntimes = _runtimeSel,
+            SelectedApps = _appSel,
+            StartupDisabled = startupDisabled,
             HiddenContextMenu = hiddenMenu,
-            InstallWindowsUpdates = installWinUpdates,
-            InstallDrivers = installDrivers,
-            MuteGpuSound = muteGpuSound,
             AppSettings = new AppSettingsSnapshot
             {
                 Theme = _settings.Theme,
@@ -528,39 +548,35 @@ public partial class MainWindow
                 SortUninstall = _settings.SortUninstall,
                 SortClean = _settings.SortClean
             }
-        };
+        });
     }
 
-    private void ApplyFirstRunPreset(FirstRunPreset preset)
+    private FirstRunPresetImportResult ApplyFirstRunPreset(FirstRunPreset preset)
     {
         _frMode = "custom";
         _frSkipped.Clear();
         _frTweaksExpanded = true;
 
-        var combinedTweaks = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var id in preset.SelectedTweaks ?? new List<string>()) combinedTweaks.Add(id);
-        foreach (var id in preset.SelectedModeTweaks ?? new List<string>()) combinedTweaks.Add(id);
-        foreach (var id in preset.SelectedLook ?? new List<string>()) combinedTweaks.Add(id);
-        foreach (var id in preset.SelectedDebloat ?? new List<string>()) combinedTweaks.Add(id);
+        var targetApplied = CollectAppliedTweaksForImport(preset);
+        var resolved = FirstRunPreset.ResolveImport(preset, _tweaks, _ctx.S, targetApplied);
+        _frPresetSkippedIrreversible = resolved.SkippedIrreversibleNames.ToList();
 
-        var selectedModeIds = (preset.SelectedModeTweaks != null && preset.SelectedModeTweaks.Count > 0
-            ? preset.SelectedModeTweaks
-            : preset.SelectedTweaks ?? new List<string>()).ToHashSet(StringComparer.Ordinal);
+        var modeIds = resolved.ModeTweakIds.ToHashSet(StringComparer.Ordinal);
         _frDisabledModeTweaks.Clear();
         foreach (var t in FrModeTweaks("custom"))
         {
-            if (!selectedModeIds.Contains(t.Id) && !combinedTweaks.Contains(t.Id))
+            if (!modeIds.Contains(t.Id))
                 _frDisabledModeTweaks.Add(t.Id);
         }
 
-        var lookIds = (preset.SelectedLook ?? new List<string>()).ToHashSet(StringComparer.Ordinal);
+        var lookIds = resolved.LookTweakIds.ToHashSet(StringComparer.Ordinal);
         _frSelectedLook.Clear();
-        foreach (var t in _frLookTweaks.Where(t => lookIds.Contains(t.Id) || combinedTweaks.Contains(t.Id)))
+        foreach (var t in _frLookTweaks.Where(t => lookIds.Contains(t.Id) && !_frAppliedTweaks.Contains(t.Id)))
             _frSelectedLook.Add(t.Id);
 
-        var debIds = (preset.SelectedDebloat ?? new List<string>()).ToHashSet(StringComparer.Ordinal);
+        var debIds = resolved.DebloatTweakIds.ToHashSet(StringComparer.Ordinal);
         _frSelectedDebloat.Clear();
-        foreach (var t in _frDebloatTweaks.Where(t => debIds.Contains(t.Id) || combinedTweaks.Contains(t.Id)))
+        foreach (var t in _frDebloatTweaks.Where(t => debIds.Contains(t.Id) && !_frAppliedTweaks.Contains(t.Id)))
             _frSelectedDebloat.Add(t.Id);
 
         var rtNames = (preset.SelectedRuntimes ?? new List<string>()).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -585,9 +601,19 @@ public partial class MainWindow
             foreach (var a in appNames) _appSel.Add(a);
         }
 
-        // Синхронизируем галочки в «Настройках Windows»
-        if (combinedTweaks.Count > 0)
-            SetPreset(combinedTweaks);
+        // Sync checkboxes in «Настройки Windows» only for approved, non-ambiguous tweaks.
+        if (resolved.PendingTweakIds.Count > 0)
+        {
+            if (_tweakChecks.Count > 0)
+            {
+                SetPreset(resolved.PendingTweakIds);
+            }
+            else
+            {
+                foreach (var id in resolved.PendingTweakIds)
+                    if (!targetApplied.Contains(id)) _tweakSel.Add(id);
+            }
+        }
 
         // Синхронизируем выключенные пункты автозагрузки (если список уже загружен)
         if (preset.StartupDisabled != null && preset.StartupDisabled.Count > 0 && _startChecks.Count > 0)
@@ -632,6 +658,7 @@ public partial class MainWindow
         _frView = FrView.Wizard;
         _frStep = 0;
         RenderFirstRunAll();
+        return resolved;
     }
 
     private void ExportFirstRunPresetDialog()
@@ -682,10 +709,23 @@ public partial class MainWindow
                 Warn("Файл настроек пустой или повреждён.");
                 return;
             }
-            ApplyFirstRunPreset(preset);
+            var resolved = ApplyFirstRunPreset(preset);
             if (navigateToWizard)
                 ShowPage(PageFirstRun);
-            SetStatus($"Набор настроек «{System.IO.Path.GetFileName(dlg.FileName)}» загружен в мастер");
+            if (resolved.SkippedIrreversibleNames.Count > 0)
+            {
+                string skippedList = string.Join("\n", resolved.SkippedIrreversibleNames.Select(n => "• " + n));
+                Info(
+                    "Необратимые действия из этого файла не отмечены автоматически, чтобы случайно не удалить нужные компоненты:\n\n" +
+                    skippedList +
+                    "\n\nЕсли они действительно нужны на этом компьютере, отметь их вручную на шаге «Внешний вид и очистка» или в «Настройках Windows».",
+                    "Набор настроек");
+                SetStatus($"Набор загружен. Пропущено необратимых действий: {resolved.SkippedIrreversibleNames.Count}");
+            }
+            else
+            {
+                SetStatus($"Набор настроек «{System.IO.Path.GetFileName(dlg.FileName)}» загружен в мастер");
+            }
         }
         catch (Exception ex)
         {
@@ -713,7 +753,8 @@ public partial class MainWindow
             PageFirstRun.SideHidden = false;
             FirstRunTopHost.Children.Clear();
             FirstRunStepper.Visibility = Visibility.Collapsed;
-            if (FirstRunHeaderSub != null) FirstRunHeaderSub.Text = "Настройка завершена.";
+            if (FirstRunHeaderSub != null)
+                FirstRunHeaderSub.Text = _frDoneStopped && !string.IsNullOrWhiteSpace(_frDoneSummary) ? _frDoneSummary : "Настройка завершена.";
             RenderDoneView();
             return;
         }

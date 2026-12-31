@@ -38,6 +38,8 @@ public partial class MainWindow
         _runtimeBuilt = false;
         _storeBuilt = false;
         _updLast = null;
+        _updUiDirty = true;
+        _updateCoordinator.InvalidateUpdatesCache();
     }
 
     private async Task BuildUninstallAsync(bool force)
@@ -358,38 +360,24 @@ public partial class MainWindow
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     var item = a;
-                    del.Click += (_, _) =>
-                    {
-                        bool wasQueued = _busy;
-                        EnqueueOrRun($"Удаление {aName}", async () =>
-                        {
-                            if (BlockedByWinInstall("Удали программу")) return;
-                            // Edge, OneDrive и приложения Windows — своим способом, с тем же предупреждением, что в «Приложениях Windows»
-                            if (BuiltinFor(item) is BuiltinApp bi) { await RemoveBuiltinAsync(new List<BuiltinApp> { bi }); return; }
-                            if (!wasQueued && !Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно. Запущенные программы могут закрыться, несохранённые данные пропадут." : "\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные»."),
-                                     "Merno", MessageBoxImage.Warning, "Удалить")) return;
-                            if (!await ConfirmCloseProcessesAsync(Uninstall.RunningFor(item), aName)) return;
-                        (bool Ok, string? Error) r = (false, null);
-                        if (!await Busy($"Удаляю {aName}…", () => r = Uninstall.Remove(item))) return;
-                        InvalidateProgramCaches();
-                        if (!r.Ok)
-                        {
-                            Log.Warn($"Удаление «{aName}»: {r.Error}");
-                            Warn(string.IsNullOrWhiteSpace(r.Error) ? "Не получилось удалить программу. Попробуй ещё раз." : r.Error!);
-                        }
-                        await BuildUninstallAsync(force: true);
-                        if (r.Ok && item.AppxName == null)
-                            await OfferLeftoverScanAsync(aName, item.Publisher, item.Dir);
-                        else if (!r.Ok && item.AppxName == null)
-                            await OfferForcedUninstallAfterFailureAsync(item, r.Error);
-                        }, "Удаление программы");
-                    };
+                    string itemName = aName;
+                    del.Click += (_, _) => EnqueueOrRunSnapshot(
+                        $"Удаление {itemName}",
+                        "uninstall:app",
+                        item,
+                        new[] { UninstallTargetId(item) },
+                        UninstallInstalledAppAsync);
                     right.Children.Add(del);
                     if (item.AppxName == null)
                     {
                         var ctxMenu = row.ContextMenu ?? new ContextMenu();
                         var forcedItem = new MenuItem { Header = "Принудительное удаление…" };
-                        forcedItem.Click += (_, _) => EnqueueOrRun($"Принудительное удаление {aName}", () => RunForcedUninstallAsync(item), "Принудительное удаление");
+                        forcedItem.Click += (_, _) => EnqueueOrRunSnapshot(
+                            $"Принудительное удаление {itemName}",
+                            "uninstall:forced",
+                            item,
+                            new[] { UninstallTargetId(item) },
+                            RunForcedUninstallQueuedAsync);
                         ctxMenu.Items.Add(forcedItem);
                         row.ContextMenu = ctxMenu;
                     }
@@ -477,7 +465,12 @@ public partial class MainWindow
                 VerticalAlignment = VerticalAlignment.Center
             };
             var captured = entry;
-            rmBtn.Click += (_, _) => EnqueueOrRun($"Удаление записи {entryName}", () => RemoveOrphanEntryWithPreviewAsync(captured), "Удаление осиротевшей записи");
+            rmBtn.Click += (_, _) => EnqueueOrRunSnapshot(
+                $"Удаление записи {entryName}",
+                "uninstall:orphan",
+                captured,
+                new[] { OrphanTargetId(captured) },
+                RemoveOrphanEntryWithPreviewAsync);
             right.Children.Add(rmBtn);
 
             var nameTb = new TextBlock
@@ -513,6 +506,106 @@ public partial class MainWindow
         UnList.Children.Add(surface);
     }
 
+    private static string UninstallTargetId(InstalledApp app)
+    {
+        if (!string.IsNullOrWhiteSpace(app.AppxName)) return "appx:" + app.AppxName;
+        if (!string.IsNullOrWhiteSpace(app.RegistryPath)) return $"reg:{app.RegistryHive}:{app.RegistryView}:{app.RegistryPath}";
+        return UnKey(app);
+    }
+
+    private static string OrphanTargetId(LeftoverEntry entry) =>
+        $"{(entry.Hive ?? "HKLM").Trim().ToUpperInvariant()}\\{(entry.Path ?? "").Trim()}";
+
+    private Task<bool> IsInstalledAppStillPresentAsync(InstalledApp item) => Task.Run(() =>
+    {
+        if (item == null || item.System) return false;
+        try
+        {
+            if (item.AppxName != null)
+            {
+                var appx = Apps.GetUserAppxPackages(force: true, out bool appxOk);
+                if (!appxOk) return true;
+                if (!string.IsNullOrWhiteSpace(item.Pkg))
+                    return appx.Contains(item.Pkg);
+                return appx.Any(p => Uninstall.AppxPackageMatches(p, item.Pkg, item.AppxName));
+            }
+            if (!string.IsNullOrWhiteSpace(item.RegistryPath))
+            {
+                using var root = Microsoft.Win32.RegistryKey.OpenBaseKey(item.RegistryHive, item.RegistryView);
+                using var key = root.OpenSubKey(item.RegistryPath);
+                return key != null;
+            }
+            string keyId = UnKey(item);
+            var current = Uninstall.List(force: true);
+            return current.Any(x => string.Equals(UnKey(x), keyId, StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return true;
+        }
+    });
+
+    /// <summary>
+    /// Unified single-app uninstall handler for both immediate and queued execution:
+    /// checks Windows busy state, re-checks applicability, prompts confirmation, checks running processes, then executes.
+    /// </summary>
+    private async Task UninstallInstalledAppAsync(InstalledApp item)
+    {
+        if (item == null) return;
+        string aName = string.IsNullOrEmpty(item.Name) ? "Без названия" : item.Name;
+
+        if (BuiltinFor(item) is BuiltinApp bi)
+        {
+            if (BlockedByWinInstall("Удали программу")) return;
+            if (!await IsInstalledAppStillPresentAsync(item))
+            {
+                SetStatus($"«{aName}» уже удалена", detectError: false);
+                await BuildUninstallAsync(force: true);
+                return;
+            }
+            await RemoveBuiltinAsync(new List<BuiltinApp> { bi });
+            return;
+        }
+
+        await TaskQueue.ExecuteGuardedAsync(
+            item,
+            isApplicableAsync: IsInstalledAppStillPresentAsync,
+            confirmAsync: req => Task.FromResult(Ask(
+                $"Удалить «{aName}»?" + (req.AppxName == null
+                    ? "\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно. Запущенные программы могут закрыться, несохранённые данные пропадут."
+                    : "\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные»."),
+                "Merno", MessageBoxImage.Warning, "Удалить")),
+            executeAsync: async req =>
+            {
+                (bool Ok, string? Error) r = (false, null);
+                if (!await Busy($"Удаляю {aName}…", () => r = Uninstall.Remove(req))) return;
+                InvalidateProgramCaches();
+                if (!r.Ok)
+                {
+                    Log.Warn($"Удаление «{aName}»: {r.Error}");
+                    Warn(string.IsNullOrWhiteSpace(r.Error) ? "Не получилось удалить программу. Попробуй ещё раз." : r.Error!);
+                }
+                await BuildUninstallAsync(force: true);
+                if (r.Ok && req.AppxName == null)
+                    await OfferLeftoverScanAsync(aName, req.Publisher, req.Dir);
+                else if (!r.Ok && req.AppxName == null)
+                    await OfferForcedUninstallAfterFailureAsync(req, r.Error);
+            },
+            isBlockedByWindowsAsync: () => Task.FromResult(BlockedByWinInstall("Удали программу")),
+            ensureProcessesClosedAsync: req => ConfirmCloseProcessesAsync(Uninstall.RunningFor(req), aName),
+            onNotApplicableAsync: async _ =>
+            {
+                SetStatus($"«{aName}» уже удалена", detectError: false);
+                await BuildUninstallAsync(force: true);
+            });
+    }
+
+    private Task RunForcedUninstallQueuedAsync(InstalledApp item)
+    {
+        if (BlockedByWinInstall("Удали программу")) return Task.CompletedTask;
+        return RunForcedUninstallAsync(item);
+    }
+
     private async Task RemoveOrphanEntryWithPreviewAsync(LeftoverEntry entry)
     {
         if (entry == null || !Leftovers.IsAllowedUninstallKey(entry.Hive, entry.Path))
@@ -532,17 +625,29 @@ public partial class MainWindow
         details.Add("");
         details.Add("Перед удалением Merno сохранит резервную копию записи в «Откате». Убрать эту запись?");
 
-        if (!Ask(string.Join("\n", details), "Осиротевшая запись", MessageBoxImage.Warning, "Убрать", "Отмена"))
-            return;
-
-        (bool Ok, string? Error) res = (false, null);
-        if (!await Busy($"Убираю запись {name}…", () => res = Leftovers.RemoveOrphanEntry(entry)))
-            return;
-        if (!res.Ok)
-            Warn(res.Error ?? "Не удалось убрать запись.");
-        else
-            SetStatus($"Осиротевшая запись «{name}» убрана");
-        await BuildUninstallAsync(force: true);
+        await TaskQueue.ExecuteGuardedAsync(
+            entry,
+            isApplicableAsync: req => Task.Run(() =>
+                Leftovers.IsAllowedUninstallKey(req.Hive, req.Path) &&
+                Leftovers.TryReadOrphanEntry(hive, req.Path!) != null),
+            confirmAsync: _ => Task.FromResult(Ask(string.Join("\n", details), "Осиротевшая запись", MessageBoxImage.Warning, "Убрать", "Отмена")),
+            executeAsync: async req =>
+            {
+                (bool Ok, string? Error) res = (false, null);
+                if (!await Busy($"Убираю запись {name}…", () => res = Leftovers.RemoveOrphanEntry(req)))
+                    return;
+                if (!res.Ok)
+                    Warn(res.Error ?? "Не удалось убрать запись.");
+                else
+                    SetStatus($"Осиротевшая запись «{name}» убрана");
+                await BuildUninstallAsync(force: true);
+            },
+            isBlockedByWindowsAsync: () => Task.FromResult(BlockedByWinInstall("Убери запись")),
+            onNotApplicableAsync: async _ =>
+            {
+                SetStatus($"Запись «{name}» уже убрана", detectError: false);
+                await BuildUninstallAsync(force: true);
+            });
     }
 
     private async Task OfferLeftoverScanAsync(string appName, string? publisher, string? installDir)

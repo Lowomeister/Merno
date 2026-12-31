@@ -20,6 +20,8 @@ public partial class MainWindow
     private bool _tweakBatchGuard;
     private readonly List<(string Cat, TextBlock Count, List<Tweak> Items)> _tweakCats = new();
     private readonly Dictionary<string, (Border Surface, StackPanel Stack)> _tweakCatSurfaces = new();
+    private readonly LazyTweaksCoordinator<Dictionary<string, (bool ok, bool applied)>> _tweaksCoordinator = new();
+    private Task? _ensureTweaksUiTask;
 
     /// <summary>Единый контейнер групповой таблицы (GroupedSurface): 1px рамка, скругление 8px, 1 колонка во всю ширину.</summary>
     private Border MakeGroupedSurface(out StackPanel stack, Thickness? margin = null)
@@ -76,6 +78,11 @@ public partial class MainWindow
             UpdateCount();
         };
         TweakRollbackLink.Click += (_, _) => NavRollback.IsChecked = true;
+        PageTweaks.IsVisibleChanged += (_, _) =>
+        {
+            if (PageTweaks.IsVisible && NeedsTweaksUiBuild())
+                Fire(() => EnsureTweaksBuiltAsync(), "Настройки Windows");
+        };
         SetOwn(BtnApply, false);
         UpdatePresetButtons();
         InitTweaksPreview();
@@ -346,37 +353,30 @@ public partial class MainWindow
     }
 
     // ---------- список настроек ----------
-    private Task BuildTweaksAsync() => BuildTweaksAsync(precomputedState: null, precomputedChosen: null);
+    private bool NeedsTweaksUiBuild() => _tweaksCoordinator.NeedsUiBuild(_ctx.S);
 
-    private async Task BuildTweaksAsync(Dictionary<string, (bool ok, bool applied)>? precomputedState, bool? precomputedChosen)
+    private static bool ReadTweaksChosenFromBackups()
     {
-        int gen = ++_genTweaks;
-        try
+        try { return AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); }
+        catch { return false; }
+    }
+
+    private Task<(Dictionary<string, (bool ok, bool applied)> State, bool Chosen)> ScanTweakStateAsync(SysInfo? s) =>
+        Task.Run(() =>
         {
-        var s = _ctx.S;
-        bool chosen = precomputedChosen ?? false;
-        Dictionary<string, (bool ok, bool applied)> state;
-        if (precomputedState != null)
-        {
-            state = precomputedState;
-            if (!precomputedChosen.HasValue)
-                chosen = await Task.Run(() => { try { return AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { return false; } });
-        }
-        else
-        {
-            state = await Task.Run(() =>
+            bool chosen = ReadTweaksChosenFromBackups();
+            var state = _tweaks.ToDictionary(t => t.Id, t =>
             {
-                // копии отката читаются с диска — не в потоке окна
-                try { chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { }
-                return _tweaks.ToDictionary(t => t.Id, t =>
-                {
-                    bool ok = false, applied = false;
-                    try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); } catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
-                    return (ok, applied);
-                });
+                bool ok = false, applied = false;
+                try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); }
+                catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
+                return (ok, applied);
             });
-        }
-        if (gen != _genTweaks) return;
+            return (state, chosen);
+        });
+
+    private void ApplyTweakStateSnapshot(Dictionary<string, (bool ok, bool applied)> state, bool chosen)
+    {
         _state = state;
         if (_homeChecked)
         {
@@ -386,7 +386,23 @@ public partial class MainWindow
             _adviceGameTodo = chosen ? new() : _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && state.TryGetValue(t.Id, out var value) && value.ok && !value.applied).Select(t => t.Id).ToList();
             RenderCheckAdvice();
         }
-        TweakList.Children.Clear(); _tweakChecks.Clear(); _tweakRows.Clear(); _tweakRowBars.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); _tweakCatSurfaces.Clear();
+        UpdatePlan();
+    }
+
+    private void ClearHiddenTweaksUi()
+    {
+        TweakList.Children.Clear();
+        _tweakChecks.Clear();
+        _tweakRows.Clear();
+        _tweakRowBars.Clear();
+        _catHeaders.Clear();
+        _tweakCats.Clear();
+        _tweakCatSurfaces.Clear();
+    }
+
+    private void RenderTweaksUi(Dictionary<string, (bool ok, bool applied)> state)
+    {
+        ClearHiddenTweaksUi();
         bool first = true;
         foreach (var cat in Catalog.Categories)
         {
@@ -397,18 +413,142 @@ public partial class MainWindow
             _tweakCats.Add((cat, cnt, items));
             var surface = MakeGroupedSurface(out var stack);
             _tweakCatSurfaces[cat] = (surface, stack);
-            foreach (var t in items) stack.Children.Add(TweakRow(t, state[t.Id].ok, state[t.Id].applied));
+            foreach (var t in items)
+            {
+                var (ok, applied) = state.TryGetValue(t.Id, out var st) ? st : (false, false);
+                stack.Children.Add(TweakRow(t, ok, applied));
+            }
             UpdateGroupDividers(stack);
             TweakList.Children.Add(surface);
         }
         FilterTweaks();
         UpdateCount();
         SyncTweakPreviewAfterBuild();
+    }
+
+    /// <summary>
+    /// Hydrates lightweight tweak state in the background for Home advice, plan preview, and preset export
+    /// without building heavy WPF rows until PageTweaks is opened.
+    /// </summary>
+    private async Task WarmTweaksStateAsync()
+    {
+        if (_windowClosed) return;
+        if (_appxInitTask is { IsCompleted: false } appx)
+        {
+            try { await appx; } catch { }
+        }
+        if (_windowClosed) return;
+        var s = _ctx.S;
+        try
+        {
+            await _tweaksCoordinator.WarmStateAsync(
+                scanState: () => ScanTweakStateAsync(s),
+                onStateApplied: ApplyTweakStateSnapshot,
+                onInvalidateHiddenUi: ClearHiddenTweaksUi,
+                stateTag: s);
+            _tweaksBuilt = _tweaksCoordinator.UiBuilt && !_tweaksCoordinator.UiDirty;
+        }
+        catch (Exception ex)
+        {
+            Log.Skip("Прогрев настроек Windows: " + ex.Message);
+        }
+    }
+
+    private async Task RefreshTweaksForLateSysInfoAsync()
+    {
+        if (_windowClosed) return;
+        if (PageTweaks.IsVisible)
+            await EnsureTweaksBuiltAsync();
+        else
+            await WarmTweaksStateAsync();
+    }
+
+    private Task EnsureTweaksBuiltAsync(bool forceRescan = false)
+    {
+        if (!forceRescan && !NeedsTweaksUiBuild()) return Task.CompletedTask;
+        if (!forceRescan && _ensureTweaksUiTask is { IsCompleted: false } existing) return existing;
+        var task = EnsureTweaksBuiltCoreAsync(forceRescan);
+        _ensureTweaksUiTask = task;
+        return task;
+    }
+
+    private async Task EnsureTweaksBuiltCoreAsync(bool forceRescan)
+    {
+        int gen = ++_genTweaks;
+        try
+        {
+            if (_appxInitTask is { IsCompleted: false } appx)
+            {
+                try { await appx; } catch { }
+            }
+            if (_windowClosed || gen != _genTweaks) return;
+
+            var s = _ctx.S;
+            await _tweaksCoordinator.EnsureUiBuiltAsync(
+                scanState: () => ScanTweakStateAsync(s),
+                onStateApplied: ApplyTweakStateSnapshot,
+                renderUi: RenderTweaksUi,
+                isStillVisible: () => !_windowClosed && PageTweaks.IsVisible,
+                currentStateTag: s,
+                forceRescan: forceRescan);
+            _tweaksBuilt = _tweaksCoordinator.UiBuilt && !_tweaksCoordinator.UiDirty;
         }
         catch (Exception ex)
         {
             Log.Warn("Список настроек: " + ex.Message); Log.Skip(ex.ToString());
-            if (gen == _genTweaks) { _tweakChecks.Clear(); _tweakRows.Clear(); _tweakRowBars.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); ShowError(TweakList, "Не получилось загрузить настройки.", BuildTweaksAsync); }
+            if (gen == _genTweaks)
+            {
+                _tweaksCoordinator.MarkUiFailed();
+                _tweaksBuilt = false;
+                ClearHiddenTweaksUi();
+                if (PageTweaks.IsVisible)
+                    ShowError(TweakList, "Не получилось загрузить настройки.", () => EnsureTweaksBuiltAsync(forceRescan: true));
+            }
+        }
+    }
+
+    private Task BuildTweaksAsync() => BuildTweaksAsync(precomputedState: null, precomputedChosen: null);
+
+    private async Task BuildTweaksAsync(Dictionary<string, (bool ok, bool applied)>? precomputedState, bool? precomputedChosen)
+    {
+        int gen = ++_genTweaks;
+        try
+        {
+            var s = _ctx.S;
+            Dictionary<string, (bool ok, bool applied)> state;
+            bool chosen;
+            if (precomputedState != null)
+            {
+                state = precomputedState;
+                chosen = precomputedChosen ?? await Task.Run(ReadTweaksChosenFromBackups);
+            }
+            else
+            {
+                (state, chosen) = await ScanTweakStateAsync(s);
+            }
+            if (gen != _genTweaks || _windowClosed) return;
+
+            _tweaksCoordinator.ApplyState(
+                state,
+                chosen,
+                isPageVisible: PageTweaks.IsVisible,
+                onStateApplied: ApplyTweakStateSnapshot,
+                renderUi: RenderTweaksUi,
+                onInvalidateHiddenUi: ClearHiddenTweaksUi,
+                stateTag: s);
+            _tweaksBuilt = _tweaksCoordinator.UiBuilt && !_tweaksCoordinator.UiDirty;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Список настроек: " + ex.Message); Log.Skip(ex.ToString());
+            if (gen == _genTweaks)
+            {
+                _tweaksCoordinator.MarkUiFailed();
+                _tweaksBuilt = false;
+                ClearHiddenTweaksUi();
+                if (PageTweaks.IsVisible)
+                    ShowError(TweakList, "Не получилось загрузить настройки.", () => EnsureTweaksBuiltAsync(forceRescan: true));
+            }
         }
     }
 
@@ -447,10 +587,12 @@ public partial class MainWindow
         };
 
         // галочка = состояние; изменения — кнопкой «Применить». Сделанное без отмены (удалённые приложения) снять нельзя
-        bool keep = _tweakSel.Contains(t.Id);   // после перестройки списка ручной выбор сохраняется
+        bool canToggle = ok && (!applied || t.CanRevert);
+        bool keep = canToggle && _tweakSel.Contains(t.Id);   // после перестройки списка ручной выбор сохраняется
+        if (!canToggle) _tweakSel.Remove(t.Id);
         var cb = new CheckBox
         {
-            IsEnabled = ok && (!applied || t.CanRevert),
+            IsEnabled = canToggle,
             IsChecked = keep ? !applied : applied,
             ToolTip = applied && !t.CanRevert ? "Уже применено. Отменить кнопкой отката нельзя" : null
         };
@@ -681,6 +823,21 @@ public partial class MainWindow
     /// <summary>Набор отмечает свои выключенные настройки; уже отмеченное не снимается.</summary>
     private void SetPreset(IEnumerable<string> ids)
     {
+        if (_tweakChecks.Count == 0)
+        {
+            foreach (var id in ids)
+            {
+                if (_state.TryGetValue(id, out var st))
+                {
+                    if (st.ok && !st.applied) _tweakSel.Add(id);
+                }
+                else if (!TweakOn(id))
+                {
+                    _tweakSel.Add(id);
+                }
+            }
+            return;
+        }
         _tweakBatchGuard = true;
         try
         {
@@ -757,11 +914,35 @@ public partial class MainWindow
         int revertedCount,
         IReadOnlyList<string> failedApply,
         IReadOnlyList<string> failedRevert,
-        bool anyReboot)
+        bool anyReboot) =>
+        SummarizeApplyResult(
+            selectedCount,
+            appliedCount,
+            revertedCount,
+            failedApply,
+            failedRevert,
+            anyReboot,
+            skippedApplyCount: 0,
+            skippedRevertCount: 0,
+            wasStopped: false,
+            totalCount: selectedCount + revertedCount + failedRevert.Count);
+
+    internal static (string? DialogMessage, string StatusText, bool ShouldAskReboot) SummarizeApplyResult(
+        int selectedCount,
+        int appliedCount,
+        int revertedCount,
+        IReadOnlyList<string> failedApply,
+        IReadOnlyList<string> failedRevert,
+        bool anyReboot,
+        int skippedApplyCount,
+        int skippedRevertCount,
+        bool wasStopped,
+        int totalCount)
     {
         var allFailed = failedRevert.Concat(failedApply).ToList();
         int totalSuccess = appliedCount + revertedCount;
-        bool hasFailure = allFailed.Count > 0 || (selectedCount > 0 && appliedCount == 0);
+        int effectiveSelected = Math.Max(0, selectedCount - skippedApplyCount);
+        bool hasFailure = allFailed.Count > 0 || (!wasStopped && effectiveSelected > 0 && appliedCount == 0);
 
         string? dialogMessage = null;
         if (allFailed.Count > 0)
@@ -774,21 +955,53 @@ public partial class MainWindow
             };
             dialogMessage = header + string.Join("\n", allFailed);
         }
-        else if (selectedCount > 0 && appliedCount == 0)
+        else if (!wasStopped && effectiveSelected > 0 && appliedCount == 0)
         {
             dialogMessage = "Не удалось применить выбранные настройки.";
         }
 
-        string statusText = hasFailure
-            ? (totalSuccess > 0
+        string statusText;
+        if (wasStopped)
+        {
+            int total = Math.Max(totalCount, totalSuccess);
+            statusText = allFailed.Count > 0
+                ? $"Остановлено, выполнено {totalSuccess} из {total} (ошибок: {allFailed.Count})."
+                : $"Остановлено, выполнено {totalSuccess} из {total}";
+        }
+        else if (hasFailure)
+        {
+            statusText = totalSuccess > 0
                 ? $"Не удалось изменить часть настроек (выполнено: {totalSuccess}, ошибок: {allFailed.Count})."
-                : "Не удалось применить выбранные настройки.")
-            : (totalSuccess > 0
-                ? $"Готово. Выполнено: {totalSuccess}." + (anyReboot ? " Часть изменений заработает после перезагрузки." : "")
-                : "Изменений нет.");
+                : "Не удалось применить выбранные настройки.";
+        }
+        else if (totalSuccess > 0)
+        {
+            statusText = $"Готово. Выполнено: {totalSuccess}." + (anyReboot ? " Часть изменений заработает после перезагрузки." : "");
+        }
+        else if (skippedApplyCount + skippedRevertCount > 0)
+        {
+            statusText = "Изменений нет: выбранные настройки уже в нужном состоянии.";
+        }
+        else
+        {
+            statusText = "Изменений нет.";
+        }
 
         return (dialogMessage, statusText, anyReboot || totalSuccess > 3);
     }
+
+    internal static (string? DialogMessage, string StatusText, bool ShouldAskReboot) SummarizeBatchResult(TweakBatchResult result) =>
+        SummarizeApplyResult(
+            selectedCount: result.SelectedApplyCount,
+            appliedCount: result.Applied.Count,
+            revertedCount: result.Reverted.Count,
+            failedApply: result.FailedApply,
+            failedRevert: result.FailedRevert,
+            anyReboot: result.AnyReboot,
+            skippedApplyCount: result.SkippedApply.Count,
+            skippedRevertCount: result.SkippedRevert.Count,
+            wasStopped: result.WasStopped,
+            totalCount: result.TotalCount);
 
     /// <summary>Перепроверяет только изменённые настройки вместо повторного прохода по всему каталогу.</summary>
     private async Task RefreshTweaksSubsetAsync(IEnumerable<Tweak> changedTweaks)
@@ -804,7 +1017,7 @@ public partial class MainWindow
         bool chosen = false;
         await Task.Run(() =>
         {
-            try { chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { }
+            chosen = ReadTweaksChosenFromBackups();
             foreach (var t in changedList)
             {
                 bool ok = false, applied = false;
@@ -820,7 +1033,8 @@ public partial class MainWindow
     {
         if (_busy) return;
         var (sel, undo) = Pending();
-        if (sel.Count + undo.Count == 0) { SetStatus("Изменений нет"); return; }
+        int total = sel.Count + undo.Count;
+        if (total == 0) { SetStatus("Изменений нет"); return; }
         var irreversible = sel.Where(t => !t.CanRevert).ToList();
         if (irreversible.Count > 0 && !Ask("Эти действия нельзя отменить кнопкой отката:\n\n" + string.Join("\n", irreversible.Select(t => "• " + t.Name)) + "\n\nПродолжить?", "Merno", MessageBoxImage.Warning, "Применить без отката")) return;
         var risky = sel.Where(t => t.Risk == 2).ToList();
@@ -835,74 +1049,475 @@ public partial class MainWindow
         // точка восстановления — если среди изменений есть «Осторожно»/«Риск» или необратимое действие:
         // обычные настройки и так откатываются из копии Merno, а точка — это минута ожидания и место на диске
         bool rp = TweakRP.IsChecked == true && RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, sel), rep = TweakReport.IsChecked == true;
-        if (rp && !Ask($"Применить выбранные настройки ({sel.Count + undo.Count})?\n\n{RestorePointPolicy.ConfirmNotice}", "Настройки Windows", MessageBoxImage.Question, "Применить")) return;
+        if (rp && !Ask($"Применить выбранные настройки ({total})?\n\n{RestorePointPolicy.ConfirmNotice}", "Настройки Windows", MessageBoxImage.Question, "Применить")) return;
         if (rp)
         {
             var (proceed, _) = await EnsureRestorePointAdminAsync(askUser: false);
             if (!proceed) return;
         }
-        var applied = new List<Tweak>(); var reverted = new List<string>();
-        var failedApply = new List<string>(); var failedRevert = new List<string>();
+
         // полоска внизу: сначала то, что выключается, потом то, что включается
-        QueueStart("Настройки Windows", undo.Select(t => "Выключить: " + t.Name).Concat(sel.Select(t => t.Name)));
+        QueueStart(
+            "Настройки Windows",
+            undo.Select(t => "Выключить: " + t.Name).Concat(sel.Select(t => t.Name)),
+            canStop: total > 1);
+        var stopToken = QueueStopToken;
+        TweakBatchResult? batchResult = null;
+
         bool started = await Busy("Применяю изменения…", () =>
         {
-            int qi = 0;
-            foreach (var t in undo)
-            {
-                QueueSet(qi, QState.Now);
-                var (ok, msg) = Backup.RevertTweak(t, _ctx);
-                QueueSet(qi++, ok ? QState.Done : QState.Fail, msg);
-                if (ok) reverted.Add(t.Name); else failedRevert.Add($"{t.Name}: {msg}");
-            }
             if (sel.Count > 0)
-            {
                 Log.Head($"Включение: {sel.Count} {Plural(sel.Count, "настройка", "настройки", "настроек")}");
-                using var backupSession = Backup.Session();
-                foreach (var t in sel)
+
+            batchResult = TweakBatchRunner.Run(
+                applyTweaks: sel,
+                undoTweaks: undo,
+                isApplied: t => t.IsApplied(_ctx),
+                apply: t =>
                 {
-                    QueueSet(qi, QState.Now);
-                    try { t.Apply(_ctx); applied.Add(t); Log.Ok(t.Name); QueueSet(qi, QState.Done); }
+                    try
+                    {
+                        t.Apply(_ctx);
+                        Log.Ok(t.Name);
+                    }
                     catch (Exception ex)
                     {
-                        string reason = ForPerson(ex, "Не получилось включить");
                         Log.Warn($"{t.Name}: {ex.Message}");
-                        QueueSet(qi, QState.Fail, reason);
-                        failedApply.Add($"{t.Name}: {reason}");
+                        throw;
                     }
-                    qi++;
-                }
-                Backup.Save();
-                _ctx.RefreshAppx(force: NeedsAppxRefresh(sel, undo));
-                if (rep && _ctx.S != null) _lastReport = Report.Write(_ctx.S, applied, 0);
-            }
-            Log.Head(failedApply.Count + failedRevert.Count > 0 ? "Завершено с ошибками" : "Готово");
+                },
+                undo: t => Backup.RevertTweak(t, _ctx),
+                beginBackupSession: Backup.Session,
+                saveBackup: Backup.Save,
+                onItemState: (qi, state, note) =>
+                {
+                    switch (state)
+                    {
+                        case TweakBatchItemState.Now:
+                            QueueSet(qi, QState.Now);
+                            break;
+                        case TweakBatchItemState.Done:
+                            QueueSet(qi, QState.Done, note);
+                            break;
+                        case TweakBatchItemState.Skipped:
+                            string skippedName = qi < undo.Count ? undo[qi].Name : sel[qi - undo.Count].Name;
+                            Log.Skip($"{skippedName}: {note}");
+                            QueueSet(qi, QState.Done, note);
+                            break;
+                        case TweakBatchItemState.Fail:
+                            QueueSet(qi, QState.Fail, note);
+                            break;
+                        case TweakBatchItemState.Stopped:
+                            // Keep unstarted items in Wait (neutral, neither Done nor Fail) with a clear stop note.
+                            QueueSet(qi, QState.Wait, note ?? "Остановлено");
+                            break;
+                    }
+                },
+                formatApplyError: ex => ForPerson(ex, "Не получилось включить"),
+                stopToken: stopToken);
+
+            if (batchResult.Applied.Count > 0 || batchResult.Reverted.Count > 0)
+                _ctx.RefreshAppx(force: NeedsAppxRefresh(batchResult.Applied, batchResult.Reverted));
+            if (rep && _ctx.S != null && batchResult.Applied.Count > 0)
+                _lastReport = Report.Write(_ctx.S, batchResult.Applied, 0);
+
+            Log.Head(batchResult.WasStopped
+                ? $"Остановлено, выполнено {batchResult.DoneCount} из {batchResult.TotalCount}"
+                : batchResult.FailedApply.Count + batchResult.FailedRevert.Count > 0
+                    ? "Завершено с ошибками"
+                    : "Готово");
         });
+
         await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         QueueFinish();
-        if (!started) return;
-        foreach (var t in sel.Concat(undo)) _tweakSel.Remove(t.Id);
-        var failedRevertSet = failedRevert.Select(x => x.Split(':')[0]).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var revertedIds = undo.Where(t => !failedRevertSet.Contains(t.Name)).Select(t => t.Id).ToList();
-        if (applied.Count > 0 || revertedIds.Count > 0)
+        if (!started || batchResult == null) return;
+
+        // Clear selection only for processed tweaks so stopped/unstarted items remain selected if the user wants to resume.
+        foreach (var t in batchResult.TouchedTweaks) _tweakSel.Remove(t.Id);
+
+        if (batchResult.Applied.Count > 0 || batchResult.Reverted.Count > 0)
         {
             TweakDrift.RecordTweakChanges(
                 _settings,
-                applied.Select(t => t.Id),
-                revertedIds,
+                batchResult.Applied.Select(t => t.Id),
+                batchResult.Reverted.Select(t => t.Id),
                 TweakDrift.BuildSnapshot(_ctx.S));
             _settings.Save();
-            RemoveRestoredFromDrift(applied.Select(t => t.Id));
+            RemoveRestoredFromDrift(batchResult.Applied.Select(t => t.Id));
         }
+
         // список перестраивается на месте: прокрутка и фильтр остаются
         double offset = TweakScroll.VerticalOffset;
-        await RefreshTweaksSubsetAsync(sel.Concat(undo));
-        _ = Dispatcher.BeginInvoke(() => TweakScroll.ScrollToVerticalOffset(offset), System.Windows.Threading.DispatcherPriority.Loaded);
+        var touched = batchResult.TouchedTweaks.ToList();
+        if (touched.Count > 0)
+        {
+            await RefreshTweaksSubsetAsync(touched);
+            _ = Dispatcher.BeginInvoke(() => TweakScroll.ScrollToVerticalOffset(offset), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+        else
+        {
+            UpdateCount();
+        }
         UpdatePlan();
-        MarkStartupDirty();
-        var summary = SummarizeApplyResult(sel.Count, applied.Count, reverted.Count, failedApply, failedRevert, applied.Any(t => t.Reboot));
+        if (batchResult.DoneCount > 0) MarkStartupDirty();
+
+        var summary = SummarizeBatchResult(batchResult);
         if (summary.DialogMessage != null) Warn(summary.DialogMessage);
         SetStatus(summary.StatusText);
         if (summary.ShouldAskReboot) AskReboot();
+    }
+}
+
+/// <summary>
+/// Separates lightweight tweak-state hydration (needed by Home advice, plan preview, and preset export)
+/// from heavy WPF visual-tree materialization on PageTweaks.
+/// </summary>
+internal sealed class LazyTweaksCoordinator<TState> where TState : class
+{
+    private int _generation;
+    private int _appliedGen;
+    private int _uiRenderedGen;
+    private Task<(TState State, bool Chosen, int Gen)>? _inFlightScan;
+    private object? _inFlightTag;
+
+    public bool HasState { get; private set; }
+    public TState? State { get; private set; }
+    public bool Chosen { get; private set; }
+    public object? StateTag { get; private set; }
+    public bool UiBuilt { get; private set; }
+    public bool UiDirty { get; private set; }
+
+    public bool NeedsUiBuild(object? currentStateTag) =>
+        !UiBuilt || UiDirty || !ReferenceEquals(StateTag, currentStateTag);
+
+    public async Task WarmStateAsync(
+        Func<Task<(TState State, bool Chosen)>> scanState,
+        Action<TState, bool> onStateApplied,
+        Action? onInvalidateHiddenUi = null,
+        object? stateTag = null)
+    {
+        if (HasState && ReferenceEquals(StateTag, stateTag))
+            return;
+
+        var (state, chosen, gen) = await RunOrJoinScanAsync(scanState, stateTag).ConfigureAwait(true);
+        if (gen != _generation) return;
+
+        State = state;
+        Chosen = chosen;
+        StateTag = stateTag;
+        HasState = true;
+        if (_appliedGen != gen)
+        {
+            _appliedGen = gen;
+            onStateApplied(state, chosen);
+        }
+
+        if (UiBuilt && _uiRenderedGen != gen)
+        {
+            UiDirty = true;
+            onInvalidateHiddenUi?.Invoke();
+        }
+    }
+
+    public void ApplyState(
+        TState state,
+        bool chosen,
+        bool isPageVisible,
+        Action<TState, bool> onStateApplied,
+        Action<TState> renderUi,
+        Action? onInvalidateHiddenUi = null,
+        object? stateTag = null)
+    {
+        int gen = ++_generation;
+        _appliedGen = gen;
+        _inFlightScan = null;
+        _inFlightTag = null;
+
+        State = state;
+        Chosen = chosen;
+        StateTag = stateTag;
+        HasState = true;
+        onStateApplied(state, chosen);
+
+        if (isPageVisible)
+        {
+            renderUi(state);
+            _uiRenderedGen = gen;
+            UiBuilt = true;
+            UiDirty = false;
+        }
+        else if (UiBuilt)
+        {
+            UiDirty = true;
+            onInvalidateHiddenUi?.Invoke();
+        }
+    }
+
+    public async Task EnsureUiBuiltAsync(
+        Func<Task<(TState State, bool Chosen)>> scanState,
+        Action<TState, bool> onStateApplied,
+        Action<TState> renderUi,
+        Func<bool>? isStillVisible = null,
+        object? currentStateTag = null,
+        bool forceRescan = false)
+    {
+        if (!forceRescan && UiBuilt && !UiDirty && ReferenceEquals(StateTag, currentStateTag))
+            return;
+
+        if (!forceRescan && HasState && ReferenceEquals(StateTag, currentStateTag) && State != null)
+        {
+            if (isStillVisible != null && !isStillVisible()) return;
+            renderUi(State);
+            _uiRenderedGen = _appliedGen;
+            UiBuilt = true;
+            UiDirty = false;
+            return;
+        }
+
+        if (forceRescan)
+        {
+            ++_generation;
+            _inFlightScan = null;
+            _inFlightTag = null;
+        }
+
+        var (state, chosen, gen) = await RunOrJoinScanAsync(scanState, currentStateTag).ConfigureAwait(true);
+        if (gen != _generation) return;
+
+        State = state;
+        Chosen = chosen;
+        StateTag = currentStateTag;
+        HasState = true;
+        if (_appliedGen != gen)
+        {
+            _appliedGen = gen;
+            onStateApplied(state, chosen);
+        }
+
+        if (isStillVisible != null && !isStillVisible())
+        {
+            if (UiBuilt && _uiRenderedGen != gen) UiDirty = true;
+            return;
+        }
+
+        renderUi(state);
+        _uiRenderedGen = gen;
+        UiBuilt = true;
+        UiDirty = false;
+    }
+
+    public void MarkUiFailed()
+    {
+        UiBuilt = false;
+        UiDirty = true;
+    }
+
+    private Task<(TState State, bool Chosen, int Gen)> RunOrJoinScanAsync(
+        Func<Task<(TState State, bool Chosen)>> scanState,
+        object? stateTag)
+    {
+        if (_inFlightScan != null && !_inFlightScan.IsCompleted && ReferenceEquals(_inFlightTag, stateTag))
+            return _inFlightScan;
+
+        int gen = ++_generation;
+        _inFlightTag = stateTag;
+        var task = ExecuteScanAsync(scanState, gen);
+        _inFlightScan = task;
+        return task;
+    }
+
+    private async Task<(TState State, bool Chosen, int Gen)> ExecuteScanAsync(
+        Func<Task<(TState State, bool Chosen)>> scanState,
+        int gen)
+    {
+        try
+        {
+            var (state, chosen) = await scanState().ConfigureAwait(true);
+            return (state, chosen, gen);
+        }
+        finally
+        {
+            if (gen == _generation)
+            {
+                _inFlightScan = null;
+                _inFlightTag = null;
+            }
+        }
+    }
+}
+
+internal enum TweakBatchItemState
+{
+    Now,
+    Done,
+    Skipped,
+    Fail,
+    Stopped
+}
+
+internal sealed class TweakBatchResult
+{
+    public int TotalCount { get; init; }
+    public int SelectedApplyCount { get; init; }
+    public int SelectedRevertCount { get; init; }
+    public List<Tweak> Applied { get; } = new();
+    public List<Tweak> Reverted { get; } = new();
+    public List<Tweak> SkippedApply { get; } = new();
+    public List<Tweak> SkippedRevert { get; } = new();
+    public List<Tweak> StoppedTweaks { get; } = new();
+    public List<Tweak> FailedTweaks { get; } = new();
+    public List<string> FailedApply { get; } = new();
+    public List<string> FailedRevert { get; } = new();
+    public bool WasStopped { get; set; }
+    public bool BackupSaved { get; set; }
+
+    public int DoneCount => Applied.Count + Reverted.Count;
+    public bool AnyReboot => Applied.Any(t => t.Reboot) || Reverted.Any(t => t.Reboot);
+
+    public IEnumerable<Tweak> TouchedTweaks =>
+        Applied.Concat(Reverted).Concat(SkippedApply).Concat(SkippedRevert).Concat(FailedTweaks);
+}
+
+/// <summary>
+/// Pure batch execution loop for applying and reverting tweaks with safe between-tweak cancellation,
+/// guaranteed backup persistence on early stop, and skipping of already-applied/already-reverted items.
+/// </summary>
+internal static class TweakBatchRunner
+{
+    public static TweakBatchResult Run(
+        IReadOnlyList<Tweak> applyTweaks,
+        IReadOnlyList<Tweak> undoTweaks,
+        Func<Tweak, bool> isApplied,
+        Action<Tweak> apply,
+        Func<Tweak, (bool Ok, string Message)> undo,
+        Func<IDisposable?>? beginBackupSession = null,
+        Action? saveBackup = null,
+        Action<int, TweakBatchItemState, string?>? onItemState = null,
+        Func<Exception, string>? formatApplyError = null,
+        CancellationToken stopToken = default)
+    {
+        var result = new TweakBatchResult
+        {
+            TotalCount = undoTweaks.Count + applyTweaks.Count,
+            SelectedApplyCount = applyTweaks.Count,
+            SelectedRevertCount = undoTweaks.Count
+        };
+
+        int qi = 0;
+
+        for (int i = 0; i < undoTweaks.Count; i++)
+        {
+            if (stopToken.IsCancellationRequested)
+            {
+                result.WasStopped = true;
+                for (int j = i; j < undoTweaks.Count; j++)
+                {
+                    result.StoppedTweaks.Add(undoTweaks[j]);
+                    onItemState?.Invoke(qi++, TweakBatchItemState.Stopped, "Остановлено");
+                }
+                for (int j = 0; j < applyTweaks.Count; j++)
+                {
+                    result.StoppedTweaks.Add(applyTweaks[j]);
+                    onItemState?.Invoke(qi++, TweakBatchItemState.Stopped, "Остановлено");
+                }
+                return result;
+            }
+
+            var t = undoTweaks[i];
+            onItemState?.Invoke(qi, TweakBatchItemState.Now, null);
+
+            bool currentlyApplied = true;
+            try { currentlyApplied = isApplied(t); }
+            catch { currentlyApplied = true; }
+
+            if (!currentlyApplied)
+            {
+                result.SkippedRevert.Add(t);
+                onItemState?.Invoke(qi++, TweakBatchItemState.Skipped, "уже выключено");
+                continue;
+            }
+
+            try
+            {
+                var (ok, msg) = undo(t);
+                if (ok)
+                {
+                    result.Reverted.Add(t);
+                    onItemState?.Invoke(qi++, TweakBatchItemState.Done, msg);
+                }
+                else
+                {
+                    result.FailedTweaks.Add(t);
+                    result.FailedRevert.Add($"{t.Name}: {msg}");
+                    onItemState?.Invoke(qi++, TweakBatchItemState.Fail, msg);
+                }
+            }
+            catch (Exception ex)
+            {
+                string reason = formatApplyError != null ? formatApplyError(ex) : ex.Message;
+                result.FailedTweaks.Add(t);
+                result.FailedRevert.Add($"{t.Name}: {reason}");
+                onItemState?.Invoke(qi++, TweakBatchItemState.Fail, reason);
+            }
+        }
+
+        if (applyTweaks.Count > 0)
+        {
+            using var backupSession = beginBackupSession?.Invoke();
+            try
+            {
+                for (int i = 0; i < applyTweaks.Count; i++)
+                {
+                    if (stopToken.IsCancellationRequested)
+                    {
+                        result.WasStopped = true;
+                        for (int j = i; j < applyTweaks.Count; j++)
+                        {
+                            result.StoppedTweaks.Add(applyTweaks[j]);
+                            onItemState?.Invoke(qi++, TweakBatchItemState.Stopped, "Остановлено");
+                        }
+                        break;
+                    }
+
+                    var t = applyTweaks[i];
+                    onItemState?.Invoke(qi, TweakBatchItemState.Now, null);
+
+                    bool alreadyApplied = false;
+                    try { alreadyApplied = isApplied(t); }
+                    catch { alreadyApplied = false; }
+
+                    if (alreadyApplied)
+                    {
+                        result.SkippedApply.Add(t);
+                        onItemState?.Invoke(qi++, TweakBatchItemState.Skipped, "уже применено");
+                        continue;
+                    }
+
+                    try
+                    {
+                        apply(t);
+                        result.Applied.Add(t);
+                        onItemState?.Invoke(qi++, TweakBatchItemState.Done, null);
+                    }
+                    catch (Exception ex)
+                    {
+                        string reason = formatApplyError != null ? formatApplyError(ex) : ex.Message;
+                        result.FailedTweaks.Add(t);
+                        result.FailedApply.Add($"{t.Name}: {reason}");
+                        onItemState?.Invoke(qi++, TweakBatchItemState.Fail, reason);
+                    }
+                }
+            }
+            finally
+            {
+                if (saveBackup != null)
+                {
+                    saveBackup();
+                    result.BackupSaved = true;
+                }
+            }
+        }
+
+        return result;
     }
 }

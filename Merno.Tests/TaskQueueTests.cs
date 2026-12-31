@@ -9,7 +9,7 @@ namespace Merno.Tests;
 public class TaskQueueTests
 {
     [Fact]
-    public void EnqueueDequeue_PreservesFifoOrder()
+    public async Task EnqueueDequeue_PreservesFifoOrder()
     {
         var q = new TaskQueue();
         var order = new List<string>();
@@ -25,11 +25,11 @@ public class TaskQueueTests
 
         Assert.True(q.TryDequeue(out var t1, out _, out var w1, out _));
         Assert.Equal("First", t1);
-        w1!().GetAwaiter().GetResult();
+        await w1!();
 
         Assert.True(q.TryDequeue(out var t2, out _, out var w2, out _));
         Assert.Equal("Second", t2);
-        w2!().GetAwaiter().GetResult();
+        await w2!();
 
         Assert.False(q.TryDequeue(out _, out _, out _, out _));
         Assert.Equal(new[] { "First", "Second" }, order);

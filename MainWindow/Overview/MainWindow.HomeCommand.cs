@@ -175,42 +175,48 @@ public partial class MainWindow
     private async Task RefreshHomeUpdatesAsync(bool force)
     {
         if (HomeUpdatesList == null) return;
-        if (_homeUpdChecking || _updRunning) return;
+        if (_updRunning) return;
+        if (_homeUpdChecking && !force) return;
         if (force) _homeHiddenUpdates.Clear();
-        if (!force && _updLast != null)
-        {
-            RenderHomeUpdates();
-            return;
-        }
-        if (_appUpdChecking)
+        if (!force && _updLast != null && !_updateCoordinator.IsListCheckInFlight)
         {
             RenderHomeUpdates();
             return;
         }
 
+        EnsureUpdatesCoordinatorHooked();
         _homeUpdChecking = true;
-        _appUpdChecking = true;
         RenderHomeUpdates();
         try
         {
-            bool wg = false;
-            List<Apps.WingetUpdate>? all = null;
-            await Task.Run(() =>
+            Task<List<InstalledApp>>? iconsTask = Uninstall.TryGetCachedList() == null
+                ? Task.Run(() => Uninstall.List())
+                : null;
+
+            var listResult = await _updateCoordinator.GetUpdatesAsync(forceRefresh: force);
+            if (iconsTask != null)
             {
-                wg = Apps.WingetAvailable();
-                if (wg) all = Apps.Updates();
-                // Значки обновлений на «Главной» тоже ищутся в списке установленного (и среди Appx).
-                if (Uninstall.TryGetCachedList() == null) Uninstall.List();
-            });
-            _homeWingetAvailable = wg;
+                try { await iconsTask; } catch { }
+            }
+
+            _homeWingetAvailable = listResult.WingetAvailable;
             _homeUpdCheckedOnce = true;
-            if (wg)
+            if (listResult.WingetAvailable)
             {
                 _wingetOk = true;
-                _updLast = all;
+                _updLast = listResult.Updates;
+                _updUiDirty = true;
                 var (updatable, _) = GetHomeUpdatableApps();
                 _appUpdatesCount = updatable.Count;
                 OnAppUpdatesCountChanged(_appUpdatesCount);
+            }
+            else
+            {
+                _wingetOk = false;
+                _updLast = null;
+                _updUiDirty = true;
+                _appUpdatesCount = 0;
+                OnAppUpdatesCountChanged(0);
             }
         }
         catch (Exception ex)
@@ -221,8 +227,9 @@ public partial class MainWindow
         finally
         {
             _homeUpdChecking = false;
-            _appUpdChecking = false;
             RenderHomeUpdates();
+            if (PageAppUpdates.IsVisible && !_updRunning && force)
+                _ = BuildUpdatesCardAsync(forceRefresh: false);
         }
     }
 
@@ -238,7 +245,7 @@ public partial class MainWindow
     {
         if (HomeUpdatesList == null || HomeUpdatesFooter == null || BtnHomeCheckUpdates == null) return;
 
-        bool busyCheck = _homeUpdChecking || _appUpdChecking;
+        bool busyCheck = _homeUpdChecking || _updateCoordinator.IsListCheckInFlight;
         BtnHomeCheckUpdates.IsEnabled = !busyCheck && !_updRunning;
         HomeUpdatesList.Children.Clear();
         HomeUpdatesCount.Visibility = Visibility.Collapsed;
@@ -402,7 +409,12 @@ public partial class MainWindow
             leftSp.Children.Add(noteTb);
             Grid.SetColumn(leftSp, 2);
             rowGrid.Children.Add(leftSp);
-            _ = LoadReleaseHighlightIntoAsync(u, noteTb);
+            if (_updateCoordinator.TryGetCachedDescription(u.Id, u.To, out var cachedNote) && !string.IsNullOrWhiteSpace(cachedNote))
+            {
+                noteTb.Text = cachedNote;
+                noteTb.ToolTip = cachedNote;
+                noteTb.Visibility = Visibility.Visible;
+            }
 
             var right = new StackPanel
             {
@@ -464,6 +476,10 @@ public partial class MainWindow
                 Apps.SkipUpdateVersion(skipped, updItem.Id, updItem.To);
                 _updSel.Remove(updItem.Id);
                 _settings.Save();
+                _updUiDirty = true;
+                var (leftUpdatable, _) = GetHomeUpdatableApps();
+                _appUpdatesCount = leftUpdatable.Count;
+                OnAppUpdatesCountChanged(_appUpdatesCount);
                 RenderHomeUpdates();
                 SetStatus($"«{updItem.Name}» ({updItem.To}) пропущено до следующей версии");
             };

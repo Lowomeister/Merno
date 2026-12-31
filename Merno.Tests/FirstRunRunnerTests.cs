@@ -273,7 +273,8 @@ public class FirstRunRunnerTests
         Assert.Equal(FirstRunStageState.Fail, finalStages["apps"]);
 
         Assert.Equal(1, result.OptOk);
-        Assert.Equal(1, result.LookOk);
+        Assert.Equal(0, result.LookOk);
+        Assert.Equal(1, result.LookSkipped);
         Assert.Equal(1, result.RuntimesOk);
         Assert.Equal(0, result.RuntimesFailed);
         Assert.Equal(1, result.AppsOk);
@@ -282,7 +283,7 @@ public class FirstRunRunnerTests
         Assert.True(result.NeedsReboot);
 
         Assert.Contains("Оптимизация: применено настроек 1 из 2", result.DoneLines);
-        Assert.Contains("Внешний вид и очистка: выполнено 1 из 1", result.DoneLines);
+        Assert.Contains("Внешний вид и очистка: без новых изменений (уже применено: 1)", result.DoneLines);
         Assert.Contains("Базовые компоненты: установлено 1 из 1", result.DoneLines);
         Assert.Contains("Программы: установлено 1 из 2", result.DoneLines);
 
