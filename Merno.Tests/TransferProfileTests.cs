@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright © 2026 Merno contributors
+
+using System.IO;
+using System.Text.Json;
+using Merno.Core;
+
+namespace Merno.Tests;
+
+public class TransferProfileTests
+{
+    private static FirstRunPlan Resolve(FirstRunPreset preset, bool oneDrivePresent = true)
+    {
+        var removal = new Tweak { Id = "onedrive", Name = "Удалить OneDrive", CanRevert = false };
+        return preset.Resolve(
+            [new Tweak { Id = "safe", Name = "Безопасная настройка" }, new Tweak { Id = "risk", Risk = 2 }],
+            [new Tweak { Id = "file_ext" }], [removal],
+            [new AppItem { name = "Runtime" }],
+            [new AppItem { name = "Installed" }, new AppItem { name = "New" }],
+            oneDrivePresent ? new HashSet<string>() : new HashSet<string> { "onedrive" },
+            new HashSet<string> { "Installed" }, hasGpuSound: false);
+    }
+
+    [Fact]
+    public void Export_ExcludesDetectedRemovalsAndCatalogUninstallSelections()
+    {
+        var preset = FirstRunPreset.ForExport(
+            [new Tweak { Id = "onedrive", CanRevert = false }, new Tweak { Id = "safe" }],
+            ["safe", "onedrive"], [], ["Runtime"], ["runtime"], ["Installed", "New"], ["installed"], null);
+        Assert.Equal("safe", Assert.Single(preset.SelectedTweaks));
+        Assert.Empty(preset.SelectedDebloat);
+        Assert.Empty(preset.SelectedRuntimes);
+        Assert.False(preset.InstallRuntimes);
+        Assert.Equal("New", Assert.Single(preset.SelectedApps));
+        Assert.Empty(Resolve(FirstRunPreset.Parse(JsonSerializer.Serialize(preset))).DebloatTweaks);
+    }
+
+    [Theory]
+    [InlineData("""{"SelectedTweaks":["onedrive"]}""")]
+    [InlineData("""{"SelectedModeTweaks":["onedrive"],"SelectedDebloat":null}""")]
+    [InlineData("""{"SelectedLook":["onedrive"],"SelectedDebloat":[]}""")]
+    [InlineData("""{"app":"Merno","version":"2.4.0","tweaks":["onedrive"]}""")]
+    [InlineData("""{"Version":1,"SelectedApps":["OneDrive","Installed"]}""")]
+    public void AppliedOrMissingOnSource_DoesNotRequestRemovalOnTarget(string json)
+    {
+        var preset = FirstRunPreset.Parse(json);
+        Assert.Empty(Resolve(preset, oneDrivePresent: true).AllTweaks);
+        Assert.Empty(Resolve(preset, oneDrivePresent: false).AllTweaks);
+    }
+
+    [Fact]
+    public void ExplicitRemoval_RoundTripsAndOnlyTargetsInstalledOneDrive()
+    {
+        var preset = new FirstRunPreset { SelectedDebloat = ["onedrive", "onedrive", "unknown"] };
+        var restored = FirstRunPreset.Parse(JsonSerializer.Serialize(preset));
+        var plan = Resolve(restored);
+        Assert.Equal("onedrive", Assert.Single(plan.DebloatTweaks).Id);
+        Assert.Equal("Удалить OneDrive", Assert.Single(plan.BuildOverview().SelectMany(s => s.Groups)
+            .Where(g => g.Kind == FirstRunActionKind.Remove).SelectMany(g => g.Items)));
+        Assert.Empty(Resolve(restored, oneDrivePresent: false).DebloatTweaks);
+    }
+
+    [Fact]
+    public void LegacyTweakFile_PreservesCompatibleSelections()
+    {
+        string json = UI.TweaksPlanner.SerializePreset(["safe", "file_ext", "risk", "onedrive"], "2.5.2");
+        var plan = Resolve(FirstRunPreset.Parse(json));
+        Assert.Equal(new[] { "safe", "file_ext" }, plan.AllTweaks.Select(t => t.Id));
+    }
+
+    [Fact]
+    public void SparseProfile_OnlySelectsMissingKnownAppsAndValidSettings()
+    {
+        var preset = FirstRunPreset.Parse("""
+            {"SelectedTweaks":null, "SelectedLook":[null," ", "unknown"],
+             "SelectedApps":["Installed","New","new","Unknown"], "SelectedRuntimes":["Runtime"],
+             "MuteGpuSound":true, "AppSettings":{"UiScale":500,"CloseAction":-1,"Advanced":false}}
+            """);
+        var plan = Resolve(preset);
+        Assert.Equal("New", Assert.Single(plan.Apps).name);
+        Assert.Empty(plan.AllTweaks);
+        Assert.Empty(plan.Runtimes);
+        Assert.False(plan.MuteGpuSound);
+        Assert.Null(preset.AppSettings.UiScale);
+        Assert.Null(preset.AppSettings.CloseAction);
+        Assert.Null(preset.AppSettings.AutoUpdateCheck);
+        Assert.Equal("Выключить расширенный режим", Assert.Single(
+            preset.AppSettings.Changes(new AppSettings { Advanced = true, UiScale = 125, CloseAction = 2 })));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("""{"Version":3}""")]
+    [InlineData("""{"version":42,"tweaks":["safe"]}""")]
+    [InlineData("""{"app":"Other"}""")]
+    [InlineData("""{"SelectedDebloat":[],"selectedDebloat":["onedrive"]}""")]
+    public void RejectsUnknownOrAmbiguousProfiles(string json) =>
+        Assert.Throws<InvalidDataException>(() => FirstRunPreset.Parse(json));
+
+    [Fact]
+    public void MalformedParameterCannotPartiallyApply() =>
+        Assert.Throws<JsonException>(() => FirstRunPreset.Parse("""{"InstallDrivers":true,"SelectedApps":"App"}"""));
+
+    [Fact]
+    public void TransferHandlesMissingAndNullCollectionsWithoutQueryingMachine()
+    {
+        var data = Transfer.Parse("""{"app":"Merno","appliedTweaks":null,"hiddenContextMenu":[null,""]}""");
+        var plan = Transfer.Plan(data, new Ctx(), [], [], _ => throw new InvalidOperationException(),
+            () => throw new InvalidOperationException());
+        Assert.Empty(plan.Actions);
+        Assert.Throws<InvalidDataException>(() => Transfer.Parse("""{"version":2}"""));
+        Assert.Throws<InvalidDataException>(() => Transfer.Parse("""{"app":"Other"}"""));
+    }
+
+    [Fact]
+    public void TransferPreview_ContainsOnlyActionsToPerformOnTarget()
+    {
+        var data = Transfer.Parse("""
+            {"appliedTweaks":["a","b","c","d","e","f"], "installedCatalogApps":["Old","New","Unknown"],
+             "hiddenContextMenu":["Item|Files","Hidden|Folder"]}
+            """);
+        var plan = Transfer.Plan(data, new Ctx(),
+            [new Tweak { Id = "a", Name = "A" }, new Tweak { Id = "b", CanRevert = false },
+             new Tweak { Id = "c", Risk = 2 }, new Tweak { Id = "d", Test = _ => true },
+             new Tweak { Id = "e", Cond = _ => false }, new Tweak { Id = "f", Confirm = "Second confirmation" }],
+            [new AppItem { name = "Old", winget = "Test.Old" }, new AppItem { name = "New", winget = "Test.New" }],
+            _ => new HashSet<string> { "Old" },
+            () => [new MenuItemInfo { Name = "Item", Where = "Files" },
+                   new MenuItemInfo { Name = "Hidden", Where = "Folder", Hidden = true }]);
+        Assert.Equal(new[] { "Применить — A", "Установить — New", "Скрыть — Item (Files)" }, plan.Actions);
+    }
+}

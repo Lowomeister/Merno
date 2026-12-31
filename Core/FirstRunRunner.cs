@@ -9,7 +9,7 @@ namespace Merno.Core;
 
 public enum FirstRunStageState { Wait, Now, Done, Fail }
 
-public enum FirstRunQueueState { Now, Done, Fail }
+public enum FirstRunQueueState { Now, Done, Fail, Cancelled }
 
 public sealed class FirstRunQueueLayout
 {
@@ -140,6 +140,7 @@ public sealed class FirstRunResult
     public int DriversInstalled { get; }
     public bool GpuSoundMuted { get; }
     public int WindowsUpdatesInstalled { get; }
+    public bool Stopped { get; init; }
     public bool NoWinget { get; }
 
     public FirstRunResult(
@@ -194,25 +195,26 @@ public static class FirstRunRunner
         if (plan.WillCreateRestorePoint) items.Add("Точка восстановления");
 
         int opt = plan.ModeTweaks.Count > 0 ? items.Count : -1;
-        if (plan.ModeTweaks.Count > 0) items.Add($"Оптимизация ({plan.ModeTweaks.Count})");
+        items.AddRange(plan.ModeTweaks.Select(t => t.Name));
 
         int look = plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0 ? items.Count : -1;
-        if (plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0) items.Add("Внешний вид и очистка");
+        items.AddRange(plan.LookTweaks.Select(t => t.Name));
+        items.AddRange(plan.DebloatTweaks.Select(t => "Удаление: " + t.Name));
 
         int rtStart = items.Count;
-        items.AddRange(plan.Runtimes.Select(r => r.name));
+        items.AddRange(plan.Runtimes.Select(r => "Установка компонента: " + r.name));
 
         int appsStart = items.Count;
-        items.AddRange(plan.Apps.Select(a => a.name));
+        items.AddRange(plan.Apps.Select(a => "Установка: " + a.name));
 
         int drv = plan.InstallDrivers ? items.Count : -1;
-        if (plan.InstallDrivers) items.Add("Драйверы из Windows Update");
+        if (plan.InstallDrivers) items.Add("Поиск и установка доступных драйверов из Windows Update");
 
         int snd = plan.MuteGpuSound ? items.Count : -1;
-        if (plan.MuteGpuSound) items.Add("Звук видеокарты");
+        if (plan.MuteGpuSound) items.Add("Отключение звука HDMI/DisplayPort");
 
         int wu = plan.InstallWindowsUpdates ? items.Count : -1;
-        if (plan.InstallWindowsUpdates) items.Add("Обновления Windows");
+        if (plan.InstallWindowsUpdates) items.Add("Поиск и установка обновлений Windows");
 
         return new FirstRunQueueLayout(items, rp, opt, look, rtStart, appsStart, drv, snd, wu);
     }
@@ -254,7 +256,8 @@ public static class FirstRunRunner
         FirstRunPlan plan,
         FirstRunOps ops,
         FirstRunCallbacks? callbacks = null,
-        FirstRunQueueLayout? queueLayout = null)
+        FirstRunQueueLayout? queueLayout = null,
+        CancellationToken stop = default)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(ops);
@@ -264,8 +267,14 @@ public static class FirstRunRunner
         void SetStage(string id, FirstRunStageState state, string detail = "") =>
             callbacks?.OnStage?.Invoke(id, state, detail);
 
-        void SetQueue(int index, FirstRunQueueState state, string note = "") =>
+        int completed = 0;
+        void SetQueue(int index, FirstRunQueueState state, string note = "")
+        {
+            if (state == FirstRunQueueState.Now) stop.ThrowIfCancellationRequested();
+            else if (state is FirstRunQueueState.Done or FirstRunQueueState.Fail) completed = index + 1;
             callbacks?.OnQueue?.Invoke(index, state, note);
+            if (state == FirstRunQueueState.Now) stop.ThrowIfCancellationRequested();
+        }
 
         bool rpOk = false;
         int optOk = 0, lookOk = 0, drvOk = 0, wuOk = 0;
@@ -280,249 +289,258 @@ public static class FirstRunRunner
 
         ops.LogHead("Мастер настройки");
 
-        // 1. Точка восстановления
-        if (plan.WillCreateRestorePoint)
+        void ApplyGroup(string stage, int first, IReadOnlyList<Tweak> tweaks, ref int succeeded)
         {
-            SetStage("rp", FirstRunStageState.Now, "Создаю точку восстановления системы…");
-            SetQueue(q.Rp, FirstRunQueueState.Now);
-            rpOk = ops.CreateRestorePoint();
-            SetQueue(q.Rp, rpOk ? FirstRunQueueState.Done : FirstRunQueueState.Fail);
-            if (!rpOk)
+            if (tweaks.Count == 0) return;
+            for (int i = 0; i < tweaks.Count; i++)
             {
-                SetStage("rp", FirstRunStageState.Fail, "Точка восстановления не создана");
-                throw new IOException("Точка восстановления не создана. Настройка остановлена; проверь защиту системы или сними эту галочку.");
+                var t = tweaks[i];
+                SetStage(stage, FirstRunStageState.Now, $"{t.Name} ({i + 1} из {tweaks.Count})…");
+                SetQueue(first + i, FirstRunQueueState.Now);
+                try
+                {
+                    bool applied = ops.IsTweakApplied(t);
+                    stop.ThrowIfCancellationRequested();
+                    if (!applied) ops.ApplyTweak(t);
+                    succeeded++;
+                    SetQueue(first + i, FirstRunQueueState.Done, applied ? "Уже применено" : "");
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    string reason = ops.FormatError(ex, "не получилось");
+                    tFail.Add($"{t.Name}: {reason}");
+                    ops.LogWarn($"{t.Id}: {ex.GetType().Name}");
+                    SetQueue(first + i, FirstRunQueueState.Fail, reason);
+                }
             }
-            SetStage("rp", FirstRunStageState.Done, "Точка восстановления создана");
+            SetStage(stage, succeeded == tweaks.Count ? FirstRunStageState.Done : FirstRunStageState.Fail,
+                $"Выполнено: {succeeded} из {tweaks.Count}");
         }
 
-        // 2. Оптимизация + 3. Вид и лишнее (одна backup-сессия)
-        if (plan.ModeTweaks.Count > 0 || plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0)
+        bool stopped = false;
+        try
         {
-            using (ops.BeginBackupSession())
+            stop.ThrowIfCancellationRequested();
+            // 1. Точка восстановления
+            if (plan.WillCreateRestorePoint)
             {
-                if (plan.ModeTweaks.Count > 0)
+                SetStage("rp", FirstRunStageState.Now, "Создаю точку восстановления системы…");
+                SetQueue(q.Rp, FirstRunQueueState.Now);
+                rpOk = ops.CreateRestorePoint();
+                SetQueue(q.Rp, rpOk ? FirstRunQueueState.Done : FirstRunQueueState.Fail);
+                if (!rpOk)
                 {
-                    SetQueue(q.Opt, FirstRunQueueState.Now);
-                    int i = 0;
-                    foreach (var t in plan.ModeTweaks)
-                    {
-                        i++;
-                        SetStage("opt", FirstRunStageState.Now, $"{t.Name} ({i} из {plan.ModeTweaks.Count})…");
-                        try
-                        {
-                            if (!ops.IsTweakApplied(t)) ops.ApplyTweak(t);
-                            optOk++;
-                        }
-                        catch (Exception ex)
-                        {
-                            tFail.Add($"{t.Name}: {ops.FormatError(ex, "не получилось")}");
-                            ops.LogWarn($"{t.Name}: {ex.Message}");
-                        }
-                    }
-                    bool okAll = optOk == plan.ModeTweaks.Count;
-                    SetStage("opt", okAll ? FirstRunStageState.Done : FirstRunStageState.Fail, $"Применено настроек: {optOk} из {plan.ModeTweaks.Count}");
-                    SetQueue(q.Opt, okAll ? FirstRunQueueState.Done : FirstRunQueueState.Fail);
+                    SetStage("rp", FirstRunStageState.Fail, "Точка восстановления не создана");
+                    throw new IOException("Точка восстановления не создана. Настройка остановлена; проверь защиту системы или сними эту галочку.");
                 }
+                SetStage("rp", FirstRunStageState.Done, "Точка восстановления создана");
+            }
 
-                if (plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0)
+            if (plan.AllTweaks.Count > 0)
+            {
+                stop.ThrowIfCancellationRequested();
+                using var backup = ops.BeginBackupSession();
+                try
                 {
-                    SetQueue(q.Look, FirstRunQueueState.Now);
-                    var subList = plan.LookTweaks.Concat(plan.DebloatTweaks).ToList();
-                    int i = 0;
-                    foreach (var t in subList)
-                    {
-                        i++;
-                        SetStage("look", FirstRunStageState.Now, $"{t.Name} ({i} из {subList.Count})…");
-                        try
-                        {
-                            if (!ops.IsTweakApplied(t)) ops.ApplyTweak(t);
-                            lookOk++;
-                        }
-                        catch (Exception ex)
-                        {
-                            tFail.Add($"{t.Name}: {ops.FormatError(ex, "не получилось")}");
-                            ops.LogWarn($"{t.Name}: {ex.Message}");
-                        }
-                    }
-                    bool okAll = lookOk == subList.Count;
-                    SetStage("look", okAll ? FirstRunStageState.Done : FirstRunStageState.Fail, $"Выполнено: {lookOk} из {subList.Count}");
-                    SetQueue(q.Look, okAll ? FirstRunQueueState.Done : FirstRunQueueState.Fail);
+                    ApplyGroup("opt", q.Opt, plan.ModeTweaks, ref optOk);
+                    ApplyGroup("look", q.Look, plan.LookTweaks.Concat(plan.DebloatTweaks).ToArray(), ref lookOk);
                 }
-
-                ops.SaveBackup();
+                finally { ops.SaveBackup(); }
+                stop.ThrowIfCancellationRequested();
                 ops.RefreshAppx(NeedsAppxRefresh(plan.AllTweaks));
             }
-        }
 
-        // Подготовка winget один раз для компонентов и программ
-        if (plan.Runtimes.Count + plan.Apps.Count > 0)
-        {
-            noWinget = !ops.WingetAvailable();
-            if (noWinget)
+            // Подготовка winget один раз для компонентов и программ
+            if (plan.Runtimes.Count + plan.Apps.Count > 0)
             {
-                string stId = plan.Runtimes.Count > 0 ? "rt" : "apps";
-                SetStage(stId, FirstRunStageState.Now, "Готовлю установщик программ…");
-                var (wOk, wErr) = ops.InstallWinget();
-                if (wOk)
-                {
-                    ops.ResetWinget();
-                    noWinget = !ops.WingetAvailable();
-                }
-                else
-                {
-                    ops.LogWarn("Установщик программ: " + wErr);
-                }
-            }
-        }
-
-        // 4. Базовые компоненты
-        if (plan.Runtimes.Count > 0)
-        {
-            for (int ri = 0; ri < plan.Runtimes.Count; ri++)
-            {
-                var r = plan.Runtimes[ri];
-                SetStage("rt", FirstRunStageState.Now, $"Устанавливаю {r.name} ({ri + 1} из {plan.Runtimes.Count})…");
-                SetQueue(q.RtStart + ri, FirstRunQueueState.Now);
+                stop.ThrowIfCancellationRequested();
+                noWinget = !ops.WingetAvailable();
                 if (noWinget)
                 {
-                    rtFail.Add(r.name);
-                    SetQueue(q.RtStart + ri, FirstRunQueueState.Fail, "Нет установщика программ");
-                }
-                else
-                {
-                    try
+                    string stId = plan.Runtimes.Count > 0 ? "rt" : "apps";
+                    SetStage(stId, FirstRunStageState.Now, "Готовлю установщик программ…");
+                    stop.ThrowIfCancellationRequested();
+                    var (wOk, wErr) = ops.InstallWinget();
+                    if (wOk)
                     {
-                        var (ok, msg) = ops.InstallApp(r);
-                        (ok ? rtOk : rtFail).Add(r.name);
-                        SetQueue(q.RtStart + ri, ok ? FirstRunQueueState.Done : FirstRunQueueState.Fail, ok ? "" : (msg ?? ""));
+                        ops.ResetWinget();
+                        stop.ThrowIfCancellationRequested();
+                        noWinget = !ops.WingetAvailable();
                     }
-                    catch (Exception ex)
+                    else
+                    {
+                        ops.LogWarn("Установщик программ: " + wErr);
+                    }
+                }
+            }
+
+            // 4. Базовые компоненты
+            if (plan.Runtimes.Count > 0)
+            {
+                for (int ri = 0; ri < plan.Runtimes.Count; ri++)
+                {
+                    var r = plan.Runtimes[ri];
+                    SetStage("rt", FirstRunStageState.Now, $"Устанавливаю {r.name} ({ri + 1} из {plan.Runtimes.Count})…");
+                    SetQueue(q.RtStart + ri, FirstRunQueueState.Now);
+                    if (noWinget)
                     {
                         rtFail.Add(r.name);
-                        ops.LogWarn($"{r.name}: {ex.Message}");
-                        SetQueue(q.RtStart + ri, FirstRunQueueState.Fail, ops.FormatError(ex, "Не получилось"));
+                        SetQueue(q.RtStart + ri, FirstRunQueueState.Fail, "Нет установщика программ");
                     }
-                }
-            }
-            SetStage("rt", rtFail.Count == 0 ? FirstRunStageState.Done : FirstRunStageState.Fail, $"Установлено компонентов: {rtOk.Count} из {plan.Runtimes.Count}");
-        }
-
-        // 5. Программы
-        if (plan.Apps.Count > 0)
-        {
-            for (int ai = 0; ai < plan.Apps.Count; ai++)
-            {
-                var a = plan.Apps[ai];
-                SetStage("apps", FirstRunStageState.Now, $"Устанавливаю {a.name} ({ai + 1} из {plan.Apps.Count})…");
-                SetQueue(q.AppsStart + ai, FirstRunQueueState.Now);
-                if (noWinget)
-                {
-                    appFail.Add(a.name);
-                    SetQueue(q.AppsStart + ai, FirstRunQueueState.Fail, "Нет установщика программ");
-                }
-                else
-                {
-                    try
+                    else
                     {
-                        var (ok, msg) = ops.InstallApp(a);
-                        (ok ? appOk : appFail).Add(a.name);
-                        SetQueue(q.AppsStart + ai, ok ? FirstRunQueueState.Done : FirstRunQueueState.Fail, ok ? "" : (msg ?? ""));
+                        try
+                        {
+                            var (ok, msg) = ops.InstallApp(r);
+                            (ok ? rtOk : rtFail).Add(r.name);
+                            SetQueue(q.RtStart + ri, ok ? FirstRunQueueState.Done : FirstRunQueueState.Fail, ok ? "" : (msg ?? ""));
+                        }
+                        catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
+                        catch (Exception ex)
+                        {
+                            rtFail.Add(r.name);
+                            ops.LogWarn($"{r.name}: {ex.Message}");
+                            SetQueue(q.RtStart + ri, FirstRunQueueState.Fail, ops.FormatError(ex, "Не получилось"));
+                        }
                     }
-                    catch (Exception ex)
+                }
+                SetStage("rt", rtFail.Count == 0 ? FirstRunStageState.Done : FirstRunStageState.Fail, $"Установлено компонентов: {rtOk.Count} из {plan.Runtimes.Count}");
+            }
+
+            // 5. Программы
+            if (plan.Apps.Count > 0)
+            {
+                for (int ai = 0; ai < plan.Apps.Count; ai++)
+                {
+                    var a = plan.Apps[ai];
+                    SetStage("apps", FirstRunStageState.Now, $"Устанавливаю {a.name} ({ai + 1} из {plan.Apps.Count})…");
+                    SetQueue(q.AppsStart + ai, FirstRunQueueState.Now);
+                    if (noWinget)
                     {
                         appFail.Add(a.name);
-                        ops.LogWarn($"{a.name}: {ex.Message}");
-                        SetQueue(q.AppsStart + ai, FirstRunQueueState.Fail, ops.FormatError(ex, "Не получилось"));
+                        SetQueue(q.AppsStart + ai, FirstRunQueueState.Fail, "Нет установщика программ");
+                    }
+                    else
+                    {
+                        try
+                        {
+                            var (ok, msg) = ops.InstallApp(a);
+                            (ok ? appOk : appFail).Add(a.name);
+                            SetQueue(q.AppsStart + ai, ok ? FirstRunQueueState.Done : FirstRunQueueState.Fail, ok ? "" : (msg ?? ""));
+                        }
+                        catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
+                        catch (Exception ex)
+                        {
+                            appFail.Add(a.name);
+                            ops.LogWarn($"{a.name}: {ex.Message}");
+                            SetQueue(q.AppsStart + ai, FirstRunQueueState.Fail, ops.FormatError(ex, "Не получилось"));
+                        }
                     }
                 }
+                SetStage("apps", appFail.Count == 0 ? FirstRunStageState.Done : FirstRunStageState.Fail, $"Установлено программ: {appOk.Count} из {plan.Apps.Count}");
             }
-            SetStage("apps", appFail.Count == 0 ? FirstRunStageState.Done : FirstRunStageState.Fail, $"Установлено программ: {appOk.Count} из {plan.Apps.Count}");
-        }
 
-        // 6. Драйверы из Windows Update
-        if (plan.InstallDrivers)
-        {
-            SetStage("drv", FirstRunStageState.Now, "Ищу драйверы в «Обновлениях Windows»…");
-            SetQueue(q.Drv, FirstRunQueueState.Now);
-            var (ups, err) = ops.FindDriverUpdates();
-            if (err != null)
+            // 6. Драйверы из Windows Update
+            if (plan.InstallDrivers)
             {
-                drvErr = err;
-                ops.LogWarn("Драйверы из WU: " + err);
-            }
-            else if (ups.Count > 0)
-            {
-                SetStage("drv", FirstRunStageState.Now, $"Ставлю драйверы ({ups.Count})…");
-                var r = ops.InstallDrivers(ups.Select(u => u.Id));
-                drvOk = r.Installed;
-                drvReboot = r.Reboot;
-                drvErr = r.Error;
-            }
-            SetQueue(q.Drv, drvErr == null ? FirstRunQueueState.Done : FirstRunQueueState.Fail, drvErr ?? "");
-            SetStage("drv", drvErr == null ? FirstRunStageState.Done : FirstRunStageState.Fail,
-                drvErr != null ? "Не удалось проверить драйверы" : drvOk > 0 ? $"Установлено драйверов: {drvOk}" : "Новых драйверов нет");
-        }
-
-        // 7. Звук видеокарты (строго после драйверов)
-        if (plan.MuteGpuSound)
-        {
-            SetStage("snd", FirstRunStageState.Now, "Отключаю HDMI/DisplayPort аудио видеокарты…");
-            SetQueue(q.Snd, FirstRunQueueState.Now);
-            try
-            {
-                var all = ops.ListSoundDevices();
-                var gpuRes = DisableGpuSoundCore(all, d => ops.SetSoundEnabled(d, false));
-                sndOk = gpuRes.Ok;
-                sndReboot = gpuRes.Reboot;
-                sndErr = gpuRes.Error;
-                if (sndOk)
+                SetStage("drv", FirstRunStageState.Now, "Ищу драйверы в «Обновлениях Windows»…");
+                SetQueue(q.Drv, FirstRunQueueState.Now);
+                var (ups, err) = ops.FindDriverUpdates();
+                if (err != null)
                 {
-                    SetStage("snd", FirstRunStageState.Done, gpuRes.StageDetail);
-                    SetQueue(q.Snd, FirstRunQueueState.Done);
+                    drvErr = err;
+                    ops.LogWarn("Драйверы из WU: " + err);
                 }
-                else
+                else if (ups.Count > 0)
                 {
-                    if (!string.IsNullOrEmpty(sndErr)) ops.LogWarn("Звук видеокарты: " + sndErr);
-                    SetStage("snd", FirstRunStageState.Fail, gpuRes.StageDetail);
-                    SetQueue(q.Snd, FirstRunQueueState.Fail, sndErr ?? "");
+                    SetStage("drv", FirstRunStageState.Now, $"Ставлю драйверы ({ups.Count})…");
+                    stop.ThrowIfCancellationRequested();
+                    var r = ops.InstallDrivers(ups.Select(u => u.Id));
+                    drvOk = r.Installed;
+                    drvReboot = r.Reboot;
+                    drvErr = r.Error;
+                }
+                SetQueue(q.Drv, drvErr == null ? FirstRunQueueState.Done : FirstRunQueueState.Fail, drvErr ?? "");
+                SetStage("drv", drvErr == null ? FirstRunStageState.Done : FirstRunStageState.Fail,
+                    drvErr != null ? "Не удалось проверить драйверы" : drvOk > 0 ? $"Установлено драйверов: {drvOk}" : "Новых драйверов нет");
+            }
+
+            // 7. Звук видеокарты (строго после драйверов)
+            if (plan.MuteGpuSound)
+            {
+                SetStage("snd", FirstRunStageState.Now, "Отключаю HDMI/DisplayPort аудио видеокарты…");
+                SetQueue(q.Snd, FirstRunQueueState.Now);
+                try
+                {
+                    var all = ops.ListSoundDevices();
+                    stop.ThrowIfCancellationRequested();
+                    var gpuRes = DisableGpuSoundCore(all, d =>
+                    {
+                        stop.ThrowIfCancellationRequested();
+                        var result = ops.SetSoundEnabled(d, false);
+                        sndReboot |= result.Reboot;
+                        return result;
+                    });
+                    sndOk = gpuRes.Ok;
+                    sndReboot = gpuRes.Reboot;
+                    sndErr = gpuRes.Error;
+                    if (sndOk)
+                    {
+                        SetStage("snd", FirstRunStageState.Done, gpuRes.StageDetail);
+                        SetQueue(q.Snd, FirstRunQueueState.Done);
+                    }
+                    else
+                    {
+                        if (!string.IsNullOrEmpty(sndErr)) ops.LogWarn("Звук видеокарты: " + sndErr);
+                        SetStage("snd", FirstRunStageState.Fail, gpuRes.StageDetail);
+                        SetQueue(q.Snd, FirstRunQueueState.Fail, sndErr ?? "");
+                    }
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    sndOk = false;
+                    sndErr = ops.FormatError(ex, "Не удалось отключить звук видеокарты");
+                    ops.LogWarn("Звук видеокарты: " + ex.Message);
+                    SetStage("snd", FirstRunStageState.Fail, "Не удалось отключить звук видеокарты");
+                    SetQueue(q.Snd, FirstRunQueueState.Fail, sndErr);
                 }
             }
-            catch (Exception ex)
+
+            // 8. Обновления Windows (последним этапом)
+            if (plan.InstallWindowsUpdates)
             {
-                sndOk = false;
-                sndErr = ops.FormatError(ex, "Не удалось отключить звук видеокарты");
-                ops.LogWarn("Звук видеокарты: " + ex.Message);
-                SetStage("snd", FirstRunStageState.Fail, "Не удалось отключить звук видеокарты");
-                SetQueue(q.Snd, FirstRunQueueState.Fail, sndErr);
+                SetStage("wu", FirstRunStageState.Now, "Ищу обновления Windows…");
+                SetQueue(q.Wu, FirstRunQueueState.Now);
+                var (count, reboot, error) = ops.InstallWindowsUpdates(p =>
+                {
+                    string txt = p.Stage switch
+                    {
+                        WinStage.Searching => "Ищу обновления Windows…",
+                        WinStage.Downloading => p.Total > 0 ? $"Скачиваю обновление {p.Index} из {p.Total}…" : "Скачиваю обновления Windows…",
+                        WinStage.Installing => p.Total > 0 ? $"Устанавливаю обновление {p.Index} из {p.Total}…" : "Устанавливаю обновления Windows…",
+                        _ => "Завершаю обновления Windows…"
+                    };
+                    if (!string.IsNullOrWhiteSpace(p.Title)) txt += " " + p.Title;
+                    SetStage("wu", FirstRunStageState.Now, txt);
+                });
+                wuOk = count;
+                wuReboot = reboot;
+                wuErr = error;
+                SetQueue(q.Wu, wuErr == null ? FirstRunQueueState.Done : FirstRunQueueState.Fail, wuErr ?? "");
+                SetStage("wu", wuErr == null ? FirstRunStageState.Done : FirstRunStageState.Fail,
+                    wuErr != null ? "Не удалось поставить обновления" : wuOk > 0 ? $"Установлено обновлений: {wuOk}" : "Новых обновлений Windows нет");
             }
         }
-
-        // 8. Обновления Windows (последним этапом)
-        if (plan.InstallWindowsUpdates)
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            SetStage("wu", FirstRunStageState.Now, "Ищу обновления Windows…");
-            SetQueue(q.Wu, FirstRunQueueState.Now);
-            var (count, reboot, error) = ops.InstallWindowsUpdates(p =>
-            {
-                string txt = p.Stage switch
-                {
-                    WinStage.Searching => "Ищу обновления Windows…",
-                    WinStage.Downloading => p.Total > 0 ? $"Скачиваю обновление {p.Index} из {p.Total}…" : "Скачиваю обновления Windows…",
-                    WinStage.Installing => p.Total > 0 ? $"Устанавливаю обновление {p.Index} из {p.Total}…" : "Устанавливаю обновления Windows…",
-                    _ => "Завершаю обновления Windows…"
-                };
-                if (!string.IsNullOrWhiteSpace(p.Title)) txt += " " + p.Title;
-                SetStage("wu", FirstRunStageState.Now, txt);
-            });
-            wuOk = count;
-            wuReboot = reboot;
-            wuErr = error;
-            SetQueue(q.Wu, wuErr == null ? FirstRunQueueState.Done : FirstRunQueueState.Fail, wuErr ?? "");
-            SetStage("wu", wuErr == null ? FirstRunStageState.Done : FirstRunStageState.Fail,
-                wuErr != null ? "Не удалось поставить обновления" : wuOk > 0 ? $"Установлено обновлений: {wuOk}" : "Новых обновлений Windows нет");
+            stopped = completed < q.Items.Count;
+            for (int i = completed; i < q.Items.Count; i++)
+                SetQueue(i, FirstRunQueueState.Cancelled, "Остановлено");
         }
 
-        ops.LogHead("Готово");
+        ops.LogHead(stopped ? "Остановлено" : "Готово");
 
         // Формируем итог
         var doneLines = new List<string>();
@@ -533,12 +551,12 @@ public static class FirstRunRunner
         if (plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0) doneLines.Add($"Внешний вид и очистка: выполнено {lookOk} из {plan.LookTweaks.Count + plan.DebloatTweaks.Count}");
         if (plan.Runtimes.Count > 0) doneLines.Add($"Базовые компоненты: установлено {rtOk.Count} из {plan.Runtimes.Count}");
         if (plan.Apps.Count > 0) doneLines.Add($"Программы: установлено {appOk.Count} из {plan.Apps.Count}");
-        if (plan.InstallDrivers && drvErr == null) doneLines.Add(drvOk > 0 ? $"Драйверы из Windows Update: установлено {drvOk}" : "Драйверы из Windows Update: новых нет");
+        if (plan.InstallDrivers && q.Drv < completed && drvErr == null) doneLines.Add(drvOk > 0 ? $"Драйверы из Windows Update: установлено {drvOk}" : "Драйверы из Windows Update: новых нет");
         if (plan.MuteGpuSound && sndOk) doneLines.Add(sndReboot ? "Звук видеокарты отключён (нужна перезагрузка)" : "Звук видеокарты отключён");
-        if (plan.InstallWindowsUpdates && wuErr == null) doneLines.Add(wuOk > 0 ? $"Обновления Windows: установлено {wuOk}" : "Обновления Windows: новых нет");
+        if (plan.InstallWindowsUpdates && q.Wu < completed && wuErr == null) doneLines.Add(wuOk > 0 ? $"Обновления Windows: установлено {wuOk}" : "Обновления Windows: новых нет");
 
         if (tFail.Count > 0) errors.AddRange(tFail);
-        if (noWinget && plan.Runtimes.Count + plan.Apps.Count > 0)
+        if (noWinget && rtFail.Count + appFail.Count > 0)
             errors.Add("Не удалось настроить установщик программ. Установи «Установщик приложения» из Microsoft Store.");
         else
         {
@@ -567,6 +585,6 @@ public static class FirstRunRunner
             drvOk,
             sndOk,
             wuOk,
-            noWinget);
+            noWinget) { Stopped = stopped };
     }
 }

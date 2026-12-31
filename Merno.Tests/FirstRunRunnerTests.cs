@@ -56,15 +56,16 @@ public class FirstRunRunnerTests
         var plan = BuildFullPlan();
         var layout = FirstRunRunner.BuildQueueLayout(plan);
 
-        Assert.Equal(9, layout.Items.Count);
+        Assert.Equal(10, layout.Items.Count);
+        Assert.Equal("Удаление: Виджеты", layout.Items[3]);
         Assert.Equal(0, layout.Rp);
         Assert.Equal(1, layout.Opt);
         Assert.Equal(2, layout.Look);
-        Assert.Equal(3, layout.RtStart);
-        Assert.Equal(4, layout.AppsStart);
-        Assert.Equal(6, layout.Drv);
-        Assert.Equal(7, layout.Snd);
-        Assert.Equal(8, layout.Wu);
+        Assert.Equal(4, layout.RtStart);
+        Assert.Equal(5, layout.AppsStart);
+        Assert.Equal(7, layout.Drv);
+        Assert.Equal(8, layout.Snd);
+        Assert.Equal(9, layout.Wu);
 
         var trace = new List<string>();
         var stageOrder = new List<string>();
@@ -140,7 +141,7 @@ public class FirstRunRunnerTests
 
         Assert.Equal(new[] { "rp", "opt", "look", "rt", "apps", "drv", "snd", "wu" }, stageOrder);
         Assert.All(finalStages.Values, s => Assert.Equal(FirstRunStageState.Done, s.State));
-        Assert.Equal(9, finalQueue.Count);
+        Assert.Equal(10, finalQueue.Count);
         Assert.All(finalQueue.Values, q => Assert.Equal(FirstRunQueueState.Done, q.State));
 
         Assert.True(scopeDisposed);
@@ -493,7 +494,7 @@ public class FirstRunRunnerTests
 
         var layout = FirstRunRunner.BuildQueueLayout(plan);
 
-        Assert.Equal(new[] { "Внешний вид и очистка", "7-Zip", "Звук видеокарты" }, layout.Items);
+        Assert.Equal(new[] { "file_ext", "Установка: 7-Zip", "Отключение звука HDMI/DisplayPort" }, layout.Items);
         Assert.Equal(-1, layout.Rp);
         Assert.Equal(-1, layout.Opt);
         Assert.Equal(0, layout.Look);
@@ -502,5 +503,52 @@ public class FirstRunRunnerTests
         Assert.Equal(-1, layout.Drv);
         Assert.Equal(2, layout.Snd);
         Assert.Equal(-1, layout.Wu);
+    }
+
+    [Fact]
+    public void StopDuringTweak_FinishesBackupAndCancelsOnlyRemainingItems()
+    {
+        using var stop = new CancellationTokenSource();
+        int applies = 0, saves = 0, disposals = 0, installs = 0;
+        var states = new Dictionary<int, FirstRunQueueState>();
+        var result = FirstRunRunner.Run(BuildFullPlan(), new FirstRunOps
+        {
+            BeginBackupSession = () => new TrackedScope(() => disposals++),
+            SaveBackup = () => saves++,
+            ApplyTweak = _ => { applies++; stop.Cancel(); },
+            InstallApp = _ => { installs++; return (true, null); }
+        }, new FirstRunCallbacks { OnQueue = (i, state, _) => states[i] = state }, stop: stop.Token);
+
+        Assert.True(result.Stopped);
+        Assert.Equal((1, 1, 1, 0), (applies, saves, disposals, installs));
+        Assert.Equal(FirstRunQueueState.Done, states[1]);
+        Assert.Equal(8, states.Values.Count(x => x == FirstRunQueueState.Cancelled));
+        Assert.Empty(result.Errors);
+        Assert.DoesNotContain(result.DoneLines, x => x.Contains("новых нет"));
+    }
+
+    [Theory]
+    [InlineData("before")]
+    [InlineData("probe")]
+    [InlineData("app")]
+    [InlineData("drivers")]
+    public void StopAtBoundaries_DoesNotStartNextOperation(string when)
+    {
+        using var stop = new CancellationTokenSource();
+        int changes = 0;
+        if (when == "before") stop.Cancel();
+        var result = FirstRunRunner.Run(BuildFullPlan(), new FirstRunOps
+        {
+            CreateRestorePoint = () => { changes++; return true; },
+            IsTweakApplied = _ => { if (when == "probe") stop.Cancel(); return false; },
+            ApplyTweak = _ => changes++,
+            InstallApp = _ => { changes++; if (when == "app") stop.Cancel(); return (true, null); },
+            FindDriverUpdates = () => { stop.Cancel(); return (new[] { new DriverUpdate { Id = "drv" } }, null); },
+            InstallDrivers = _ => { changes++; return (1, false, null); },
+            InstallWindowsUpdates = _ => { changes++; return (1, false, null); }
+        }, stop: stop.Token);
+        Assert.True(result.Stopped);
+        Assert.Equal(when switch { "before" => 0, "probe" => 1, "app" => 5, _ => 7 }, changes);
+        Assert.Empty(result.Errors);
     }
 }
