@@ -161,8 +161,8 @@ public static class Log
 /// <summary>Запуск внешних программ и PowerShell.</summary>
 public static class Sh
 {
-    /// <summary>Вывод Run, если программа не уложилась во время и была остановлена (код -1).</summary>
-    public const string TimedOut = "Программа не ответила вовремя и была остановлена.";
+    /// <summary>Вывод Run, если программа не уложилась во время (код -1).</summary>
+    public const string TimedOut = "Программа не ответила вовремя. Результат неизвестен.";
 
     private static Encoding? _oem;
     // Нативные утилиты (powercfg, sc, net, dism…) пишут в OEM-кодировке консоли (cp866 в русской Windows).
@@ -205,7 +205,40 @@ public static class Sh
 
     /// <param name="quiet">не писать ошибку в журнал — для проверок «есть ли такое», где «нет» — обычный ответ</param>
     public static (int Code, string Output) Run(string? file, string? args, int timeoutMs = 600_000, bool quiet = false) =>
-        RunCore(file, args, stdin: null, timeoutMs, quiet);
+        WingetRequests.IsWinget(file)
+            ? WingetRequests.Shared.Run(file!, args ?? "", timeoutMs, false, ms => RunCore(file, args, null, ms, quiet))
+            : RunCore(file, args, stdin: null, timeoutMs, quiet);
+
+    internal enum TimeoutAction { LeaveRunning, StopProcess, StopTree }
+
+    internal static TimeoutAction OnTimeout(string file)
+    {
+        string name = System.IO.Path.GetFileName(file);
+        if (name.Equals("dism.exe", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("sfc.exe", StringComparison.OrdinalIgnoreCase)) return TimeoutAction.LeaveRunning;
+        return WingetRequests.IsWinget(file) ? TimeoutAction.StopProcess : TimeoutAction.StopTree;
+    }
+
+    private static void StopTimedOutProcess(Process process, string file)
+    {
+        var action = OnTimeout(file);
+        if (action == TimeoutAction.LeaveRunning)
+        {
+            Log.Warn("Превышено время ожидания. Обслуживание Windows может ещё выполняться.");
+            return;
+        }
+        // У дочернего MSI/EXE может идти запись файлов. Останавливаем только сам winget.
+        try
+        {
+            process.Kill(entireProcessTree: action == TimeoutAction.StopTree);
+            if (!process.WaitForExit(2000)) Log.Warn("Процесс не подтвердил завершение после тайм-аута.");
+        }
+        catch (InvalidOperationException) when (process.HasExited) { /* завершился до вызова Kill */ }
+        catch (Exception ex) { Log.Warn($"Не удалось остановить процесс после тайм-аута ({ex.GetType().Name})."); }
+    }
+
+    private static void ObserveReadFailure(Task task) =>
+        task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
 
     private static (int Code, string Output) RunCore(string? file, string? args, string? stdin, int timeoutMs, bool quiet)
     {
@@ -236,8 +269,8 @@ public static class Sh
             var outTask = BoundedOutput.ReadAsync(p.StandardOutput);
             var errTask = BoundedOutput.ReadAsync(p.StandardError);
             // исключения в задачах чтения всегда наблюдаем, чтобы не было UnobservedTaskException
-            outTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-            errTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            ObserveReadFailure(outTask);
+            ObserveReadFailure(errTask);
             if (stdin != null)
             {
                 try { p.StandardInput.Write(stdin); p.StandardInput.WriteLine(); }
@@ -246,9 +279,7 @@ public static class Sh
             }
             if (!p.WaitForExit(timeoutMs))
             {
-                try { p.Kill(true); } catch { }
-                try { p.WaitForExit(2000); } catch { }
-                try { Task.WaitAll(new Task[] { outTask, errTask }, 2000); } catch { }
+                StopTimedOutProcess(p, file);
                 return (-1, TimedOut);
             }
             // Чтение потоков ограничено ожиданием ниже; дочерний процесс мог унаследовать pipe.
@@ -261,7 +292,8 @@ public static class Sh
             if (!outTask.IsCompletedSuccessfully || !errTask.IsCompletedSuccessfully || outTask.Result.Truncated || errTask.Result.Truncated) return (-1, "Вывод процесса неполный или превышает допустимый размер.");
             if (stderr.Length > 0 && (code != 0 || isPs))
             {
-                if (!quiet) Log.Write($"    {System.IO.Path.GetFileName(file)}: {(stderr.Length > 300 ? stderr[..300] + "…" : stderr)}");
+                if (!quiet && isWinget) Log.Write($"    winget: код {code}");
+                else if (!quiet) Log.Write($"    {System.IO.Path.GetFileName(file)}: {(stderr.Length > 300 ? stderr[..300] + "…" : stderr)}");
                 // вызывающему коду нужна причина ошибки, если обычного вывода нет
                 if (stdout.Length == 0) stdout = stderr;
             }
@@ -293,7 +325,9 @@ public static class Sh
     /// <summary>Запуск программы с построчным выводом (UTF-8): каждая строка сразу уходит в onLine (фон-поток).
     /// Строки делятся и по «\r» — так затёртые «крутилки» не склеиваются с текстом.</summary>
     public static (int Code, string Output) RunStream(string? file, string? args, Action<string>? onLine, int timeoutMs = 600_000) =>
-        RunStreamCore(file, args, stdin: null, onLine, timeoutMs);
+        WingetRequests.IsWinget(file)
+            ? WingetRequests.Shared.Run(file!, args ?? "", timeoutMs, true, ms => RunStreamCore(file, args, null, onLine, ms), onLine != null)
+            : RunStreamCore(file, args, stdin: null, onLine, timeoutMs);
 
     private static (int Code, string Output) RunStreamCore(string? file, string? args, string? stdin, Action<string>? onLine, int timeoutMs)
     {
@@ -320,6 +354,8 @@ public static class Sh
             if (p == null) return (-1, "не удалось запустить " + System.IO.Path.GetFileName(file));
             var outTask = BoundedOutput.ReadAsync(p.StandardOutput, onLine);
             var errTask = BoundedOutput.ReadAsync(p.StandardError, onLine);
+            ObserveReadFailure(outTask);
+            ObserveReadFailure(errTask);
             if (stdin != null)
             {
                 try { p.StandardInput.Write(stdin); p.StandardInput.WriteLine(); }
@@ -329,10 +365,11 @@ public static class Sh
             bool exited = p.WaitForExit(timeoutMs);
             if (!exited)
             {
-                try { p.Kill(true); } catch { }
-                try { p.WaitForExit(3000); } catch { }
+                StopTimedOutProcess(p, file);
+                if (WingetRequests.IsWinget(file)) return (-1, TimedOut);
             }
-            try { Task.WaitAll(new[] { outTask, errTask }, 5000); } catch { }
+            try { Task.WaitAll(new[] { outTask, errTask }, 5000); }
+            catch (AggregateException ex) { Log.Warn($"Ошибка чтения вывода процесса ({ex.GetBaseException().GetType().Name})."); }
             if (!outTask.IsCompletedSuccessfully || !errTask.IsCompletedSuccessfully) return (-1, "Не удалось дочитать вывод процесса.");
             string output = (outTask.Result.Text + "\n" + errTask.Result.Text).Trim();
             return !exited || outTask.Result.Truncated || errTask.Result.Truncated ? (-1, output) : (p.ExitCode, output);

@@ -277,7 +277,7 @@ public partial class MainWindow
         if (_searchBox == null) { SetStatus("Подожди, список ещё загружается"); return; }
         if (q.Length == 0) { _searchBox.Children.Clear(); return; }   // пустой запрос + «Найти» = скрыть результаты
         if (q.Length < 2) { SetStatus("Введи хотя бы две буквы"); return; }
-        if (_busy) { EnqueueOrRun($"Поиск: {q}", () => SearchAppsAsync(CancellationToken.None), $"apps:search:{q}"); return; }
+        if (_busy) { EnqueueOrRun("Поиск программ", () => SearchAppsAsync(CancellationToken.None), "apps:search"); return; }
         int sgen = ++_appsSearchGen;
         _searchBox.Children.Clear();
         var head = new DockPanel { Margin = new Thickness(0, 22, 0, 2) };
@@ -326,7 +326,7 @@ public partial class MainWindow
             catch (Exception ex)
             {
                 if (sgen != _appsSearchGen) return;
-                Log.Warn("Поиск программ: " + ex.Message);
+                Log.Warn($"Поиск программ: {ex.GetType().Name}");
                 _searchBox.Children.Clear();
                 _searchBox.Children.Add(new TextBlock { Text = "Поиск не удался. Проверь интернет и попробуй ещё раз.", Foreground = B("Warn"), Margin = new Thickness(0, 16, 0, 0) });
                 return;
@@ -395,6 +395,7 @@ public partial class MainWindow
             DockPanel.SetDock(btn, Dock.Right);
             btn.Click += (_, _) => EnqueueOrRun("Включение установки программ", async () =>
             {
+                if (!Ask(why, "Установщик программ", MessageBoxImage.Question, "Продолжить")) return;
                 (bool Ok, string? Error) r = (false, null);
                 if (!await Busy("Готовлю установку программ…", () => r = WingetSetup.Install(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s, detectError: false)))))) return;
                 if (!r.Ok) { Warn(r.Error ?? "Не удалось включить установку программ."); return; }
@@ -478,7 +479,7 @@ public partial class MainWindow
 
     /// <summary>Полноширинная таблица «Обновления программ» (PageAppUpdates): что можно обновить (winget upgrade), галочки,
     /// моноширинный дифф версий, «Обновить» по одной и «Обновить все (N)».</summary>
-    private async Task BuildUpdatesCardAsync(bool forceRefresh = false)
+    private async Task BuildUpdatesCardAsync(bool forceRefresh = false, bool queryIfMissing = true)
     {
         if (_appUpdChecking || _updRunning) return;
         _appUpdChecking = true;
@@ -488,11 +489,24 @@ public partial class MainWindow
             AppUpdList.Children.Clear();
             _updCurrent = new();
             List<Apps.WingetUpdate>? all = !forceRefresh ? _updLast : null;
+            // Для скрытой вкладки достаточно счётчика. Карточки, значки и заметки загрузятся при показе.
+            if (!PageAppUpdates.IsVisible)
+            {
+                if (all == null && queryIfMissing) all = await Task.Run(Apps.Updates);
+                queryIfMissing = false;
+                if (!PageAppUpdates.IsVisible)
+                {
+                    _updLast = all;
+                    _appUpdatesCount = Apps.CountActionableUpdates(all, _settings.UpdStuck, _settings.UpdIgnored, _settings.UpdSkippedVersions);
+                    OnAppUpdatesCountChanged(_appUpdatesCount);
+                    return;
+                }
+            }
             // Значки обновлений сверяются с установленными программами и пакетами Appx: берём уже готовый
             // список, а если его нет — загружаем в фоне, чтобы не оставлять обновления без значков.
             List<InstalledApp>? installed = _unLoaded ? _unApps : Uninstall.TryGetCachedList();
             if (installed == null) installed = await Task.Run(() => Uninstall.List());
-            if (all == null)
+            if (all == null && queryIfMissing)
             {
                 AppUpdSub.Text = "Проверяю обновления…";
                 AppUpdSub.Foreground = B("Sub");
@@ -738,7 +752,11 @@ public partial class MainWindow
             AddStuck(stuck, installed, catalogById);
             AddIgnoredAndSkippedSection(installed, catalogById);
         }
-        catch (Exception ex) { Log.Skip("Обновления программ: " + ex.Message); }
+        catch (Exception ex)
+        {
+            Log.Warn($"Не удалось загрузить обновления программ ({ex.GetType().Name}).");
+            RenderUpdatesEmpty("Не удалось загрузить список обновлений. Попробуй ещё раз.", warn: true);
+        }
         finally { _appUpdChecking = false; BtnAppUpdCheck.IsEnabled = true; }
     }
 
@@ -814,17 +832,24 @@ public partial class MainWindow
         AppUpdList.Children.Add(surface);
     }
 
+    // Оставляем второй слот для интерактивного поиска и проверки обновлений.
+    private static readonly SemaphoreSlim ReleaseHighlightSlot = new(1, 1);
+
     private async Task LoadReleaseHighlightIntoAsync(Apps.WingetUpdate u, TextBlock target)
     {
+        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        await ReleaseHighlightSlot.WaitAsync();
         try
         {
+            if (!target.IsLoaded) return;
             string? note = await Task.Run(() => Apps.GetReleaseHighlight(u.Id, u.To));
-            if (string.IsNullOrWhiteSpace(note)) return;
+            if (string.IsNullOrWhiteSpace(note) || !target.IsLoaded) return;
             target.Text = note;
             target.ToolTip = note;
             target.Visibility = Visibility.Visible;
         }
-        catch { }
+        catch (Exception ex) { Log.Skip($"Не удалось показать описание обновления ({ex.GetType().Name})."); }
+        finally { ReleaseHighlightSlot.Release(); }
     }
 
     private async Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
@@ -832,10 +857,10 @@ public partial class MainWindow
         if (_busy) { EnqueueOrRun($"Обновление программ ({list.Count})", () => RunUpgradesAsync(list), "apps:upgrades"); return; }
         if (BlockedByWinInstall("Обновите программы")) return;
         if (list.Count == 0) return;
-        if (list.Count > 1 && !Ask($"Обновить программы ({list.Count})?\n\nЗапущенные программы лучше закрыть, чтобы не потерять несохранённые данные. Это может занять несколько минут.", "Merno", MessageBoxImage.Question, "Обновить")) return;
+        if (list.Count > 1 && !Ask($"Обновить программы ({list.Count})?\n\nЗапущенные программы лучше закрыть, чтобы не потерять несохранённые данные. Это может занять несколько минут." + BatchTargets(list.Select(u => $"{u.Name} ({u.Id})  {u.From} → {u.To}")), "Merno", MessageBoxImage.Question, "Обновить")) return;
         // сам winget (App Installer) — последним: после его обновления winget какое-то время не отвечает
         list = list.OrderBy(Apps.IsWingetItself).ToList();
-        var failed = new List<string>();
+        AppUpdateBatch.Result? result = null;
 
         // полоса и текст хода прямо на странице обновлений; кнопки на время гасим
         BtnAppUpdCheck.IsEnabled = false;
@@ -849,56 +874,45 @@ public partial class MainWindow
         bool ran = false;
         // полоска внизу — как у всех массовых действий
         QueueStart("Обновление", list.Select(u => u.Name));
+        var stop = QueueStopToken;
         try
         {
             ran = await Busy(list.Count == 1 ? $"Обновляю {list[0].Name}…" : $"Обновляю программы ({list.Count})…", () =>
             {
-                for (int i = 0; i < list.Count; i++)
+                result = AppUpdateBatch.Run(list, () => stop.IsCancellationRequested, Apps.UpgradeItem, Apps.Updates, (i, state, note) =>
                 {
-                    if (_qStop) break;
+                    QueueSet(i, state, note);
+                    if (state != QState.Now) return;
                     var u = list[i];
-                    QueueSet(i, QState.Now);
                     Dispatcher.Invoke(() => { _updStep = list.Count > 1 ? $"{i + 1} из {list.Count}" : ""; _updProgBar.Value = i; _updProgText.Text = (_updStep.Length > 0 ? _updStep + " · " : "") + u.Name + ": начинаю"; });
-                    bool ok = Apps.Upgrade(u);
-                    if (!ok) failed.Add(u.Name);
-                    QueueSet(i, ok ? QState.Done : QState.Fail);
-                }
-                Dispatcher.Invoke(() => { _updProgBar.Value = list.Count; _updProgText.Text = "Проверяю, что обновилось…"; });
-                _updLast = Apps.Updates();
+                }, count => Dispatcher.Invoke(() => { _updProgBar.Value = count; _updProgText.Text = "Проверяю, что обновилось…"; }));
             });
         }
         finally { _updRunning = false; _updStep = ""; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
 
-        if (!ran)
+        if (!ran || result == null)
         {
             await BuildUpdatesCardAsync();   // и после ошибки — иначе карточка осталась бы погашенной
             return;
         }
         // winget мог сказать «готово», а программа осталась той же версии (ChatGPT и др.: winget путается в версиях).
         // Такие запоминаем ДО перерисовки карточки, чтобы не перестраивать список и значки дважды подряд.
-        var stuckNow = new List<string>();
-        if (_updLast != null)
+        if (result.States.Any(s => s != QState.Cancelled)) _updLast = result.Remaining;
+        foreach (var u in result.Unchanged)
         {
-            foreach (var u in list)
-            {
-                if (failed.Contains(u.Name)) continue;
-                if (_updLast.Any(n => n.Id.Equals(u.Id, StringComparison.OrdinalIgnoreCase) && n.From == u.From))
-                {
-                    stuckNow.Add(u.Name);
-                    (_settings.UpdStuck ??= new())[u.Id] = u.From;
-                    Log.Warn($"{u.Name}: winget сообщил об успехе, но версия осталась {u.From}. Обновите в самой программе");
-                }
-            }
-            if (stuckNow.Count > 0) _settings.Save();
+            (_settings.UpdStuck ??= new())[u.Id] = u.From;
+            Log.Warn($"{u.Name}: версия осталась {u.From}. Обнови в самой программе");
         }
-        await BuildUpdatesCardAsync();
-        int okCount = list.Count - failed.Count - stuckNow.Count;
-        if (failed.Count == 0 && stuckNow.Count == 0)
-            SetStatus(list.Count == 1 ? $"Обновлено: {list[0].Name}" : $"Программы обновлены ({list.Count})");
-        else if (failed.Count == 0)
-            SetStatus((okCount > 0 ? $"Обновлено: {okCount}. " : "") + $"{string.Join(", ", stuckNow)}: обновите в самой программе", detectError: false);
-        else
-            SetStatus("Не получилось обновить: " + string.Join(", ", failed.Concat(stuckNow)));
+        if (result.Unchanged.Count > 0) _settings.Save();
+        await BuildUpdatesCardAsync(queryIfMissing: false);
+        var summary = new List<string>();
+        foreach (var (state, label) in new[] { (QState.Cancelled, "Отменено"), (QState.Fail, "Не получилось обновить"),
+            (QState.Unverified, "Не удалось проверить версию"), (QState.Skipped, "Пропущено"), (QState.Done, "Обновлено") })
+        {
+            var names = list.Where((_, i) => result.States[i] == state).Select(u => u.Name).ToArray();
+            if (names.Length > 0) summary.Add($"{label} ({names.Length}): {string.Join(", ", names)}");
+        }
+        SetStatus(string.Join(". ", summary));
     }
 
     /// <summary>Компактная адаптивная витрина программ: 3 колонки на широком экране, 2 на обычном, 1 на узком.</summary>
@@ -1175,11 +1189,10 @@ public partial class MainWindow
             var del = new Button { Content = "Удалить", Style = (Style)FindResource("ActionRemove"), MinWidth = actionBtnMinWidth, VerticalAlignment = VerticalAlignment.Center };
             del.Click += (_, _) =>
             {
-                bool wasQueued = _busy;
                 EnqueueOrRun($"Удаление {a.name}", async () =>
                 {
                     if (BlockedByWinInstall("Удали программу")) return;
-                    if (!wasQueued && !Ask($"Удалить «{a.name}» с компьютера?\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно.\n\nЗапущенные программы могут закрыться, несохранённые данные пропадут.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
+                    if (!Ask($"Удалить «{a.name}» с компьютера?\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно.\n\nЗапущенные программы могут закрыться, несохранённые данные пропадут.", $"Удалить {a.name}?", MessageBoxImage.Warning, "Удалить")) return;
                     if (!await ConfirmCloseRunningAsync(a)) return;
                     (bool Ok, string? Message) r = (false, null);
                     bool still = true;
