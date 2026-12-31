@@ -1208,6 +1208,12 @@ public partial class MainWindow
     protected override void OnClosed(EventArgs e)
     {
         if (!_themeSwap) Diag.ExitStep("окно закрыто");
+        CancelCleanBackgroundScans();
+        StopTipTimer();
+        _statusTimer?.Stop();
+        _tourResizeTimer?.Stop();
+        _spin?.Stop();
+        _pulse?.Stop();
         Log.Written -= OnLog;
         Apps.Progress -= OnAppProgress;   // после смены темы окно закрывается, а программа работает дальше — не держим старое окно
         DisposeTray();   // MainWindow.Tray.cs

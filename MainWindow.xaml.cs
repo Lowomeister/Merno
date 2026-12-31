@@ -228,7 +228,6 @@ public partial class MainWindow : Window
         TourResumeBtn.Click += (_, _) => HideTourSkipConfirm();
         TourConfirmSkipBtn.Click += (_, _) => EndTour(skipped: true);
         AboutText.Text = $"Merno {App.Version}";
-        BuildLook();   // «Внешний вид» — после загрузки настроек, чтобы отметить выбранную тему
         SetSide(true, false);   // при каждом запуске меню развёрнуто; свернуть можно стрелкой на время работы
         InitUiScale(); Loaded += (_, _) => ApplyUiScale(resize: false);
         InitNetLimit();   // «Ограничить скорость скачивания» — MainWindow.NetLimit.cs
@@ -326,7 +325,6 @@ public partial class MainWindow : Window
 
         BtnStartRefresh.Click += (_, _) => BuildStartup();
         InitStartup();   // MainWindow.Startup.cs
-        BuildFaq(); BuildQuick();
         BtnUnRefresh.Click += (_, _) => Fire(BuildUninstallAsync, "Удаление программ");
         // новые части — каждая в своём partial-файле
         InitFirstRun(); InitTransfer();
@@ -366,9 +364,6 @@ public partial class MainWindow : Window
         BtnSysRestore.Click += (_, _) => Sh.Open(Sh.Sys32("rstrui.exe"));
         BtnOpenLogs.Click += (_, _) => Sh.Open(Log.LogDir);
 
-        BuildHelp();
-        BuildTools();
-        InitToolsPage();   // MainWindow.Tools.cs: таймер выключения и быстрые системные утилиты
         // боковые переходы страниц на каркасе PageShell
         BtnToolsRollback.Click += (_, _) => NavRollback.IsChecked = true;
         BtnToolsContact.Click += (_, _) => NavContact.IsChecked = true;
@@ -537,6 +532,31 @@ public partial class MainWindow : Window
         UpdateNavButtons();
     }
 
+    private FrameworkElement[]? _pages;
+    private bool _helpReady, _toolsReady, _quickReady;
+
+    private void EnsurePageContent(FrameworkElement page)
+    {
+        if (page == PageHelp && !_helpReady)
+        {
+            BuildFaq();
+            BuildHelp();
+            _helpReady = true;
+        }
+        else if (page == PageQuick && !_quickReady)
+        {
+            BuildQuick();
+            _quickReady = true;
+        }
+        else if (page == PageTools && !_toolsReady)
+        {
+            BuildTools();
+            InitToolsPage();
+            _toolsReady = true;
+        }
+        else if (page == PageSettings && LookList.Children.Count == 0) BuildLook();
+    }
+
     private void ShowPage(FrameworkElement page)
     {
         if (page == PageStore)
@@ -544,7 +564,8 @@ public partial class MainWindow : Window
             UnViewBuiltin.IsChecked = true;
             page = PageUninstall;
         }
-        var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageSmartAudit, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
+        EnsurePageContent(page);
+        var pages = _pages ??= new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageSmartAudit, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
         int from = Array.FindIndex(pages, p => p.Visibility == Visibility.Visible), to = Array.IndexOf(pages, page);
         // история для «Назад»
         if (from >= 0 && from != to && !_goingBack)
@@ -851,7 +872,7 @@ public partial class MainWindow : Window
         _tweaksBuilt = true;
         if (_appxInitTask != null)
         {
-            try { await _appxInitTask; } catch { }
+            await _appxInitTask;
         }
         await BuildTweaksAsync();
         UpdatePlan();
@@ -880,7 +901,7 @@ public partial class MainWindow : Window
         string done = "Готово к работе";
         try
         {
-            Log.Skip($"Merno {App.Version} запущен. Журнал: {Log.LogFile}");
+            Log.Skip($"Merno {App.Version} запущен.");
             BtnGo.Style = (Style)FindResource("Big");
             SetMark(1, 1); SetMark(2, 0); SetMark(3, 0);
 
@@ -889,7 +910,7 @@ public partial class MainWindow : Window
             _appxInitTask = Task.Run(() =>
             {
                 try { _ctx.RefreshAppx(); }
-                catch (Exception ex) { Log.Skip("Appx: " + ex.Message); }
+                catch (Exception ex) { Log.Skip("Appx: " + ex.GetType().Name); }
             });
             var pendingTask = RefreshPendingAsync();
 
