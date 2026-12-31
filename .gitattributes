@@ -1,2 +1,5 @@
 # Preserve the upstream notice hashes on Windows checkouts too.
 docs/licenses/*-THIRD-PARTY-NOTICES.TXT text eol=lf
+
+# Keep C# sources consistent with LF so git diff --check stays clean on Windows.
+*.cs text eol=lf
