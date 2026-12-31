@@ -37,6 +37,7 @@ public class SysInfo
     /// <summary>Тип памяти (DDR4/DDR5…) и модели планок — по модели можно найти тайминги (сами тайминги Windows не отдаёт).</summary>
     public string RamType = "", RamModels = "";
     public DateTime InstallDate, LastBoot;
+    public bool HagsSupported, HasSysMain, HasHibernationFile, HasHighPerformancePlan;
     public bool Laptop, IsVM, HasDGpu, IsNvidia, IsAmd;
     public bool IsWin11 => Build >= 22000;
     public bool IsHome => (Edition ?? "").StartsWith("Core", StringComparison.OrdinalIgnoreCase);
@@ -446,6 +447,14 @@ public class SysInfo
                     }
                 }
                 catch (Exception ex) { Log.Skip("Сеть: " + ex.Message); }
+            },
+            () =>
+            {
+                s.HagsSupported = GamingCapabilities.DetectHags();
+                s.HasSysMain = Reg.ServiceStart("SysMain") != null;
+                s.HasHibernationFile = File.Exists(Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "hiberfil.sys"));
+                s.HasHighPerformancePlan = Reg.KeyExists("HKLM",
+                    @"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\" + Catalog.HP);
             },
             // План питания
             () =>

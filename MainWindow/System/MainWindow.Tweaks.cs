@@ -586,7 +586,7 @@ public partial class MainWindow
 
         foreach (var (b, name, desc, id) in new[] {
             (PRec, "Обычный", "16 рекомендованных настроек, которые можно вернуть", "recommended"),
-            (PGame, "Игровой", "Обычный + 8 настроек для игр и питания", "gaming") })
+            (PGame, "Игровой", "Обычный + игровой режим и оптимизация оконных игр", "gaming") })
         {
             int? add = null; bool allOn = false;
             IReadOnlyList<string> toAddNames = Array.Empty<string>();

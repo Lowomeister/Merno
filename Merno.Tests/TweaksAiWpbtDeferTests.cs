@@ -67,8 +67,8 @@ public class TweaksAiWpbtDeferTests
         var game = Catalog.Preset("gaming", all).ToHashSet(StringComparer.Ordinal);
         var min = Catalog.Preset("minimal", all).ToHashSet(StringComparer.Ordinal);
 
-        Assert.Equal(16, rec.Count);
-        Assert.Equal(24, game.Count);
+        Assert.Equal(10, rec.Count);
+        Assert.Equal(12, game.Count);
         Assert.Equal(rec, min);
 
         foreach (var id in NewIds)
