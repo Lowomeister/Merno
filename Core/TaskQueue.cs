@@ -37,6 +37,10 @@ public sealed class TaskQueue
         }
     }
 
+    // Проверяем условия при фактическом запуске, в том числе после ожидания в очереди.
+    internal static Func<Task> WithConfirmation(Func<bool> confirm, Func<Task> work) =>
+        () => confirm() ? work() : Task.CompletedTask;
+
     public bool ContainsKey(string key)
     {
         string normalized = NormalizeKey(key, key);

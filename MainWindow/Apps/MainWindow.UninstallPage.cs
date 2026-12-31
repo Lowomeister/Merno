@@ -360,13 +360,12 @@ public partial class MainWindow
                     var item = a;
                     del.Click += (_, _) =>
                     {
-                        bool wasQueued = _busy;
                         EnqueueOrRun($"Удаление {aName}", async () =>
                         {
                             if (BlockedByWinInstall("Удали программу")) return;
                             // Edge, OneDrive и приложения Windows — своим способом, с тем же предупреждением, что в «Приложениях Windows»
                             if (BuiltinFor(item) is BuiltinApp bi) { await RemoveBuiltinAsync(new List<BuiltinApp> { bi }); return; }
-                            if (!wasQueued && !Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно. Запущенные программы могут закрыться, несохранённые данные пропадут." : "\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные»."),
+                            if (!Ask($"Удалить «{aName}»?" + (item.AppxName == null ? "\n\nГде возможно, Merno удалит программу без лишних окон. Если установщик запросит подтверждение, откроется его окно. Запущенные программы могут закрыться, несохранённые данные пропадут." : "\n\nМногие приложения Windows позже можно вернуть в «Программы» → «Установленные»."),
                                      "Merno", MessageBoxImage.Warning, "Удалить")) return;
                             if (!await ConfirmCloseProcessesAsync(Uninstall.RunningFor(item), aName)) return;
                         (bool Ok, string? Error) r = (false, null);

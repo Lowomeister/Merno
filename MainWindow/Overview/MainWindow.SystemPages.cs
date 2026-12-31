@@ -1015,12 +1015,9 @@ public partial class MainWindow
                 Margin = new Thickness(0, 0, 10, 10),
                 ToolTip = cleanTip
             };
-            tile.Click += (_, _) =>
-            {
-                if (_busy) { EnqueueOrRun(title, act, $"tool:{title}"); return; }
-                if (confirm != null && !MernoDialog(Typo.Nbsp(confirm) ?? confirm, title, btn, "Отмена", safe: warn)) return;
-                Fire(act, title);
-            };
+            tile.Click += (_, _) => EnqueueOrRun(title, TaskQueue.WithConfirmation(
+                () => confirm == null || MernoDialog(Typo.Nbsp(confirm) ?? confirm, title, btn, "Отмена", safe: warn),
+                act), $"tool:{title}");
             _actionButtons.Add(tile);
             ToolList.Children.Insert(insertAt++, tile);
         }

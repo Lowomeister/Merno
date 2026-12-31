@@ -117,42 +117,26 @@ public partial class MainWindow
         BtnPresetSafe.Click += (_, _) => ApplyCleanPreset(c => c.Default);
         BtnPresetCaches.Click += (_, _) => ApplyCleanPreset(c => c.Default || CachePresetExtraIds.Contains(c.Id));
         BtnPresetNone.Click += (_, _) => ApplyCleanPreset(_ => false);
-        BtnDiskOptimize.Click += (_, _) =>
-        {
-            async Task RunOptimizeDisksAsync()
+        BtnDiskOptimize.Click += (_, _) => EnqueueOrRun("Оптимизация дисков", TaskQueue.WithConfirmation(
+            () => MernoDialog(
+                "Для твердотельного накопителя (SSD) Windows сообщит ему, какие ячейки больше не используются; для жёсткого диска (HDD) упорядочит файлы.\n\n" +
+                "Личные файлы не удаляются. Флешки и внешние диски не затрагиваются.\nОбычно занимает от пары минут до часа, зависит от типа и объёма диска.",
+                "Оптимизировать диски", "Оптимизировать диски", "Отмена", safe: false),
+            async () =>
             {
                 (bool Ok, string Message) res = (false, "");
                 bool ran = await Busy("Оптимизирую диски…", () => res = Tools.OptimizeDisks());
                 if (!ran) return;
                 if (!res.Ok) { Warn(res.Message); SetStatus(res.Message); }
                 else SetStatus(res.Message);
-            }
-            if (_busy)
-            {
-                EnqueueOrRun("Оптимизация дисков", RunOptimizeDisksAsync, "clean:disks");
-                return;
-            }
-            if (!MernoDialog(
-                "Для твердотельного накопителя (SSD) Windows сообщит ему, какие ячейки больше не используются; для жёсткого диска (HDD) упорядочит файлы.\n\n" +
-                "Личные файлы не удаляются. Флешки и внешние диски не затрагиваются.\nОбычно занимает от пары минут до часа, зависит от типа и объёма диска.",
-                "Оптимизировать диски", "Оптимизировать диски", "Отмена", safe: false)) return;
-            Fire(RunOptimizeDisksAsync, "Оптимизация дисков");
-        };
-        BtnDiskWinSxS.Click += (_, _) =>
-        {
-            if (_busy)
-            {
-                EnqueueOrRun("Очистка WinSxS (DISM)", () => Busy("Глубокая очистка WinSxS (DISM)…", () => Cleaner.CleanWinSxS()), "clean:winsxs");
-                return;
-            }
-            if (BlockedByWinInstall("Очисти старые копии Windows")) return;
-            if (!MernoDialog(
+            }), "clean:disks");
+        BtnDiskWinSxS.Click += (_, _) => EnqueueOrRun("Очистка WinSxS (DISM)", TaskQueue.WithConfirmation(
+            () => !BlockedByWinInstall("Очисти старые копии Windows") && MernoDialog(
                 "Удалит старые копии системных компонентов, оставшиеся после обновлений Windows. Личные файлы не затрагиваются.\n\n" +
                 "Операция обычно занимает 5–30 минут. Можно продолжать работу, но возможны замедления; не выключайте компьютер до завершения.\n\n" +
                 "Техническое описание: очистка хранилища компонентов WinSxS командой DISM /StartComponentCleanup.",
-                "Глубокая очистка обновлений Windows", "Запустить очистку", "Отмена", safe: true)) return;
-            Fire(() => Busy("Глубокая очистка обновлений Windows…", () => Cleaner.CleanWinSxS()), "Глубокая очистка обновлений");
-        };
+                "Глубокая очистка обновлений Windows", "Запустить очистку", "Отмена", safe: true),
+            () => Busy("Глубокая очистка обновлений Windows…", () => Cleaner.CleanWinSxS())), "clean:winsxs");
         _actionButtons.Add(BtnDiskOptimize);
         _actionButtons.Add(BtnDiskWinSxS);
 
