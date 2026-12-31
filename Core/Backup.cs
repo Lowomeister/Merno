@@ -157,9 +157,15 @@ public static class Reg
 
 public static class Backup
 {
+    // В открытой сессии списки только пополняются. Изменения при откате пишутся
+    // отдельно через WriteData и не используют этот снимок.
+    private readonly record struct Revision(int Reg, int Tasks, int Tweaks, int PowerUndo,
+        int Extras, string? Scheme, bool Hibernate, string? Title);
+
     private sealed class Recording
     {
         internal BackupData Data = new();
+        internal Revision? Written;
         internal string? File, Tweak;
         internal HashSet<string> Seen = new();
     }
@@ -231,11 +237,16 @@ public static class Backup
         if (cur == null) return;
         lock (cur)
         {
-            if (!cur.IsEmpty && _file is string file) WriteData(file, cur);
+            if (cur.IsEmpty || Active.Value is not { File: string file } session) return;
+            var revision = new Revision(cur.Reg.Count, cur.Tasks.Count, cur.Tweaks.Count, cur.PowerUndo.Count,
+                cur.Extras.Count, cur.PowerScheme, cur.HibernateWasOn, cur.Title);
+            if (session.Written == revision && File.Exists(file)) return;
+            WriteData(file, cur);
+            session.Written = revision;
         }
     }
     internal static void WriteData(string file, BackupData data) =>
-        AtomicFile.Write(file, JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true }));
+        AtomicFile.Write(file, stream => JsonSerializer.Serialize(stream, data));
 
     public static void Save()
     {
@@ -251,7 +262,8 @@ public static class Backup
         if (!Directory.Exists(Log.DataDir)) return res;
         foreach (var f in Directory.GetFiles(Log.DataDir, "backup-*.json").OrderByDescending(x => x))
         {
-            try { res.Add((f, ReadData(f))); } catch { }
+            try { res.Add((f, ReadData(f))); }
+            catch (Exception ex) { Log.Warn($"Не удалось прочитать резервную копию ({ex.GetType().Name})."); }
         }
         return res;
     }
