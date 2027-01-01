@@ -37,7 +37,9 @@ public partial class MainWindow : Window
     private readonly AppSettings _settings;
     private bool _appsBuilt;
     private bool _cleanBuilt, _systemBuilt, _startupBuilt;
-    private Task? _tweakInitTask;
+    private readonly TweakStateCoordinator _tweakCoordinator = new();
+    private string[]? _tweakIds;
+    private string[] TweakIds => _tweakIds ??= _tweaks.Select(t => t.Id).ToArray();
     private Task? _appxInitTask;
     private bool _isResizing;
     private bool? _homeCardTight;
@@ -75,7 +77,7 @@ public partial class MainWindow : Window
     private Dictionary<string, (bool ok, bool applied)> _state = new();
     private bool _navSync;
     // поколения сборки списков: если страницу перестроили ещё раз, старая сборка молча выходит
-    private int _genStore, _genMenu, _genUn, _genApps, _genRuntime, _genTweaks, _genFr;
+    private int _genStore, _genMenu, _genUn, _genApps, _genRuntime, _genFr;
 
     internal static string ResolveThemeId(AppSettings settings) =>
         ShotDir != null && Environment.GetEnvironmentVariable("MERNO_SHOT_THEME") is { Length: > 0 } id
@@ -667,7 +669,7 @@ public partial class MainWindow : Window
         if (page == PageRuntime && !_runtimeBuilt) Fire(BuildRuntimeAsync, "Компоненты");
         if (page == PageStore) Fire(BuildStoreAsync, "Приложения Windows");
         if (page == PageMenu && _menuItems.Count == 0) Fire(BuildMenuAsync, "Контекстное меню");
-        if (page == PageTweaks && _state.Count == 0) Fire(EnsureTweaksBuiltAsync, "Настройки Windows");
+        if (page == PageTweaks && !HasCompleteTweakState()) Fire(() => EnsureTweaksBuiltAsync(showStatusError: true), "Настройки Windows");
         if (page == PageClean) { EnsureCleanBuilt(); OnCleanShown(); }   // MainWindow.Clean.cs: пересортировка и подсчёт размера в фоне
         if (page == PageDrivers)
         {
@@ -923,20 +925,26 @@ public partial class MainWindow : Window
         BuildCleanList();
     }
 
+    private bool HasCompleteTweakState() =>
+        _tweakCoordinator.Current is { } snap && snap.IsCompleteFor(TweakIds);
+
     // Старт, переход и импорт должны дождаться одного и того же снимка.
     // После ошибки без снимка следующая попытка запускает проверку заново.
-    private Task EnsureTweaksBuiltAsync()
+    private async Task<TweakLoadOutcome> EnsureTweaksBuiltAsync(bool showStatusError = false)
     {
-        if (_tweakInitTask is { IsCompleted: false }) return _tweakInitTask;
-        if (_state.Count != 0) return Task.CompletedTask;
-        return _tweakInitTask = LoadInitialTweakStateAsync();
-    }
-
-    private async Task LoadInitialTweakStateAsync()
-    {
-        if (_appxInitTask != null) await _appxInitTask;
-        await BuildTweaksAsync();
-        UpdatePlan();
+        if (_tweakCoordinator.IsDisposed) return new(TweakLoadStatus.Cancelled, null);
+        var outcome = await _tweakCoordinator.EnsureLoadedAsync(TweakIds, ct => CaptureTweakStateAsync(ct, waitForAppx: true));
+        if (_tweakCoordinator.IsDisposed) return new(TweakLoadStatus.Cancelled, null);
+        if (outcome.IsReady)
+        {
+            ApplyTweakSnapshot(outcome.Snapshot!, showStatusError);
+            UpdatePlan();
+        }
+        else if (outcome.Status == TweakLoadStatus.Failed && outcome.Error != null)
+        {
+            ShowTweakLoadError(outcome.Error, showStatusError: showStatusError);
+        }
+        return outcome;
     }
 
     private Task<SysInfo>? _sysTask;
@@ -954,6 +962,9 @@ public partial class MainWindow : Window
         _ctx.S = s;
         HomeSys.Text = s.OneLine() + "  •  " + System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim();
         if (s.IsVM) Log.Warn("Обнаружена виртуальная машина. Часть настроек недоступна");
+        _tweakCoordinator.Invalidate(onlyIfMissingSystemInfo: true);
+        if (_tweakRowsRequested && !_tweakCoordinator.IsDisposed)
+            Fire(() => EnsureTweaksBuiltAsync(showStatusError: PageTweaks.IsVisible), "Настройки Windows");
     }
 
     private async Task InitAsync()
@@ -986,7 +997,7 @@ public partial class MainWindow : Window
                     {
                         if (t.IsFaulted) { Log.Warn("Сведения о компьютере: " + t.Exception?.GetBaseException().GetType().Name); return; }
                         if (t.IsCompletedSuccessfully)
-                            Dispatcher.BeginInvoke(() => { if (_ctx.S == null) ApplySysInfo(t.Result); });
+                            Dispatcher.BeginInvoke(() => { if (!_tweakCoordinator.IsDisposed && _ctx.S == null) ApplySysInfo(t.Result); });
                     });
                     Log.Warn("Сведения о компьютере собираются слишком долго; продолжаю запуск.");
                     done = "Сведения о компьютере ещё загружаются…";
@@ -1013,7 +1024,11 @@ public partial class MainWindow : Window
             HelpLine.Visibility = Visibility.Collapsed;
 
             // В фоне собираем состояния для плана. Строки WPF создаются по запросу.
-            _ = Dispatcher.BeginInvoke(() => Fire(EnsureTweaksBuiltAsync, "Настройки Windows"), System.Windows.Threading.DispatcherPriority.Background);
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (!_tweakCoordinator.IsDisposed)
+                    Fire(() => EnsureTweaksBuiltAsync(showStatusError: false), "Настройки Windows");
+            }, System.Windows.Threading.DispatcherPriority.Background);
         }
         finally
         {

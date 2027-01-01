@@ -424,6 +424,7 @@ public partial class MainWindow
         _ = RefreshHomeInspectorAsync();
         if (_updLast == null) _ = RefreshHomeUpdatesAsync(force: false);
         await BuildTweaksAsync(checkedState, chosen);
+        if (_tweakCoordinator.IsDisposed) return;
         CheckTweakDriftFromState(checkedState, s, manualCheck: true);
         UpdatePlan();
     }
@@ -546,7 +547,7 @@ public partial class MainWindow
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         // необратимое (удаление приложений: debloat, widgets…) — только вручную, как в мастере первого запуска
         List<Tweak> list;
-        if (_state.Count >= _tweaks.Count)
+        if (HasCompleteTweakState())
         {
             list = _tweaks.Where(t => ids.Contains(t.Id) && HomeOptimization.Allowed(t) && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied).ToList();
         }
@@ -628,6 +629,7 @@ public partial class MainWindow
         }
         // Перепроверяем также пропущенные и частично применённые настройки.
         await RefreshTweaksSubsetAsync(list);
+        if (_tweakCoordinator.IsDisposed) return;
         if (_health.ContainsKey("tweaks"))
         {
             // после «Начать» человек уже выбрал сам — остальные рекомендуемые не навязываем (AdvicePolicy.TweaksChosen)
@@ -1050,6 +1052,7 @@ public partial class MainWindow
             RemoveRestoredFromDrift(applied.Select(t => t.Id));
         }
         await RefreshTweaksSubsetAsync(selected);
+        if (_tweakCoordinator.IsDisposed) return;
         var summary = SummarizeApplyResult(selected.Count, applied.Count, 0, failed, Array.Empty<string>(), applied.Any(t => t.Reboot));
         if (summary.DialogMessage != null) Warn(summary.DialogMessage);
         SetStatus(summary.StatusText);

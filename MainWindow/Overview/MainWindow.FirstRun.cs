@@ -178,7 +178,7 @@ public partial class MainWindow
 
     private Button? _frStartSideBtn;
     private Button? _frNextBtn;
-    private bool _frBuilt, _frBuilding, _frSelectionInitialized;
+    private bool _frBuilt, _frBuilding, _frSelectionInitialized, _frImporting;
 
     private bool _frCompactHeader, _frCompactStepper, _frCompactModes, _frCompactApps;
 
@@ -502,7 +502,7 @@ public partial class MainWindow
         return preset;
     }
 
-    private void ApplyFirstRunPreset(FirstRunPlan plan, FirstRunPreset preset, List<StartupItem> startup, List<Tweak> extraTweaks)
+    private void ApplyFirstRunPreset(FirstRunPlan plan, FirstRunPreset preset, List<StartupItem> startup, IReadOnlyList<Tweak> extraTweaks)
     {
         _frMode = "custom";
         ApplyFirstRunEmptyCustomMode();
@@ -590,9 +590,13 @@ public partial class MainWindow
 
     private async Task ImportFirstRunPresetDialogAsync(bool navigateToWizard = false)
     {
-        if (_busy || _frView == FrView.Running) { SetStatus("Дождись завершения текущей задачи"); return; }
+        if (_busy || _frImporting || _frView == FrView.Running) { SetStatus("Дождись завершения текущей задачи"); return; }
+        _frImporting = true;
+        try
+        {
         if (!_frBuilt && !_frBuilding)
             await BuildFirstRunAsync();
+        if (_tweakCoordinator.IsDisposed) return;
         if (!_frBuilt)
         {
             Warn("Мастер настройки ещё готовится. Попробуй через пару секунд.");
@@ -610,6 +614,7 @@ public partial class MainWindow
         {
             string path = dlg.FileName;
             var preset = await Task.Run(() => FirstRunPreset.Load(path));
+            if (_tweakCoordinator.IsDisposed) return;
             if (_busy || _frView == FrView.Running) { SetStatus("Дождись завершения текущей задачи"); return; }
             var mode = FrModeTweaks("custom");
             var targets = _frAllMainApps.Concat(_frBaseRuntimes).ToList();
@@ -621,31 +626,35 @@ public partial class MainWindow
                 foreach (var t in mode.Concat(_frLookTweaks).Concat(_frDebloatTweaks))
                     if (t.IsApplied(_ctx)) applied.Add(t.Id);
             })) return;
+            if (_tweakCoordinator.IsDisposed) return;
 
             var plan = preset.Resolve(mode, _frLookTweaks, _frDebloatTweaks, _frBaseRuntimes, _frAllMainApps,
                 applied, installed, _frHasGpuSoundOption);
             var startupIds = preset.StartupDisabled.ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (startupIds.Count > 0 && !_startupLoaded) await LoadStartupAsync(force: true);
+            if (_tweakCoordinator.IsDisposed) return;
             if (preset.HiddenContextMenu.Count > 0 && _menuItems.Count == 0) await BuildMenuAsync();
+            if (_tweakCoordinator.IsDisposed) return;
             var extraIds = preset.SelectedTweaks.Except(mode.Concat(_frLookTweaks).Select(t => t.Id)).ToHashSet();
+            IReadOnlyList<Tweak> extra = Array.Empty<Tweak>();
             if (extraIds.Count != 0)
             {
-                await EnsureTweaksBuiltAsync();
-                EnsureTweakRows();
-                if (_tweakChecks.Count != _tweaks.Count)
+                var tweakOutcome = await EnsureTweaksBuiltAsync(showStatusError: false);
+                if (_tweakCoordinator.IsDisposed || tweakOutcome.Status == TweakLoadStatus.Cancelled) return;
+                var extraResult = TweakStateCoordinator.SelectExtraImportTweaks(
+                    _tweaks, extraIds, tweakOutcome.Snapshot, _tweakSel);
+                if (extraResult.Status != ExtraTweaksStatus.Ready)
                 {
                     Warn("Не удалось проверить дополнительные настройки Windows. Повтори загрузку набора.");
                     return;
                 }
+                extra = extraResult.Tweaks;
             }
             if (_busy || _startLoading || _frView == FrView.Running) { SetStatus("Дождись завершения текущей задачи"); return; }
             var startup = _startup.Where(it => it.Enabled && !it.Protected && !_startSel.Contains(it)
                 && startupIds.Contains(it.Name)).ToList();
             var hidden = preset.HiddenContextMenu.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var menu = _menuChecks.Where(x => !x.It.Hidden && x.Cb.IsChecked == true && hidden.Contains(Transfer.MenuKey(x.It))).ToList();
-            var extra = _tweaks.Where(t => t.CanRevert && t.Risk < 2 && t.Confirm == null
-                && extraIds.Contains(t.Id) && t.Applicable(_ctx.S)
-                && _tweakChecks.TryGetValue(t.Id, out var cb) && cb.IsEnabled && cb.IsChecked != true).ToList();
             if (preset.AppSettings is { } settings)
             {
                 settings.Theme = Theme.All.FirstOrDefault(t => string.Equals(t.Id, settings.Theme, StringComparison.OrdinalIgnoreCase))?.Id;
@@ -694,6 +703,8 @@ public partial class MainWindow
             Log.Warn("Загрузка набора настроек: " + ex.GetType().Name);
             Warn("Не удалось прочитать файл. Убедись, что это файл настроек Merno.");
         }
+        }
+        finally { _frImporting = false; }
     }
 
     // ─────────────────────────── ОСНОВНОЙ РЕНДЕР ───────────────────────────

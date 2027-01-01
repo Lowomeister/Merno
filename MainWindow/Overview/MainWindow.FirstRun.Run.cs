@@ -763,6 +763,7 @@ public partial class MainWindow
         _frBuilt = false;
         MarkStartupDirty();
         await BuildTweaksAsync();
+        if (_tweakCoordinator.IsDisposed) return;
         BuildCleanList();
         UpdatePlan();
     }

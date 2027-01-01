@@ -203,6 +203,7 @@ public partial class MainWindow
         if (stopped || tOk != tweaks.Count || aFail.Count > 0 || menuFail > 0) Warn(msg, "Перенос"); else Info(msg, "Перенос");
         _appsBuilt = false;
         await BuildTweaksAsync();
+        if (_tweakCoordinator.IsDisposed) return;
         UpdatePlan();
     }
 }

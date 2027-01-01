@@ -1201,6 +1201,7 @@ public partial class MainWindow
         if (!await Busy("Возвращаю как было…", () => Backup.Rollback(file))) return;
         BuildBackups();
         await BuildTweaksAsync();
+        if (_tweakCoordinator.IsDisposed) return;
         BuildStartup();
         AskReboot();
     }
@@ -1208,6 +1209,7 @@ public partial class MainWindow
     protected override void OnClosed(EventArgs e)
     {
         if (!_themeSwap) Diag.ExitStep("окно закрыто");
+        _tweakCoordinator.Dispose();
         CancelCleanBackgroundScans();
         StopTipTimer();
         _statusTimer?.Stop();
