@@ -427,7 +427,7 @@ public partial class MainWindow : Window
             int color = side.B << 16 | side.G << 8 | side.R;
             DwmSetWindowAttribute(h, 35, ref color, 4);
         }
-        catch { }
+        catch (Exception ex) { Log.Skip($"Цвет заголовка окна: {ex.GetType().Name}"); }
     }
 
     private Brush B(string key) => (Brush)FindResource(key);
@@ -451,7 +451,7 @@ public partial class MainWindow : Window
     private async void Fire(Func<Task> f, string what)
     {
         try { await f(); }
-        catch (Exception ex) { Log.Warn($"{what}: {ex.Message}"); Log.Skip(ex.ToString()); }
+        catch (Exception ex) { Log.Warn($"Фоновая операция: {ex.GetType().Name} (0x{ex.HResult:X8})"); SetError($"Не удалось выполнить действие «{what}»."); }
     }
 
     /// <summary>Ошибка вместо списка — с кнопкой «Повторить».</summary>
@@ -813,7 +813,7 @@ public partial class MainWindow : Window
         SetBusy(true, status);
         Exception? error = null;
         try { await Task.Run(work); }
-        catch (Exception ex) { error = ex; Log.Warn("Ошибка: " + ex.Message); Log.Skip(ex.ToString()); }
+        catch (Exception ex) { error = ex; Log.Warn($"Операция прервана: {ex.GetType().Name} (0x{ex.HResult:X8})"); }
         finally { SetBusy(false); }
         // ошибка — не «Готово»: false, и вызывающий не покажет итог успеха (откат, оптимизация, мастер)
         if (error != null) { Warn(ForPerson(error, "Не получилось.") + "\n\nПодробности: «Настройки» → «Журнал»."); return false; }
@@ -922,7 +922,7 @@ public partial class MainWindow : Window
                 {
                     _ = sysTask.ContinueWith(t =>
                     {
-                        if (t.IsFaulted) { _ = t.Exception; return; }
+                        if (t.IsFaulted) { Log.Warn("Сведения о компьютере: " + t.Exception?.GetBaseException().GetType().Name); return; }
                         if (t.IsCompletedSuccessfully)
                             Dispatcher.BeginInvoke(() => { if (_ctx.S == null) ApplySysInfo(t.Result); });
                     });
@@ -930,7 +930,7 @@ public partial class MainWindow : Window
                     done = "Сведения о компьютере ещё загружаются…";
                 }
             }
-            catch (Exception ex) { Log.Warn("Сведения о компьютере: " + ex.Message); Log.Skip(ex.ToString()); done = "Не получилось узнать сведения о компьютере. Нажмите «Проверить»."; }
+            catch (Exception ex) { Log.Warn("Сведения о компьютере: " + ex.GetType().Name); done = "Не получилось узнать сведения о компьютере. Нажмите «Проверить»."; }
 
             UpdateSplashStatus("Готовлю главную страницу…");
             BuildHwTags();

@@ -274,8 +274,12 @@ public static class Sh
             if (stdin != null)
             {
                 try { p.StandardInput.Write(stdin); p.StandardInput.WriteLine(); }
-                catch { }
-                finally { try { p.StandardInput.Close(); } catch { } }
+                catch (IOException ex) { Log.Warn($"Не удалось передать данные процессу (0x{ex.HResult:X8})."); }
+                finally
+                {
+                    try { p.StandardInput.Close(); }
+                    catch (IOException ex) { Log.Skip($"Вход процесса закрыт (0x{ex.HResult:X8})."); }
+                }
             }
             if (!p.WaitForExit(timeoutMs))
             {
@@ -283,17 +287,15 @@ public static class Sh
                 return (-1, TimedOut);
             }
             // Чтение потоков ограничено ожиданием ниже; дочерний процесс мог унаследовать pipe.
-            string stdout = "", stderr = "";
-            try { if (outTask.Wait(5000)) stdout = outTask.Result.Text; } catch { }
-            try { if (errTask.Wait(5000)) stderr = errTask.Result.Text; } catch { }
-            stdout = stdout.Trim().TrimStart('\uFEFF');
-            stderr = stderr.Trim().TrimStart('\uFEFF');
-            int code = p.ExitCode;
+            try { Task.WaitAll(new[] { outTask, errTask }, 5000); }
+            catch (AggregateException ex) { Log.Warn($"Ошибка чтения вывода процесса ({ex.GetBaseException().GetType().Name})."); }
             if (!outTask.IsCompletedSuccessfully || !errTask.IsCompletedSuccessfully || outTask.Result.Truncated || errTask.Result.Truncated) return (-1, "Вывод процесса неполный или превышает допустимый размер.");
+            string stdout = outTask.Result.Text.Trim().TrimStart('\uFEFF');
+            string stderr = errTask.Result.Text.Trim().TrimStart('\uFEFF');
+            int code = p.ExitCode;
             if (stderr.Length > 0 && (code != 0 || isPs))
             {
-                if (!quiet && isWinget) Log.Write($"    winget: код {code}");
-                else if (!quiet) Log.Write($"    {System.IO.Path.GetFileName(file)}: {(stderr.Length > 300 ? stderr[..300] + "…" : stderr)}");
+                if (!quiet) Log.Write($"    {System.IO.Path.GetFileName(file)}: код {code}, есть диагностический вывод.");
                 // вызывающему коду нужна причина ошибки, если обычного вывода нет
                 if (stdout.Length == 0) stdout = stderr;
             }
@@ -359,8 +361,12 @@ public static class Sh
             if (stdin != null)
             {
                 try { p.StandardInput.Write(stdin); p.StandardInput.WriteLine(); }
-                catch { }
-                finally { try { p.StandardInput.Close(); } catch { } }
+                catch (IOException ex) { Log.Warn($"Не удалось передать данные процессу (0x{ex.HResult:X8})."); }
+                finally
+                {
+                    try { p.StandardInput.Close(); }
+                    catch (IOException ex) { Log.Skip($"Вход процесса закрыт (0x{ex.HResult:X8})."); }
+                }
             }
             bool exited = p.WaitForExit(timeoutMs);
             if (!exited)
@@ -386,13 +392,13 @@ public static class Sh
 
     public static void Open(string target)
     {
-        if (!Unelevated.Open(target)) Log.Warn("Не удалось открыть с обычными правами пользователя: " + target);
+        if (!Unelevated.Open(target)) Log.Warn("Не удалось открыть объект с обычными правами пользователя.");
     }
 
     /// <summary>Reveals a file or folder in Explorer without executing files.</summary>
     public static void Reveal(string target)
     {
-        if (!Unelevated.RevealInExplorer(target)) Log.Warn("Не удалось показать в Проводнике: " + target);
+        if (!Unelevated.RevealInExplorer(target)) Log.Warn("Не удалось показать объект в Проводнике.");
     }
 
     public static string Size(long b)
