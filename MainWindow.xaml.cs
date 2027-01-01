@@ -36,7 +36,8 @@ public partial class MainWindow : Window
     private Storyboard? _spin, _pulse;
     private readonly AppSettings _settings;
     private bool _appsBuilt;
-    private bool _tweaksBuilt, _cleanBuilt, _systemBuilt, _startupBuilt;
+    private bool _cleanBuilt, _systemBuilt, _startupBuilt;
+    private Task? _tweakInitTask;
     private Task? _appxInitTask;
     private bool _isResizing;
     private bool? _homeCardTight;
@@ -666,7 +667,7 @@ public partial class MainWindow : Window
         if (page == PageRuntime && !_runtimeBuilt) Fire(BuildRuntimeAsync, "Компоненты");
         if (page == PageStore) Fire(BuildStoreAsync, "Приложения Windows");
         if (page == PageMenu && _menuItems.Count == 0) Fire(BuildMenuAsync, "Контекстное меню");
-        if (page == PageTweaks && !_tweaksBuilt) Fire(EnsureTweaksBuiltAsync, "Настройки Windows");
+        if (page == PageTweaks && _state.Count == 0) Fire(EnsureTweaksBuiltAsync, "Настройки Windows");
         if (page == PageClean) { EnsureCleanBuilt(); OnCleanShown(); }   // MainWindow.Clean.cs: пересортировка и подсчёт размера в фоне
         if (page == PageDrivers)
         {
@@ -922,14 +923,18 @@ public partial class MainWindow : Window
         BuildCleanList();
     }
 
-    private async Task EnsureTweaksBuiltAsync()
+    // Старт, переход и импорт должны дождаться одного и того же снимка.
+    // После ошибки без снимка следующая попытка запускает проверку заново.
+    private Task EnsureTweaksBuiltAsync()
     {
-        if (_tweaksBuilt) return;
-        _tweaksBuilt = true;
-        if (_appxInitTask != null)
-        {
-            await _appxInitTask;
-        }
+        if (_tweakInitTask is { IsCompleted: false }) return _tweakInitTask;
+        if (_state.Count != 0) return Task.CompletedTask;
+        return _tweakInitTask = LoadInitialTweakStateAsync();
+    }
+
+    private async Task LoadInitialTweakStateAsync()
+    {
+        if (_appxInitTask != null) await _appxInitTask;
         await BuildTweaksAsync();
         UpdatePlan();
     }

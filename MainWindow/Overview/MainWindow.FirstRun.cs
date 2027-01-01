@@ -627,13 +627,22 @@ public partial class MainWindow
             var startupIds = preset.StartupDisabled.ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (startupIds.Count > 0 && !_startupLoaded) await LoadStartupAsync(force: true);
             if (preset.HiddenContextMenu.Count > 0 && _menuItems.Count == 0) await BuildMenuAsync();
+            var extraIds = preset.SelectedTweaks.Except(mode.Concat(_frLookTweaks).Select(t => t.Id)).ToHashSet();
+            if (extraIds.Count != 0)
+            {
+                await EnsureTweaksBuiltAsync();
+                EnsureTweakRows();
+                if (_tweakChecks.Count != _tweaks.Count)
+                {
+                    Warn("Не удалось проверить дополнительные настройки Windows. Повтори загрузку набора.");
+                    return;
+                }
+            }
             if (_busy || _startLoading || _frView == FrView.Running) { SetStatus("Дождись завершения текущей задачи"); return; }
             var startup = _startup.Where(it => it.Enabled && !it.Protected && !_startSel.Contains(it)
                 && startupIds.Contains(it.Name)).ToList();
             var hidden = preset.HiddenContextMenu.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var menu = _menuChecks.Where(x => !x.It.Hidden && x.Cb.IsChecked == true && hidden.Contains(Transfer.MenuKey(x.It))).ToList();
-            var extraIds = preset.SelectedTweaks.Except(mode.Concat(_frLookTweaks).Select(t => t.Id)).ToHashSet();
-            if (extraIds.Count != 0) EnsureTweakRows();
             var extra = _tweaks.Where(t => t.CanRevert && t.Risk < 2 && t.Confirm == null
                 && extraIds.Contains(t.Id) && t.Applicable(_ctx.S)
                 && _tweakChecks.TryGetValue(t.Id, out var cb) && cb.IsEnabled && cb.IsChecked != true).ToList();
