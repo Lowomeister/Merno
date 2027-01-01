@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright © 2026 Merno contributors
 
+#nullable enable annotations
+
 using System;
 using System.Collections.Generic;
 using System.IO;
