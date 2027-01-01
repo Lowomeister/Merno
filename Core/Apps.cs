@@ -613,18 +613,22 @@ public static class Apps
     internal static bool IsWingetId(string? id) =>
         !string.IsNullOrWhiteSpace(id) && id.Length <= 200 && Regex.IsMatch(id, @"^[\w.\-+]+$");
 
-    public static (bool Ok, string? Message) Install(AppItem? a)
+    public static (bool Ok, string? Message) Install(AppItem? a) => Install(a, CancellationToken.None);
+
+    internal static (bool Ok, string? Message) Install(AppItem? a, CancellationToken stop)
     {
+        stop.ThrowIfCancellationRequested();
         using var operation = SystemOperation.Enter();
         if (operation == null) return (false, SystemOperation.BusyMessage);
         if (a == null) return (false, "Программа не найдена.");
         // Spotify из России через winget не ставится — берём установщик LoaderSpot
         if (a.loader == "spotify")
         {
-            var sp = InstallSpotify(a);
+            var sp = InstallSpotify(a, stop);
             if (sp.Ok) { InvalidateAppxCache(); return sp; }
             Log.Warn("Spotify через LoaderSpot: " + sp.Message + ". Пробую winget.");
         }
+        stop.ThrowIfCancellationRequested();
         string? winget = a.winget;
         if (string.IsNullOrEmpty(winget)) return (false, "Эту программу нужно скачать вручную, нажми «Сайт».");
         Log.Write($"Устанавливаю {a.name}…");
@@ -633,6 +637,7 @@ public static class Apps
         // в одной строке может быть несколько пакетов через «;» (например, x64 и x86)
         foreach (var id in winget.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
+            stop.ThrowIfCancellationRequested();
             if (!IsWingetId(id)) { Log.Warn($"{a.name}: некорректный ID пакета winget"); return (false, $"Не удалось установить {a.name}: в каталоге неверный ID пакета."); }
             string source = string.Equals(a.source, "msstore", StringComparison.OrdinalIgnoreCase) ? "msstore" : "winget";
             string args = $"install --id {id} --exact --source {source} --silent --accept-source-agreements --accept-package-agreements --disable-interactivity";
@@ -642,7 +647,9 @@ public static class Apps
                 // 0x8A150011: производитель уже выложил новый установщик, а каталог winget помнит старый хеш (так бывает у Chrome).
                 // Проверку не обходим — она защищает от подменённого файла. Обновляем каталог и пробуем ещё раз.
                 Log.Write($"{a.name}: каталог winget отстал от сайта, обновляю каталог и пробую ещё раз…");
+                stop.ThrowIfCancellationRequested();
                 Sh.Run(Exe, "source update --name winget", 180_000);
+                stop.ThrowIfCancellationRequested();
                 (code, outp) = WingetLive(a.name, args, 7_200_000);
                 if (code == HashMismatch)
                 {
@@ -691,13 +698,13 @@ public static class Apps
     /// Ставит Spotify установщиком LoaderSpot: берём самый свежий x64-выпуск из versions.json,
     /// качаем во временную папку и запускаем без окон.
     /// </summary>
-    private static (bool Ok, string? Message) InstallSpotify(AppItem a)
+    private static (bool Ok, string? Message) InstallSpotify(AppItem a, CancellationToken stop)
     {
         string? file = null;
         try
         {
             Log.Write("Ищу свежий Spotify в LoaderSpot…");
-            var json = SpotHttp.GetStringAsync(LoaderSpotVersions).GetAwaiter().GetResult();
+            var json = SpotHttp.GetStringAsync(LoaderSpotVersions, stop).GetAwaiter().GetResult();
             using var doc = JsonDocument.Parse(json);
             string arch = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture ==
                           System.Runtime.InteropServices.Architecture.Arm64 ? "arm64"
@@ -732,7 +739,8 @@ public static class Apps
             // не %TEMP%: оттуда любая программа пользователя могла бы подменить файл между проверкой подписи и запуском
             var dir = Log.NewWorkDir("spotify");
             file = Path.Combine(dir, "spotify_installer.exe");
-            using var downloadTimeout = new CancellationTokenSource(TimeSpan.FromMinutes(30));
+            using var downloadTimeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+            downloadTimeout.CancelAfter(TimeSpan.FromMinutes(30));
             using (var resp = SpotHttp.GetAsync(bestUri, HttpCompletionOption.ResponseHeadersRead, downloadTimeout.Token).GetAwaiter().GetResult())
             {
                 resp.EnsureSuccessStatusCode();
@@ -758,19 +766,22 @@ public static class Apps
             Log.Write("Запускаю установщик Spotify…");
             foreach (var args in new[] { "/silent", "/S" })
             {
+                stop.ThrowIfCancellationRequested();
                 try
                 {
                     // установщик Spotify от администратора не работает (молча выходит) — запускаем от имени пользователя;
                     // Spotify ставится в профиль, права ему не нужны
                     if (!Unelevated.RunAndWait(file, args, 900_000, out int err))
                     {
+                        stop.ThrowIfCancellationRequested();
                         Log.Skip($"Spotify: не получилось запустить установщик без прав администратора (код {err}), запускаю с правами администратора");
                         using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file, args)
                         { UseShellExecute = true });
                         p?.WaitForExit(900_000);
                     }
                 }
-                catch (Exception ex) { Log.Skip("Spotify, запуск установщика: " + ex.Message); }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
+                catch (Exception ex) { Log.Skip("Spotify, запуск установщика: " + ex.GetType().Name); }
                 // установщик LoaderSpot иногда выходит раньше, чем заканчивает работу, — даём ему время
                 for (int i = 0; i < 30; i++)
                 {
@@ -785,9 +796,10 @@ public static class Apps
             }
             return (false, "установщик LoaderSpot не установил Spotify");
         }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
-            Log.Warn("Spotify через LoaderSpot: " + ex.Message);
+            Log.Warn("Spotify через LoaderSpot: " + ex.GetType().Name);
             return (false, ex.Message);
         }
         finally
@@ -1238,7 +1250,7 @@ public static class Apps
         if (u.Id.Equals("Spotify.Spotify", StringComparison.OrdinalIgnoreCase)
             || u.Name.Equals("Spotify", StringComparison.OrdinalIgnoreCase))
         {
-            var sp = InstallSpotify(new AppItem { name = "Spotify", winget = "Spotify.Spotify", loader = "spotify" });
+            var sp = InstallSpotify(new AppItem { name = "Spotify", winget = "Spotify.Spotify", loader = "spotify" }, CancellationToken.None);
             if (sp.Ok)
             {
                 InvalidateAppxCache();

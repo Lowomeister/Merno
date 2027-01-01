@@ -1053,7 +1053,7 @@ public static class Drivers
     }
 
     /// <summary>Скачать и установить выбранные обновления драйверов. Возвращает (сколько установлено, нужна ли перезагрузка, ошибка).</summary>
-    public static (int Installed, bool Reboot, string? Error) Install(IEnumerable<string> ids)
+    public static (int Installed, bool Reboot, string? Error) Install(IEnumerable<string> ids, CancellationToken stop = default)
     {
         var rawIds = (ids ?? Array.Empty<string>()).Where(i => !string.IsNullOrWhiteSpace(i)).ToList();
         if (rawIds.Count == 0) return (0, false, null);
@@ -1067,14 +1067,18 @@ public static class Drivers
         if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повтори позже.");
         var idList = string.Join(",", validIds.Select(i => "'" + i + "'"));
         Log.Write("Устанавливаю драйверы…");
-        var (psCode, o) = Sh.PS($@"try {{
+        using var signal = new UpdateStop(stop);
+        var (psCode, o) = Sh.PS(signal.Script + $@"try {{
   $want = @({idList})
+  if ($mernoStop -and $mernoStop.WaitOne(0)) {{ 'STOP:0:0'; return }}
   $s = New-Object -ComObject Microsoft.Update.Session
   $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and Type='Driver' and IsHidden=0"")
+  if ($mernoStop -and $mernoStop.WaitOne(0)) {{ 'STOP:0:0'; return }}
   $c = New-Object -ComObject Microsoft.Update.UpdateColl
   foreach ($u in $r.Updates) {{ if ($want -contains $u.Identity.UpdateID) {{ if (-not $u.EulaAccepted) {{ $u.AcceptEula() }}; [void]$c.Add($u) }} }}
   $total = $c.Count
   if ($total -eq 0) {{ 'RES:0:0:0:0:'; return }}
+  if ($mernoStop -and $mernoStop.WaitOne(0)) {{ 'STOP:0:0'; return }}
   $d = $s.CreateUpdateDownloader(); $d.Updates = $c; $dr = $d.Download()
   $ready = New-Object -ComObject Microsoft.Update.UpdateColl
   $dlBad = @()
@@ -1082,21 +1086,23 @@ public static class Drivers
     $u = $c.Item($k)
     $dres = $dr.GetUpdateResult($k)
     if ($u.IsDownloaded -and $dres.ResultCode -eq 2) {{ [void]$ready.Add($u) }}
-    else {{ $dlBad += ('{0}(0x{1:X8})' -f $dres.ResultCode, $dres.HResult) }}
+    else {{ $dlBad += ('{{0}}(0x{{1:X8}})' -f $dres.ResultCode, $dres.HResult) }}
   }}
   if ($ready.Count -eq 0) {{
     $dlInfo = if ($dlBad.Count -gt 0) {{ $dlBad -join ',' }} else {{ 'код ' + $dr.ResultCode }}
     'ERR:Не удалось скачать драйверы (' + $dlInfo + '). Попробуйте установить их через Центр обновления Windows.'
     return
   }}
+  if ($mernoStop -and $mernoStop.WaitOne(0)) {{ 'STOP:0:0'; return }}
   $i = $s.CreateUpdateInstaller(); $i.Updates = $ready; $res = $i.Install()
   $ok = 0; $bad = @($dlBad)
   for ($k = 0; $k -lt $ready.Count; $k++) {{
     $ires = $res.GetUpdateResult($k)
-    if ($ires.ResultCode -eq 2) {{ $ok++ }} else {{ $bad += ('{0}(0x{1:X8})' -f $ires.ResultCode, $ires.HResult) }}
+    if ($ires.ResultCode -eq 2) {{ $ok++ }} else {{ $bad += ('{{0}}(0x{{1:X8}})' -f $ires.ResultCode, $ires.HResult) }}
   }}
   'RES:' + $ok + ':' + [int]$res.RebootRequired + ':' + $total + ':' + [int]$res.ResultCode + ':' + ($bad -join ',')
 }} catch {{ 'ERR:' + $_.Exception.Message }}", 3_600_000);
+        UpdateStop.CheckResult(o, stop);
         return ParseInstallOutput(o, psCode, validIds.Count);
     }
 

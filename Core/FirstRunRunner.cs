@@ -84,7 +84,7 @@ public sealed class FirstRunOps
     public Action<string> LogHead { get; set; } = _ => { };
     public Action<string> LogWarn { get; set; } = _ => { };
 
-    public static FirstRunOps CreateDefault(Ctx ctx, Func<Exception, string, string> formatError)
+    public static FirstRunOps CreateDefault(Ctx ctx, Func<Exception, string, string> formatError, CancellationToken stop = default)
     {
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(formatError);
@@ -100,16 +100,16 @@ public sealed class FirstRunOps
             WingetAvailable = Apps.WingetAvailable,
             InstallWinget = () => WingetSetup.Install(null),
             ResetWinget = Apps.ResetWinget,
-            InstallApp = a => Apps.Install(a),
+            InstallApp = a => Apps.Install(a, stop),
             FindDriverUpdates = () =>
             {
                 var (list, err) = Drivers.FindUpdates();
                 return (list, err);
             },
-            InstallDrivers = Drivers.Install,
+            InstallDrivers = ids => Drivers.Install(ids, stop),
             ListSoundDevices = () => Sound.List(),
             SetSoundEnabled = Sound.SetEnabled,
-            InstallWindowsUpdates = progress => WinUpdate.InstallAll(progress),
+            InstallWindowsUpdates = progress => WinUpdate.InstallAll(progress, stop: stop),
             FormatError = formatError,
             LogHead = Log.Head,
             LogWarn = Log.Warn
@@ -400,7 +400,7 @@ public static class FirstRunRunner
                         catch (Exception ex)
                         {
                             rtFail.Add(r.name);
-                            ops.LogWarn($"{r.name}: {ex.Message}");
+                            ops.LogWarn($"Установка компонента: {ex.GetType().Name}");
                             SetQueue(q.RtStart + ri, FirstRunQueueState.Fail, ops.FormatError(ex, "Не получилось"));
                         }
                     }
@@ -433,7 +433,7 @@ public static class FirstRunRunner
                         catch (Exception ex)
                         {
                             appFail.Add(a.name);
-                            ops.LogWarn($"{a.name}: {ex.Message}");
+                            ops.LogWarn($"Установка программы: {ex.GetType().Name}");
                             SetQueue(q.AppsStart + ai, FirstRunQueueState.Fail, ops.FormatError(ex, "Не получилось"));
                         }
                     }
@@ -502,7 +502,7 @@ public static class FirstRunRunner
                 {
                     sndOk = false;
                     sndErr = ops.FormatError(ex, "Не удалось отключить звук видеокарты");
-                    ops.LogWarn("Звук видеокарты: " + ex.Message);
+                    ops.LogWarn("Звук видеокарты: " + ex.GetType().Name);
                     SetStage("snd", FirstRunStageState.Fail, "Не удалось отключить звук видеокарты");
                     SetQueue(q.Snd, FirstRunQueueState.Fail, sndErr);
                 }
@@ -533,24 +533,28 @@ public static class FirstRunRunner
                     wuErr != null ? "Не удалось поставить обновления" : wuOk > 0 ? $"Установлено обновлений: {wuOk}" : "Новых обновлений Windows нет");
             }
         }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (stop.IsCancellationRequested)
         {
+            if (ex is UpdateStoppedException updates && completed == q.Wu)
+            {
+                wuOk = updates.Installed;
+                wuReboot = updates.Reboot;
+            }
             stopped = completed < q.Items.Count;
             for (int i = completed; i < q.Items.Count; i++)
                 SetQueue(i, FirstRunQueueState.Cancelled, "Остановлено");
         }
 
-        ops.LogHead(stopped ? "Остановлено" : "Готово");
 
         // Формируем итог
         var doneLines = new List<string>();
         var errors = new List<string>();
 
         if (plan.WillCreateRestorePoint && rpOk) doneLines.Add("Точка восстановления создана");
-        if (plan.ModeTweaks.Count > 0) doneLines.Add($"Оптимизация: применено настроек {optOk} из {plan.ModeTweaks.Count}");
-        if (plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0) doneLines.Add($"Внешний вид и очистка: выполнено {lookOk} из {plan.LookTweaks.Count + plan.DebloatTweaks.Count}");
-        if (plan.Runtimes.Count > 0) doneLines.Add($"Базовые компоненты: установлено {rtOk.Count} из {plan.Runtimes.Count}");
-        if (plan.Apps.Count > 0) doneLines.Add($"Программы: установлено {appOk.Count} из {plan.Apps.Count}");
+        if (plan.ModeTweaks.Count > 0 && q.Opt < completed) doneLines.Add($"Оптимизация: применено настроек {optOk} из {plan.ModeTweaks.Count}");
+        if (q.Look >= 0 && q.Look < completed) doneLines.Add($"Внешний вид и очистка: выполнено {lookOk} из {plan.LookTweaks.Count + plan.DebloatTweaks.Count}");
+        if (plan.Runtimes.Count > 0 && q.RtStart < completed) doneLines.Add($"Базовые компоненты: установлено {rtOk.Count} из {plan.Runtimes.Count}");
+        if (plan.Apps.Count > 0 && q.AppsStart < completed) doneLines.Add($"Программы: установлено {appOk.Count} из {plan.Apps.Count}");
         if (plan.InstallDrivers && q.Drv < completed && drvErr == null) doneLines.Add(drvOk > 0 ? $"Драйверы из Windows Update: установлено {drvOk}" : "Драйверы из Windows Update: новых нет");
         if (plan.MuteGpuSound && sndOk) doneLines.Add(sndReboot ? "Звук видеокарты отключён (нужна перезагрузка)" : "Звук видеокарты отключён");
         if (plan.InstallWindowsUpdates && q.Wu < completed && wuErr == null) doneLines.Add(wuOk > 0 ? $"Обновления Windows: установлено {wuOk}" : "Обновления Windows: новых нет");
@@ -566,6 +570,9 @@ public static class FirstRunRunner
         if (drvErr != null) errors.Add("Драйверы: " + drvErr);
         if (sndErr != null) errors.Add(sndErr.StartsWith("Звук видеокарты", StringComparison.OrdinalIgnoreCase) ? sndErr : "Звук видеокарты: " + sndErr);
         if (wuErr != null) errors.Add("Обновления Windows: " + wuErr);
+
+        if (stopped && wuOk > 0) doneLines.Add($"До остановки установлено обновлений Windows: {wuOk}");
+        ops.LogHead(stopped ? "Остановлено" : errors.Count > 0 ? "Завершено с замечаниями" : "Готово");
 
         bool appliedTweaks = optOk > 0 || lookOk > 0;
         bool needsReboot = optOk > 0 || lookOk > 0 || drvReboot || sndReboot || wuReboot;

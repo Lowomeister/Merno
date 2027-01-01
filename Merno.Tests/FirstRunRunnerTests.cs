@@ -551,4 +551,37 @@ public class FirstRunRunnerTests
         Assert.Equal(when switch { "before" => 0, "probe" => 1, "app" => 5, _ => 7 }, changes);
         Assert.Empty(result.Errors);
     }
+
+    [Fact]
+    public void StopBetweenUpdates_PreservesInstalledCountAndRestartFlag()
+    {
+        using var stop = new CancellationTokenSource();
+        var plan = FirstRunPlan.Build([], [], [], [], [], false, false, false, true);
+        var ops = new FirstRunOps
+        {
+            InstallWindowsUpdates = _ =>
+            {
+                stop.Cancel();
+                UpdateStop.CheckResult("TOTAL:3\r\nDONE:1|3\r\nSTOP:1:1\r\n", stop.Token);
+                throw new InvalidOperationException("Unexpected continuation");
+            }
+        };
+        var result = FirstRunRunner.Run(plan, ops, stop: stop.Token);
+        Assert.True(result.Stopped);
+        Assert.True(result.NeedsReboot);
+        Assert.Equal(1, result.WindowsUpdatesInstalled);
+        Assert.Empty(result.Errors);
+        Assert.Single(result.DoneLines);
+    }
+
+    [Fact]
+    public void StopSignalHonorsOnlyExplicitCancellation()
+    {
+        UpdateStop.CheckResult("STOP:1:1", CancellationToken.None);
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        UpdateStop.CheckResult("RES:1:1", stop.Token);
+        Assert.Throws<OperationCanceledException>(() => { using var signal = new UpdateStop(stop.Token); });
+        Assert.Throws<OperationCanceledException>(() => Apps.Install(null, stop.Token));
+    }
 }

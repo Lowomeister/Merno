@@ -572,7 +572,7 @@ public static class WinUpdate
     /// Скачать и установить все ожидающие обновления Windows по одному.
     /// report получает поиск, скачивание и установку каждого обновления — интерфейс показывает это как есть.
     /// </summary>
-    public static (int Installed, bool Reboot, string? Error) InstallAll(Action<WinProgress>? report, ICollection<string>? only = null)
+    public static (int Installed, bool Reboot, string? Error) InstallAll(Action<WinProgress>? report, ICollection<string>? only = null, CancellationToken stop = default)
     {
         var (hasSelection, ids, selectionError) = ValidateUpdateSelection(only);
         if (selectionError != null)
@@ -588,7 +588,9 @@ public static class WinUpdate
         int total = 0, current = 0;
         // какие обновления ставить: только отмеченные (пусто при only == null — все). В скрипт попадают только проверенные GUID
         string onlyPs = "$only = @(" + string.Join(",", ids.Select(x => "'" + x + "'")) + ")\n";
-        var (_, o) = Sh.PSStream(onlyPs + @"try {
+        using var signal = new UpdateStop(stop);
+        var (_, o) = Sh.PSStream(signal.Script + onlyPs + @"try {
+  if ($mernoStop -and $mernoStop.WaitOne(0)) { 'STOP:0:0'; return }
   $s = New-Object -ComObject Microsoft.Update.Session
   'STAGE:search'
   $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and Type='Software' and IsHidden=0"")
@@ -604,6 +606,7 @@ public static class WinUpdate
   if ($total -eq 0) { 'RES:0:0'; return }
   $ok = 0; $reboot = $false; $k = 0
   foreach ($u in $list) {
+    if ($mernoStop -and $mernoStop.WaitOne(0)) { 'STOP:' + $ok + ':' + [int]$reboot; return }
     $k++
     'ITEM:' + $k + '|' + $u.Title
     $c = New-Object -ComObject Microsoft.Update.UpdateColl
@@ -611,11 +614,13 @@ public static class WinUpdate
     try { if (-not $u.EulaAccepted) { $u.AcceptEula() }; [void]$c.Add($u) } catch { $skip = $true; 'NOTE:' + $k + '|лицензия' }
     if (-not $skip) {
       'STAGE:download|' + $k + '|' + $total
+      if ($mernoStop -and $mernoStop.WaitOne(0)) { 'STOP:' + $ok + ':' + [int]$reboot; return }
       try { $d = $s.CreateUpdateDownloader(); $d.Updates = $c; $dr = $d.Download() } catch { $skip = $true; 'NOTE:' + $k + '|скачивание' }
       if (-not $skip -and $dr.ResultCode -ne 2 -and $dr.ResultCode -ne 3) { $skip = $true; 'NOTE:' + $k + '|скачивание' }
     }
     if (-not $skip) {
       'STAGE:install|' + $k + '|' + $total
+      if ($mernoStop -and $mernoStop.WaitOne(0)) { 'STOP:' + $ok + ':' + [int]$reboot; return }
       try { $i = $s.CreateUpdateInstaller(); $i.Updates = $c; $ir = $i.Install() } catch { $skip = $true; 'NOTE:' + $k + '|установка' }
       if (-not $skip) {
         if ($ir.RebootRequired) { $reboot = $true }
@@ -656,6 +661,7 @@ public static class WinUpdate
                 report?.Invoke(new WinProgress(WinStage.Done, idx, all, null));
             }
         }, 7_200_000);
+        UpdateStop.CheckResult(o, stop);
         return ParseInstallOutput(o, hasSelection, ids.Count);
     }
 
