@@ -628,10 +628,26 @@ public partial class MainWindow
 
     private void BuildLook()
     {
+        static BitmapSource? LoadPreviewLogo(string file)
+        {
+            try
+            {
+                var b = new BitmapImage();
+                b.BeginInit();
+                b.UriSource = new Uri("pack://application:,,,/Assets/" + file);
+                b.DecodePixelWidth = 32;
+                b.CacheOption = BitmapCacheOption.OnLoad;
+                b.EndInit();
+                b.Freeze();
+                return b;
+            }
+            catch { return null; }
+        }
+
         LookList.Children.Clear();
         var chosen = _settings?.Theme ?? ActiveTheme.Id;
-        var classicLogo = LoadLogo(LogoId == "pixel" ? "logo-pixel.png" : "logo.png");
-        var tangerineLogo = LoadLogo("logo-tangerine.png");
+        var classicLogo = LoadPreviewLogo(LogoId == "pixel" ? "logo-pixel.png" : "logo.png");
+        var tangerineLogo = LoadPreviewLogo("logo-tangerine.png");
         foreach (var t in Theme.All)
         {
             SolidColorBrush P(string hex)

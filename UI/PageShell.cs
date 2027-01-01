@@ -86,6 +86,9 @@ public class PageShell : Grid
     private readonly RowDefinition _rBody = new();
     private FrameworkElement? _host;
     private bool _built;
+    internal bool IsBuilt => _built;
+    internal int BuildCount { get; private set; }
+    internal Visibility? RailHostVisibility => _railHost?.Visibility;
 
     // У страниц со своей прокруткой раскладка живёт во внутренней сетке _g внутри _sv.
     // Обычно _sv не прокручивает (колонки прокручиваются сами); в узком окне прокручивает всю страницу целиком —
@@ -104,14 +107,27 @@ public class PageShell : Grid
     {
         HorizontalAlignment = HorizontalAlignment.Stretch;
         VerticalAlignment = VerticalAlignment.Stretch;
-        Loaded += (_, _) => { Build(); Attach(); Relayout(); };
-        IsVisibleChanged += (_, _) => { if (IsVisible && _dirty) Relayout(); };
+        Loaded += (_, _) => { if (IsVisible) EnsureBuiltAndLayout(); };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) return;
+            if (!_built) EnsureBuiltAndLayout();
+            else if (_dirty) Relayout();
+        };
+    }
+
+    private void EnsureBuiltAndLayout()
+    {
+        Build();
+        Attach();
+        Relayout();
     }
 
     private void Build()
     {
         if (_built) return;
         _built = true;
+        BuildCount++;
 
         var kids = Children.OfType<UIElement>().ToList();
         Children.Clear();
