@@ -7,6 +7,7 @@ using System.Windows.Threading;
 
 namespace Merno.Tests;
 
+[Collection("WPF UI")]
 public class PageShellTests
 {
     private static void RunOnSta(Action action)

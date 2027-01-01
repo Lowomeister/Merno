@@ -5,14 +5,21 @@ using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Threading;
 using Merno.Core;
 
 namespace Merno.Tests;
+
+[CollectionDefinition("WPF UI", DisableParallelization = true)]
+public class WpfUiTestCollection
+{
+}
 
 /// <summary>
 /// Тема перекрашивается регуляркой по всему тексту Themes/Dark.xaml (Theme.MapXaml): «#» и 6–8 шестнадцатеричных цифр.
 /// Если такое сочетание окажется не цветом (в тексте, комментарии, ключе), тема молча не применится или исказит строку.
 /// </summary>
+[Collection("WPF UI")]
 public class ThemeXamlTests
 {
     private static string SourceRoot()
@@ -91,9 +98,10 @@ public class ThemeXamlTests
         Exception failure = null;
         var thread = new Thread(() =>
         {
+            Merno.App app = null;
             try
             {
-                var app = new Merno.App();
+                app = new Merno.App();
                 app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 app.InitializeComponent();
 
@@ -138,6 +146,12 @@ public class ThemeXamlTests
                 Assert.EndsWith("/Themes/Teal.xaml", app.Resources.MergedDictionaries[0].Source.OriginalString, StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception ex) { failure = ex; }
+            finally
+            {
+                app?.Resources.MergedDictionaries.Clear();
+                app?.Resources.Clear();
+                Dispatcher.CurrentDispatcher.InvokeShutdown();
+            }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
