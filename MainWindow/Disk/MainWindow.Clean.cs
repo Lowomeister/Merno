@@ -2476,6 +2476,7 @@ public partial class MainWindow
         if (sel.Any(c => c.Leftovers) && !Ask("Папки остатков могут содержать настройки и сохранения, в том числе от переносных программ. Удалённые папки нельзя вернуть через откат. Продолжить?",
             "Остатки программ", MessageBoxImage.Warning, "Удалить остатки")) return;
         if (sel.Any(c => !c.NeedsAdmin) && BlockIfForeignProfile("Очистка профиля")) return;
+        ++_adviceCleanGeneration;
         CancelCleanMeasurements();
         foreach (var c in _clean)
             if (_cleanExpandedIds.Contains(c.Id) && (sel.Contains(c) || CachedCleanPreview(c.Id) == null))

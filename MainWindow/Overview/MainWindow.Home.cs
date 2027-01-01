@@ -286,19 +286,27 @@ public partial class MainWindow
         var toMeasure = _clean
             .Where(c => ((c.Default && !c.Dism) || c.Recycle) && (changedIds == null || changedIds.Contains(c.Id) || c.Size < 0))
             .ToList();
+        var previous = toMeasure.Select(c => _cleanMeasuredAt.GetValueOrDefault(c.Id)).ToArray();
+        var sizes = new long[toMeasure.Count];
         if (toMeasure.Count > 0)
         {
-            await Task.Run(() =>
-            {
-                Parallel.ForEach(toMeasure, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Math.Max(1, Environment.ProcessorCount)) }, c =>
+            await Task.Run(() => Parallel.For(0, toMeasure.Count,
+                new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 4) },
+                (i, loop) =>
                 {
-                    long sz = Cleaner.Measure(c);
-                    c.Size = sz;
-                    _cleanMeasuredAt[c.Id] = DateTime.Now;
-                });
-            });
+                    if (generation != Volatile.Read(ref _adviceCleanGeneration)) { loop.Stop(); return; }
+                    sizes[i] = Cleaner.Measure(toMeasure[i]);
+                }));
         }
         if (generation != _adviceCleanGeneration) return;
+        // Публикуем только актуальные результаты на потоке окна. Вкладка диска могла уже обновить размер.
+        for (int i = 0; i < toMeasure.Count; i++)
+        {
+            var c = toMeasure[i];
+            if (_cleanMeasuredAt.GetValueOrDefault(c.Id) != previous[i]) continue;
+            c.Size = sizes[i];
+            _cleanMeasuredAt[c.Id] = DateTime.Now;
+        }
         _adviceJunk = _clean.Where(c => c.Default && !c.Dism && !c.Recycle).Sum(c => Math.Max(0, c.Size));
         _adviceRecycle = _clean.Where(c => c.Recycle).Sum(c => Math.Max(0, c.Size));
         _homeJunk = _adviceJunk;
@@ -568,6 +576,13 @@ public partial class MainWindow
             if (rpOk) rpLine = RpLine();
         }
 
+        if (doClean)
+        {
+            ++_adviceCleanGeneration;
+            CancelCleanMeasurements();
+            ResetCleanedTargets(cleanList, _cleanMeasuredAt);
+            InvalidateCleanPreviewCache(cleanList.Select(c => c.Id));
+        }
         GoDone.Visibility = Visibility.Collapsed;
         GoProgress.Visibility = Visibility.Visible;
         GoBar.Value = 0;
