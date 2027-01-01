@@ -575,6 +575,7 @@ public partial class MainWindow
         void Step(string text) => Dispatcher.Invoke(() => { GoStep.Text = text; GoBar.Value = 100.0 * step / total; GoPercent.Text = $"{(int)GoBar.Value}%"; });
 
         var applied = new List<Tweak>(); long freed = 0;
+        var incomplete = new List<string>();
         if (!await Busy("Оптимизирую…", () =>
         {
             Log.Head($"Оптимизация: профиль «{profile}»");
@@ -587,26 +588,38 @@ public partial class MainWindow
                     if (t.IsApplied(_ctx)) { step++; continue; }
                     t.Apply(_ctx); applied.Add(t); Log.Ok(t.Name);
                 }
-                catch (Exception ex) { Log.Warn($"{t.Name}: {ex.Message}"); }
+                catch (Exception ex) { incomplete.Add(t.Name); Log.Warn($"{t.Id}: {ex.GetType().Name}"); }
                 step++;
             }
             Backup.Save();
-            foreach (var c in cleanList) { Step("Чищу: " + c.Name); freed += Cleaner.Clean(c); step++; }
+            foreach (var c in cleanList)
+            {
+                Step("Чищу: " + c.Name);
+                var outcome = Cleaner.CleanDetailed(c);
+                if (outcome.Failed || outcome.Skipped) incomplete.Add(c.Name);
+                freed += outcome.Freed;
+                step++;
+            }
             Step("Сохраняю отчёт…");
             if (NeedsAppxRefresh(applied)) _ctx.RefreshAppx(force: true);
             _lastReport = Report.Write(_ctx.S, applied, freed);
-            step++; Step("Готово");
+            step++; Step(incomplete.Count == 0 ? "Готово" : "Есть замечания");
         })) { GoProgress.Visibility = Visibility.Collapsed; return; }
 
         GoProgress.Visibility = Visibility.Collapsed;
         GoDone.Visibility = Visibility.Visible; BuildHomeRecent();
-        GoDoneTitle.Text = applied.Count > 0 || freed > 0 ? "Готово" : "Все выбранные настройки уже применены";
+        GoDoneTitle.Text = incomplete.Count > 0 ? "Не все действия выполнены" : applied.Count > 0 || freed > 0 ? "Готово" : "Все выбранные настройки уже применены";
         GoDoneText.Text = $"Применено настроек: {applied.Count}." + (doClean ? $" Освобождено места: {Sh.Size(freed)}." : "") +
                           (doRp && !rpOk ? " Точку восстановления создать не получилось, но «Откат изменений» работает." : "") +
                           (doRp && rpOk ? rpLine : "") +
                           (_lastReport != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось, но сделанные изменения в силе.") +
                           " Перезагрузи компьютер, чтобы всё заработало.";
-        SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
+        if (incomplete.Count > 0)
+        {
+            GoDoneText.Text += "\nНе выполнено: " + string.Join(", ", incomplete);
+            SetError("Часть действий пропущена или завершилась ошибкой.");
+        }
+        else { SetMark(1, 2); SetMark(2, 2); SetMark(3, 2); }
         if (applied.Count > 0)
         {
             TweakDrift.RecordTweakChanges(_settings, applied.Select(t => t.Id), null, TweakDrift.BuildSnapshot(_ctx.S));
@@ -633,13 +646,8 @@ public partial class MainWindow
         return found ? $"\nТочка восстановления создана в {when:HH:mm}." : "";
     }
 
-    /// <summary>Первые несколько пунктов dry-run для диалога; полный список — в «Что будет изменено».</summary>
-    private static string PreviewText(List<ChangePreviewItem> preview, int max = 12)
-    {
-        var lines = preview.Take(max).Select(p => "• " + p.Name + (string.IsNullOrEmpty(p.Detail) ? "" : ": " + p.Detail)).ToList();
-        if (preview.Count > max) lines.Add($"… и ещё {preview.Count - max}");
-        return string.Join("\n", lines);
-    }
+    private static string PreviewText(List<ChangePreviewItem> preview) =>
+        string.Join("\n", preview.Select(p => "• " + p.Name + (string.IsNullOrEmpty(p.Detail) ? "" : ": " + p.Detail)));
 
     /// <summary>Состояние шага: 0 — впереди, 1 — текущий, 2 — выполнен.</summary>
     private void SetMark(int n, int state)

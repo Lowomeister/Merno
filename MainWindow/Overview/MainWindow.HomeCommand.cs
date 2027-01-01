@@ -223,6 +223,7 @@ public partial class MainWindow
             _homeUpdChecking = false;
             _appUpdChecking = false;
             RenderHomeUpdates();
+            if (PageAppUpdates.IsVisible) await BuildUpdatesCardAsync(queryIfMissing: false);
         }
     }
 

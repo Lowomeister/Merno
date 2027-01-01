@@ -54,7 +54,7 @@ public class TweakCatalogTests
     }
 
     [Fact]
-    public void InputCategoryContainsSafeMouseTweaksAndKeepsMouseAccelInGamingPreset()
+    public void InputCategoryContainsSafeMouseTweaksAndKeepsMouseAccelOptIn()
     {
         Assert.Contains("Ввод", Catalog.Categories);
 
@@ -65,7 +65,7 @@ public class TweakCatalogTests
 
         Assert.Equal("Ввод", accel.Cat);
         Assert.Equal("Отключить ускорение курсора", accel.Name);
-        Assert.Contains("mouse_accel", Catalog.Preset("gaming", all));
+        Assert.DoesNotContain("mouse_accel", Catalog.Preset("gaming", all));
 
         Assert.Equal("Ввод", speed.Cat);
         Assert.Equal(0, speed.Risk);

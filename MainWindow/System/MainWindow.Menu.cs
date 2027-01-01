@@ -1098,6 +1098,10 @@ public partial class MainWindow
         if (_busy) { EnqueueOrRun("Применение изменений меню", ApplyMenuAsync, "menu:apply"); return; }
         var todo = _menuSel.ToList();
         if (todo.Count == 0) return;
+        if (_drainingQueue && !Ask("Изменить контекстное меню?\n\n" +
+            string.Join("\n", todo.Select(x => (x.Hidden ? "Вернуть: " : "Скрыть: ") + x.Name)),
+            "Контекстное меню", MessageBoxImage.Warning, "Применить")) return;
+        var completed = new List<MenuItemInfo>();
         int fail = 0;
         if (!await QueueRun("Контекстное меню", "Применяю изменения меню…", todo, it => (it.Hidden ? "Вернуть: " : "Скрыть: ") + it.Name, it =>
         {
@@ -1105,16 +1109,17 @@ public partial class MainWindow
             {
                 var (ok, err) = ShellMenu.SetHidden(it, !it.Hidden);
                 if (!ok) { Interlocked.Increment(ref fail); return (false, err ?? "Не получилось изменить"); }
+                completed.Add(it);
                 return (true, "");
             }
             catch (Exception ex) { Interlocked.Increment(ref fail); Log.Warn($"Меню «{it.Name}»: {ex.Message}"); return (false, ForPerson(ex, "Не получилось изменить")); }
         })) return;
         // пункты-обработчики Проводник покажет только после перезапуска
-        if (todo.Any(i => i.Clsid != null)) _menuNeedsRestart = true;
+        if (completed.Any(i => i.Clsid != null)) _menuNeedsRestart = true;
         _menuSel.Clear();
         bool restart = _menuNeedsRestart;
         await BuildMenuAsync();
         _menuNeedsRestart = restart; UpdateMenuSummary();
-        SetStatus(fail > 0 ? $"Изменено {todo.Count - fail} из {todo.Count}. Подробности в журнале." : restart ? $"Изменено: {todo.Count}. Чтобы увидеть изменения, перезапусти Проводник." : $"Изменено: {todo.Count}.");
+        SetStatus(completed.Count + fail < todo.Count ? $"Остановлено. Изменено {completed.Count} из {todo.Count}." : fail > 0 ? $"Изменено {todo.Count - fail} из {todo.Count}. Подробности в журнале." : restart ? $"Изменено: {todo.Count}. Чтобы увидеть изменения, перезапусти Проводник." : $"Изменено: {todo.Count}.");
     }
 }

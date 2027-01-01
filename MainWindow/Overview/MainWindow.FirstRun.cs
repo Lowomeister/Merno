@@ -178,7 +178,7 @@ public partial class MainWindow
 
     private Button? _frStartSideBtn;
     private Button? _frNextBtn;
-    private bool _frBuilt, _frBuilding;
+    private bool _frBuilt, _frBuilding, _frSelectionInitialized;
 
     private bool _frCompactHeader, _frCompactStepper, _frCompactModes, _frCompactApps;
 
@@ -335,13 +335,18 @@ public partial class MainWindow
                                    && sound.Any(d => !d.Video && !d.Disabled && d.Present && (d.Endpoints.Count == 0 || d.Endpoints.Any(Sound.IsActiveEndpoint)));
 
             // Дефолтные галочки (только если мастер ещё не строился)
-            if (!_frBuilt)
+            if (!_frSelectionInitialized)
             {
                 ApplyFirstRunDefaultsForStandardMode();
+                _frSelectionInitialized = true;
             }
             else
             {
-                // Убираем уже установленное после прогона
+                // Обновление каталога после прогона не должно выбирать все твики
+                // пользовательского набора или заново предлагать удаление.
+                _frSelectedDebloat.Clear();
+                foreach (var key in _frSearchPickedApps.Where(p => installed.Contains(p.Value.name)).Select(p => p.Key).ToList())
+                    _frSearchPickedApps.Remove(key);
                 _frSelectedRuntimes.RemoveWhere(n => installed.Contains(n));
                 _frSelectedCatalogApps.RemoveWhere(n => installed.Contains(n));
                 if (_frSelectedRuntimes.Count == 0) _frInstallRuntimes = false;
@@ -497,7 +502,7 @@ public partial class MainWindow
         return preset;
     }
 
-    private void ApplyFirstRunPreset(FirstRunPlan plan, FirstRunPreset preset, List<CheckBox> startup, List<Tweak> extraTweaks)
+    private void ApplyFirstRunPreset(FirstRunPlan plan, FirstRunPreset preset, List<StartupItem> startup, List<Tweak> extraTweaks)
     {
         _frMode = "custom";
         ApplyFirstRunEmptyCustomMode();
@@ -511,8 +516,8 @@ public partial class MainWindow
         // Выбор в каталоге общий для установки и удаления. После установки импорты
         // не должны превращаться в галочки для пакетного удаления.
         SetPreset(plan.AllTweaks.Concat(extraTweaks).Select(t => t.Id));
-        foreach (var cb in startup) cb.IsChecked = false;
-        if (startup.Count > 0) UpdateStartSummary();
+        foreach (var item in startup) _startSel.Add(item);
+        if (startup.Count > 0) RenderStartup();
 
         if (preset.AppSettings is { } s && s.Changes(_settings).Any())
         {
@@ -621,7 +626,13 @@ public partial class MainWindow
             var plan = preset.Resolve(mode, _frLookTweaks, _frDebloatTweaks, _frBaseRuntimes, _frAllMainApps,
                 applied, installed, _frHasGpuSoundOption);
             var startupIds = preset.StartupDisabled.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            var startup = _startChecks.Where(x => x.Cb.IsEnabled && x.Cb.IsChecked == true && startupIds.Contains(x.It.Name)).ToList();
+            if (startupIds.Count > 0 && !_startupLoaded) await LoadStartupAsync(force: true);
+            if (preset.HiddenContextMenu.Count > 0 && _menuItems.Count == 0) await BuildMenuAsync();
+            if (_busy || _startLoading || _frView == FrView.Running) { SetStatus("Дождись завершения текущей задачи"); return; }
+            var startup = _startup.Where(it => it.Enabled && !it.Protected && !_startSel.Contains(it)
+                && startupIds.Contains(it.Name)).ToList();
+            var hidden = preset.HiddenContextMenu.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var menu = _menuChecks.Where(x => !x.It.Hidden && x.Cb.IsChecked == true && hidden.Contains(Transfer.MenuKey(x.It))).ToList();
             var extraIds = preset.SelectedTweaks.Except(mode.Concat(_frLookTweaks).Select(t => t.Id)).ToHashSet();
             var extra = _tweaks.Where(t => t.CanRevert && t.Risk < 2 && t.Confirm == null
                 && extraIds.Contains(t.Id) && t.Applicable(_ctx.S)
@@ -633,8 +644,7 @@ public partial class MainWindow
             }
 
             var lines = new List<string>();
-            foreach (var group in plan.BuildOverview().SelectMany(step => step.Groups))
-                lines.AddRange(group.Items.Select(item => $"• {group.Label} — {item}"));
+            lines.AddRange(FirstRunRunner.BuildQueueLayout(plan).Items.Select(item => "• " + item));
             // Старые версии отмечали общую очистку автоматически. Даже явно записанная
             // группа SelectedDebloat требует согласия на этом компьютере.
             if (plan.DebloatTweaks.Count > 0)
@@ -644,11 +654,12 @@ public partial class MainWindow
                     "Проверка набора", MessageBoxImage.Warning, "Включить удаление")) return;
             }
             if (plan.NeedsReboot) lines.Add("Может понадобиться перезагрузка.");
-            if (extra.Count > 0 || startup.Count > 0)
+            if (extra.Count > 0 || startup.Count > 0 || menu.Count > 0)
             {
                 lines.Add("\nОтметить для отдельного применения вне мастера");
                 lines.AddRange(extra.Select(t => $"• {t.Name}"));
-                lines.AddRange(startup.Select(x => $"• Отключить автозапуск — {x.It.Title ?? x.It.Name}"));
+                lines.AddRange(startup.Select(x => $"• Отключить автозапуск — {x.Title ?? x.Name} ({x.Scope})"));
+                lines.AddRange(menu.Select(x => $"• Скрыть в меню — {x.It.Name} ({x.It.Where})"));
             }
             var changes = preset.AppSettings?.Changes(_settings).ToList();
             if (changes is { Count: > 0 })
@@ -663,7 +674,8 @@ public partial class MainWindow
                 + string.Join("\n", lines), "Загрузить набор настроек", MessageBoxImage.Warning, "Загрузить")) return;
             _frAppliedTweaks = applied;
             _frInstalledApps = installed;
-            ApplyFirstRunPreset(plan, preset, startup.Select(x => x.Cb).ToList(), extra);
+            ApplyFirstRunPreset(plan, preset, startup, extra);
+            foreach (var (_, cb) in menu) cb.IsChecked = false;
             if (navigateToWizard)
                 ShowPage(PageFirstRun);
             SetStatus("Набор настроек загружен в мастер");
