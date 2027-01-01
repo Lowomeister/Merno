@@ -144,3 +144,95 @@ Release собран без предупреждений. Из 1764 тестов
 3. Проверить старые профили на ПК с разным составом программ. Тема меняется после перезапуска, автозагрузка и меню применяются отдельно. Поле `DownloadLimitMbps` сохраняется для совместимости, автоматического изменения системного ограничения при загрузке профиля нет.
 4. Контроль повторной записи опирается на добавление записей в активную сессию резервного копирования. При появлении редактирования содержимого записей на месте понадобится отдельный признак изменения. Для восстановления отдельно проверять повреждённые копии и отказ записи.
 5. Продолжить отделение логики от MainWindow небольшими изменениями. Проверены затронутые пути обработки ошибок, в остальном проекте остаются старые блоки catch без диагностики. Нужны дополнительная проверка журналов и реальные испытания совместимости по матрице.
+
+## Продолжение рефакторинга MainWindow и оптимизация запуска после b1079b5
+
+База этапа — `b1079b5` (`fix/safe-execution-and-performance`), проверенная кодовая сборка — `0b0deea`. С выборками предыдущих этапов новые замеры не объединялись; существующие отчёты (`window-layout-followup.csv`, `windows-startup-followup.csv`), `CHANGELOG.md`, `Assets/whatsnew.json` и `Core/UpdateKey.cs` не изменялись.
+
+### Сводная таблица изменений
+
+| Проблема | Подтверждённая причина | Исправление | Файлы | Проверка | Статус |
+|---|---|---|---|---|---|
+| P0. Гонка при раннем импорте и перезагрузке твиков | Ранний импорт профиля и повторные перечитывания реестра/Appx пересекались с состоянием UI-строк в `MainWindow.Tweaks.cs` | Состояние твиков, ожидание готовности и сериализация перезагрузок вынесены в `Core/TweakStateCoordinator.cs`; ранний импорт и `RefreshTweaks` координируются через единый снимок и отмену устаревших запросов | `Core/TweakStateCoordinator.cs`, `MainWindow.Tweaks.cs`, `MainWindow.FirstRun.cs`, `MainWindow.Transfer.cs`, `Merno.Tests/TweakStateCoordinatorTests.cs` | `TweakStateCoordinatorTests` и полный прогон Release (1828/1828) | Исправлено |
+| P1.1. Разбор темы `Teal` через `XamlReader.Parse` при каждом старте | Основная тема по умолчанию собиралась строкой и парсилась в рантайме до создания окна | Тема `Themes/Teal.xaml` предкомпилируется в BAML и подключается через `App.xaml`; добавлена автосинхронизация при сборке (`tools/Sync-TealTheme.ps1`, `Merno.csproj`) и проверка соответствия ресурсам | `Themes/Teal.xaml`, `App.xaml`, `Core/Theme.cs`, `Merno.csproj`, `tools/Sync-TealTheme.ps1`, `Merno.Tests/ThemeXamlTests.cs` | `ThemeXamlTests`, 7 пар `window-layout-neon.csv` (−61…−66 мс от старта процесса, −5,4 МиБ WS) | Исправлено |
+| P1.2. Создание скрытых `PageShell` на старте и тяжёлые превью в `BuildLook` | `PageShell` строил визуальное дерево для скрытых разделов сразу в конструкторе; логотипы тем декодировались без даунскейла | Построение скрытых `PageShell` отложено до первого показа (`IsVisibleChanged`), а превью-логотипы в `BuildLook` декодируются с ограничением размера (`DecodePixelWidth`) | `UI/PageShell.cs`, `MainWindow.Look.cs`, `Merno.Tests/PageShellTests.cs` | `PageShellTests`, `page-open-neon.csv` (managed-куча −15,1%, WS −3,1%; перенос +2,6…+14 мс на 1-е открытие) | Исправлено |
+| P2. Разгрузка `MainWindow.Clean.cs` и `MainWindow.Tweaks.cs` | Расчёт дерева/процентов/форматирования анализатора диска и координация состояния твиков были смешаны с кодом окна | Логика анализатора диска вынесена в `Core/DiskAnalyzerView.cs`, координация твиков — в `Core/TweakStateCoordinator.cs`; изолированы STA-тесты WPF с очисткой `Application.Resources` | `Core/DiskAnalyzerView.cs`, `Core/TweakStateCoordinator.cs`, `MainWindow.Clean.cs`, `MainWindow.Tweaks.cs`, `Merno.Tests/DiskAnalyzerViewTests.cs`, `Merno.Tests/ThemeXamlTests.cs` | `DiskAnalyzerViewTests`, `TweakStateCoordinatorTests`, полный Release-прогон без сбоев изоляции | Исправлено |
+| P3. Жизненный цикл окна, таймеры, `--tray`, `ApplyThemeLive`, `--shot` и история подвкладок | После закрытия/смены темы продолжались фоновые `await`, локальные `DispatcherTimer` и анимации 52 снежинок заставки; `--tray` запускал заставку; при сбое `ApplyThemeLive` старое окно могло потерять трей; `--shot` мог писать `winter-drift.rle`; история не различала `Look`/`Contact`/`Windows` | Добавлены `_windowCts` и `_isClosed`, полная остановка всех таймеров/анимаций и отмена CTS в `OnClosed`/`CleanupSplash`; `ShouldSkipStartupSplash` для `--tray`; откат трея `RunThemeSwapWithTrayRollback` в `ApplyThemeLive`; read-only защита `winter-drift.rle` и `_appSnowTimer`; фиксация подвкладок `Settings`/`Drivers` в `NavigationHistory` и защита `BuildWinTabAsync` | `MainWindow.xaml.cs`, `MainWindow.SystemPages.cs`, `MainWindow.Splash.cs`, `MainWindow.Look.cs`, `MainWindow.Winter.cs`, `MainWindow.Tray.cs`, `MainWindow.Update.cs`, `MainWindow.HomeCommand.cs`, `MainWindow.WhatsNew.cs`, `MainWindow.About.cs`, `MainWindow.Monitor.cs`, `MainWindow.InstallProgress.cs`, `MainWindow.Apps.cs`, `MainWindow.FirstRun.Steps.cs`, `Merno.Tests/WindowLifecycleTests.cs`, `Merno.Tests/NavigationHistoryTests.cs` | `WindowLifecycleTests`, `NavigationHistoryTests`, изолированная P3-проба (35 переходов + 4 живых смены тем без `GC.Collect()`) | Исправлено |
+
+### Коммиты этапа
+
+1. `d7cc346` — `Extract TweakStateCoordinator to harden early import and async tweak reloads`
+2. `eb9132b` — `Extract DiskAnalyzerView helpers from MainWindow.Clean into Core`
+3. `2eabe7b` — `Precompile default Teal theme as BAML and auto-sync at build`
+4. `2a44af3` — `Defer hidden PageShell build until first visible and downscale BuildLook preview logos`
+5. `abf8706` — `Isolate WPF STA tests and clean Application resources after theme test`
+6. `0b0deea` — `Harden MainWindow lifecycle cleanup, tray/shot guards, and sub-tab history`
+7. Завершающий коммит документации и сырых CSV-результатов (`docs/stability-audit.md`, `docs/window-layout-neon.csv`, `docs/page-open-neon.csv`).
+
+### Сборка и тесты
+
+- `dotnet build Merno.csproj -c Release --no-restore`: **0 предупреждений, 0 ошибок**.
+- `git -c core.whitespace=cr-at-eol diff --check b1079b5..HEAD`: **код выхода 0**.
+- `dotnet test Merno.Tests -c Release --no-restore --results-directory obj\neon-tests --logger "trx;LogFileName=run.trx"` (без повышения прав, на хосте вне ограниченной песочницы):
+  - **Всего: 1828, выполнено: 1828, пройдено: 1828, провалено: 0, пропущено: 0.**
+  - Относительно базы `b1079b5` (1764 теста: 1754 в песочнице + 10 системных тестов вне её) добавлено 64 новых модульных и регрессионных теста (`TweakStateCoordinatorTests`, `DiskAnalyzerViewTests`, `ThemeXamlTests`, `PageShellTests`, `WindowLifecycleTests`, `NavigationHistoryTests`). Список упавших тестов: пуст.
+
+### Сравнение производительности (До / После)
+
+Сравнивались две Release-сборки на одном ПК:
+- **Baseline (`b1079b5`)**: `obj\baseline-b1079b5-fde259c739544a3aafa251b2ce1d3826\Merno.dll`, SHA256 `DC215338E6456BFB032CE66D69FFD4119C78C9A57F760C0357036C0720323123`.
+- **Candidate (`0b0deea`)**: `bin\Release\net10.0-windows\win-x64\Merno.dll`, SHA256 `DCD0FD0E2426C27195A08A85744A5751808B29E6995AF18001F95B1B28CE5F57`.
+
+#### 1. Конструктор и первая компоновка (`window-layout-neon.csv`)
+
+[Сырые данные 14 запусков](window-layout-neon.csv): 7 пар отдельных процессов STA через `scripts/Measure-WindowStartup.ps1` (порядок `Baseline -> Candidate` в каждой паре, 1100 × 700 DIP без показа окна, `AppSettings.ReadOnly = true`, без заставки и трея). Приведены медианы.
+
+| Показатель (медиана, n = 7) | Baseline (`b1079b5`) | Candidate (`0b0deea`) | Изменение |
+|---|---:|---:|---:|
+| От старта процесса до создания окна (`LaunchToWindowMs`) | 730,863 мс | 669,608 мс | −61,255 мс (−8,38%) |
+| От старта процесса до компоновки (`LaunchToLayoutMs`) | 792,354 мс | 726,396 мс | −65,958 мс (−8,32%) |
+| Рабочий набор после конструктора (`WindowWorkingSetBytes`) | 102 305 792 Б (97,57 МиБ) | 96 559 104 Б (92,09 МиБ) | −5 746 688 Б (−5,62%) |
+| Рабочий набор после компоновки (`LayoutWorkingSetBytes`) | 108 417 024 Б (103,39 МиБ) | 102 723 584 Б (97,96 МиБ) | −5 693 440 Б (−5,25%) |
+| Только конструктор `new MainWindow()` (`ConstructorMs`) | 419,909 мс | 474,584 мс | +54,675 мс (+13,02%) |
+| Аллокации UI в конструкторе (`ConstructorUiBytes`) | 7 178 672 Б (7 010 КиБ) | 8 931 520 Б (8 722 КиБ) | +1 752 848 Б (+24,42%) |
+| Аллокации UI за конструктор и компоновку (`ConstructorAndLayoutUiBytes`) | 9 163 656 Б (8 949 КиБ) | 10 952 528 Б (10 696 КиБ) | +1 788 872 Б (+19,52%) |
+
+**Интерпретация смещения стоимости:** предкомпиляция `Themes/Teal.xaml` в BAML убрала разбор XAML через `XamlReader.Parse` из фазы до конструктора (экономия ~116 мс до `new MainWindow()`), поэтому суммарное время от старта процесса до готового окна и компоновки уменьшилось на **61–66 мс (−8,3%)**, а рабочий набор снизился на **5,4–5,5 МиБ (−5,3%…−5,6%)**. Одновременно WPF BAML материализует часть записей `ResourceDictionary` лениво при первом обращении внутри `new MainWindow()`, из-за чего ~55 мс и ~1,7 МиБ управляемых аллокаций перешли из `Theme.Apply` внутрь конструктора.
+
+#### 2. Первое и повторное открытие страниц (`page-open-neon.csv`)
+
+[Сырые данные 10 запусков](page-open-neon.csv): 5 пар в изолированном не-административном STA-зонде (`obj\neon-probe`, `AppSettings.ReadOnly = true`, `ShotDir` направлен во временный каталог зонда, порядок чередовался: `B->C`, `C->B`, `B->C`, `C->B`, `B->C`). Таймер `WindowToLoadedMs` / `WindowToReadyMs` стартует уже после `Theme.Apply`. Приведены медианы.
+
+| Показатель (медиана, n = 5) | Baseline (`b1079b5`) | Candidate (`0b0deea`) | Изменение |
+|---|---:|---:|---:|
+| `WindowToLoadedMs` (от `new MainWindow()` после `Theme.Apply`) | 554,281 мс | 648,825 мс | +94,544 мс (+17,06%) |
+| `WindowToReadyMs` (до `_ready && !_busy`) | 5 618,280 мс | 5 724,866 мс | +106,586 мс (+1,90%) |
+| «Внешний вид» (`LookFirstMs` / `LookRepeatMs`) | 54,251 / 1,850 мс | 56,857 / 1,606 мс | +2,606 мс (+4,80%) / −0,244 мс (−13,19%) |
+| «Настройки Windows» (`TweaksFirstMs` / `TweaksRepeatMs`) | 237,155 / 52,725 мс | 251,160 / 52,219 мс | +14,005 мс (+5,91%) / −0,506 мс (−0,96%) |
+| «Очистка» (`CleanFirstMs` / `CleanRepeatMs`) | 78,418 / 17,666 мс | 81,087 / 17,809 мс | +2,669 мс (+3,40%) / +0,143 мс (+0,81%) |
+| «Программы» (`AppsFirstMs` / `AppsRepeatMs`)* | 15 034,972 / 15 026,736 мс | 15 027,583 / 15 029,518 мс | тайм-аут зонда 15 с* |
+| Рабочий набор после обхода (`WorkingSetBytes`) | 237 969 408 Б (226,95 МиБ) | 230 707 200 Б (220,02 МиБ) | −7 262 208 Б (−3,05%) |
+| Управляемая куча (`ManagedBytes`, без `GC.Collect()`) | 28 554 960 Б (27,23 МиБ) | 24 240 000 Б (23,12 МиБ) | −4 314 960 Б (−15,11%) |
+
+*\*Примечание по `PageApps`: в обеих сборках условие ожидания зонда `AppsList.Children.Count > 1` не сработало в режиме `ShotDir`/`ReadOnly` и упёрлось в 15-секундный предел `WaitUntil(..., 15000)`, поэтому фактическая задержка отрисовки «Программ» этим замером не подтверждена.*
+
+Как и ожидалось для ленивой сборки скрытых `PageShell`, первое открытие `Tweaks` (+14,0 мс), `Clean` (+2,7 мс) и `Look` (+2,6 мс) слегка выросло, тогда как повторные открытия остались на прежнем уровне или ускорились, а потребление памяти после обхода разделов снизилось на **−7,26 МиБ рабочего набора (−3,05%)** и **−4,31 МиБ управляемой кучи (−15,11%)**. Рост `WindowToLoadedMs` (+94,5 мс) отражает точку старта таймера после `Theme.Apply` (ленивую материализацию BAML в окне) и перекрывается ускорением фазы `Theme.Apply` в полном времени запуска `LaunchToLayoutMs` (−66,0 мс).
+
+#### 3. Проверка жизненного цикла и памяти P3 (без `GC.Collect()`)
+
+В отдельном не-административном STA-прогоне зонда (`obj\neon-probe\Candidate\NeonProbe.exe lifecycle`, SHA256 `DCD0FD0E2426C27195A08A85744A5751808B29E6995AF18001F95B1B28CE5F57`, `AppSettings.ReadOnly = true`, `ShotDir` задан) подтверждено:
+- `ShouldSkipStartupSplash(null, startInTray: true) == true` (заставка пропускается при `--tray`).
+- Навигация `Home -> Look -> Clean -> GoBack()` вернула `CurrentPageName() == "Look"` и видимую панель `SetPanelLook`.
+- Четыре последовательных живых переключения тем (`teal -> newyear -> black -> newyear -> teal`): на каждом шаге `Application.Resources.MergedDictionaries.Count == 1`, все 4 предыдущих окна перешли в `_isClosed == true`, исключений не возникло.
+- Файл `%LOCALAPPDATA%\Merno\winter-drift.rle` не создавался и не изменялся (`WinterDriftUntouched == true`).
+- Память (`Environment.WorkingSet` / `GC.GetTotalMemory(false)`, без `GC.Collect()`):
+  - После готовности первого окна: **178 249 728 Б (169,99 МиБ)** WS / **15 363 888 Б (14,65 МиБ)** managed.
+  - После 5 полных циклов (35 переходов `Tweaks -> Apps -> Clean -> Look -> Contact -> Settings -> Home` + `Back`): **198 176 768 Б (188,99 МиБ)** WS / **15 919 264 Б (15,18 МиБ)** managed (+0,53 МиБ managed — стабильное удержание без роста).
+  - После 4 живых смен тем с пересозданием `MainWindow`: **259 219 456 Б (247,21 МиБ)** WS / **42 404 040 Б (40,44 МиБ)** managed (рост включает кэш графических ресурсов и неочищенные поколения кучи без принудительной сборки мусора; старые окна закрыты, таймеры и CTS остановлены).
+
+### Возможные регрессии и непроверенные сценарии
+
+1. **Полный запуск GUI в Windows Sandbox (`loaded_ms`, `ready_ms`, `splash_dismissed_ms` с `App.Run`)** на данном этапе не измерялся; на основном хосте полноценный запуск оптимизатора с правами администратора и мутацией системы не выполнялся.
+2. **Открытие `PageApps`** в `page-open-neon.csv` упёрлось в 15-секундный тайм-аут условия зонда; чистую скорость первого и повторного открытия каталога программ следует перемерить отдельно с корректным условием готовности списка.
+3. **Компромисс отложенной сборки `PageShell` и BAML:** ускорение полного старта и снижение памяти сопровождается переносом +2,6…+14,0 мс на первое открытие скрытых вкладок; на слабых ПК это стоит проверить визуально.
+4. **Интерактивные сценарии на реальной системе:** откат `ApplyThemeLive` при реальном сбое показа окна в системном трее, ручной ранний импорт профиля через диалог при медленном ответе Appx и визуальная проверка зимней темы на разных DPI остаются для ручной проверки в ВМ.
