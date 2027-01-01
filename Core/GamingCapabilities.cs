@@ -33,6 +33,17 @@ internal static class GamingCapabilities
 
     internal static bool SupportsHags(int status, int flags) => status == 0 && (flags & 1) != 0;
 
+    // У гибридной системы один драйвер может не поддерживать запрос, а другой — поддерживать HAGS.
+    internal static bool AnyAdapterSupportsHags(int count, Func<int, (int Status, int Flags)> read)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            var (status, flags) = read(i);
+            if (SupportsHags(status, flags)) return true;
+        }
+        return false;
+    }
+
     internal static bool DetectHags()
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)) return false;
@@ -44,13 +55,14 @@ internal static class GamingCapabilities
             try
             {
                 data = Marshal.AllocHGlobal(sizeof(int));
-                for (int i = 0; i < count; i++)
+                return AnyAdapterSupportsHags(count, i =>
                 {
+                    Marshal.WriteInt32(data, 0);
                     // KMTQAITYPE_WDDM_2_7_CAPS, D3DKMT_WDDM_2_7_CAPS.HwSchSupported
                     var info = new Info { Handle = list.Items[i].Handle, Type = 70, Data = data, Size = sizeof(int) };
                     int status = D3DKMTQueryAdapterInfo(ref info);
-                    if (status == 0 && SupportsHags(status, Marshal.ReadInt32(data))) return true;
-                }
+                    return (status, Marshal.ReadInt32(data));
+                });
             }
             finally
             {

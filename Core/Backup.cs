@@ -285,7 +285,7 @@ public static class Backup
     public static void AddTaskOff(string task) => AddExtra("taskoff", task);
     public static void AddPowerUndo(string args)
     {
-        if (Current == null) return;
+        if (Current == null) throw new IOException("Не удалось сохранить параметры питания для отката.");
         lock (Current) Current.PowerUndo.Add(args);
         AddExtra("powerundo", args);
     }

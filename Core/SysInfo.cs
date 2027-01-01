@@ -38,7 +38,17 @@ public class SysInfo
     public string RamType = "", RamModels = "";
     public DateTime InstallDate, LastBoot;
     public bool HagsSupported, HasSysMain, HasHibernationFile, HasHighPerformancePlan;
-    public bool Laptop, IsVM, HasDGpu, IsNvidia, IsAmd;
+    public bool IsVM, HasDGpu, IsNvidia, IsAmd;
+    private bool? _laptop;
+    public bool Laptop { get => _laptop == true; set => _laptop = value; }
+    // Ошибка WMI и отсутствие батареи сами по себе не подтверждают настольный ПК.
+    internal bool IsDesktop => _laptop == false && !IsVM;
+    internal static bool? MobileComputer(long type, string model) => type switch
+    {
+        2 => true,
+        1 or 3 when !string.IsNullOrWhiteSpace(model) => false,
+        _ => null
+    };
     public bool IsWin11 => Build >= 22000;
     public bool IsHome => (Edition ?? "").StartsWith("Core", StringComparison.OrdinalIgnoreCase);
     /// <summary>Редакции с документированной поддержкой управляемых политик. Неизвестная редакция не считается Pro.</summary>
@@ -177,7 +187,7 @@ public class SysInfo
                     s.Computer = $"{S(cs, "Manufacturer")} {S(cs, "Model")}".Trim();
                     s.RamGB = (int)Math.Round(L(cs, "TotalPhysicalMemory") / 1073741824.0);
                     pcType = L(cs, "PCSystemType");
-                    s.Laptop = pcType == 2;
+                    s._laptop = MobileComputer(pcType, s.Computer);
                     string model = S(cs, "Model") + " " + S(cs, "Manufacturer");
                     s.IsVM = System.Text.RegularExpressions.Regex.IsMatch(model, "Virtual|VMware|KVM|QEMU|VirtualBox|innotek|Xen|HVM", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 });
@@ -331,7 +341,7 @@ public class SysInfo
                 {
                     Query("SELECT MediaType, BusType, DeviceId FROM MSFT_PhysicalDisk", pdisks =>
                     {
-                        string Media(ManagementObject d) => L(d, "MediaType") switch { 3 => "HDD", 4 => "SSD", 5 => "SCM", _ => (L(d, "BusType") == 17 ? "SSD" : UnknownDisk) };
+                        string Media(ManagementObject d) => L(d, "MediaType") switch { 3 => "HDD", 4 => "SSD", 5 => "SCM", _ => UnknownDisk };
                         string Bus(ManagementObject d) => L(d, "BusType") switch { 17 => "NVMe", 11 => "SATA", 7 => "USB", 8 => "RAID", 10 => "SAS", _ => "" };
                         foreach (var d in pdisks)
                             if (int.TryParse(S(d, "DeviceId"), out int idx))
@@ -354,7 +364,6 @@ public class SysInfo
                     if (d.Model.Contains("NVMe", StringComparison.OrdinalIgnoreCase))
                     {
                         bus = "NVMe";
-                        if (media == UnknownDisk) media = "SSD";
                     }
                     else if (d.InterfaceType.Contains("USB", StringComparison.OrdinalIgnoreCase))
                     {
@@ -451,7 +460,8 @@ public class SysInfo
             () =>
             {
                 s.HagsSupported = GamingCapabilities.DetectHags();
-                s.HasSysMain = Reg.ServiceStart("SysMain") != null;
+                // Не включаем отключённую службу под видом оптимизации.
+                s.HasSysMain = Reg.ServiceStart("SysMain") is 2 or 3;
                 s.HasHibernationFile = File.Exists(Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!, "hiberfil.sys"));
                 s.HasHighPerformancePlan = Reg.KeyExists("HKLM",
                     @"SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\" + Catalog.HP);
@@ -477,11 +487,11 @@ public class SysInfo
     private void BuildIssues(DriveInfo[]? fixedDrives = null)
     {
         Issues.Clear();
-        if (RamSticks == 1 && !Laptop && !IsVM)
+        if (RamSticks == 1 && IsDesktop)
             Issues.Add(new Issue { Severity = 2, Text = "Установлена одна планка оперативной памяти", Advice = "Игры и программы могут работать медленнее. Если планируете обновление компьютера, вторая совместимая планка может помочь." });
         if (RamMaxSpeed > 0 && RamSpeed > 0 && RamSpeed < RamMaxSpeed)
             Issues.Add(new Issue { Severity = 1, Text = $"Память работает на {RamSpeed}\u00A0МГц вместо {RamMaxSpeed}", Advice = "Возможно, память работает не на полной скорости. Профиль XMP или EXPO включается в BIOS/UEFI, но есть не на всех платах. Если не уверен, лучше не трогать; при сбоях выключи обратно." });
-        else if (RamSpeed is > 0 and <= 2666 && !Laptop && Build > 0)
+        else if (RamSpeed is > 0 and <= 2666 && IsDesktop && Build > 0)
             Issues.Add(new Issue { Severity = 1, Text = $"Память работает на {RamSpeed}\u00A0МГц", Advice = "Возможно, память может работать быстрее. Профиль XMP или EXPO настраивается в BIOS/UEFI и поддерживается не на всех платах и модулях. Если не уверены, попросите помощь." });
         if (RamGB > 0 && RamGB < 8)
             Issues.Add(new Issue { Severity = 2, Text = $"Небольшой объём оперативной памяти: {RamGB}\u00A0ГБ", Advice = "Программы и браузер могут работать медленнее при большом числе открытых окон. Для обычной работы комфортнее от 8\u00A0ГБ, для игр от 16\u00A0ГБ." });
@@ -509,9 +519,9 @@ public class SysInfo
         if (!string.IsNullOrWhiteSpace(Cpu)) parts.Add(Cpu.Trim());
         if (RamGB > 0) parts.Add($"{RamGB} ГБ ОЗУ");
         if (!string.IsNullOrWhiteSpace(Gpu)) parts.Add(Gpu.Trim());
-        else if (parts.Count > 0) parts.Add("встроенная графика");
         if (!string.IsNullOrWhiteSpace(SysDisk)) parts.Add(SysDisk.Trim());
-        if (parts.Count > 0) parts.Add(Laptop ? "Ноутбук" : "Настольный");
+        if (parts.Count > 0 && (IsVM || _laptop.HasValue))
+            parts.Add(IsVM ? "Виртуальная машина" : Laptop ? "Ноутбук" : "Настольный");
         return string.Join(" • ", parts);
     }
 
@@ -532,7 +542,7 @@ public class SysInfo
         A("Диски:", Disks);
         A("Тома:", Volumes);
         A("Системный диск:", $"{SysDisk} {SysBus}");
-        A("Тип:", (Laptop ? "Ноутбук" : "Настольный компьютер") + (IsVM ? " (виртуальная машина)" : ""));
+        A("Тип:", IsVM ? "Виртуальная машина" : Laptop ? "Ноутбук" : IsDesktop ? "Настольный компьютер" : "Неизвестно");
         A("План питания:", PowerPlan);
         A("Безопасность:", $"VBS: {Vbs}; целостность памяти: {Hvci}; Secure Boot: {SecureBoot}; TPM: {Tpm}");
         sb.AppendLine();
@@ -674,11 +684,18 @@ public class SysInfo
                     (uint)Marshal.SizeOf<STORAGE_PROPERTY_QUERY>(),
                     out var desc,
                     (uint)Marshal.SizeOf<DEVICE_SEEK_PENALTY_DESCRIPTOR>(),
-                    out _,
+                    out uint returned,
                     IntPtr.Zero))
                 return null;
-            return desc.IncursSeekPenalty;
+            return ReadSeekPenalty(returned, desc.Version, desc.Size, desc.IncursSeekPenalty);
         }
         catch { return null; }
+    }
+
+    internal static bool? ReadSeekPenalty(uint returned, uint version, uint size, bool incursPenalty)
+    {
+        // В усечённом ответе отсутствующий флаг иначе выглядел бы как false (SSD).
+        int minimum = Marshal.SizeOf<DEVICE_SEEK_PENALTY_DESCRIPTOR>();
+        return version >= minimum && size >= version && returned >= size ? incursPenalty : null;
     }
 }

@@ -449,9 +449,69 @@ public static class Catalog
     {
         if (TryGetActiveSchemeGuid(out Guid g))
             return g.ToString("D");
-        var (_, o) = Sh.Run(Sh.Sys32("powercfg.exe"), "/getactivescheme", 10_000);
+        var (code, o) = Sh.Run(Sh.Sys32("powercfg.exe"), "/getactivescheme", 10_000);
+        if (code != 0) return null;
         var m = System.Text.RegularExpressions.Regex.Match(o, "[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}");
-        return m.Success ? m.Value : null;
+        return m.Success && Guid.TryParseExact(m.Value, "D", out var guid) && guid != Guid.Empty ? guid.ToString("D") : null;
+    }
+
+    internal static (int Usb, int Pcie) ValidatePowerIndices(int? usb, int? pcie)
+    {
+        if (usb is not (0 or 1) || pcie is not (0 or 1 or 2))
+            throw new IOException("Не удалось прочитать исходные настройки питания USB и PCI Express.");
+        return (usb.Value, pcie.Value);
+    }
+
+    internal static void ApplyDevicePower(Func<string?> active, Func<string, string, int?> read,
+        Action<string> save, Func<string, int> run)
+    {
+        var scheme = active() ?? throw new IOException("Не удалось определить активную схему питания.");
+        var (usb, pcie) = ValidatePowerIndices(read(USB_SUB, USB_SET), read(PCIE_SUB, PCIE_SET));
+        if (active() != scheme) throw new IOException("Схема питания изменилась во время проверки.");
+        var changes = new[] { (Sub: USB_SUB, Set: USB_SET, Old: usb), (Sub: PCIE_SUB, Set: PCIE_SET, Old: pcie) }
+            .Where(item => item.Old != 0).ToArray();
+        if (changes.Length == 0) return;
+
+        string Command(int index, int value) =>
+            $"/setacvalueindex {scheme} {changes[index].Sub} {changes[index].Set} {value}";
+
+        // Обе записи отката должны попасть на диск до первого вызова powercfg.
+        for (int i = 0; i < changes.Length; i++) save(Command(i, changes[i].Old));
+        int attempted = 0;
+        try
+        {
+            for (int i = 0; i < changes.Length; i++)
+            {
+                if (active() != scheme) throw new IOException("Схема питания изменилась.");
+                attempted++;
+                if (run(Command(i, 0)) != 0)
+                    throw new IOException("Windows не изменила настройку энергосбережения устройств.");
+            }
+            if (active() != scheme || run("/setactive SCHEME_CURRENT") != 0 || active() != scheme ||
+                read(USB_SUB, USB_SET) != 0 || read(PCIE_SUB, PCIE_SET) != 0)
+                throw new IOException("Не удалось подтвердить применение настроек питания USB и PCI Express.");
+        }
+        catch (Exception failure)
+        {
+            // Даже при ошибке powercfg запись могла пройти. Не активируем старую
+            // схему поверх новой, если пользователь переключил её в другом окне.
+            bool restored = true;
+            for (int i = attempted - 1; i >= 0; i--)
+            {
+                try { restored &= run(Command(i, changes[i].Old)) == 0; }
+                catch (Exception ex) { restored = false; Log.Warn($"Откат параметра питания: {ex.GetType().Name}"); }
+            }
+            try
+            {
+                if (attempted > 0 && active() == scheme)
+                    restored &= run("/setactive SCHEME_CURRENT") == 0 &&
+                        read(USB_SUB, USB_SET) == usb && read(PCIE_SUB, PCIE_SET) == pcie;
+            }
+            catch (Exception ex) { restored = false; Log.Warn($"Проверка отката питания: {ex.GetType().Name}"); }
+            if (!restored)
+                throw new IOException("Не удалось полностью вернуть параметры питания. Проверь «Откат изменений».", failure);
+            throw;
+        }
     }
 
     static void RemoveAppx(params string[] patterns) => RemoveAppxCore(true, patterns);
@@ -590,7 +650,7 @@ foreach ($a in @({list})) {{
             Name="Высокая производительность",
             Desc="Выбирает схему «Высокая производительность»: компьютер может тратить больше энергии и сильнее греться.",
             Hint="То же, что «Высокая производительность» в разделе «Электропитание». На ноутбуках не включается; поведение частоты зависит от процессора и настроек.",
-            Cond = s => !s.Laptop && !s.IsVM && s.HasHighPerformancePlan,
+            Cond = s => s.IsDesktop && s.HasHighPerformancePlan,
             Test = c => { var a = ActiveScheme() ?? ""; return a.Equals(HP, StringComparison.OrdinalIgnoreCase) || a.StartsWith("e9a42b02", StringComparison.OrdinalIgnoreCase); },
             Do = c => {
                 var cur = ActiveScheme();
@@ -603,35 +663,21 @@ foreach ($a in @({list})) {{
             Name="Отключить энергосбережение USB и PCI Express",
             Desc="Устройства USB и PCI Express (например, видеокарта) не переводятся в режим энергосбережения.",
             Hint="Энергопотребление компьютера может немного вырасти.",
-            Cond = s => !s.Laptop,
+            Cond = s => s.IsDesktop,
             Test = c => PowerAc(USB_SUB, USB_SET) == 0 && PowerAc(PCIE_SUB, PCIE_SET) == 0,
-            Do = c => {
-                var scheme = ActiveScheme();
-                foreach (var (sub, set) in new[] { (USB_SUB, USB_SET), (PCIE_SUB, PCIE_SET) })
-                {
-                    var old = PowerAc(sub, set);
-                    if (!old.HasValue || scheme == null) throw new IOException("Не удалось сохранить исходную настройку питания.");
-                    if (old.Value != 0)
-                        Backup.AddPowerUndo($"/setacvalueindex {scheme} {sub} {set} {old.Value}");
-                    var (code, _) = Sh.Run(Sh.Sys32("powercfg.exe"), $"/setacvalueindex SCHEME_CURRENT {sub} {set} 0");
-                    if (code != 0) throw new IOException("Windows не изменила настройку энергосбережения устройств.");
-                }
-                var (active, _) = Sh.Run(Sh.Sys32("powercfg.exe"), "/setactive SCHEME_CURRENT");
-                if (active != 0) throw new IOException("Windows не применила изменённую схему питания.");
-                if (PowerAc(USB_SUB, USB_SET) != 0 || PowerAc(PCIE_SUB, PCIE_SET) != 0)
-                    throw new IOException("Windows оставила энергосбережение USB/PCI Express включённым.");
-            } },
+            Do = c => ApplyDevicePower(ActiveScheme, PowerAc, Backup.AddPowerUndo,
+                args => Sh.Run(Sh.Sys32("powercfg.exe"), args).Code) },
         new Tweak { Id="power_throttling", Cat="Производительность", Rec=true, Game=true,
             Name="Не урезать скорость фоновых программ",
             Desc="Отключает ограничение производительности фоновых задач для экономии энергии.",
             Hint="На ноутбуках не включается.",
-            Cond = s => !s.Laptop && s.Build >= 16299,
+            Cond = s => s.IsDesktop && s.Build >= 16299,
             Reg = { D(LM, @"SYSTEM\CurrentControlSet\Control\Power\PowerThrottling", "PowerThrottlingOff", 1) } },
         new Tweak { Id="hibernate_off", Cat="Производительность", Rec=true, Min=true,
             Name="Отключить гибернацию и быстрый запуск",
             Desc="Удаляет файл гибернации; на системном диске может освободиться несколько ГБ.",
             Hint="Гибернация и быстрый запуск станут недоступны. Откат включает гибернацию, но не восстанавливает размер и тип файла.",
-            Cond = s => !s.Laptop && !s.IsVM && s.HasHibernationFile,
+            Cond = s => s.IsDesktop && s.HasHibernationFile,
             Test = c => !File.Exists(System.IO.Path.Combine(System.IO.Path.GetPathRoot(Environment.SystemDirectory)!, "hiberfil.sys")),
             Do = c => {
                 if (File.Exists(System.IO.Path.Combine(System.IO.Path.GetPathRoot(Environment.SystemDirectory)!, "hiberfil.sys")))
