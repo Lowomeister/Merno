@@ -721,12 +721,13 @@ public partial class MainWindow
             string q = _frSearchQuery.Trim();
             if (q.Length < 2) return;
             var cts = new CancellationTokenSource();
+            var token = cts.Token;
             _frWingetDebounceCts = cts;
             try
             {
-                await Task.Delay(450, cts.Token);
-                if (!cts.Token.IsCancellationRequested)
-                    await RunWingetSearchAsync(cts.Token);
+                await Task.Delay(450, token);
+                if (!_isClosed && !token.IsCancellationRequested)
+                    await RunWingetSearchAsync(token);
             }
             catch (OperationCanceledException) { }
         }

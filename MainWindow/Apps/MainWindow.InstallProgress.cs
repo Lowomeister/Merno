@@ -51,6 +51,7 @@ public partial class MainWindow
     private Func<List<string>, Task>? _qRetry;
     private int _qGen;
     private DispatcherTimer? _progressClock;
+    private DispatcherTimer? _qBarHideTimer;
     private bool _progressShowsQueue;
     private bool _qBarHidden;
 
@@ -86,7 +87,15 @@ public partial class MainWindow
         // 4 раза в секунду: короткая анимация каждого шага перетекает в следующий, полоса едет непрерывно.
         _progressClock = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
         _progressClock.Tick += (_, _) => OnProgressClockTick();
-        Closed += (_, _) => { _progressClock?.Stop(); _queueStopCts?.Dispose(); };
+        Closed += (_, _) =>
+        {
+            _progressClock?.Stop();
+            _qBarHideTimer?.Stop();
+            _qBarHideTimer = null;
+            var cts = _queueStopCts;
+            _queueStopCts = null;
+            if (cts != null) { try { cts.Cancel(); } catch { } cts.Dispose(); }
+        };
         StatusBar.SizeChanged += (_, _) => UpdateStatusBarLayout();
         Loaded += (_, _) => UpdateStatusBarLayout();
         // вернулись в «Программы» — карточку перерисовываем один раз; список внизу там не нужен
@@ -227,11 +236,14 @@ public partial class MainWindow
         RenderInstAll();
         // строка внизу гаснет сама через 10 секунд, если ничего нового не началось; карточка остаётся до «Скрыть»
         int gen = _qGen;
+        _qBarHideTimer?.Stop();
         var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        _qBarHideTimer = t;
         t.Tick += (_, _) =>
         {
             t.Stop();
-            if (gen == _qGen && !_qRunning)
+            if (ReferenceEquals(_qBarHideTimer, t)) _qBarHideTimer = null;
+            if (!_isClosed && gen == _qGen && !_qRunning)
             {
                 _qBarHidden = true;
                 InstPop.IsOpen = false;

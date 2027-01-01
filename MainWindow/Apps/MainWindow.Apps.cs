@@ -245,12 +245,13 @@ public partial class MainWindow
         if (q.Length == 0) { _appsSearchGen++; _searchBox.Children.Clear(); return; }
         if (q.Length < 2) return;
         var cts = new CancellationTokenSource();
+        var token = cts.Token;
         _appsSearchDebounceCts = cts;
         try
         {
-            await Task.Delay(450, cts.Token);
-            if (!cts.Token.IsCancellationRequested && _wingetOk)
-                await SearchAppsAsync(cts.Token);
+            await Task.Delay(450, token);
+            if (!_isClosed && !token.IsCancellationRequested && _wingetOk)
+                await SearchAppsAsync(token);
         }
         catch (OperationCanceledException) { }
     }

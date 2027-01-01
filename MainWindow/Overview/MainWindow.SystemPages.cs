@@ -1208,12 +1208,32 @@ public partial class MainWindow
 
     protected override void OnClosed(EventArgs e)
     {
+        _isClosed = true;
         if (!_themeSwap) Diag.ExitStep("окно закрыто");
+        try { _windowCts.Cancel(); } catch { }
+        _windowCts.Dispose();
         _tweakCoordinator.Dispose();
         CancelCleanBackgroundScans();
         StopTipTimer();
+        StopTourWatchTimer();
+        LayoutUpdated -= TourFollow;
+        ClearHint();
+        _cleanTotalTimer?.Stop();
         _statusTimer?.Stop();
         _tourResizeTimer?.Stop();
+        _navFitTimer?.Stop();
+        _globalSearchDebounce?.Stop();
+        _startSearchDebounce?.Stop();
+        _quickSearchDebounce?.Stop();
+        _featureHighlightTimer?.Stop();
+        _titleHighlightTimer?.Stop();
+        _wnHighlightTimer?.Stop();
+        var appsSearchCts = _appsSearchDebounceCts;
+        _appsSearchDebounceCts = null;
+        if (appsSearchCts != null) { try { appsSearchCts.Cancel(); } catch { } appsSearchCts.Dispose(); }
+        var frSearchCts = _frWingetDebounceCts;
+        _frWingetDebounceCts = null;
+        if (frSearchCts != null) { try { frSearchCts.Cancel(); } catch { } frSearchCts.Dispose(); }
         _spin?.Stop();
         _pulse?.Stop();
         Log.Written -= OnLog;

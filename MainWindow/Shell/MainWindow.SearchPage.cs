@@ -807,14 +807,18 @@ public partial class MainWindow
         }
     }
 
+    private System.Windows.Threading.DispatcherTimer? _titleHighlightTimer;
+
     /// <summary>Подсветить строку с таким названием, когда раздел её построит (списки строятся в фоне — ждём до 10 секунд).</summary>
     private void HighlightTitle(FrameworkElement page, string title)
     {
+        _titleHighlightTimer?.Stop();
         int tries = 0;
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _titleHighlightTimer = timer;
         timer.Tick += (_, _) =>
         {
-            if (++tries > 33 || !page.IsVisible) { timer.Stop(); return; }
+            if (_isClosed || ++tries > 33 || !page.IsVisible) { timer.Stop(); return; }
             var tb = FindTitle(page, title);
             if (tb == null) return;
             timer.Stop();

@@ -88,6 +88,12 @@ public partial class MainWindow
     private bool _appSnowClickHooked;
     private static bool _snowCapRegistered;
 
+    internal static bool CanUseWinterDriftStorage(string? shotDir, bool readOnlySettings) =>
+        string.IsNullOrEmpty(shotDir) && !readOnlySettings;
+
+    internal static bool ShouldRunAppSnowTimer(string? shotDir, bool readOnlySettings) =>
+        string.IsNullOrEmpty(shotDir) && !readOnlySettings;
+
     private void InitAppSnow()
     {
         if (AppSnowLayer == null) return;
@@ -126,6 +132,9 @@ public partial class MainWindow
         _snowBurstOverlay = new SnowBurstOverlay();
         AppSnowLayer.Children.Add(_snowBurstOverlay);
 
+        if (!ShouldRunAppSnowTimer(ShotDir, AppSettings.ReadOnly))
+            return;
+
         _appSnowLastTs = System.Diagnostics.Stopwatch.GetTimestamp();
         _appSnowTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
         {
@@ -138,7 +147,7 @@ public partial class MainWindow
     private void UpdateAppSnowTimer()
     {
         if (_appSnowTimer == null) return;
-        bool shouldRun = IsVisible && IsActive && WindowState != WindowState.Minimized;
+        bool shouldRun = !_isClosed && ShouldRunAppSnowTimer(ShotDir, AppSettings.ReadOnly) && IsVisible && IsActive && WindowState != WindowState.Minimized;
         if (shouldRun)
         {
             if (!_appSnowTimer.IsEnabled)
@@ -158,7 +167,8 @@ public partial class MainWindow
     {
         _appSnowTimer?.Stop();
         _appSnowTimer = null;
-        _winterSnow?.SaveDriftIfDirty();
+        if (CanUseWinterDriftStorage(ShotDir, AppSettings.ReadOnly))
+            _winterSnow?.SaveDriftIfDirty();
     }
 
     private void OnAppSnowTick(object? sender, EventArgs e)
@@ -951,31 +961,60 @@ public partial class MainWindow
     /// <summary>Окно закрывается из-за смены темы — не спрашивать про трей и не завершать программу.</summary>
     private bool _themeSwap;
 
+    internal static bool RunThemeSwapWithTrayRollback(
+        Action disposeOldTray,
+        Func<bool> createAndShowNewWindow,
+        Action restoreOldTray,
+        Action<Exception>? onError = null)
+    {
+        disposeOldTray();
+        try
+        {
+            if (createAndShowNewWindow())
+                return true;
+        }
+        catch (Exception ex)
+        {
+            onError?.Invoke(ex);
+        }
+        restoreOldTray();
+        return false;
+    }
+
     /// <summary>Смена темы без перезапуска: подменяем палитру и пересоздаём окно в том же процессе.
     /// Все цвета в разметке подставляются один раз при создании окна, поэтому старое окно перекрасить нельзя — только создать новое.</summary>
     private bool ApplyThemeLive(string id)
     {
         if (ShotDir != null) return false;
         if (!Theme.Apply(Application.Current, id, live: true)) return false;
-        try
-        {
-            var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
-            var w = new MainWindow { OpenLookOnStart = true, WindowStartupLocation = WindowStartupLocation.Manual };
-            if (!bounds.IsEmpty && bounds.Width > 100) { w.Left = bounds.Left; w.Top = bounds.Top; w.Width = bounds.Width; w.Height = bounds.Height; }
-            w.WindowState = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
-            Application.Current.MainWindow = w;   // ShutdownMode=OnMainWindowClose: закрытие старого окна не завершит программу
-            w.Show();
-            Log.Write($"Тема оформления: «{Theme.Get(id).Name}» (без перезапуска)");
-            _themeSwap = true;
-            Close();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("Смена темы на ходу: " + ex.Message);
-            Application.Current.MainWindow = this;
-            return false;
-        }
+        bool hadTray = _tray != null || _showWait != null;
+        MainWindow? created = null;
+        return RunThemeSwapWithTrayRollback(
+            disposeOldTray: () => { if (hadTray) DisposeTray(); },
+            createAndShowNewWindow: () =>
+            {
+                var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+                created = new MainWindow { OpenLookOnStart = true, WindowStartupLocation = WindowStartupLocation.Manual };
+                if (!bounds.IsEmpty && bounds.Width > 100) { created.Left = bounds.Left; created.Top = bounds.Top; created.Width = bounds.Width; created.Height = bounds.Height; }
+                created.WindowState = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
+                Application.Current.MainWindow = created;   // ShutdownMode=OnMainWindowClose: закрытие старого окна не завершит программу
+                created.Show();
+                Log.Write($"Тема оформления: «{Theme.Get(id).Name}» (без перезапуска)");
+                _themeSwap = true;
+                Close();
+                return true;
+            },
+            restoreOldTray: () =>
+            {
+                _themeSwap = false;
+                Application.Current.MainWindow = this;
+                if (created != null)
+                {
+                    try { created._themeSwap = true; created.Close(); } catch { }
+                }
+                if (hadTray && !_isClosed) AttachTrayIconAndSignal();
+            },
+            onError: ex => Log.Warn("Смена темы на ходу: " + ex.Message));
     }
 
     /// <summary>Перезапуск Merno: новая копия дождётся, пока закроется эта (Program.cs, --restart &lt;pid&gt;).</summary>

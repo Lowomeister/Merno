@@ -20,6 +20,24 @@ public partial class MainWindow
             var p = panel;
             rb.Checked += (_, _) =>
             {
+                if (PageSettings.Visibility == Visibility.Visible && !_navigatingHistory)
+                {
+                    string prev = ResolveHistoryPageName(
+                        "PageSettings",
+                        isDriversWinTab: false,
+                        isSettingsLookTab: SetPanelLook.Visibility == Visibility.Visible,
+                        isSettingsContactTab: SetPanelContact.Visibility == Visibility.Visible);
+                    string next = ResolveHistoryPageName(
+                        "PageSettings",
+                        isDriversWinTab: false,
+                        isSettingsLookTab: p == SetPanelLook,
+                        isSettingsContactTab: p == SetPanelContact);
+                    if (!string.Equals(prev, next, StringComparison.Ordinal))
+                    {
+                        _history.Leave(prev);
+                        UpdateNavButtons();
+                    }
+                }
                 foreach (var x in new FrameworkElement[] { SetPanelMain, SetPanelLook, SetPanelContact })
                     x.Visibility = x == p ? Visibility.Visible : Visibility.Collapsed;
                 // карточки «Версия» и «Перенос» справа — только у вкладки «Настройки»

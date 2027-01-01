@@ -23,31 +23,40 @@ public partial class MainWindow
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int nIndex);
 
-    private void InitTray()
+    private void AttachTrayIconAndSignal()
     {
-        if (ShotDir != null) return;
-        TrayIcon? tray = null;
-        try
+        if (ShotDir != null || _isClosed) return;
+        if (_tray == null)
         {
-            var (icon, owns) = LoadTrayIcon();
-            tray = new TrayIcon("Merno", icon, owns);
-            tray.LeftClick += ShowFromTray;
-            tray.RightClick += ShowTrayMenu;
-            tray.DoubleClick += ShowFromTray;
-            tray.BalloonClick += ShowFromTray;
-            _tray = tray;
-        }
-        catch (Exception ex)
-        {
-            tray?.Dispose();
-            _tray = null;
-            Log.Warn("Значок в трее: " + ex.Message);
+            TrayIcon? tray = null;
+            try
+            {
+                var (icon, owns) = LoadTrayIcon();
+                tray = new TrayIcon("Merno", icon, owns);
+                tray.LeftClick += ShowFromTray;
+                tray.RightClick += ShowTrayMenu;
+                tray.DoubleClick += ShowFromTray;
+                tray.BalloonClick += ShowFromTray;
+                _tray = tray;
+            }
+            catch (Exception ex)
+            {
+                tray?.Dispose();
+                _tray = null;
+                Log.Warn("Значок в трее: " + ex.Message);
+            }
         }
 
         // повторный запуск Merno — показать это окно
-        if (Program.ShowSignal != null)
+        if (_showWait == null && Program.ShowSignal != null)
             _showWait = ThreadPool.RegisterWaitForSingleObject(Program.ShowSignal,
                 (_, _) => Dispatcher.BeginInvoke(new Action(ShowFromTray)), null, -1, false);
+    }
+
+    private void InitTray()
+    {
+        if (ShotDir != null) return;
+        AttachTrayIconAndSignal();
 
         // «При закрытии окна»
         // 0: спросить при первом закрытии (так по умолчанию)
@@ -67,6 +76,7 @@ public partial class MainWindow
             if (t.IsFaulted) { _ = t.Exception; return; }
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (_isClosed) return;
                 var (on, unsafeTask) = t.Result;
                 if (_settings.Autostart != on) { _settings.Autostart = on; _settings.Save(); }
                 _autostartGuard = true; SetAutostart.IsChecked = on; _autostartGuard = false;
@@ -127,6 +137,7 @@ public partial class MainWindow
 
     private void ShowFromTray()
     {
+        if (_isClosed) return;
         try
         {
             ShowInTaskbar = true;
@@ -330,6 +341,7 @@ public partial class MainWindow
             if (t.IsFaulted) Log.Warn("Автозапуск: " + t.Exception?.GetBaseException().Message);
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (_isClosed) return;
                 SetAutostart.IsEnabled = true;
                 if (ok) { _settings.Autostart = on; _settings.Save(); SetStatus(on ? "Merno будет запускаться вместе с компьютером" : "Автозапуск Merno выключен"); }
                 else

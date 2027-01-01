@@ -29,6 +29,15 @@ public partial class MainWindow
             // «Драйверы» и «Обновления Windows» — одна страница PageDrivers, что показать — выбирает пункт меню
             bool drv = DrvTabDrv.IsChecked == true;
             bool win = DrvTabWin.IsChecked == true;
+            if (PageDrivers.Visibility == Visibility.Visible && !_navigatingHistory)
+            {
+                bool wasWin = WinHead.Visibility == Visibility.Visible;
+                if (wasWin != win)
+                {
+                    _history.Leave(wasWin ? "Windows" : "PageDrivers");
+                    UpdateNavButtons();
+                }
+            }
             PageDrivers.SideHidden = drv;
             DrvHead.Visibility = drv ? Visibility.Visible : Visibility.Collapsed;
             bool oemView = drv && DrvViewOem?.IsChecked == true && DrvViewTabs?.Visibility == Visibility.Visible;
@@ -39,7 +48,7 @@ public partial class MainWindow
             // боковая панель каркаса: только для «Обновлений Windows»
             WinCheckCard.Visibility = WinSide.Visibility = win ? Visibility.Visible : Visibility.Collapsed;
             UpdateGroupBar(_drvGrp);
-            if (win && !_winBuilt && !_winSearching) Fire(BuildWinTabAsync, "Windows");
+            if (win && PageDrivers.Visibility == Visibility.Visible && !_winBuilt && !_winSearching) Fire(BuildWinTabAsync, "Windows");
         }
         DrvTabDrv.Checked += (_, _) => Sync();
         DrvTabWin.Checked += (_, _) => Sync();

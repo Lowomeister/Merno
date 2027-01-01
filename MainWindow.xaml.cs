@@ -19,6 +19,8 @@ namespace Merno;
 public partial class MainWindow : Window
 {
     private readonly Ctx _ctx = new();
+    private readonly CancellationTokenSource _windowCts = new();
+    private bool _isClosed;
     private readonly Lazy<List<Tweak>> _tweakCatalog = new(Catalog.All);
     private List<Tweak> _tweaks => _tweakCatalog.Value;
     private readonly Dictionary<string, CheckBox> _tweakChecks = new();
@@ -555,8 +557,21 @@ public partial class MainWindow : Window
     private FrameworkElement[]? _pages;
     private FrameworkElement[] Pages => _pages ??= new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageSmartAudit, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
 
+    internal static string ResolveHistoryPageName(string pageName, bool isDriversWinTab, bool isSettingsLookTab, bool isSettingsContactTab) =>
+        pageName switch
+        {
+            "PageDrivers" when isDriversWinTab => "Windows",
+            "PageSettings" when isSettingsLookTab => "Look",
+            "PageSettings" when isSettingsContactTab => "Contact",
+            _ => pageName
+        };
+
     private string PageName(FrameworkElement page) =>
-        page == PageDrivers && DrvTabWin.IsChecked == true ? "Windows" : page.Name;
+        ResolveHistoryPageName(
+            page.Name,
+            isDriversWinTab: DrvTabWin.IsChecked == true,
+            isSettingsLookTab: SetTabLook.IsChecked == true,
+            isSettingsContactTab: SetTabContact.IsChecked == true);
 
     private string? CurrentPageName() =>
         Pages.FirstOrDefault(p => p.Visibility == Visibility.Visible) is { } page ? PageName(page) : null;
@@ -663,17 +678,18 @@ public partial class MainWindow : Window
         // «Программы»: три части с общим переключателем
         if (page == PageApps) ApAInst.IsChecked = true;
         if (page == PageUninstall) { ApDDel.IsChecked = true; Fire(BuildUninstallAsync, "Удаление программ"); }   // список свежий при каждом открытии
-        if (page == PageStore) ApWWin.IsChecked = true;
         if (page == PageRollback) BuildBackups();
         if ((page == PageApps || page == PageAppUpdates) && !_appsBuilt) Fire(BuildAppsAsync, "Программы");
         if (page == PageRuntime && !_runtimeBuilt) Fire(BuildRuntimeAsync, "Компоненты");
-        if (page == PageStore) Fire(BuildStoreAsync, "Приложения Windows");
         if (page == PageMenu && _menuItems.Count == 0) Fire(BuildMenuAsync, "Контекстное меню");
         if (page == PageTweaks && !HasCompleteTweakState()) Fire(() => EnsureTweaksBuiltAsync(showStatusError: true), "Настройки Windows");
         if (page == PageClean) { EnsureCleanBuilt(); OnCleanShown(); }   // MainWindow.Clean.cs: пересортировка и подсчёт размера в фоне
         if (page == PageDrivers)
         {
-            if (DrvTabWin.IsChecked == true) Fire(BuildWinTabAsync, "Windows");
+            if (DrvTabWin.IsChecked == true)
+            {
+                if (!_winBuilt && !_winSearching) Fire(BuildWinTabAsync, "Windows");
+            }
             else if (!_drvBuilt) Fire(BuildDriversAsync, "Драйверы");
         }
         if (page == PageHome) Fire(RefreshPendingAsync, "Что осталось сделать");
@@ -726,6 +742,7 @@ public partial class MainWindow : Window
         }
         Dispatcher.BeginInvoke(() =>
         {
+            if (_isClosed) return;
             // пока «Журнал» закрыт, текстовое поле не трогаем — заполним при открытии (RefreshLogBox)
             if (PageLog.IsVisible)
             {
@@ -801,6 +818,7 @@ public partial class MainWindow : Window
     /// <summary>Сообщение в строке состояния. Когда Merno не занят — через 10 секунд строка вернётся к покою.</summary>
     private void SetStatus(string text, bool detectError = true)
     {
+        if (_isClosed) return;
         var line = FirstSentence(text);
         if (string.IsNullOrWhiteSpace(line)) { ShowIdle(); return; }
         if (detectError && IsErrorText(line)) { SetError(line); return; }
@@ -989,7 +1007,8 @@ public partial class MainWindow : Window
 
             try
             {
-                var completed = await Task.WhenAny(sysTask, Task.Delay(TimeSpan.FromSeconds(12)));
+                var completed = await Task.WhenAny(sysTask, Task.Delay(TimeSpan.FromSeconds(12), _windowCts.Token));
+                if (_isClosed) return;
                 if (completed == sysTask) ApplySysInfo(await sysTask);
                 else
                 {
@@ -997,20 +1016,23 @@ public partial class MainWindow : Window
                     {
                         if (t.IsFaulted) { Log.Warn("Сведения о компьютере: " + t.Exception?.GetBaseException().GetType().Name); return; }
                         if (t.IsCompletedSuccessfully)
-                            Dispatcher.BeginInvoke(() => { if (!_tweakCoordinator.IsDisposed && _ctx.S == null) ApplySysInfo(t.Result); });
+                            Dispatcher.BeginInvoke(() => { if (!_isClosed && !_tweakCoordinator.IsDisposed && _ctx.S == null) ApplySysInfo(t.Result); });
                     });
                     Log.Warn("Сведения о компьютере собираются слишком долго; продолжаю запуск.");
                     done = "Сведения о компьютере ещё загружаются…";
                 }
             }
+            catch (OperationCanceledException) when (_isClosed) { return; }
             catch (Exception ex) { Log.Warn("Сведения о компьютере: " + ex.GetType().Name); done = "Не получилось узнать сведения о компьютере. Нажмите «Проверить»."; }
 
+            if (_isClosed) return;
             UpdateSplashStatus("Готовлю главную страницу…");
             BuildHwTags();
             UpdateIssueHealth();
             UpdateHomeState();
             BuildHomeRecent();
             await pendingTask;
+            if (_isClosed) return;
             UpdatePlan();
             _ready = true;
             _ = CheckTweakDriftAsync(manualCheck: false);
@@ -1026,14 +1048,14 @@ public partial class MainWindow : Window
             // В фоне собираем состояния для плана. Строки WPF создаются по запросу.
             _ = Dispatcher.BeginInvoke(() =>
             {
-                if (!_tweakCoordinator.IsDisposed)
+                if (!_isClosed && !_tweakCoordinator.IsDisposed)
                     Fire(() => EnsureTweaksBuiltAsync(showStatusError: false), "Настройки Windows");
             }, System.Windows.Threading.DispatcherPriority.Background);
         }
         finally
         {
             DismissStartupSplash();
-            SetBusy(false, done);
+            if (!_isClosed) SetBusy(false, done);
         }
     }
 

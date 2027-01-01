@@ -115,7 +115,7 @@ public partial class MainWindow
         var pending = await Task.Run(() => PrepareNews(onboarded));
         await Dispatcher.InvokeAsync(() =>
         {
-            if (!IsLoaded) return;
+            if (_isClosed || !IsLoaded) return;
             _pendingNews = pending;
             if (_splashRoot == null) ShowPendingWhatsNew();
             // Сообщение о сбое ждёт решения о показе обновлений, даже при медленном чтении файла.
@@ -251,7 +251,7 @@ public partial class MainWindow
             _wnOpen = false;
             if (ReferenceEquals(_wnWindow, win)) _wnWindow = null;
             // предложение отчёта о сбое ждало, пока окно закроют
-            if (_crashOfferDeferred) { _crashOfferDeferred = false; OfferCrashReport(); }
+            if (!_isClosed && _crashOfferDeferred) { _crashOfferDeferred = false; OfferCrashReport(); }
         };
         try { win.Show(); _newsShown = true; }
         catch (Exception ex) { _wnOpen = false; _wnWindow = null; Log.Warn("Что нового: " + ex.Message); }
@@ -361,6 +361,8 @@ public partial class MainWindow
         return row;
     }
 
+    private DispatcherTimer? _wnHighlightTimer;
+
     private void WnGo(Window win, WnItem it)
     {
         if (string.IsNullOrEmpty(it.Page)) return;
@@ -368,10 +370,13 @@ public partial class MainWindow
         try { ShowPageByName(it.Page); } catch (Exception ex) { Log.Warn("Что нового: " + ex.Message); return; }
         if (string.IsNullOrEmpty(it.Target)) return;
         string target = it.Target;
+        _wnHighlightTimer?.Stop();
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _wnHighlightTimer = timer;
         timer.Tick += (_, _) =>
         {
             timer.Stop();
+            if (_isClosed) return;
             try { if (FindName(target) is FrameworkElement el) Highlight(el); } catch { }
         };
         timer.Start();

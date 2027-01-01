@@ -89,6 +89,7 @@ public partial class MainWindow
     private ScaleTransform? _splashMoonGlowScale;
     private Ellipse? _splashMoonCoreGlow;
     private List<Ellipse>? _splashStars;
+    private List<Ellipse>? _splashSnowFlakes;
     private StackPanel? _splashTitleRow;
     private TextBlock? _splashStatus;
     private TranslateTransform? _splashStatusTx;
@@ -105,9 +106,12 @@ public partial class MainWindow
 
     private bool IsNewYearSplash => ActiveTheme.IsNewYear;
 
+    internal static bool ShouldSkipStartupSplash(string? shotDir, bool startInTray) =>
+        !string.IsNullOrEmpty(shotDir) || startInTray;
+
     private void ShowStartupSplash()
     {
-        if (ShotDir != null || _splashRoot != null || Content is not Grid rootGrid) return;
+        if (ShouldSkipStartupSplash(ShotDir, App.StartInTray) || _splashRoot != null || Content is not Grid rootGrid) return;
 
         _splashDismissRequested = false;
         _splashExitStarted = false;
@@ -595,6 +599,17 @@ public partial class MainWindow
             _splashStars = null;
         }
 
+        if (_splashSnowFlakes != null)
+        {
+            foreach (var flake in _splashSnowFlakes)
+            {
+                flake.BeginAnimation(Canvas.TopProperty, null);
+                flake.BeginAnimation(Canvas.LeftProperty, null);
+            }
+            _splashSnowFlakes.Clear();
+            _splashSnowFlakes = null;
+        }
+
         if (_splashRoot != null)
         {
             _splashRoot.BeginAnimation(OpacityProperty, null);
@@ -620,7 +635,7 @@ public partial class MainWindow
         _splashStatus = null;
         _splashStatusTx = null;
 
-        if (IsLoaded && IsVisible)
+        if (!_isClosed && IsLoaded && IsVisible)
         {
             if (_tourPendingAfterSplash)
             {
@@ -1377,7 +1392,7 @@ public partial class MainWindow
         return Math.Clamp(Math.Sin(seconds * 2.2) * 1.6, -2.0, 2.0);
     }
 
-    private static void AddSplashSnow(Canvas fxCanvas)
+    private void AddSplashSnow(Canvas fxCanvas)
     {
         // Морозная дымка над горизонтом льда
         var mistBrush = new LinearGradientBrush(
@@ -1396,6 +1411,7 @@ public partial class MainWindow
         farSnowBrush.Freeze();
         nearSnowBrush.Freeze();
 
+        _splashSnowFlakes = new List<Ellipse>(52);
         // Многослойный снегопад (дальние мелкие + ближние крупные с лёгким зимним ветром)
         for (int i = 0; i < 52; i++)
         {
@@ -1416,6 +1432,7 @@ public partial class MainWindow
             Canvas.SetLeft(flake, x);
             Canvas.SetTop(flake, -12 - (i * 29) % 220);
             fxCanvas.Children.Add(flake);
+            _splashSnowFlakes.Add(flake);
 
             flake.BeginAnimation(Canvas.TopProperty, new DoubleAnimation(-14, SplashSceneH + 14, TimeSpan.FromSeconds(durSec))
             {

@@ -53,4 +53,33 @@ public class NavigationHistoryTests
         for (int i = 21; i <= 50; i++) Assert.Equal("Page" + i, history.Forward("Page" + (i - 1)));
         Assert.False(history.CanGoForward);
     }
+
+    [Fact]
+    public void RoundTripPreservesSettingsSubTabsAcrossOtherPages()
+    {
+        var history = new NavigationHistory();
+        history.Leave("PageHome");
+        history.Leave("Look");
+        Assert.Equal("Look", history.Back("PageClean"));
+        Assert.Equal("PageHome", history.Back("Look"));
+        Assert.Equal("Look", history.Forward("PageHome"));
+        Assert.Equal("PageClean", history.Forward("Look"));
+    }
+
+    [Fact]
+    public void DirectSettingsAndDriversTabTransitionsRoundTrip()
+    {
+        var history = new NavigationHistory();
+        history.Leave("PageSettings");
+        history.Leave("Look");
+        Assert.Equal("Look", history.Back("Contact"));
+        Assert.Equal("PageSettings", history.Back("Look"));
+        Assert.Equal("Look", history.Forward("PageSettings"));
+        Assert.Equal("Contact", history.Forward("Look"));
+
+        history.Leave("Contact");
+        history.Leave("PageDrivers");
+        Assert.Equal("PageDrivers", history.Back("Windows"));
+        Assert.Equal("Windows", history.Forward("PageDrivers"));
+    }
 }

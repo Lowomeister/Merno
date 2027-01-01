@@ -38,6 +38,7 @@ public partial class MainWindow
                 var (_, o) = Sh.PS("$p = Get-CimInstance Win32_Process -Filter \"Name='explorer.exe'\" | Select-Object -First 1; if ($p) { (Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid).Sid }", 30_000);
                 return o.Trim();
             });
+            if (_isClosed) return;
             if (ownerSid.Length == 0 || currentSid.Length == 0 || ownerSid.Equals(currentSid, StringComparison.OrdinalIgnoreCase)) return;
             _foreignAdminProfile = true;
             // без имён учётных записей: это окно и журнал попадают на скриншоты
@@ -78,9 +79,11 @@ public partial class MainWindow
                 _ = CheckOtherUserAsync();
                 if (!_settings.AutoUpdateCheck || !Updater.KeyConfigured) return;
                 // при каждом запуске: раз в сутки новая версия находилась бы не сразу
-                await Task.Delay(5000);
+                await Task.Delay(5000, _windowCts.Token);
+                if (_isClosed) return;
                 await CheckUpdateAsync(true);
             }
+            catch (OperationCanceledException) when (_isClosed) { }
             catch (Exception ex) { Log.Skip("Проверка обновлений: " + ex.Message); }
         };
     }
@@ -99,13 +102,14 @@ public partial class MainWindow
     /// <summary>silent — фоновая проверка при запуске: ничего не пишет в строку состояния, если обновлений нет.</summary>
     private async Task CheckUpdateAsync(bool silent)
     {
-        if (_updChecking) return;
+        if (_isClosed || _updChecking) return;
         _updChecking = true;
         BtnUpdCheck.IsEnabled = false;
         try
         {
             if (!silent) UpdStatusText.Text = "Ищу новую версию…";
             var r = await Updater.CheckAsync();
+            if (_isClosed) return;
             _settings.LastUpdateCheck = DateTime.Now;
             _settings.LastUpdateResult = r.Message;
             _settings.Save();
@@ -120,7 +124,11 @@ public partial class MainWindow
             }
             else if (!silent && !_busy) SetStatus(r.Message ?? "");
         }
-        finally { _updChecking = false; BtnUpdCheck.IsEnabled = true; }
+        finally
+        {
+            _updChecking = false;
+            if (!_isClosed) BtnUpdCheck.IsEnabled = true;
+        }
     }
 
     private async Task InstallUpdateAsync()

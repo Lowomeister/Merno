@@ -85,12 +85,15 @@ public partial class MainWindow
         };
         // некоторые разделы строятся в фоне (драйверы, программы) — ждём нужный элемент до 10 секунд,
         // иначе подсказка «где исправить» молча не появится
+        _featureHighlightTimer?.Stop();
         var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _featureHighlightTimer = timer;
         int tries = 0;
         timer.Tick += (_, _) =>
         {
             try
             {
+                if (_isClosed) { timer.Stop(); return; }
                 if (FindName(target) is FrameworkElement el && el.IsVisible)
                 {
                     timer.Stop();
@@ -103,6 +106,8 @@ public partial class MainWindow
         };
         timer.Start();
     }
+
+    private System.Windows.Threading.DispatcherTimer? _featureHighlightTimer;
 
     /// <summary>Частые вопросы — страница «Частые вопросы» (PageHelp), над подробной инструкцией.</summary>
     private bool _faqWired;

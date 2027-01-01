@@ -107,6 +107,7 @@ public partial class MainWindow
         UpdateHomeTipsVisibility();
         Loaded += (_, _) =>
         {
+            if (_isClosed) return;
             _ = RefreshHomeInspectorAsync();
             _ = RefreshHomeUpdatesAsync(force: false);
         };
@@ -202,6 +203,7 @@ public partial class MainWindow
                 // Значки обновлений на «Главной» тоже ищутся в списке установленного (и среди Appx).
                 if (Uninstall.TryGetCachedList() == null) Uninstall.List();
             });
+            if (_isClosed) return;
             _homeWingetAvailable = wg;
             _homeUpdCheckedOnce = true;
             if (wg)
@@ -222,8 +224,11 @@ public partial class MainWindow
         {
             _homeUpdChecking = false;
             _appUpdChecking = false;
-            RenderHomeUpdates();
-            if (PageAppUpdates.IsVisible) await BuildUpdatesCardAsync(queryIfMissing: false);
+            if (!_isClosed)
+            {
+                RenderHomeUpdates();
+                if (PageAppUpdates.IsVisible) await BuildUpdatesCardAsync(queryIfMissing: false);
+            }
         }
     }
 
@@ -731,6 +736,8 @@ public partial class MainWindow
                     },
                     () => { try { if (_driversHealthSev == null) _driversHealthSev = Drivers.Problems().Count > 0 ? 2 : 0; } catch { } });
             });
+
+            if (_isClosed) return;
 
             _homeTemps = temps;
             _homeDriveDiskModels = driveModels;
