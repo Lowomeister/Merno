@@ -121,37 +121,23 @@ public partial class MainWindow
         AppsList.Children.Add(BuildAppBundleBar());
         AppsCats.Children.Clear();
         _appChecks.Clear();
-        var cmp = StringComparer.CurrentCultureIgnoreCase;
-
-        if (_appsSortMode == 0)
+        bool first = true;
+        foreach (var section in AppCatalog.Sections(_appsAll, _appsInstalled, _appsSortMode))
         {
-            bool firstCat = true;
-            foreach (var grp in _appsAll.GroupBy(a => a.category))
+            string title = section.Category ?? (_appsSortMode switch
             {
-                string cat = grp.Key ?? "";
-                var head = GroupHeader(cat, grp.Count(), grp.Count(a => _appsInstalled.Contains(a.name)), firstCat);
-                firstCat = false;
-                AppsList.Children.Add(head);
-                AppsCats.Children.Add(CategoryLink(cat, grp.Count(), head));
-                var grid = MakeShowcaseGrid(forApps: true);
-                foreach (var a in grp) grid.Children.Add(AppRow(a, _appsInstalled.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
-                    register: cb => _appChecks[a.name] = cb, grouped: true, card: true));
-                AppsList.Children.Add(grid);
-            }
-        }
-        else
-        {
-            IEnumerable<AppItem> ordered = _appsSortMode switch
-            {
-                1 => _appsAll.OrderBy(a => a.name, cmp),
-                2 => _appsAll.OrderByDescending(a => a.name, cmp),
-                _ => _appsAll.OrderByDescending(a => _appsInstalled.Contains(a.name)).ThenBy(a => a.name, cmp)
-            };
-            string title = _appsSortMode switch { 1 => "Все программы (А–Я)", 2 => "Все программы (Я–А)", _ => "Все программы (по статусу)" };
-            AppsList.Children.Add(GroupHeader(title, _appsAll.Count, _appsAll.Count(a => _appsInstalled.Contains(a.name)), first: true));
+                1 => "Все программы (А–Я)",
+                2 => "Все программы (Я–А)",
+                _ => "Все программы (по статусу)"
+            });
+            var head = GroupHeader(title, section.Rows.Count, section.InstalledCount, first);
+            first = false;
+            AppsList.Children.Add(head);
+            if (section.Category != null) AppsCats.Children.Add(CategoryLink(title, section.Rows.Count, head));
             var grid = MakeShowcaseGrid(forApps: true);
-            foreach (var a in ordered) grid.Children.Add(AppRow(a, _appsInstalled.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
-                register: cb => _appChecks[a.name] = cb, grouped: true, card: true));
+            foreach (var (app, installed) in section.Rows)
+                grid.Children.Add(AppRow(app, installed, "Сайт", showUninstall: true, selectableSet: _appSel,
+                    register: cb => _appChecks[app.name] = cb, grouped: true, card: true));
             AppsList.Children.Add(grid);
         }
         UpdateSelBars();
@@ -164,7 +150,7 @@ public partial class MainWindow
         {
         AppsList.Children.Clear();
         AppsList.Children.Add(new TextBlock { Text = "Проверяю, что уже установлено…", Foreground = B("Sub") });
-        var apps = Apps.Load().Where(a => a.tab == null && (_ctx.S == null || Apps.Fits(a, _ctx.S))).ToList();
+        var apps = AppCatalog.VisibleApps(Apps.Load(), _ctx.S);
         HashSet<string> installed = new(); bool wg = false;
         WingetSetup.State wgState = WingetSetup.State.Missing;
         await Task.Run(() => { wgState = WingetSetup.Check(); wg = wgState == WingetSetup.State.Ok; installed = Apps.Installed(apps); });
@@ -333,16 +319,10 @@ public partial class MainWindow
             }
             if (ct.IsCancellationRequested || sgen != _appsSearchGen) return;
             foreach (var a in found) a.trusted = a.winget != null && trusted.Contains(a.winget);
-            found = found
-                .Where(a => !Apps.IsYandex(a.name ?? "") && !Apps.IsYandex(a.winget ?? ""))
-                .GroupBy(a => a.winget ?? a.name, StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.First())
-                .OrderByDescending(a => a.trusted)
-                .ToList();   // проверенные — наверх
+            found = AppCatalog.WingetSearchResults(found, _ctx.S);
             _searchBox.Children.Clear();
         }
-        else found = picks;
-        found = found.Where(a => _ctx.S == null || Apps.Fits(a, _ctx.S)).ToList();
+        else found = picks.Where(a => _ctx.S == null || Apps.Fits(a, _ctx.S)).ToList();
 
         headText.Text = picks != null ? $"Подборка Merno: {(topic ?? "").ToLowerInvariant()}"
                       : found.Count == 0 ? $"По запросу «{q}» ничего не найдено" : $"Найдено по запросу «{q}»: {found.Count}";
@@ -1500,13 +1480,7 @@ public partial class MainWindow
     private void ExportAppBundle()
     {
         bool fromSelection = _appSel.Count > 0;
-        var sourceApps = fromSelection
-            ? _appsAll.Where(a => _appSel.Contains(a.name))
-            : _appsAll.Where(a => _appsInstalled.Contains(a.name));
-        var ids = sourceApps
-            .Where(a => !string.IsNullOrWhiteSpace(a.winget))
-            .Select(a => a.winget!)
-            .ToList();
+        var ids = AppCatalog.BundleIds(_appsAll, _appSel, _appsInstalled);
         if (ids.Count == 0)
         {
             SetStatus(fromSelection
@@ -1560,17 +1534,9 @@ public partial class MainWindow
                 return;
             }
 
-            var knownSet = new HashSet<string>(result.KnownIds, StringComparer.OrdinalIgnoreCase);
-            int selectedCount = 0;
-            foreach (var app in _appsAll)
-            {
-                if (string.IsNullOrWhiteSpace(app.winget)) continue;
-                var parts = app.winget.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (parts.Any(p => knownSet.Contains(p)))
-                {
-                    if (_appSel.Add(app.name)) selectedCount++;
-                }
-            }
+            int previousCount = _appSel.Count;
+            _appSel.UnionWith(AppCatalog.BundleMatches(_appsAll, result.KnownIds));
+            int selectedCount = _appSel.Count - previousCount;
             if (_appsBuilt) RenderAppsCatalog();
             else UpdateSelBars();
 
