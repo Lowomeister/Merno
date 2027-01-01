@@ -986,96 +986,112 @@ public static class Drivers
     public static (List<DriverUpdate> List, string? Error) FindUpdates()
     {
         var (code, o) = Sh.PS(@"try {
+  $ErrorActionPreference = 'Stop'
   $s = New-Object -ComObject Microsoft.Update.Session
   $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and Type='Driver' and IsHidden=0"")
-  @($r.Updates | ForEach-Object { [pscustomobject]@{
+  if ([int]$r.ResultCode -ne 2) { 'ERR:search'; return }
+  $items = @($r.Updates | ForEach-Object { [pscustomobject]@{
       Id = $_.Identity.UpdateID; Title = $_.Title; Class = $_.DriverClass
       Date = $(if ($_.DriverVerDate) { ([datetime]$_.DriverVerDate).ToString('dd.MM.yyyy') } else { '' })
-      Size = [math]::Round($_.MaxDownloadSize / 1MB, 1) } }) | ConvertTo-Json -Compress
-} catch { 'ERR:' + $_.Exception.Message }", 300_000);
-        if (o.StartsWith("ERR:")) return (new(), o[4..].Trim());
-        if (code != 0 || (o.Length > 0 && o[0] != '[' && o[0] != '{')) return (new(), o == Sh.TimedOut ? "Windows долго не отвечает. Попробуй позже." : (o.Length > 0 ? o : "Не удалось найти обновления драйверов. Попробуй позже."));
-        var list = Json(o).Select(e => new DriverUpdate
+      Size = [math]::Round($_.MaxDownloadSize / 1MB, 1) } })
+  ConvertTo-Json -InputObject $items -Compress
+} catch { 'ERR:search' }", 300_000);
+        const string failure = "Не удалось найти обновления драйверов. Попробуй позже.";
+        if (code != 0 || !o.StartsWith('['))
         {
-            Id = Str(e, "Id"), Raw = Str(e, "Title"), Title = NiceUpdateTitle(Str(e, "Title"), Str(e, "Class")), Class = Str(e, "Class"), Date = Str(e, "Date"),
-            Size = double.TryParse(Str(e, "Size"), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var mb) && mb > 0 ? $"{mb:0.#} МБ" : ""
-        }).Where(u => !string.IsNullOrEmpty(u.Id)).ToList();
-        return (list, null);
+            Log.Warn($"Поиск драйверов не завершён, код PowerShell {code}.");
+            return (new(), o == Sh.TimedOut ? "Windows долго не отвечает. Попробуй позже." : failure);
+        }
+        try
+        {
+            using var doc = JsonDocument.Parse(o);
+            var list = new List<DriverUpdate>();
+            foreach (var e in doc.RootElement.EnumerateArray())
+            {
+                if (e.ValueKind != JsonValueKind.Object || !Guid.TryParseExact(Str(e, "Id"), "D", out var id) || id == Guid.Empty)
+                    return (new(), failure);
+                list.Add(new DriverUpdate
+                {
+                    Id = id.ToString("D"), Raw = Str(e, "Title"), Title = NiceUpdateTitle(Str(e, "Title"), Str(e, "Class")),
+                    Class = Str(e, "Class"), Date = Str(e, "Date"),
+                    Size = double.TryParse(Str(e, "Size"), NumberStyles.Any, CultureInfo.InvariantCulture, out var mb) && mb > 0 ? $"{mb:0.#} МБ" : ""
+                });
+            }
+            return (list, null);
+        }
+        catch (JsonException)
+        {
+            Log.Warn("Поиск драйверов вернул повреждённый список.");
+            return (new(), failure);
+        }
     }
 
     /// <summary>Parses PowerShell driver installation output, validating ResultCode and installed counts.</summary>
     internal static (int Installed, bool Reboot, string? Error) ParseInstallOutput(string? output, int psCode, int requestedCount)
     {
-        var raw = output ?? "";
-        var line = raw.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("RES:") || l.StartsWith("ERR:")) ?? "";
-        if (line.Length == 0)
-            line = "ERR:" + (raw == Sh.TimedOut ? "Windows долго не отвечает. Попробуй позже" : (psCode != 0 && !string.IsNullOrWhiteSpace(raw) ? raw : "Не удалось установить драйверы. Попробуй позже"));
-        if (line.StartsWith("ERR:"))
-        {
-            var err = line[4..].Trim();
-            Log.Warn("Драйверы: " + err);
-            return (0, false, err);
-        }
-
-        var p = line.Split(':');
-        int n = p.Length > 1 && int.TryParse(p[1], out var x) ? x : 0;
-        bool reboot = p.Length > 2 && p[2] == "1";
-        int total = p.Length > 3 && int.TryParse(p[3], out var tot) ? tot : requestedCount;
-        int overallRc = p.Length > 4 && int.TryParse(p[4], out var rc) ? rc : (n > 0 ? 2 : 4);
-        string badCodes = p.Length > 5 ? p[5].Trim() : "";
-
+        const string unknown = "Не удалось подтвердить результат установки драйверов. Проверь историю обновлений Windows.";
+        var line = output?.Trim() ?? "";
+        if (line == Sh.TimedOut)
+            return (0, false, "Время ожидания истекло. Установка может продолжаться. Проверь состояние в Центре обновления Windows.");
+        // У скрипта ровно одна итоговая строка. Диагностика PowerShell может содержать личные данные.
+        if (!line.StartsWith("RES:", StringComparison.Ordinal) || line.AsSpan().IndexOfAny('\n', '\r', '\0') >= 0)
+            return (0, false, unknown);
+        var p = line.Split(':', 6);
+        if (p.Length != 6 || !int.TryParse(p[1], NumberStyles.None, CultureInfo.InvariantCulture, out int n)
+            || p[2] is not ("0" or "1")
+            || !int.TryParse(p[3], NumberStyles.None, CultureInfo.InvariantCulture, out int total)
+            || n > total || total > requestedCount || p[4] is not ("0" or "1" or "2" or "3" or "4" or "5"))
+            return (0, false, unknown);
+        bool reboot = p[2] == "1";
+        var failures = p[5].Length == 0 ? Array.Empty<string>() : p[5].Split(',');
+        if (failures.Length != total - n || failures.Any(code => !Regex.IsMatch(code, @"\A[0-5](?:\(0x[0-9A-Fa-f]{8}\))?\z")))
+            return (0, false, unknown);
+        if (psCode != 0) return (n, reboot, unknown);
         if (total == 0)
-        {
-            if (requestedCount > 0)
-            {
-                Log.Warn("Драйверы: выбранные драйверы не найдены среди доступных обновлений");
-                return (0, false, "Выбранные драйверы не найдены среди доступных обновлений");
-            }
-            return (0, false, null);
-        }
-
-        if (n == 0)
-        {
-            Log.Warn($"Драйверы: установлено 0 из {total} (ResultCode={overallRc}, itemCodes={badCodes})");
-            if (badCodes.Contains("0x80246007", StringComparison.OrdinalIgnoreCase))
-                return (0, reboot, "Windows не смогла скачать пакет драйвера (код 0x80246007). Попробуй установить его через Центр обновления Windows.");
-            return (0, reboot, "Не удалось установить драйверы. Проверь подключение к интернету и попробуй позже.");
-        }
-
-        if (n < total || overallRc != 2 || !string.IsNullOrEmpty(badCodes))
-        {
-            Log.Warn($"Драйверы: установлено {n} из {total} (ResultCode={overallRc}, itemCodes={badCodes})");
-            return (n, reboot, $"Установлено драйверов: {n} из {total}. Остальные не установились.");
-        }
-
-        Log.Ok($"Установлено драйверов: {n}" + (reboot ? ", нужна перезагрузка" : ""));
-        return (n, reboot, null);
+            return (0, reboot, requestedCount == 0 && line == "RES:0:0:0:0:" ? null : "Выбранные драйверы не найдены среди доступных обновлений.");
+        if (n == 0 && p[5].Contains("0x80246007", StringComparison.OrdinalIgnoreCase))
+            return (0, reboot, "Windows не смогла скачать пакет драйвера (код 0x80246007). Попробуй установить его через Центр обновления Windows.");
+        if (n < requestedCount)
+            return (n, reboot, $"Установлено драйверов: {n} из {requestedCount}. Остальные недоступны или не установились.");
+        return (n, reboot, p[4] == "2" ? null : unknown);
     }
 
     /// <summary>Скачать и установить выбранные обновления драйверов. Возвращает (сколько установлено, нужна ли перезагрузка, ошибка).</summary>
     public static (int Installed, bool Reboot, string? Error) Install(IEnumerable<string> ids, CancellationToken stop = default)
     {
-        var rawIds = (ids ?? Array.Empty<string>()).Where(i => !string.IsNullOrWhiteSpace(i)).ToList();
-        if (rawIds.Count == 0) return (0, false, null);
-        // номера обновлений Windows — GUID; всё остальное в скрипт не пускаем (как в WinUpdate.InstallAll)
-        var validIds = rawIds.Select(i => i.Trim())
-                             .Where(i => Guid.TryParseExact(i, "D", out _))
-                             .Distinct(StringComparer.OrdinalIgnoreCase)
-                             .ToList();
-        if (validIds.Count == 0) return (0, false, "Не выбрано ни одного драйвера для установки.");
+        var validIds = new HashSet<Guid>();
+        bool invalid = false;
+        foreach (var raw in ids ?? Array.Empty<string>())
+        {
+            if (!Guid.TryParseExact(raw?.Trim(), "D", out var id) || id == Guid.Empty) invalid = true;
+            else validIds.Add(id);
+        }
+        if (invalid) return (0, false, validIds.Count == 0 ? "Не выбрано ни одного драйвера для установки."
+            : "В списке есть неверный код драйвера. Обнови список и выбери драйверы заново.");
+        if (validIds.Count == 0) return (0, false, null);
+        stop.ThrowIfCancellationRequested();
         using var operation = SystemOperation.TryEnter();
         if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повтори позже.");
         var idList = string.Join(",", validIds.Select(i => "'" + i + "'"));
         Log.Write("Устанавливаю драйверы…");
         using var signal = new UpdateStop(stop);
-        var (psCode, o) = Sh.PS(signal.Script + $@"try {{
+        var (psCode, o) = Sh.PSInstall(signal, $@"try {{
+  $ErrorActionPreference = 'Stop'
   $want = @({idList})
   if ($mernoStop -and $mernoStop.WaitOne(0)) {{ 'STOP:0:0'; return }}
   $s = New-Object -ComObject Microsoft.Update.Session
   $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and Type='Driver' and IsHidden=0"")
   if ($mernoStop -and $mernoStop.WaitOne(0)) {{ 'STOP:0:0'; return }}
+  if ([int]$r.ResultCode -ne 2) {{ 'ERR:search'; return }}
   $c = New-Object -ComObject Microsoft.Update.UpdateColl
-  foreach ($u in $r.Updates) {{ if ($want -contains $u.Identity.UpdateID) {{ if (-not $u.EulaAccepted) {{ $u.AcceptEula() }}; [void]$c.Add($u) }} }}
+  foreach ($u in $r.Updates) {{
+    if ($want -notcontains $u.Identity.UpdateID) {{ continue }}
+    if (-not $u.EulaAccepted) {{
+      if ($mernoStop -and $mernoStop.WaitOne(0)) {{ 'STOP:0:0'; return }}
+      [void]$u.AcceptEula()
+    }}
+    [void]$c.Add($u)
+  }}
   $total = $c.Count
   if ($total -eq 0) {{ 'RES:0:0:0:0:'; return }}
   if ($mernoStop -and $mernoStop.WaitOne(0)) {{ 'STOP:0:0'; return }}
@@ -1086,11 +1102,10 @@ public static class Drivers
     $u = $c.Item($k)
     $dres = $dr.GetUpdateResult($k)
     if ($u.IsDownloaded -and $dres.ResultCode -eq 2) {{ [void]$ready.Add($u) }}
-    else {{ $dlBad += ('{{0}}(0x{{1:X8}})' -f $dres.ResultCode, $dres.HResult) }}
+    else {{ $dlBad += ('{{0}}(0x{{1:X8}})' -f [int]$dres.ResultCode, [int]$dres.HResult) }}
   }}
   if ($ready.Count -eq 0) {{
-    $dlInfo = if ($dlBad.Count -gt 0) {{ $dlBad -join ',' }} else {{ 'код ' + $dr.ResultCode }}
-    'ERR:Не удалось скачать драйверы (' + $dlInfo + '). Попробуйте установить их через Центр обновления Windows.'
+    'RES:0:0:' + $total + ':' + [int]$dr.ResultCode + ':' + ($dlBad -join ',')
     return
   }}
   if ($mernoStop -and $mernoStop.WaitOne(0)) {{ 'STOP:0:0'; return }}
@@ -1098,12 +1113,15 @@ public static class Drivers
   $ok = 0; $bad = @($dlBad)
   for ($k = 0; $k -lt $ready.Count; $k++) {{
     $ires = $res.GetUpdateResult($k)
-    if ($ires.ResultCode -eq 2) {{ $ok++ }} else {{ $bad += ('{{0}}(0x{{1:X8}})' -f $ires.ResultCode, $ires.HResult) }}
+    if ($ires.ResultCode -eq 2) {{ $ok++ }} else {{ $bad += ('{{0}}(0x{{1:X8}})' -f [int]$ires.ResultCode, [int]$ires.HResult) }}
   }}
   'RES:' + $ok + ':' + [int]$res.RebootRequired + ':' + $total + ':' + [int]$res.ResultCode + ':' + ($bad -join ',')
-}} catch {{ 'ERR:' + $_.Exception.Message }}", 3_600_000);
+}} catch {{ 'ERR:install' }}", 3_600_000);
         UpdateStop.CheckResult(o, stop);
-        return ParseInstallOutput(o, psCode, validIds.Count);
+        var result = ParseInstallOutput(o, psCode, validIds.Count);
+        if (result.Error != null) Log.Warn($"Установка драйверов: подтверждено {result.Installed} из {validIds.Count}, код PowerShell {psCode}. {result.Error}");
+        else Log.Ok($"Установлено драйверов: {result.Installed}" + (result.Reboot ? ", нужна перезагрузка" : ""));
+        return result;
     }
 
     /// <summary>Сайт драйверов производителя видеокарты (по имени или по VEN_xxxx из DeviceID).</summary>
