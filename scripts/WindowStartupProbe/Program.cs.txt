@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using System.Windows;
+using Merno;
+using Merno.Core;
+
+internal static class Program
+{
+    // Log's static constructor runs maintenance independently of AppSettings.ReadOnly.
+    // Only allow existing, protected data and log directories under an ordinary token.
+    private static void CheckDataDirectory()
+    {
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Merno");
+        var policy = typeof(AppSettings).Assembly.GetType("Merno.Core.TrustedDataDirectory", true);
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        policy.GetMethod("RejectReparseAncestors", flags).Invoke(null, new object[] { root });
+        if (!Directory.Exists(Path.Combine(root, "logs")) ||
+            policy.GetMethod("TrustedTree", flags).Invoke(null, new object[] { root, true }) is not true)
+            throw new InvalidOperationException("Protected Merno data and logs directories required.");
+    }
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        try
+        {
+            if (Environment.IsPrivilegedProcess)
+                throw new InvalidOperationException("Run the probe without elevation.");
+            CheckDataDirectory();
+            var start = long.Parse(args[0]);
+            AppSettings.ReadOnly = true;
+            typeof(MainWindow).GetField("ShotDir", BindingFlags.Static | BindingFlags.NonPublic)
+                .SetValue(null, AppContext.BaseDirectory);
+            var app = new App();
+            app.InitializeComponent();
+            Theme.Apply(app, "dark");
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var ctor = Stopwatch.GetTimestamp();
+            var window = new MainWindow();
+            var created = Stopwatch.GetTimestamp();
+            var constructedBytes = GC.GetAllocatedBytesForCurrentThread();
+            var constructedWorkingSet = Environment.WorkingSet;
+
+            // A never-shown Window is collapsed. Lay out its actual visual content instead.
+            var root = (FrameworkElement)window.Content;
+            var size = new Size(1100, 700);
+            root.Measure(size);
+            root.Arrange(new Rect(size));
+            root.UpdateLayout();
+            var layout = Stopwatch.GetTimestamp();
+            var layoutBytes = GC.GetAllocatedBytesForCurrentThread();
+            var layoutWorkingSet = Environment.WorkingSet;
+            if (window.IsLoaded || root.IsLoaded || PresentationSource.FromVisual(root) != null ||
+                !root.IsMeasureValid || !root.IsArrangeValid || root.RenderSize != size)
+                throw new InvalidOperationException("Unexpected load or invalid off-screen layout.");
+
+            static double Ms(long begin, long end) => Math.Round(Stopwatch.GetElapsedTime(begin, end).TotalMilliseconds, 3);
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                ConstructorMs = Ms(ctor, created),
+                LaunchToWindowMs = Ms(start, created),
+                LaunchToLayoutMs = Ms(start, layout),
+                ConstructorUiBytes = constructedBytes - before,
+                ConstructorAndLayoutUiBytes = layoutBytes - before,
+                WindowWorkingSetBytes = constructedWorkingSet,
+                LayoutWorkingSetBytes = layoutWorkingSet
+            }));
+            GC.KeepAlive(window);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            return 1;
+        }
+    }
+}
