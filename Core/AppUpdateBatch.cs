@@ -8,6 +8,12 @@ internal enum QState { Wait, Now, Done, Fail, Skipped, Cancelled, Verifying, Unv
 /// <summary>Остановка не прерывает установщик. Проверяем только реально запущенные пакеты по ID.</summary>
 internal static class AppUpdateBatch
 {
+    internal static string QueueKey(IEnumerable<Apps.WingetUpdate> items) =>
+        "apps:upgrades:" + string.Join(",", items.Select(u => u.Id)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase));
+
+    internal static bool RequiresConfirmation(int count, bool deferred) => count > 1 || deferred;
+
     internal sealed record Result(QState[] States, List<Apps.WingetUpdate>? Remaining,
         List<Apps.WingetUpdate> Unchanged);
 

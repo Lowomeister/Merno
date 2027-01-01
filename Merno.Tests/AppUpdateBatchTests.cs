@@ -74,4 +74,33 @@ public sealed class AppUpdateBatchTests
         Assert.Equal(new[] { QState.Now, QState.Verifying, QState.Unverified }, transitions);
         Assert.Empty(result.Unchanged);
     }
+
+    [Fact]
+    public void DeferredUpdatesRequireConfirmationAndDeduplicateOnlyTheSamePackages()
+    {
+        var a = Package("A");
+        var b = Package("B");
+        Assert.NotEqual(AppUpdateBatch.QueueKey([a]), AppUpdateBatch.QueueKey([b]));
+        Assert.Equal(AppUpdateBatch.QueueKey([a, b]), AppUpdateBatch.QueueKey([b, a, b]));
+        Assert.True(AppUpdateBatch.RequiresConfirmation(1, deferred: true));
+        Assert.False(AppUpdateBatch.RequiresConfirmation(1, deferred: false));
+        Assert.True(AppUpdateBatch.RequiresConfirmation(2, deferred: false));
+    }
+
+    [Theory]
+    [InlineData("changed")]
+    [InlineData("unchanged")]
+    [InlineData("unavailable")]
+    public void SelfUpdateNeedsIndependentVerification(string refresh)
+    {
+        var item = Package("Microsoft.AppInstaller");
+        var result = AppUpdateBatch.Run([item], () => false, _ => QState.Verifying,
+            () => refresh switch { "unavailable" => null, "unchanged" => [item], _ => [] },
+            (_, _, _) => { }, n => Assert.Equal(1, n));
+        Assert.Equal(refresh switch
+        {
+            "unavailable" => QState.Unverified, "unchanged" => QState.Fail, _ => QState.Done
+        }, Assert.Single(result.States));
+        Assert.Equal(refresh == "unchanged", result.Unchanged.Count == 1);
+    }
 }

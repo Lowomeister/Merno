@@ -854,10 +854,15 @@ public partial class MainWindow
 
     private async Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
     {
-        if (_busy) { EnqueueOrRun($"Обновление программ ({list.Count})", () => RunUpgradesAsync(list), "apps:upgrades"); return; }
+        if (_busy)
+        {
+            var pending = list.ToList();
+            EnqueueOrRun($"Обновление программ ({pending.Count})", () => RunUpgradesAsync(pending), AppUpdateBatch.QueueKey(pending));
+            return;
+        }
         if (BlockedByWinInstall("Обновите программы")) return;
         if (list.Count == 0) return;
-        if (list.Count > 1 && !Ask($"Обновить программы ({list.Count})?\n\nЗапущенные программы лучше закрыть, чтобы не потерять несохранённые данные. Это может занять несколько минут." + BatchTargets(list.Select(u => $"{u.Name} ({u.Id})  {u.From} → {u.To}")), "Merno", MessageBoxImage.Question, "Обновить")) return;
+        if (AppUpdateBatch.RequiresConfirmation(list.Count, _drainingQueue) && !Ask($"Обновить программы ({list.Count})?\n\nЗапущенные программы лучше закрыть, чтобы не потерять несохранённые данные. Это может занять несколько минут." + BatchTargets(list.Select(u => $"{u.Name} ({u.Id})  {u.From} → {u.To}")), "Merno", MessageBoxImage.Question, "Обновить")) return;
         // сам winget (App Installer) — последним: после его обновления winget какое-то время не отвечает
         list = list.OrderBy(Apps.IsWingetItself).ToList();
         AppUpdateBatch.Result? result = null;
