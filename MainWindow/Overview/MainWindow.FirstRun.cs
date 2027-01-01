@@ -633,6 +633,7 @@ public partial class MainWindow
             var hidden = preset.HiddenContextMenu.ToHashSet(StringComparer.OrdinalIgnoreCase);
             var menu = _menuChecks.Where(x => !x.It.Hidden && x.Cb.IsChecked == true && hidden.Contains(Transfer.MenuKey(x.It))).ToList();
             var extraIds = preset.SelectedTweaks.Except(mode.Concat(_frLookTweaks).Select(t => t.Id)).ToHashSet();
+            if (extraIds.Count != 0) EnsureTweakRows();
             var extra = _tweaks.Where(t => t.CanRevert && t.Risk < 2 && t.Confirm == null
                 && extraIds.Contains(t.Id) && t.Applicable(_ctx.S)
                 && _tweakChecks.TryGetValue(t.Id, out var cb) && cb.IsEnabled && cb.IsChecked != true).ToList();

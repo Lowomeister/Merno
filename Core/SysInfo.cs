@@ -167,9 +167,9 @@ public class SysInfo
         try { var v = o[p]?.ToString(); return string.IsNullOrEmpty(v) ? null : ManagementDateTimeConverter.ToDateTime(v); } catch { return null; }
     }
 
-    public static SysInfo Collect() => CollectCore();
+    public static SysInfo Collect() => Collect(new Lazy<List<MonitorInfo>>(Display.Monitors));
 
-    static SysInfo CollectCore()
+    internal static SysInfo Collect(Lazy<List<MonitorInfo>> monitors)
     {
         var s = new SysInfo();
         DriveInfo[]? fixedDrives = null;
@@ -284,7 +284,7 @@ public class SysInfo
                         s.HasDGpu = s.IsNvidia || s.IsAmd || gpus.Any(g => System.Text.RegularExpressions.Regex.IsMatch(S(g, "Name"), "Arc A|Arc B", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
                     }
                     // видеокарта сообщает только один режим, даже если мониторов два, — берём каждый монитор отдельно
-                    var mons = Display.Monitors();
+                    var mons = monitors.Value;
                     s.Screens = mons.Count > 0
                         ? string.Join("; ", mons.Select(m => $"{m.Width}×{m.Height} @ {m.Now}\u00A0Гц" + (m.Primary && mons.Count > 1 ? " (основной)" : "")))
                         : string.Join("; ", gpus.Where(g => L(g, "CurrentRefreshRate") > 0)
@@ -321,7 +321,7 @@ public class SysInfo
                     }
                     if (string.IsNullOrEmpty(s.Screens))
                     {
-                        var mons = Display.Monitors();
+                        var mons = monitors.Value;
                         if (mons.Count > 0)
                             s.Screens = string.Join("; ", mons.Select(m => $"{m.Width}×{m.Height} @ {m.Now}\u00A0Гц" + (m.Primary && mons.Count > 1 ? " (основной)" : "")));
                     }

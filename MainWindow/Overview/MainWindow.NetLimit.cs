@@ -19,9 +19,29 @@ public partial class MainWindow
     private readonly List<(int Value, RadioButton Rb)> _netLimitChoices = new();
     private RadioButton? _netLimitOwn;
 
-    private void InitNetLimit()
+    private void RestoreNetLimit()
     {
         NetLimit.Mbps = _settings.DownloadLimitMbps;   // скачивания самого Merno — сразу с этим лимитом
+        // сохранённый лимит должен действовать и после перезапуска Windows/самой Merno, а не только после клика
+        if (!AppSettings.ReadOnly)
+        {
+            int? pending = NetLimit.ConsumePending();
+            bool hasPending = false;
+            if (pending.HasValue)
+            {
+                _settings.DownloadLimitMbps = pending.Value;
+                NetLimit.Mbps = pending.Value;
+                hasPending = true;
+            }
+            bool hasStateFile = !string.IsNullOrEmpty(Log.DataDir)
+                && System.IO.File.Exists(System.IO.Path.Combine(Log.DataDir, "netlimit.json"));
+            if (hasPending || _settings.DownloadLimitMbps > 0 || _settings.WingetDoByMerno || _settings.NetLimitByMerno || hasStateFile)
+                _ = SyncNetLimitAsync(hasPending);
+        }
+    }
+
+    private void InitNetLimitControls()
+    {
         NetLimitSeg.Children.Clear();
         _netLimitChoices.Clear();
         bool custom = _settings.DownloadLimitMbps > 0 && !NetLimit.Choices.Contains(_settings.DownloadLimitMbps);
@@ -72,28 +92,12 @@ public partial class MainWindow
         }
         NetLimitCustom.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyCustom(); e.Handled = true; } };
         NetLimitCustom.LostKeyboardFocus += (_, _) => ApplyCustom();
-        // сохранённый лимит должен действовать и после перезапуска Windows/самой Merno, а не только после клика
-        if (!AppSettings.ReadOnly)
-        {
-            int? pending = NetLimit.ConsumePending();
-            bool hasPending = false;
-            if (pending.HasValue)
-            {
-                _settings.DownloadLimitMbps = pending.Value;
-                NetLimit.Mbps = pending.Value;
-                SelectNetLimit(pending.Value);
-                hasPending = true;
-            }
-            bool hasStateFile = !string.IsNullOrEmpty(Log.DataDir)
-                && System.IO.File.Exists(System.IO.Path.Combine(Log.DataDir, "netlimit.json"));
-            if (hasPending || _settings.DownloadLimitMbps > 0 || _settings.WingetDoByMerno || _settings.NetLimitByMerno || hasStateFile)
-                _ = SyncNetLimitAsync(hasPending);
-        }
     }
 
     /// <summary>Показать в radio-кнопках фактическое значение, не запуская применение.</summary>
     private void SelectNetLimit(int value)
     {
+        if (_netLimitChoices.Count == 0) return; // Страница ещё не открывалась.
         _netLimitSyncing = true;
         try
         {

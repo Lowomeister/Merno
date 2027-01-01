@@ -386,6 +386,38 @@ public partial class MainWindow
             _adviceGameTodo = chosen ? new() : _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && state.TryGetValue(t.Id, out var value) && value.ok && !value.applied).Select(t => t.Id).ToList();
             RenderCheckAdvice();
         }
+        if (_tweakRowsRequested) RenderTweakRows();
+        }
+        catch (Exception ex)
+        {
+            if (gen == _genTweaks) ShowTweakLoadError(ex);
+        }
+    }
+
+    private bool _tweakRowsRequested;
+
+    private void EnsureTweakRows()
+    {
+        if (_tweakRowsRequested) return;
+        InitTweaks();
+        _tweakRowsRequested = true;
+        // Если проверка ещё идёт, строки построит её продолжение на UI-потоке.
+        if (_state.Count == 0) return;
+        try { RenderTweakRows(); }
+        catch (Exception ex) { ShowTweakLoadError(ex); }
+    }
+
+    private void ShowTweakLoadError(Exception ex)
+    {
+        Log.Warn("Список настроек: " + ex.Message);
+        Log.Skip(ex.ToString());
+        _tweakChecks.Clear(); _tweakRows.Clear(); _tweakRowBars.Clear(); _catHeaders.Clear(); _tweakCats.Clear();
+        ShowError(TweakList, "Не получилось загрузить настройки.", BuildTweaksAsync);
+    }
+
+    private void RenderTweakRows()
+    {
+        var state = _state;
         TweakList.Children.Clear(); _tweakChecks.Clear(); _tweakRows.Clear(); _tweakRowBars.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); _tweakCatSurfaces.Clear();
         bool first = true;
         foreach (var cat in Catalog.Categories)
@@ -404,12 +436,6 @@ public partial class MainWindow
         FilterTweaks();
         UpdateCount();
         SyncTweakPreviewAfterBuild();
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("Список настроек: " + ex.Message); Log.Skip(ex.ToString());
-            if (gen == _genTweaks) { _tweakChecks.Clear(); _tweakRows.Clear(); _tweakRowBars.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); ShowError(TweakList, "Не получилось загрузить настройки.", BuildTweaksAsync); }
-        }
     }
 
     /// <summary>Компактная 1-строчная строка настройки: [CheckBox] Название слева, [Осторожно/Риск] + [⋯] справа, описание в ToolTip.</summary>

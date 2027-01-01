@@ -19,11 +19,13 @@ namespace Merno;
 public partial class MainWindow : Window
 {
     private readonly Ctx _ctx = new();
-    private List<Tweak> _tweaks = Catalog.All();
+    private readonly Lazy<List<Tweak>> _tweakCatalog = new(Catalog.All);
+    private List<Tweak> _tweaks => _tweakCatalog.Value;
     private readonly Dictionary<string, CheckBox> _tweakChecks = new();
     private readonly Dictionary<string, FrameworkElement> _tweakRows = new();
     private readonly Dictionary<string, FrameworkElement> _catHeaders = new();
-    private readonly List<CleanTarget> _clean = Cleaner.Targets();
+    private readonly Lazy<List<CleanTarget>> _cleanTargets = new(Cleaner.Targets);
+    private List<CleanTarget> _clean => _cleanTargets.Value;
     private readonly Dictionary<string, CheckBox> _cleanChecks = new();
     private readonly Dictionary<string, TextBlock> _cleanSizes = new();
     private List<StartupItem> _startup = new();
@@ -32,7 +34,7 @@ public partial class MainWindow : Window
     private System.Windows.Threading.DispatcherTimer? _cleanTotalTimer;
     private readonly List<Button> _actionButtons = new();
     private Storyboard? _spin, _pulse;
-    private AppSettings _settings = new();
+    private readonly AppSettings _settings;
     private bool _appsBuilt;
     private bool _tweaksBuilt, _cleanBuilt, _systemBuilt, _startupBuilt;
     private Task? _appxInitTask;
@@ -74,8 +76,19 @@ public partial class MainWindow : Window
     // поколения сборки списков: если страницу перестроили ещё раз, старая сборка молча выходит
     private int _genStore, _genMenu, _genUn, _genApps, _genRuntime, _genTweaks, _genFr;
 
-    public MainWindow()
+    internal static string ResolveThemeId(AppSettings settings) =>
+        ShotDir != null && Environment.GetEnvironmentVariable("MERNO_SHOT_THEME") is { Length: > 0 } id
+            ? id : settings.Theme;
+
+    public MainWindow() : this(AppSettings.Load(), collectEarly: false) { }
+
+    internal MainWindow(AppSettings settings, bool collectEarly)
     {
+        _settings = settings;
+        _settingsLoaded = true;
+        _activeThemeId = ResolveThemeId(settings);
+        // Обычный запуск: WMI работает параллельно с разбором XAML. В трее ждём показа окна.
+        if (collectEarly) _ = GetOrStartSysInfoTask();
         InitializeComponent();
         VerText.Text = App.Version;
         Title = $"Merno {App.Version}";
@@ -93,9 +106,6 @@ public partial class MainWindow : Window
             var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             source?.AddHook(WndProcResizeHook);
         };
-        _settings = AppSettings.Load();
-        _settingsLoaded = true;
-        _activeThemeId = _settings.Theme;
         ApplyThemeLogo();   // значок в цветах темы (MainWindow.Look.cs)
         ShowStartupSplash();   // плавный стартовый экран (пропускается в --shot) — MainWindow.Splash.cs
         Loaded += (_, _) => Fire(InitAsync, "Запуск");
@@ -230,7 +240,7 @@ public partial class MainWindow : Window
         AboutText.Text = $"Merno {App.Version}";
         SetSide(true, false);   // при каждом запуске меню развёрнуто; свернуть можно стрелкой на время работы
         InitUiScale(); Loaded += (_, _) => ApplyUiScale(resize: false);
-        InitNetLimit();   // «Ограничить скорость скачивания» — MainWindow.NetLimit.cs
+        RestoreNetLimit();
         InitBanner();   // живой баннер Главной (луна и вода) — MainWindow.Banner.cs
         SetAdvancedMode(_settings.Advanced, save: false);
         SetAdvanced.IsChecked = _settings.Advanced; SetSideOpen.IsChecked = _settings.SideOpen;
@@ -321,13 +331,13 @@ public partial class MainWindow : Window
             else SetStatus("Отчёт не сохранён. Проверьте, доступен ли рабочий стол и запущен ли Проводник.");
         };
 
-        InitTweaks(); InitClean();   // MainWindow.Tweaks.cs, MainWindow.Clean.cs
+        InitClean();
 
         BtnStartRefresh.Click += (_, _) => BuildStartup();
         InitStartup();   // MainWindow.Startup.cs
         BtnUnRefresh.Click += (_, _) => Fire(BuildUninstallAsync, "Удаление программ");
         // новые части — каждая в своём partial-файле
-        InitFirstRun(); InitTransfer();
+        InitFirstRun();
         InitHomeCommand(); // MainWindow.HomeCommand.cs
         InitWhatsNew();   // MainWindow.WhatsNew.cs
         InitUpdate();     // MainWindow.Update.cs
@@ -367,9 +377,6 @@ public partial class MainWindow : Window
         // боковые переходы страниц на каркасе PageShell
         BtnToolsRollback.Click += (_, _) => NavRollback.IsChecked = true;
         BtnToolsContact.Click += (_, _) => NavContact.IsChecked = true;
-        BtnQuickEdit.Click += (_, _) => EditQuick();
-        InitQuickAdd();   // карточка «Добавить своё» — MainWindow.Quick.cs
-        QuickSearch.TextChanged += (_, _) => BuildQuickAdv();   // поиск в «Быстром доступе» — MainWindow.Quick.cs
     }
 
     // ================================================================== ИНФРАСТРУКТУРА
@@ -533,28 +540,43 @@ public partial class MainWindow : Window
     }
 
     private FrameworkElement[]? _pages;
-    private bool _helpReady, _toolsReady, _quickReady;
+    private readonly HashSet<FrameworkElement> _initializedPages = new();
 
     private void EnsurePageContent(FrameworkElement page)
     {
-        if (page == PageHelp && !_helpReady)
+        if (page == PageTweaks) EnsureTweakRows();
+        else if (page == PageHelp && _initializedPages.Add(page))
         {
             BuildFaq();
             BuildHelp();
-            _helpReady = true;
         }
-        else if (page == PageQuick && !_quickReady)
+        else if (page == PageQuick && _initializedPages.Add(page))
         {
+            InitQuickAdd();
+            BtnQuickEdit.Click += (_, _) => EditQuick();
+            QuickSearch.TextChanged += (_, _) => BuildQuickAdv();
             BuildQuick();
-            _quickReady = true;
         }
-        else if (page == PageTools && !_toolsReady)
+        else if (page == PageTools && _initializedPages.Add(page))
         {
             BuildTools();
             InitToolsPage();
-            _toolsReady = true;
         }
-        else if (page == PageSettings && LookList.Children.Count == 0) BuildLook();
+        else if (page == PageSettings)
+            EnsureSettingsContent();
+    }
+
+    private void EnsureSettingsContent()
+    {
+        if (SetTabLook.IsChecked == true)
+        {
+            if (_initializedPages.Add(SetPanelLook)) BuildLook();
+        }
+        else if (SetTabMain.IsChecked == true && _initializedPages.Add(SetPanelMain))
+        {
+            InitTransfer();
+            InitNetLimitControls();
+        }
     }
 
     private void ShowPage(FrameworkElement page)
@@ -879,11 +901,12 @@ public partial class MainWindow : Window
     }
 
     private Task<SysInfo>? _sysTask;
+    private readonly Lazy<List<MonitorInfo>> _startupMonitors = new(Display.Monitors);
 
     private Task<SysInfo> GetOrStartSysInfoTask()
     {
         if (_sysTask == null || _sysTask.IsFaulted || _sysTask.IsCanceled)
-            _sysTask = Task.Run(SysInfo.Collect);
+            _sysTask = Task.Run(() => SysInfo.Collect(_startupMonitors));
         return _sysTask;
     }
 
@@ -912,7 +935,7 @@ public partial class MainWindow : Window
                 try { _ctx.RefreshAppx(); }
                 catch (Exception ex) { Log.Skip("Appx: " + ex.GetType().Name); }
             });
-            var pendingTask = RefreshPendingAsync();
+            var pendingTask = RefreshPendingAsync(_startupMonitors);
 
             try
             {
@@ -950,7 +973,7 @@ public partial class MainWindow : Window
             }
             HelpLine.Visibility = Visibility.Collapsed;
 
-            // Фоновый прогрев «Настроек Windows» после первого показа Главной (для UpdatePlan и быстрого открытия раздела)
+            // В фоне собираем состояния для плана. Строки WPF создаются по запросу.
             _ = Dispatcher.BeginInvoke(() => Fire(EnsureTweaksBuiltAsync, "Настройки Windows"), System.Windows.Threading.DispatcherPriority.Background);
         }
         finally

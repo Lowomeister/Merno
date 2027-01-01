@@ -25,7 +25,10 @@ public partial class MainWindow
     private List<MonitorInfo> _lastPendingMonitors = new();
     private List<WinPending>? _lastPendingUpdates;
 
-    private async Task RefreshPendingAsync()
+    private Task RefreshPendingAsync() => RefreshPendingAsync(null);
+
+    // Делим снимок только с начальным сбором SysInfo. После смены частоты всегда читаем заново.
+    private async Task RefreshPendingAsync(Lazy<List<MonitorInfo>>? startupMonitors)
     {
         if (_pendingLoading) return;
         _pendingLoading = true;
@@ -38,7 +41,7 @@ public partial class MainWindow
                 await Task.Run(() =>
                 {
                     reboot = WinUpdate.RebootPending();
-                    monitors = Display.Monitors();
+                    monitors = startupMonitors?.Value ?? Display.Monitors();
                 });
             }
             catch (Exception ex) { Log.Skip("Что осталось сделать: " + ex.Message); }

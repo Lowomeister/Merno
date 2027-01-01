@@ -32,6 +32,7 @@ public partial class MainWindow
                 // подсветка в меню: «Связаться с нами» — своим пунктом, остальные вкладки — «Настройки»
                 if (PageSettings.Visibility == Visibility.Visible)
                 {
+                    EnsureSettingsContent();
                     var nav = p == SetPanelContact ? NavContact : NavSettings;
                     if (nav.IsChecked != true) { _navSync = true; try { nav.IsChecked = true; } finally { _navSync = false; } }
                 }

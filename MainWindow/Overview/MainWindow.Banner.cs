@@ -22,7 +22,7 @@ namespace Merno;
 public partial class MainWindow
 {
     private const int PxW = 130, PxH = 70, Horizon = 48, WaterFrames = 16;
-    private WriteableBitmap[]? _waterFrames;
+    private readonly WriteableBitmap?[] _waterFrames = new WriteableBitmap?[WaterFrames];
     private DispatcherTimer? _waterTimer;
     private int _waterFrame;
     private bool _bannerRunning;
@@ -32,14 +32,23 @@ public partial class MainWindow
         try
         {
             BannerScene.Source = DrawScene();
-            _waterFrames = Enumerable.Range(0, WaterFrames).Select(DrawWater).ToArray();
-            BannerWater.Source = _waterFrames[0];
+            BannerWater.Source = _waterFrames[0] = DrawWater(0);
         }
         catch (Exception ex) { Log.Skip("Баннер: " + ex.Message); return; }
         if (ShotDir != null) return;
 
         _waterTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(125) };
-        _waterTimer.Tick += (_, _) => { _waterFrame = (_waterFrame + 1) % WaterFrames; if (_waterFrames != null) BannerWater.Source = _waterFrames[_waterFrame]; };
+        _waterTimer.Tick += (_, _) =>
+        {
+            _waterFrame = (_waterFrame + 1) % WaterFrames;
+            try { BannerWater.Source = _waterFrames[_waterFrame] ??= DrawWater(_waterFrame); }
+            catch (Exception ex)
+            {
+                _waterTimer?.Stop();
+                _waterTimer = null;
+                Log.Skip("Баннер: " + ex.Message);
+            }
+        };
         HomeStateCard.IsVisibleChanged += (_, _) => UpdateBanner();
         StateChanged += (_, _) => UpdateBanner();
         IsVisibleChanged += (_, _) => UpdateBanner();
