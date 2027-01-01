@@ -674,8 +674,10 @@ public partial class MainWindow
         var namesById = new Dictionary<string, string>(_tweaks.Count, StringComparer.Ordinal);
         foreach (var t in _tweaks) namesById[t.Id] = t.Name;
 
+        int ordCount = Catalog.OrdinaryPresetIds.Count;
+        string ordDesc = $"{ordCount} {Plural(ordCount, "рекомендованная настройка", "рекомендованные настройки", "рекомендованных настроек")}, которые можно вернуть";
         foreach (var (b, name, desc, id) in new[] {
-            (PRec, "Обычный", "16 рекомендованных настроек, которые можно вернуть", "recommended"),
+            (PRec, "Обычный", ordDesc, "recommended"),
             (PGame, "Игровой", "Обычный + игровой режим и оптимизация оконных игр", "gaming") })
         {
             int? add = null; bool allOn = false;

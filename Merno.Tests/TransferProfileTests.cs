@@ -157,4 +157,23 @@ public class TransferProfileTests
         Assert.False(plan.MuteGpuSound);
         Assert.Equal(plan.TotalActionCount, FirstRunRunner.BuildQueueLayout(plan).Items.Count);
     }
+
+    [Fact]
+    public void LegacyPresetResolveExcludesDebloatMatchingResolveImport()
+    {
+        var removal = new Tweak { Id = "remove_onedrive", Name = "OneDrive", Cat = "Приложения", CanRevert = false };
+        var legacy = new FirstRunPreset { Version = 2, SelectedDebloat = ["remove_onedrive"] };
+        var v3 = new FirstRunPreset { Version = FirstRunPreset.CurrentVersion, SelectedDebloat = ["remove_onedrive"] };
+
+        var legacyPlan = legacy.Resolve([], [], [removal], [], [], new HashSet<string>(), new HashSet<string>(), false);
+        var legacyResolved = FirstRunPreset.ResolveImport(legacy, [removal], null, new HashSet<string>());
+        Assert.Empty(legacyPlan.DebloatTweaks);
+        Assert.Empty(legacyResolved.DebloatTweakIds);
+        Assert.Single(legacyResolved.SkippedIrreversibleIds);
+
+        var v3Plan = v3.Resolve([], [], [removal], [], [], new HashSet<string>(), new HashSet<string>(), false);
+        var v3Resolved = FirstRunPreset.ResolveImport(v3, [removal], null, new HashSet<string>());
+        Assert.Single(v3Plan.DebloatTweaks);
+        Assert.Single(v3Resolved.DebloatTweakIds);
+    }
 }

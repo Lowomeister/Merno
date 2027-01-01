@@ -129,10 +129,10 @@ public partial class MainWindow
         try { _qStopCts?.Cancel(); } catch (ObjectDisposedException) { }
         BtnInstPopStop.IsEnabled = false;
         BtnInstPopStop.Content = "Остановлю после текущей";
-        if (_frRunStopBtn != null)
+        if (_frView == FrView.Running && _frStopButton != null)
         {
-            _frRunStopBtn.IsEnabled = false;
-            _frRunStopBtn.Content = "Остановлю после текущей";
+            _frStopButton.IsEnabled = false;
+            _frStopButton.Content = "Остановка после текущего действия…";
         }
         SetStatus("Очередь остановится после завершения текущей задачи");
         RenderInstAll();

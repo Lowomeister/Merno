@@ -30,6 +30,7 @@ public partial class MainWindow
     }
 
     private bool HasPendingOrActiveTasks => HasActiveTasks || _requestQueue.Count > 0;
+    private bool ShouldEnqueue => _busy || _drainingQueue || _requestQueue.Count > 0;
 
     /// <summary>
     /// Runs <paramref name="work"/> immediately if Merno is idle; otherwise adds it to the FIFO queue.
@@ -37,7 +38,7 @@ public partial class MainWindow
     /// </summary>
     private bool EnqueueOrRun(string title, Func<Task> work, string? key = null, Action? onCancel = null, bool showBalloon = false)
     {
-        if (!_busy && !_drainingQueue && _requestQueue.Count == 0)
+        if (!ShouldEnqueue)
         {
             Fire(work, title);
             return true;

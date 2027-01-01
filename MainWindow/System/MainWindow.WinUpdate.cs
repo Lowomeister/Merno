@@ -874,56 +874,81 @@ public partial class MainWindow
 
     private async void SetUpdateHiddenAsync(WinPending update, bool hidden)
     {
-        if (_winInstalling || _winSearching || SystemOperation.InstallerFinishing) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
-        string? validId = WinUpdate.NormalizeUpdateId(update.Id);
-        if (validId == null) { Warn("Некорректный идентификатор обновления."); return; }
-
-        string title = string.IsNullOrWhiteSpace(update.Title) ? "обновление" : update.Title;
-        SetStatus(hidden ? $"Скрываю {title}…" : $"Возвращаю {title}…", detectError: false);
-        var (ok, err) = await Task.Run(() => WinUpdate.SetUpdateHidden(validId, hidden));
-        if (!ok)
+        try
         {
-            Warn(err ?? (hidden ? "Не удалось скрыть обновление." : "Не удалось вернуть обновление в список."));
-            return;
-        }
+            if (_winInstalling || _winSearching || SystemOperation.InstallerFinishing) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
+            string? validId = WinUpdate.NormalizeUpdateId(update.Id);
+            if (validId == null) { Warn("Некорректный идентификатор обновления."); return; }
 
-        SetStatus(hidden
-            ? "Обновление скрыто. Чтобы вернуть его, включи «Показать скрытые»"
-            : "Обновление снова доступно для установки");
-        _winBuilt = false;
-        await BuildWinTabAsync();
+            string title = string.IsNullOrWhiteSpace(update.Title) ? "обновление" : update.Title;
+            SetStatus(hidden ? $"Скрываю {title}…" : $"Возвращаю {title}…", detectError: false);
+            var (ok, err) = await Task.Run(() => WinUpdate.SetUpdateHidden(validId, hidden));
+            if (_isClosed) return;
+            if (!ok)
+            {
+                Warn(err ?? (hidden ? "Не удалось скрыть обновление." : "Не удалось вернуть обновление в список."));
+                return;
+            }
+
+            SetStatus(hidden
+                ? "Обновление скрыто. Чтобы вернуть его, включи «Показать скрытые»"
+                : "Обновление снова доступно для установки");
+            _winBuilt = false;
+            await BuildWinTabAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Скрытие обновления: {ex.GetType().Name}");
+            if (!_isClosed) Warn("Не удалось изменить состояние обновления.");
+        }
     }
 
     private async void UninstallKbAsync(InstalledWinUpdate item)
     {
-        if (_winInstalling || _winSearching || SystemOperation.InstallerFinishing) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
-        string? validKb = WinUpdate.NormalizeKbId(item.Kb);
-        if (validKb == null) { Warn("Некорректный идентификатор KB."); return; }
-
-        string msg = $"Удалить обновление {validKb}?\n\n{item.Title}\n\n" +
-                     "Внимание: удаление системного обновления может потребовать перезагрузки компьютера. " +
-                     "Некоторые накопительные и защитные обновления Windows не позволяют себя удалить.";
-        if (!Ask(msg, "Удаление обновления", MessageBoxImage.Warning, "Удалить")) return;
-
-        bool ok;
-        bool reboot;
-        string? err;
-        _winInstalling = true;
-        SetStatus($"Удаляю обновление {validKb}…", detectError: false);
-        try { (ok, reboot, err) = await Task.Run(() => WinUpdate.UninstallKb(validKb)); }
-        finally { _winInstalling = false; }
-
-        if (!ok)
+        try
         {
-            Warn(!string.IsNullOrEmpty(err) ? err : $"Не удалось удалить обновление {validKb}.");
-            if (reboot) AskReboot();
-            return;
-        }
+            if (_winInstalling || _winSearching || SystemOperation.InstallerFinishing) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
+            string? validKb = WinUpdate.NormalizeKbId(item.Kb);
+            if (validKb == null) { Warn("Некорректный идентификатор KB."); return; }
 
-        Info($"Обновление {validKb} удалено." + (reboot ? "\n\nПерезагрузи компьютер, чтобы завершить удаление." : ""));
-        if (reboot) AskReboot();
-        _winBuilt = false;
-        await BuildWinTabAsync();
+            string msg = $"Удалить обновление {validKb}?\n\n{item.Title}\n\n" +
+                         "Внимание: удаление системного обновления может потребовать перезагрузки компьютера. " +
+                         "Некоторые накопительные и защитные обновления Windows не позволяют себя удалить.";
+            if (!Ask(msg, "Удаление обновления", MessageBoxImage.Warning, "Удалить")) return;
+
+            bool ok;
+            bool reboot;
+            string? err;
+            _winInstalling = true;
+            Cleaner.UpdatesInstalling = true;
+            UpdateDrvSel();
+            SetStatus($"Удаляю обновление {validKb}…", detectError: false);
+            try { (ok, reboot, err) = await Task.Run(() => WinUpdate.UninstallKb(validKb)); }
+            finally
+            {
+                _winInstalling = false;
+                Cleaner.UpdatesInstalling = false;
+                if (!_isClosed) UpdateDrvSel();
+            }
+
+            if (_isClosed) return;
+            if (!ok)
+            {
+                Warn(!string.IsNullOrEmpty(err) ? err : $"Не удалось удалить обновление {validKb}.");
+                if (reboot) AskReboot();
+                return;
+            }
+
+            Info($"Обновление {validKb} удалено." + (reboot ? "\n\nПерезагрузи компьютер, чтобы завершить удаление." : ""));
+            if (reboot) AskReboot();
+            _winBuilt = false;
+            await BuildWinTabAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Удаление обновления KB: {ex.GetType().Name}");
+            if (!_isClosed) Warn("Не удалось удалить обновление Windows.");
+        }
     }
 
     // ---------- установка обновлений Windows (без блокировки программы) ----------

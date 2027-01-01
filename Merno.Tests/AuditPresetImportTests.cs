@@ -50,16 +50,23 @@ public class AuditPresetImportTests
             muteGpuSound: false,
             installWindowsUpdates: false);
 
-        var exported = FirstRunPreset.Build(new FirstRunPresetExportInput
-        {
-            Mode = "custom",
-            WizardBuilt = true,
-            CatalogTweaks = catalog,
-            TweakStates = sourceStates,
-            TweakUiChecks = sourceUiChecks,
-            PendingUserTweakToggles = new HashSet<string>(StringComparer.Ordinal),
-            WizardPlan = sourceWizardPlan
-        });
+        var exported = FirstRunPreset.ForExport(
+            catalog,
+            sourceUiChecks.Where(kv => kv.Value.IsChecked).Select(kv => kv.Key),
+            explicitRemovals: Array.Empty<string>(),
+            selectedRuntimes: Array.Empty<string>(),
+            installedRuntimes: Array.Empty<string>(),
+            selectedApps: Array.Empty<string>(),
+            installedApps: Array.Empty<string>(),
+            sourceWizardPlan);
+        exported.Mode = "custom";
+        exported.SourceAppliedTweaks = sourceStates.Where(kv => kv.Value.Applied).Select(kv => kv.Key)
+            .OrderBy(x => x, StringComparer.Ordinal).ToList();
+        exported.ExplicitIrreversibleTweaks = exported.SelectedDebloat
+            .Where(id => catalog.Any(t => t.Id == id && !t.CanRevert))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
 
         Assert.Equal(FirstRunPreset.CurrentVersion, exported.Version);
         Assert.Contains("onedrive", exported.SourceAppliedTweaks);
@@ -134,16 +141,24 @@ public class AuditPresetImportTests
             ["file_ext"] = (true, true)
         };
 
-        var exported = FirstRunPreset.Build(new FirstRunPresetExportInput
-        {
-            Mode = "custom",
-            WizardBuilt = false,
-            CatalogTweaks = catalog,
-            TweakStates = sourceStates,
-            TweakUiChecks = new Dictionary<string, (bool, bool)>(StringComparer.Ordinal),
-            PendingUserTweakToggles = new HashSet<string>(StringComparer.Ordinal),
-            WizardPlan = null
-        });
+        var exported = FirstRunPreset.ForExport(
+            catalog,
+            checkedIds: sourceStates.Where(kv => kv.Value.Applied).Select(kv => kv.Key),
+            explicitRemovals: Array.Empty<string>(),
+            selectedRuntimes: Array.Empty<string>(),
+            installedRuntimes: Array.Empty<string>(),
+            selectedApps: Array.Empty<string>(),
+            installedApps: Array.Empty<string>(),
+            wizard: null);
+        exported.Mode = "custom";
+        exported.SourceAppliedTweaks = sourceStates.Where(kv => kv.Value.Applied).Select(kv => kv.Key)
+            .OrderBy(x => x, StringComparer.Ordinal).ToList();
+        exported.ExplicitIrreversibleTweaks = exported.SelectedDebloat
+            .Where(id => catalog.Any(t => t.Id == id && !t.CanRevert))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
+        exported.SelectedLook = exported.SelectedTweaks.Where(FirstRunPreset.IsLookTweakId).ToList();
 
         Assert.Contains("onedrive", exported.SourceAppliedTweaks);
         Assert.Contains("edge_remove", exported.SourceAppliedTweaks);
@@ -332,14 +347,23 @@ public class AuditPresetImportTests
             muteGpuSound: false,
             installWindowsUpdates: false);
 
-        var exported = FirstRunPreset.Build(new FirstRunPresetExportInput
-        {
-            Mode = "custom",
-            WizardBuilt = true,
-            CatalogTweaks = catalog,
-            TweakStates = sourceStates,
-            WizardPlan = sourcePlan
-        });
+        var exported = FirstRunPreset.ForExport(
+            catalog,
+            checkedIds: Array.Empty<string>(),
+            explicitRemovals: Array.Empty<string>(),
+            selectedRuntimes: Array.Empty<string>(),
+            installedRuntimes: Array.Empty<string>(),
+            selectedApps: Array.Empty<string>(),
+            installedApps: Array.Empty<string>(),
+            sourcePlan);
+        exported.Mode = "custom";
+        exported.SourceAppliedTweaks = sourceStates.Where(kv => kv.Value.Applied).Select(kv => kv.Key)
+            .OrderBy(x => x, StringComparer.Ordinal).ToList();
+        exported.ExplicitIrreversibleTweaks = exported.SelectedDebloat
+            .Where(id => catalog.Any(t => t.Id == id && !t.CanRevert))
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToList();
 
         Assert.Contains("onedrive", exported.SelectedDebloat);
         Assert.Contains("onedrive", exported.ExplicitIrreversibleTweaks);
@@ -366,40 +390,5 @@ public class AuditPresetImportTests
         Assert.Empty(withoutOneDrive.DebloatTweakIds);
         Assert.DoesNotContain("onedrive", withoutOneDrive.PendingTweakIds);
         Assert.Empty(withoutOneDrive.SkippedIrreversibleIds);
-    }
-
-    [Fact]
-    public void StandaloneTransfer_SelectImportTweaks_BlocksIrreversibleAndHighRiskWhilePreservingReversible()
-    {
-        var catalog = Catalog.All();
-        var sys = Win11Pro();
-
-        var data = new TransferData
-        {
-            appliedTweaks = new List<string> { "telemetry", "gamemode", "onedrive", "edge_remove", "defender_off" },
-            installedCatalogApps = new List<string> { "7-Zip" },
-            hiddenContextMenu = new List<string> { "TestItem|All" }
-        };
-
-        string tempFile = Path.Combine(Path.GetTempPath(), $"merno-transfer-audit-{Guid.NewGuid():N}.merno");
-        try
-        {
-            Transfer.Save(tempFile, data);
-            var loaded = Transfer.Load(tempFile);
-
-            var (tweaks, skipped) = Transfer.SelectImportTweaks(loaded, catalog, sys);
-            var ids = tweaks.Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
-
-            Assert.Contains("telemetry", ids);
-            Assert.Contains("gamemode", ids);
-            Assert.DoesNotContain("onedrive", ids);
-            Assert.DoesNotContain("edge_remove", ids);
-            Assert.DoesNotContain("defender_off", ids);
-            Assert.Equal(3, skipped);
-        }
-        finally
-        {
-            try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
-        }
     }
 }

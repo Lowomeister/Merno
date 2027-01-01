@@ -659,7 +659,7 @@ public partial class MainWindow
 
     private async Task FirstRunGoAsync()
     {
-        if (_busy) { EnqueueOrRun("Первая настройка", FirstRunGoAsync, "firstrun:go"); return; }
+        if (ShouldEnqueue) { EnqueueOrRun("Первая настройка", FirstRunGoAsync, "firstrun:go"); return; }
 
         var plan = BuildFirstRunPlan();
         var modeTweaks = plan.ModeTweaks;
@@ -755,7 +755,6 @@ public partial class MainWindow
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
         QueueFinish();
         _frStopButton = null;
-        _frRunStopBtn = null;
         if (!ran || result == null)
         {
             _frView = FrView.Wizard;

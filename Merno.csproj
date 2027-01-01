@@ -11,7 +11,7 @@
     <StartupObject>Merno.Program</StartupObject>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
-    <Version>2.5.2</Version>
+    <Version>2.6.0</Version>
     <!-- версия без «+хеш коммита» в ProductVersion -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Merno</Product>
@@ -62,11 +62,16 @@
     <Resource Include="Assets\splash-moon.png" />
     <Resource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
+  <Target Name="EnsureTealThemeMissing"
+          BeforeTargets="SyncTealTheme"
+          Condition="'$(OS)' == 'Windows_NT' And '$(DesignTimeBuild)' != 'true' And !$(MSBuildProjectName.EndsWith('_wpftmp')) And !Exists('$(MSBuildProjectDirectory)\Themes\Teal.xaml')">
+    <Delete Files="$(IntermediateOutputPath)SyncTealTheme.stamp" />
+  </Target>
   <Target Name="SyncTealTheme"
           BeforeTargets="MarkupCompilePass1;BeforeBuild"
-          Condition="'$(DesignTimeBuild)' != 'true' And !$(MSBuildProjectName.EndsWith('_wpftmp'))"
+          Condition="'$(OS)' == 'Windows_NT' And '$(DesignTimeBuild)' != 'true' And !$(MSBuildProjectName.EndsWith('_wpftmp'))"
           Inputs="Themes\Dark.xaml;Core\Theme.cs;tools\Sync-TealTheme.ps1"
-          Outputs="Themes\Teal.xaml">
-    <Exec Command="powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\tools\Sync-TealTheme.ps1&quot; -Root &quot;$(MSBuildProjectDirectory)&quot;" />
+          Outputs="$(IntermediateOutputPath)SyncTealTheme.stamp">
+    <Exec Command="powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\tools\Sync-TealTheme.ps1&quot; -Root &quot;$(MSBuildProjectDirectory)&quot; -StampPath &quot;$(IntermediateOutputPath)SyncTealTheme.stamp&quot;" />
   </Target>
 </Project>

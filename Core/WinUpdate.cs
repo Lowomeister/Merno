@@ -655,7 +655,7 @@ try {
     'ITEM:' + $k + '|' + ($u.Title -replace '[\r\n]+', ' ')
     $c = New-MernoUpdateCollection
     $skip = $false
-    if ($mernoStop.WaitOne(0)) { 'STOP:' + $ok + ':' + [int]$reboot; return }
+    if ($mernoStop -and $mernoStop.WaitOne(0)) { 'STOP:' + $ok + ':' + [int]$reboot; return }
     try { if (-not $u.EulaAccepted) { $u.AcceptEula() }; [void]$c.Add($u) } catch { $skip = $true; 'NOTE:' + $k + '|лицензия' }
     if (-not $skip) {
       if ($mernoStop -and $mernoStop.WaitOne(0)) { 'STOP:' + $ok + ':' + [int]$reboot; return }

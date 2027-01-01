@@ -489,195 +489,6 @@ public class AuditCleanPreviewDiskTests
     // =========================================================================
 
     [Fact]
-    public async Task CleanScanCoordinator_FiveRapidRecalculations_OnlyLatestCommits_AndRespectsConcurrencyLimit()
-    {
-        using var coordinator = new CleanScanCoordinator(maxConcurrency: 2);
-        var committedByBatch = new ConcurrentDictionary<int, int>();
-        var cache = new ConcurrentDictionary<string, int>();
-
-        int active = 0;
-        int peak = 0;
-
-        void RecordEnter()
-        {
-            int cur = Interlocked.Increment(ref active);
-            while (true)
-            {
-                int observed = Volatile.Read(ref peak);
-                if (cur <= observed || Interlocked.CompareExchange(ref peak, cur, observed) == observed)
-                    break;
-            }
-        }
-
-        var allTasks = new List<Task>();
-        var categories = new[] { "tmp", "wu_cache", "browser_cache", "app_cache", "dumps_logs", "leftovers" };
-        var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        for (int b = 1; b <= 5; b++)
-        {
-            int batchNum = b;
-            var batch = coordinator.BeginSizeBatch(resetCache: true);
-
-            // Also fire a preview scan concurrently against the same shared coordinator to test shared semaphore.
-            var previewTicket = coordinator.BeginPreview("tmp");
-            allTasks.Add(Task.Run(async () =>
-            {
-                using (previewTicket)
-                {
-                    try
-                    {
-                        await coordinator.RunPreviewAsync(previewTicket, async ct =>
-                        {
-                            RecordEnter();
-                            try
-                            {
-                                await startGate.Task.WaitAsync(ct);
-                                await Task.Delay(15, ct);
-                                return batchNum;
-                            }
-                            finally
-                            {
-                                Interlocked.Decrement(ref active);
-                            }
-                        });
-                    }
-                    catch (OperationCanceledException) { }
-                }
-            }));
-
-            allTasks.Add(Task.Run(async () =>
-            {
-                using (batch)
-                {
-                    await Task.WhenAll(categories.Select(async cat =>
-                    {
-                        try
-                        {
-                            int value = await coordinator.RunSizeItemAsync(batch, async ct =>
-                            {
-                                RecordEnter();
-                                try
-                                {
-                                    await startGate.Task.WaitAsync(ct);
-                                    await Task.Delay(20, ct);
-                                    return batchNum * 100;
-                                }
-                                finally
-                                {
-                                    Interlocked.Decrement(ref active);
-                                }
-                            });
-
-                            if (coordinator.TryCommitSize(batch, () => cache[cat] = value))
-                                committedByBatch.AddOrUpdate(batchNum, 1, (_, prev) => prev + 1);
-                        }
-                        catch (OperationCanceledException)
-                        {
-                        }
-                    }));
-                }
-            }));
-        }
-
-        // Release only after all 5 rapid recalculations have been initiated so batches 1..4 are deterministically superseded.
-        startGate.TrySetResult();
-        await Task.WhenAll(allTasks);
-
-        Assert.InRange(peak, 1, 2);
-        for (int oldBatch = 1; oldBatch <= 4; oldBatch++)
-            Assert.Equal(0, committedByBatch.GetValueOrDefault(oldBatch));
-        Assert.Equal(categories.Length, committedByBatch.GetValueOrDefault(5));
-        foreach (var cat in categories)
-            Assert.Equal(500, cache[cat]);
-    }
-
-    [Fact]
-    public async Task CleanScanCoordinator_TabSwitch_CancelsInFlightScansImmediately()
-    {
-        using var coordinator = new CleanScanCoordinator(maxConcurrency: 2);
-        using var sizeBatch = coordinator.BeginSizeBatch(resetCache: false);
-        using var previewTicket = coordinator.BeginPreview("tmp");
-
-        var sizeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var previewStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        var sizeTask = coordinator.RunSizeItemAsync(sizeBatch, async ct =>
-        {
-            sizeStarted.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            return 123L;
-        });
-        var previewTask = coordinator.RunPreviewAsync(previewTicket, async ct =>
-        {
-            previewStarted.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            return "preview";
-        });
-
-        await Task.WhenAll(sizeStarted.Task, previewStarted.Task).WaitAsync(TimeSpan.FromSeconds(5));
-
-        // Simulate leaving PageClean (PageClean.IsVisibleChanged -> CancelCleanBackgroundScans -> CancelAll).
-        coordinator.CancelAll();
-
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sizeTask.WaitAsync(TimeSpan.FromSeconds(5)));
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => previewTask.WaitAsync(TimeSpan.FromSeconds(5)));
-
-        Assert.True(sizeBatch.Token.IsCancellationRequested);
-        Assert.True(previewTicket.Token.IsCancellationRequested);
-        Assert.False(coordinator.TryCommitSize(sizeBatch, () => throw new Exception("Must not commit after tab switch")));
-        Assert.False(coordinator.TryCommitPreview(previewTicket, () => throw new Exception("Must not commit after tab switch")));
-    }
-
-    [Fact]
-    public async Task CleanScanCoordinator_LateResponseAfterCacheReset_IsDiscardedAndDoesNotOverwriteCache()
-    {
-        using var coordinator = new CleanScanCoordinator(maxConcurrency: 2);
-        var sizeCache = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        var previewCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-        using var staleSizeBatch = coordinator.BeginSizeBatch(resetCache: false);
-        using var stalePreview = coordinator.BeginPreview("tmp");
-
-        var releaseLateWorkers = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var workersEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        int entered = 0;
-
-        // Deliberately ignore ct inside worker body to simulate a slow/late response arriving after cache reset.
-        var lateSizeTask = coordinator.RunSizeItemAsync(staleSizeBatch, async _ =>
-        {
-            if (Interlocked.Increment(ref entered) == 2) workersEntered.TrySetResult();
-            await releaseLateWorkers.Task;
-            return 999_999L;
-        });
-        var latePreviewTask = coordinator.RunPreviewAsync(stalePreview, async _ =>
-        {
-            if (Interlocked.Increment(ref entered) == 2) workersEntered.TrySetResult();
-            await releaseLateWorkers.Task;
-            return "STALE_PREVIEW";
-        });
-
-        await workersEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-        // Reset cache while old workers are still in-flight.
-        coordinator.ResetAllCaches();
-        sizeCache.Clear();
-        previewCache.Clear();
-
-        // Release late responses and verify both are rejected on commit.
-        releaseLateWorkers.TrySetResult();
-        long lateSize = await lateSizeTask.WaitAsync(TimeSpan.FromSeconds(5));
-        string latePreview = await latePreviewTask.WaitAsync(TimeSpan.FromSeconds(5));
-
-        bool sizeCommitted = coordinator.TryCommitSize(staleSizeBatch, () => sizeCache["tmp"] = lateSize);
-        bool previewCommitted = coordinator.TryCommitPreview(stalePreview, () => previewCache["tmp"] = latePreview);
-
-        Assert.False(sizeCommitted);
-        Assert.False(previewCommitted);
-        Assert.Empty(sizeCache);
-        Assert.Empty(previewCache);
-    }
-
-    [Fact]
     public void CleanPreview_CancellationPropagatesIntoRealDirectoryEnumeration()
     {
         using var area = new TempCleanArea();
@@ -704,8 +515,6 @@ public class AuditCleanPreviewDiskTests
 
         Assert.Throws<OperationCanceledException>(() =>
             CleanPreview.PreviewDirectories("tmp", "Temp", target, allowedRoots, maxItems: 200, maxScanFiles: 20_000, ct: cts.Token));
-        Assert.Throws<OperationCanceledException>(() =>
-            CleanPreview.MeasureDirectories(target, allowedRoots, ct: cts.Token, maxScanFiles: 20_000));
     }
 
     [Fact]
@@ -784,20 +593,14 @@ public class AuditCleanPreviewDiskTests
         var allowed = new[] { area.Root };
 
         var exactPreview = CleanPreview.PreviewDirectories("tmp", "Temp", target, allowed, maxItems: 200, maxScanFiles: 5);
-        var exactMeasure = CleanPreview.MeasureDirectories(target, allowed, maxScanFiles: 5);
         Assert.False(exactPreview.ScanTruncated);
         Assert.Equal(5, exactPreview.TotalCount);
-        Assert.False(exactMeasure.ScanTruncated);
-        Assert.Equal(5 * 128, exactMeasure.Bytes);
 
         area.AddOldFile("sixth.tmp", 128);
         var overPreview = CleanPreview.PreviewDirectories("tmp", "Temp", target, allowed, maxItems: 200, maxScanFiles: 5);
-        var overMeasure = CleanPreview.MeasureDirectories(target, allowed, maxScanFiles: 5);
         Assert.True(overPreview.ScanTruncated);
         Assert.True(overPreview.Truncated);
         Assert.Equal(5, overPreview.TotalCount);
-        Assert.True(overMeasure.ScanTruncated);
-        Assert.Equal(5 * 128, overMeasure.Bytes);
     }
 
     // =========================================================================

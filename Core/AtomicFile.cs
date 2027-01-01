@@ -25,6 +25,10 @@ internal static class AtomicFile
             if (replace == null) File.Move(temp, path, overwrite: true);
             else replace(temp, path);
         }
-        finally { if (File.Exists(temp)) File.Delete(temp); }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch { }
+        }
     }
 }

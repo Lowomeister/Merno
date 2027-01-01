@@ -257,7 +257,7 @@ public class WingetUxTests
     [InlineData("foo/bar", false)]
     [InlineData("", false)]
     [InlineData(null, false)]
-    public void IsSafeAppBundleId_ValidatesStrictAllowlist(string id, bool expected)
+    public void IsSafeAppBundleId_ValidatesStrictAllowlist(string? id, bool expected)
     {
         Assert.Equal(expected, Apps.IsSafeAppBundleId(id));
     }

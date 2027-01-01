@@ -1282,14 +1282,16 @@ public static class Apps
     /// Queries winget show for a package release highlight.
     /// Separates transient failures (Ok == false, never cached) from valid responses (Ok == true, Highlight may be null).
     /// </summary>
-    internal static (bool Ok, string? Highlight) FetchReleaseHighlight(string wingetId, string version)
+    internal static (bool Ok, string? Highlight) FetchReleaseHighlight(string wingetId, string version, CancellationToken ct = default)
     {
         if (!IsWingetId(wingetId)) return (true, null);
         try
         {
+            ct.ThrowIfCancellationRequested();
             if (!WingetAvailable()) return (false, null);
-            var (code, output) = Sh.Run(Exe, $"show --id {wingetId} --exact --accept-source-agreements --disable-interactivity", 8_000, quiet: true);
-            if (code != 0 || string.IsNullOrWhiteSpace(output))
+            ct.ThrowIfCancellationRequested();
+            var (code, output) = Sh.RunCancellable(Exe, $"show --id {wingetId} --exact --accept-source-agreements --disable-interactivity", 8_000, quiet: true, ct);
+            if (ct.IsCancellationRequested || code != 0 || string.IsNullOrWhiteSpace(output))
                 return (false, null);
 
             string? notes = ExtractReleaseNotes(output);

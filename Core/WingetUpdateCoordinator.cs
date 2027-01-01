@@ -21,12 +21,12 @@ internal readonly record struct DescriptionLoadOutcome(bool Applied, string? Des
 /// Separates shared winget update-list checking from lazy per-package release-highlight loading.
 /// Shares a single in-flight/cached update-list query between Home and Updates views,
 /// gates descriptions on Updates view visibility, coalesces identical (Id, Version) requests,
-/// caps concurrent winget show calls to 3, cancels and discards stale responses on page switch,
+/// caps concurrent winget show calls to 2 (aligned with WingetRequests), cancels and discards stale responses on page switch,
 /// and caches only successful results so transient failures can be retried.
 /// </summary>
 internal sealed class WingetUpdateCoordinator : IDisposable
 {
-    public const int DefaultMaxDescriptionConcurrency = 3;
+    public const int DefaultMaxDescriptionConcurrency = 2;
 
     private sealed class InFlightDescription
     {
@@ -444,7 +444,7 @@ internal sealed class WingetUpdateCoordinator : IDisposable
     private static async Task<DescriptionFetchResult> DefaultFetchDescriptionAsync(string id, string version, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var (ok, highlight) = await Task.Run(() => Apps.FetchReleaseHighlight(id, version), ct).ConfigureAwait(false);
+        var (ok, highlight) = await Task.Run(() => Apps.FetchReleaseHighlight(id, version, ct), ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         return ok ? DescriptionFetchResult.Success(highlight) : DescriptionFetchResult.Failure();
     }
@@ -471,7 +471,8 @@ internal enum UpgradeItemOutcome
     UnverifiedSucceeded,
     Failed,
     Stuck,
-    NotStarted
+    NotStarted,
+    Skipped
 }
 
 internal sealed record UpgradeItemResult(
@@ -494,7 +495,8 @@ internal sealed record UpgradeBatchResult(
     List<Apps.WingetUpdate>? PostUpdates,
     string StatusText,
     bool IsErrorStatus,
-    string LogSummary);
+    string LogSummary,
+    bool InstallerMayBeRunning = false);
 
 /// <summary>
 /// Deterministic upgrade batch execution and post-upgrade verification evaluator.
@@ -531,13 +533,36 @@ internal static class UpgradeBatchRunner
         Action<int>? onVerifying = null)
     {
         ArgumentNullException.ThrowIfNull(upgradeOne);
+        return RunItems(
+            requested,
+            upgradeItem: u => upgradeOne(u) ? QState.Done : QState.Fail,
+            isStopRequested: isStopRequested,
+            verifyPostUpdates: verifyPostUpdates,
+            stuckMap: stuckMap,
+            onItemStarting: onItemStarting,
+            onItemState: (i, u, state, _) => onItemFinished?.Invoke(i, u, state is QState.Done or QState.Verifying or QState.Skipped),
+            onVerifying: onVerifying);
+    }
+
+    public static UpgradeBatchResult RunItems(
+        IEnumerable<Apps.WingetUpdate>? requested,
+        Func<Apps.WingetUpdate, QState> upgradeItem,
+        Func<bool> isStopRequested,
+        Func<List<Apps.WingetUpdate>?> verifyPostUpdates,
+        IDictionary<string, string>? stuckMap = null,
+        Action<int, Apps.WingetUpdate>? onItemStarting = null,
+        Action<int, Apps.WingetUpdate, QState, string?>? onItemState = null,
+        Action<int>? onVerifying = null)
+    {
+        ArgumentNullException.ThrowIfNull(upgradeItem);
         ArgumentNullException.ThrowIfNull(isStopRequested);
         ArgumentNullException.ThrowIfNull(verifyPostUpdates);
 
         var ordered = PrepareBatch(requested);
         var started = new List<Apps.WingetUpdate>();
         var notStarted = new List<Apps.WingetUpdate>();
-        var upgradeOkById = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var statesById = new Dictionary<string, QState>(StringComparer.OrdinalIgnoreCase);
+        bool installerMayBeRunning = false;
 
         for (int i = 0; i < ordered.Count; i++)
         {
@@ -547,26 +572,58 @@ internal static class UpgradeBatchRunner
                     notStarted.Add(ordered[j]);
                 break;
             }
+            if (installerMayBeRunning)
+            {
+                for (int j = i; j < ordered.Count; j++)
+                {
+                    notStarted.Add(ordered[j]);
+                    onItemState?.Invoke(j, ordered[j], QState.Skipped, "Предыдущий установщик мог не завершиться");
+                }
+                break;
+            }
 
             var u = ordered[i];
-            started.Add(u);
             onItemStarting?.Invoke(i, u);
-            bool ok;
-            try { ok = upgradeOne(u); }
-            catch { ok = false; }
-            upgradeOkById[u.Id] = ok;
-            onItemFinished?.Invoke(i, u, ok);
+            // Обновление интерфейса в onItemStarting могло обработать нажатие «Остановить».
+            if (isStopRequested())
+            {
+                for (int j = i; j < ordered.Count; j++)
+                {
+                    notStarted.Add(ordered[j]);
+                    onItemState?.Invoke(j, ordered[j], QState.Cancelled, "остановлено");
+                }
+                break;
+            }
+
+            started.Add(u);
+            QState result;
+            try { result = upgradeItem(u); }
+            catch { result = QState.Fail; }
+
+            if (result == QState.Unverified)
+                installerMayBeRunning = true;
+
+            statesById[u.Id] = result;
+            var uiState = result == QState.Done ? QState.Verifying : result;
+            string? note = result switch
+            {
+                QState.Skipped => "Нет более новой версии",
+                QState.Unverified => "Установщик не завершился за отведённое время",
+                _ => null
+            };
+            onItemState?.Invoke(i, u, uiState, note);
         }
 
         List<Apps.WingetUpdate>? postUpdates = null;
-        if (started.Count > 0)
+        bool needsPostVerify = statesById.Values.Any(s => s is QState.Done or QState.Verifying);
+        if (started.Count > 0 && needsPostVerify)
         {
             onVerifying?.Invoke(started.Count);
             try { postUpdates = verifyPostUpdates(); }
             catch { postUpdates = null; }
         }
 
-        return Evaluate(ordered, started, upgradeOkById, notStarted, postUpdates, stuckMap);
+        return EvaluateStates(ordered, started, statesById, notStarted, postUpdates, stuckMap, installerMayBeRunning);
     }
 
     public static UpgradeBatchResult Evaluate(
@@ -576,6 +633,21 @@ internal static class UpgradeBatchRunner
         IReadOnlyList<Apps.WingetUpdate> notStarted,
         List<Apps.WingetUpdate>? postUpdates,
         IDictionary<string, string>? stuckMap = null)
+    {
+        var statesById = new Dictionary<string, QState>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in upgradeOkById)
+            statesById[kv.Key] = kv.Value ? QState.Done : QState.Fail;
+        return EvaluateStates(ordered, started, statesById, notStarted, postUpdates, stuckMap, installerMayBeRunning: false);
+    }
+
+    public static UpgradeBatchResult EvaluateStates(
+        IReadOnlyList<Apps.WingetUpdate> ordered,
+        IReadOnlyList<Apps.WingetUpdate> started,
+        IReadOnlyDictionary<string, QState> statesById,
+        IReadOnlyList<Apps.WingetUpdate> notStarted,
+        List<Apps.WingetUpdate>? postUpdates,
+        IDictionary<string, string>? stuckMap = null,
+        bool installerMayBeRunning = false)
     {
         var startedIds = new HashSet<string>(started.Select(u => u.Id), StringComparer.OrdinalIgnoreCase);
         var duplicateNames = ordered
@@ -590,12 +662,14 @@ internal static class UpgradeBatchRunner
             return duplicateNames.Contains(name) ? $"{name} ({u.Id})" : name;
         }
 
-        bool verificationAvailable = started.Count == 0 || postUpdates != null;
+        bool needsPostVerify = started.Any(u => statesById.TryGetValue(u.Id, out var st) && st is QState.Done or QState.Verifying);
+        bool verificationAvailable = !needsPostVerify || postUpdates != null;
         var items = new List<UpgradeItemResult>(ordered.Count);
         var verifiedSucceeded = new List<Apps.WingetUpdate>();
         var unverifiedSucceeded = new List<Apps.WingetUpdate>();
         var failed = new List<Apps.WingetUpdate>();
         var stuck = new List<Apps.WingetUpdate>();
+        var skipped = new List<Apps.WingetUpdate>();
         var actualNotStarted = new List<Apps.WingetUpdate>();
         bool stuckChanged = false;
 
@@ -609,8 +683,24 @@ internal static class UpgradeBatchRunner
                 continue;
             }
 
-            bool ok = upgradeOkById.TryGetValue(u.Id, out bool res) && res;
-            if (!ok)
+            var st = statesById.TryGetValue(u.Id, out var res) ? res : QState.Fail;
+            if (st == QState.Skipped)
+            {
+                skipped.Add(u);
+                items.Add(new UpgradeItemResult(u, UpgradeItemOutcome.Skipped, label));
+                if (stuckMap != null && RemoveStuckEntry(stuckMap, u.Id))
+                    stuckChanged = true;
+                continue;
+            }
+
+            if (st == QState.Unverified)
+            {
+                unverifiedSucceeded.Add(u);
+                items.Add(new UpgradeItemResult(u, UpgradeItemOutcome.UnverifiedSucceeded, label));
+                continue;
+            }
+
+            if (st is not (QState.Done or QState.Verifying))
             {
                 failed.Add(u);
                 items.Add(new UpgradeItemResult(u, UpgradeItemOutcome.Failed, label));
@@ -650,12 +740,13 @@ internal static class UpgradeBatchRunner
 
         bool isFullSuccess =
             ordered.Count > 0 &&
+            !installerMayBeRunning &&
             verificationAvailable &&
             actualNotStarted.Count == 0 &&
             failed.Count == 0 &&
             stuck.Count == 0 &&
             unverifiedSucceeded.Count == 0 &&
-            verifiedSucceeded.Count == ordered.Count;
+            verifiedSucceeded.Count + skipped.Count == ordered.Count;
 
         string statusText;
         bool isErrorStatus;
@@ -666,6 +757,16 @@ internal static class UpgradeBatchRunner
             statusText = "Нет программ для обновления";
             isErrorStatus = false;
             logSummary = "Обновление программ: список пуст.";
+        }
+        else if (installerMayBeRunning)
+        {
+            isErrorStatus = true;
+            var timedOut = unverifiedSucceeded.Count > 0 ? JoinLabels(unverifiedSucceeded) : "";
+            statusText = actualNotStarted.Count > 0
+                ? $"Предыдущий установщик мог не завершиться ({timedOut}). Остальные пропущены: {JoinLabels(actualNotStarted)}"
+                : $"Установщик не завершился за отведённое время ({timedOut}). Проверь его перед новым запуском";
+            logSummary = $"Обновление программ прервано по тайм-ауту: запущено {started.Count} из {ordered.Count}, без подтверждения: {timedOut}" +
+                         (actualNotStarted.Count > 0 ? $", пропущено: {JoinLabels(actualNotStarted)}." : ".");
         }
         else if (started.Count == 0)
         {
@@ -754,7 +855,8 @@ internal static class UpgradeBatchRunner
             PostUpdates: postUpdates,
             StatusText: statusText,
             IsErrorStatus: isErrorStatus,
-            LogSummary: logSummary);
+            LogSummary: logSummary,
+            InstallerMayBeRunning: installerMayBeRunning);
     }
 
     private static bool SetStuckEntry(IDictionary<string, string> map, string id, string fromVersion)

@@ -205,9 +205,12 @@ public static class Sh
 
     /// <param name="quiet">не писать ошибку в журнал — для проверок «есть ли такое», где «нет» — обычный ответ</param>
     public static (int Code, string Output) Run(string? file, string? args, int timeoutMs = 600_000, bool quiet = false) =>
+        RunCancellable(file, args, timeoutMs, quiet, CancellationToken.None);
+
+    internal static (int Code, string Output) RunCancellable(string? file, string? args, int timeoutMs, bool quiet, CancellationToken ct) =>
         WingetRequests.IsWinget(file)
-            ? WingetRequests.Shared.Run(file!, args ?? "", timeoutMs, false, ms => RunCore(file, args, null, ms, quiet))
-            : RunCore(file, args, stdin: null, timeoutMs, quiet);
+            ? WingetRequests.Shared.Run(file!, args ?? "", timeoutMs, false, ms => RunCore(file, args, null, ms, quiet, ct), ct: ct)
+            : RunCore(file, args, stdin: null, timeoutMs, quiet, ct);
 
     internal enum TimeoutAction { LeaveRunning, StopProcess, StopTree }
 
@@ -240,7 +243,7 @@ public static class Sh
     private static void ObserveReadFailure(Task task) =>
         task.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
 
-    private static (int Code, string Output) RunCore(string? file, string? args, string? stdin, int timeoutMs, bool quiet)
+    private static (int Code, string Output) RunCore(string? file, string? args, string? stdin, int timeoutMs, bool quiet, CancellationToken ct = default)
     {
         file = Resolve(file);
         if (file == null) return (-1, "Программа недоступна или её путь небезопасен.");
@@ -281,10 +284,10 @@ public static class Sh
                     catch (IOException ex) { Log.Skip($"Вход процесса закрыт (0x{ex.HResult:X8})."); }
                 }
             }
-            if (!p.WaitForExit(timeoutMs))
+            if (!WaitForExitWithCancel(p, timeoutMs, ct))
             {
                 StopTimedOutProcess(p, file);
-                return (-1, TimedOut);
+                return (-1, ct.IsCancellationRequested ? "Отменено." : TimedOut);
             }
             // Чтение потоков ограничено ожиданием ниже; дочерний процесс мог унаследовать pipe.
             try { Task.WaitAll(new[] { outTask, errTask }, 5000); }
@@ -302,6 +305,23 @@ public static class Sh
             return (code, stdout);
         }
         catch (Exception ex) { return (-1, ex.Message); }
+    }
+
+    private static bool WaitForExitWithCancel(Process process, int timeoutMs, CancellationToken ct)
+    {
+        if (!ct.CanBeCanceled) return process.WaitForExit(timeoutMs);
+        if (ct.IsCancellationRequested) return false;
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(timeoutMs);
+            process.WaitForExitAsync(timeoutCts.Token).GetAwaiter().GetResult();
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     private const string PsStdinCommand =

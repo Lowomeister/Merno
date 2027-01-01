@@ -5,7 +5,8 @@
 
 [CmdletBinding()]
 param(
-    [string]$Root = (Split-Path -Parent $PSScriptRoot)
+    [string]$Root = (Split-Path -Parent $PSScriptRoot),
+    [string]$StampPath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -84,11 +85,22 @@ $tealXaml = $hexRegex.Replace($darkXaml, [System.Text.RegularExpressions.MatchEv
 })
 
 # 5. Write only if missing or content changed
+$writeOutput = $true
 if ([System.IO.File]::Exists($tealPath)) {
     $existing = [System.IO.File]::ReadAllText($tealPath, $utf8NoBom)
     if ([string]::Equals($existing, $tealXaml, [System.StringComparison]::Ordinal)) {
-        return
+        $writeOutput = $false
     }
 }
 
-[System.IO.File]::WriteAllText($tealPath, $tealXaml, $utf8NoBom)
+if ($writeOutput) {
+    [System.IO.File]::WriteAllText($tealPath, $tealXaml, $utf8NoBom)
+}
+
+if (-not [string]::IsNullOrWhiteSpace($StampPath)) {
+    $stampDir = Split-Path -Parent $StampPath
+    if (-not [string]::IsNullOrWhiteSpace($stampDir) -and -not (Test-Path $stampDir)) {
+        [void](New-Item -ItemType Directory -Path $stampDir -Force)
+    }
+    [System.IO.File]::WriteAllText($StampPath, 'ok', $utf8NoBom)
+}

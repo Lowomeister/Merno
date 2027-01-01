@@ -12,7 +12,7 @@ namespace Merno.Tests;
 /// Behavioral tests for:
 /// - Item 4: Upgrade batch accounting (stop after A, unverified scan, identical display names with distinct IDs)
 ///   and runtime component installation status honesty (no green success for errors, skips, or unstarted items).
-/// - Item 5: WingetUpdateCoordinator lazy description loading (visibility gating, <= 3 concurrency on 30 packages,
+/// - Item 5: WingetUpdateCoordinator lazy description loading (visibility gating, <= 2 concurrency on 30 packages,
 ///   (Id, Version) coalescing, cancellation & stale discard on page switch, success-only caching & retry,
 ///   and shared in-flight update list across fast Home -> Updates transitions).
 /// </summary>
@@ -164,6 +164,50 @@ public class AuditUpgradesWingetTests
         Assert.True(result.StuckMapChanged);
         Assert.Empty(stuckMap);
         Assert.Equal("Обновлено: ChatGPT", result.StatusText);
+    }
+
+    [Fact]
+    public void UpgradeBatch_RunItems_UnverifiedHaltsRemainingAndSkippedIsNotStuck()
+    {
+        var a = new Apps.WingetUpdate("App A", "Vendor.A", "1.0", "2.0");
+        var b = new Apps.WingetUpdate("App B", "Vendor.B", "1.0", "2.0");
+        var started = new List<string>();
+        var states = new List<(int Index, QState State)>();
+
+        var result = UpgradeBatchRunner.RunItems(
+            new[] { a, b },
+            upgradeItem: u => { started.Add(u.Id); return QState.Unverified; },
+            isStopRequested: () => false,
+            verifyPostUpdates: () => throw new InvalidOperationException("must not run verify on unverified timeout"),
+            onItemState: (i, _, st, _) => states.Add((i, st)));
+
+        Assert.Equal(new[] { "Vendor.A" }, started);
+        Assert.True(result.InstallerMayBeRunning);
+        Assert.False(result.IsFullSuccess);
+        Assert.True(result.IsErrorStatus);
+        Assert.Contains((0, QState.Unverified), states);
+        Assert.Contains((1, QState.Skipped), states);
+
+        var skippedResult = UpgradeBatchRunner.RunItems(
+            new[] { a },
+            upgradeItem: _ => QState.Skipped,
+            isStopRequested: () => false,
+            verifyPostUpdates: () => new List<Apps.WingetUpdate> { a });
+
+        Assert.True(skippedResult.IsFullSuccess);
+        Assert.Empty(skippedResult.Stuck);
+        Assert.Equal(UpgradeItemOutcome.Skipped, skippedResult.Items[0].Outcome);
+
+        var uiStates = new List<QState>();
+        var verifyingResult = UpgradeBatchRunner.RunItems(
+            new[] { a },
+            upgradeItem: _ => QState.Verifying,
+            isStopRequested: () => false,
+            verifyPostUpdates: () => new List<Apps.WingetUpdate>(),
+            onItemState: (_, _, st, _) => uiStates.Add(st));
+
+        Assert.True(verifyingResult.IsFullSuccess);
+        Assert.Equal(new[] { QState.Verifying }, uiStates);
     }
 
     // =========================================================================
@@ -416,7 +460,8 @@ public class AuditUpgradesWingetTests
         int startedCount = 0;
         int cancelledCount = 0;
         int lateFinishedCount = 0;
-        var threeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int cap = WingetUpdateCoordinator.DefaultMaxDescriptionConcurrency;
+        var capStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var lateRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allLateFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -425,8 +470,8 @@ public class AuditUpgradesWingetTests
             {
                 int n = Interlocked.Increment(ref startedCount);
                 using var reg = ct.Register(() => Interlocked.Increment(ref cancelledCount));
-                if (n == 3)
-                    threeStarted.TrySetResult();
+                if (n == cap)
+                    capStarted.TrySetResult();
 
                 // Intentionally wait for lateRelease (ignoring ct) to verify stale response discard even if winget returns late.
                 await lateRelease.Task;
@@ -436,7 +481,7 @@ public class AuditUpgradesWingetTests
                 }
                 finally
                 {
-                    if (Interlocked.Increment(ref lateFinishedCount) == 3)
+                    if (Interlocked.Increment(ref lateFinishedCount) == cap)
                         allLateFinished.TrySetResult();
                 }
             });
@@ -449,20 +494,20 @@ public class AuditUpgradesWingetTests
             .Select(p => coordinator.RequestDescriptionAsync(p.Id, p.To, _ => Interlocked.Increment(ref deliveredCallbacks)))
             .ToArray();
 
-        await threeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await capStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        // Switch away from Updates page while 3 are active and 27 are waiting on the concurrency semaphore.
+        // Switch away from Updates page while `cap` are active and the rest are waiting on the concurrency semaphore.
         coordinator.SetUpdatesViewVisible(false);
 
         var outcomes = await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(5));
 
-        // Let the 3 non-cooperative fetchers finish late and verify their results are still discarded and not cached.
+        // Let the non-cooperative fetchers finish late and verify their results are still discarded and not cached.
         lateRelease.SetResult();
         await allLateFinished.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await Task.Delay(20);
 
-        Assert.Equal(3, startedCount);
-        Assert.Equal(3, cancelledCount);
+        Assert.Equal(cap, startedCount);
+        Assert.Equal(cap, cancelledCount);
         Assert.Equal(0, deliveredCallbacks);
         Assert.All(outcomes, o => Assert.False(o.Applied));
 

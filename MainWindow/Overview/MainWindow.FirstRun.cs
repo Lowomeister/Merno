@@ -175,7 +175,6 @@ public partial class MainWindow
     private bool _frDoneAppliedTweaks;
     private bool _frDoneStopped;
     private string _frDoneSummary = "";
-    private Button? _frRunStopBtn;
     private List<string> _frPresetSkippedIrreversible = new();
     private List<string> _frDoneLines = new();
     private List<string> _frDoneErrors = new();

@@ -164,7 +164,7 @@ public partial class MainWindow
             CleanPreviewResult? result = null;
             try
             {
-                result = await Task.Run(() => CleanPreview.Preview(c, ct: token, maxScanFiles: int.MaxValue), token);
+                result = await Task.Run(() => CleanPreview.Preview(c, ct: token, maxScanFiles: CleanPreview.DefaultMaxScanFiles), token);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
             {

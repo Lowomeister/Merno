@@ -76,7 +76,7 @@ public partial class MainWindow
 
     private async Task ImportTransferAsync()
     {
-        if (_busy) { EnqueueOrRun("Загрузка настроек из файла", ImportTransferAsync, "transfer:import"); return; }
+        if (ShouldEnqueue) { EnqueueOrRun("Загрузка настроек из файла", ImportTransferAsync, "transfer:import"); return; }
         if (_ctx.S == null) { SetStatus("Подожди пару секунд, Merno ещё загружается"); return; }
         var dlg = new Microsoft.Win32.OpenFileDialog { Filter = Transfer.Filter };
         if (dlg.ShowDialog(this) != true) return;
@@ -111,7 +111,7 @@ public partial class MainWindow
         }
 
         int tOk = 0, hidden = 0, menuFail = 0; var aOk = new List<string>(); var aFail = new List<string>(); bool noWinget = false;
-        int step = 0;
+        int step = 0, processed = 0;
         QueueStart("Перенос", lines);
         var stop = QueueStopToken;
         bool BeginStep(out int index)
@@ -137,12 +137,21 @@ public partial class MainWindow
                         if (!BeginStep(out int index)) break;
                         try
                         {
-                            t.Apply(_ctx);
-                            tOk++;
-                            QueueSet(index, QState.Done);
+                            if (t.IsApplied(_ctx))
+                            {
+                                QueueSet(index, QState.Skipped, "Уже применено");
+                            }
+                            else
+                            {
+                                t.Apply(_ctx);
+                                tOk++;
+                                QueueSet(index, QState.Done);
+                            }
+                            processed++;
                         }
                         catch (Exception ex)
                         {
+                            processed++;
                             Log.Warn($"Перенос, настройка {t.Id}: {ex.GetType().Name}");
                             QueueSet(index, QState.Fail, "Не удалось применить");
                         }
@@ -151,6 +160,7 @@ public partial class MainWindow
                 finally
                 {
                     Backup.Save();
+                    _ctx.RefreshAppx();
                 }
             }
             if (apps.Count > 0 && !stop.IsCancellationRequested)
@@ -161,17 +171,23 @@ public partial class MainWindow
                 foreach (var a in apps)
                 {
                     if (!BeginStep(out int index)) break;
-                    if (inst.Contains(a.name)) { QueueSet(index, QState.Skipped, "Уже установлено"); continue; }
-                    if (noWinget) { aFail.Add(a.name); QueueSet(index, QState.Fail, "Нет установщика программ"); continue; }
+                    if (inst.Contains(a.name)) { processed++; QueueSet(index, QState.Skipped, "Уже установлено"); continue; }
+                    if (noWinget) { processed++; aFail.Add(a.name); QueueSet(index, QState.Fail, "Нет установщика программ"); continue; }
                     try
                     {
                         var (ok, message) = Apps.Install(a, stop);
                         (ok ? aOk : aFail).Add(a.name);
+                        processed++;
                         QueueSet(index, ok ? QState.Done : QState.Fail, ok ? null : message);
                     }
-                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                    {
+                        QueueSet(index, QState.Cancelled);
+                        break;
+                    }
                     catch (Exception ex)
                     {
+                        processed++;
                         aFail.Add(a.name);
                         Log.Warn($"Перенос, установка {a.name}: {ex.GetType().Name}");
                         QueueSet(index, QState.Fail, "Не получилось установить");
@@ -185,10 +201,12 @@ public partial class MainWindow
                 {
                     var (ok, _) = ShellMenu.SetHidden(it, true);
                     if (ok) hidden++; else menuFail++;
+                    processed++;
                     QueueSet(index, ok ? QState.Done : QState.Fail);
                 }
                 catch (Exception ex)
                 {
+                    processed++;
                     menuFail++;
                     Log.Warn("Перенос, контекстное меню: " + ex.GetType().Name);
                     QueueSet(index, QState.Fail);
@@ -201,7 +219,7 @@ public partial class MainWindow
         if (!ran) return;
 
         bool stopped = stop.IsCancellationRequested;
-        var msg = (stopped ? $"Перенос остановлен. Обработано {step} из {lines.Count}.\n" : "") +
+        var msg = (stopped ? $"Перенос остановлен. Обработано {processed} из {lines.Count}.\n" : "") +
                   $"Применено настроек: {tOk} из {tweaks.Count}.\n" +
                   (noWinget ? "Программы не установлены. Скачай «Установщик приложения» из Microsoft Store.\n" : $"Установлено программ: {aOk.Count}." + (aFail.Count > 0 ? " Не удалось: " + string.Join(", ", aFail) + "." : "") + "\n") +
                   $"Скрыто пунктов меню: {hidden}." + (menuFail > 0 ? $" Не удалось скрыть: {menuFail}." : "") +

@@ -266,7 +266,7 @@ public partial class MainWindow
         if (_searchBox == null) { SetStatus("Подожди, список ещё загружается"); return; }
         if (q.Length == 0) { _searchBox.Children.Clear(); return; }   // пустой запрос + «Найти» = скрыть результаты
         if (q.Length < 2) { SetStatus("Введи хотя бы две буквы"); return; }
-        if (_busy)
+        if (ShouldEnqueue)
         {
             EnqueueOrRunSnapshot($"Поиск: {q}", "apps:search", q, new[] { q }, s => SearchAppsCoreAsync(s, CancellationToken.None));
             return;
@@ -818,11 +818,11 @@ public partial class MainWindow
     private void AddStuck(List<Apps.WingetUpdate>? stuck, List<InstalledApp>? installed, Dictionary<string, AppItem> catalogById)
     {
         // скрытые пользователем («✕») — не показываем, пока у программы не выйдет другая версия (To)
-        var hidden = _settings.UpdStuckHidden ??= new();
+        var hidden = _settings.UpdStuckHidden ??= new(StringComparer.OrdinalIgnoreCase);
         if (_updLast != null)   // winget ответил — забываем скрытое для программ, которые больше не «застряли»
         foreach (var k in hidden.Keys.ToList())
             if (stuck == null || !stuck.Any(u => u.Id.Equals(k, StringComparison.OrdinalIgnoreCase) && u.To == hidden[k])) { hidden.Remove(k); _settings.Save(); }
-        stuck = stuck?.Where(u => !(hidden.TryGetValue(u.Id, out var v) && v == u.To)).ToList();
+        stuck = stuck?.Where(u => !hidden.Any(kv => kv.Key.Equals(u.Id, StringComparison.OrdinalIgnoreCase) && kv.Value == u.To)).ToList();
         if (stuck == null || stuck.Count == 0) return;
 
         var head = GroupHeader("Требуют ручного обновления", stuck.Count, stuck.Count, first: false);
@@ -912,7 +912,7 @@ public partial class MainWindow
     {
         var snapshot = UpgradeBatchRunner.PrepareBatch(list);
         if (snapshot.Count == 0) return;
-        if (_busy)
+        if (ShouldEnqueue)
         {
             EnqueueOrRunSnapshot(
                 snapshot.Count == 1 ? $"Обновление {snapshot[0].Name}" : $"Обновление программ ({snapshot.Count})",
@@ -963,9 +963,9 @@ public partial class MainWindow
         {
             ran = await Busy(applicable.Count == 1 ? $"Обновляю {applicable[0].Name}…" : $"Обновляю программы ({applicable.Count})…", () =>
             {
-                batchResult = UpgradeBatchRunner.Run(
+                batchResult = UpgradeBatchRunner.RunItems(
                     applicable,
-                    upgradeOne: Apps.Upgrade,
+                    upgradeItem: Apps.UpgradeItem,
                     isStopRequested: () => stop.IsCancellationRequested || _qStop,
                     verifyPostUpdates: Apps.Updates,
                     stuckMap: stuckWorkingCopy,
@@ -979,7 +979,7 @@ public partial class MainWindow
                             _updProgText.Text = (_updStep.Length > 0 ? _updStep + " · " : "") + u.Name + ": начинаю";
                         });
                     },
-                    onItemFinished: (i, _, ok) => QueueSet(i, ok ? QState.Done : QState.Fail),
+                    onItemState: (i, _, state, note) => QueueSet(i, state, note),
                     onVerifying: startedCount =>
                     {
                         Dispatcher.Invoke(() =>
@@ -996,14 +996,23 @@ public partial class MainWindow
                         var item = batchResult.Items[i];
                         switch (item.Outcome)
                         {
+                            case UpgradeItemOutcome.VerifiedSucceeded:
+                                QueueSet(i, QState.Done);
+                                break;
                             case UpgradeItemOutcome.Stuck:
                                 QueueSet(i, QState.Fail, $"версия осталась {item.Update.From}");
                                 break;
                             case UpgradeItemOutcome.UnverifiedSucceeded:
-                                QueueSet(i, QState.Unverified, "не удалось проверить версию");
+                                QueueSet(i, QState.Unverified, batchResult.InstallerMayBeRunning
+                                    ? "установщик не завершился за отведённое время"
+                                    : "не удалось проверить версию");
                                 break;
                             case UpgradeItemOutcome.NotStarted:
-                                QueueSet(i, QState.Cancelled, "остановлено");
+                                if (!batchResult.InstallerMayBeRunning)
+                                    QueueSet(i, QState.Cancelled, "остановлено");
+                                break;
+                            case UpgradeItemOutcome.Skipped:
+                                QueueSet(i, QState.Skipped, "Нет более новой версии");
                                 break;
                         }
                     }
@@ -1027,7 +1036,7 @@ public partial class MainWindow
 
         if (batchResult.StuckMapChanged)
         {
-            _settings.UpdStuck = new Dictionary<string, string>(stuckWorkingCopy);
+            _settings.UpdStuck = new Dictionary<string, string>(stuckWorkingCopy, StringComparer.OrdinalIgnoreCase);
             _settings.Save();
         }
 
@@ -1611,7 +1620,7 @@ public partial class MainWindow
 
     private async Task<bool> RunSingleAppInstallAsync(AppItem a, Button? triggerBtn, string restoreLabel, HashSet<string>? selectableSet = null, bool canAuto = true)
     {
-        if (_busy)
+        if (ShouldEnqueue)
         {
             EnqueueOrRun(
                 $"Установка {a.name}",

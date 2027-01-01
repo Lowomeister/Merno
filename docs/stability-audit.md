@@ -1,6 +1,6 @@
 # Merno · Стабильность, производительность и безопасность
 
-Проверена база `a822046` в `main` репозитория Lowomeister/Merno. На момент первоначальной сверки локальный и удалённый коммиты совпадали. Изменения собраны в локальной ветке `fix/safe-execution-and-performance`. Релиза и отправки в main не было.
+Проверена база `a822046` в `main` репозитория Lowomeister/Merno. Ветка `fix/safe-execution-and-performance` впоследствии влита в `main` коммитом `7653677` поверх `df67e10` (`a3d8f75`); последующий пост-мерж аудит закрыл расхождения между ветками (`UpgradeBatchRunner.RunItems`, `FirstRunPreset.Resolve`, `WingetRequests`, `ShouldEnqueue`, `CleanPreview.DefaultMaxScanFiles`, `EmptyRecycleBinSta`, `Transfer`, `WinUpdate`, `SyncTealTheme`). Тег релиза ещё не создавался.
 
 ## Что изменилось
 

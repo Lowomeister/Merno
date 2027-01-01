@@ -42,36 +42,6 @@ public sealed class AppSettingsSnapshot
     }
 }
 
-/// <summary>Snapshot of source machine and UI state used to build a portable <see cref="FirstRunPreset"/>.</summary>
-public sealed class FirstRunPresetExportInput
-{
-    public string Mode { get; init; } = "custom";
-    public bool RestorePoint { get; init; }
-    public bool InstallRuntimes { get; init; }
-    public bool InstallWindowsUpdates { get; init; }
-    public bool InstallDrivers { get; init; }
-    public bool MuteGpuSound { get; init; }
-    public bool WizardBuilt { get; init; }
-    public IReadOnlyList<Tweak> CatalogTweaks { get; init; } = Array.Empty<Tweak>();
-    /// <summary>Known machine state per tweak ID: (Applicable, Applied).</summary>
-    public IReadOnlyDictionary<string, (bool Applicable, bool Applied)> TweakStates { get; init; } =
-        new Dictionary<string, (bool, bool)>(StringComparer.Ordinal);
-    /// <summary>
-    /// Built «Настройки Windows» checkbox states: tweak ID -> (IsChecked, IsEnabled).
-    /// Empty when «Настройки Windows» has not been built yet (lazy initialization).
-    /// </summary>
-    public IReadOnlyDictionary<string, (bool IsChecked, bool IsEnabled)> TweakUiChecks { get; init; } =
-        new Dictionary<string, (bool, bool)>(StringComparer.Ordinal);
-    /// <summary>Tweak IDs explicitly toggled by the user in «Настройки Windows» (pending changes).</summary>
-    public IReadOnlySet<string> PendingUserTweakToggles { get; init; } = new HashSet<string>(StringComparer.Ordinal);
-    public FirstRunPlan? WizardPlan { get; init; }
-    public IReadOnlyCollection<string> SelectedRuntimes { get; init; } = Array.Empty<string>();
-    public IReadOnlyCollection<string> SelectedApps { get; init; } = Array.Empty<string>();
-    public IReadOnlyCollection<string> StartupDisabled { get; init; } = Array.Empty<string>();
-    public IReadOnlyCollection<string> HiddenContextMenu { get; init; } = Array.Empty<string>();
-    public AppSettingsSnapshot? AppSettings { get; init; }
-}
-
 /// <summary>Resolved import selections separating safe reversible tweaks from explicit vs skipped irreversible actions.</summary>
 public sealed class FirstRunPresetImportResult
 {
@@ -137,153 +107,6 @@ public sealed class FirstRunPreset
     internal static bool IsWizardDebloatTweak(Tweak t, SysInfo? sysInfo) =>
         t.Cat == "Приложения" && t.Applicable(sysInfo);
 
-    /// <summary>
-    /// Builds a v3 preset separating source machine state (<see cref="SourceAppliedTweaks"/>)
-    /// from explicitly user-selected portable reversible tweaks and explicit irreversible actions.
-    /// Already-applied irreversible tweaks (e.g. OneDrive absent on source PC) are recorded only
-    /// in <see cref="SourceAppliedTweaks"/> and never mixed into selectable action lists.
-    /// </summary>
-    public static FirstRunPreset Build(FirstRunPresetExportInput input)
-    {
-        ArgumentNullException.ThrowIfNull(input);
-
-        var byId = input.CatalogTweaks.ToDictionary(t => t.Id, StringComparer.Ordinal);
-        var sourceApplied = new HashSet<string>(StringComparer.Ordinal);
-        var selectedReversible = new HashSet<string>(StringComparer.Ordinal);
-        var explicitIrreversible = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var (id, st) in input.TweakStates)
-        {
-            if (st.Applied)
-                sourceApplied.Add(id);
-        }
-
-        bool hasUiChecks = input.TweakUiChecks.Count > 0;
-        foreach (var t in input.CatalogTweaks)
-        {
-            bool isApplied = sourceApplied.Contains(t.Id);
-            if (t.CanRevert)
-            {
-                if (hasUiChecks)
-                {
-                    if (input.TweakUiChecks.TryGetValue(t.Id, out var ui) && ui.IsChecked && (ui.IsEnabled || isApplied))
-                        selectedReversible.Add(t.Id);
-                }
-                else
-                {
-                    bool toggled = input.PendingUserTweakToggles.Contains(t.Id);
-                    bool effectiveChecked = toggled ? !isApplied : isApplied;
-                    if (effectiveChecked)
-                        selectedReversible.Add(t.Id);
-                }
-            }
-            else
-            {
-                // Irreversible tweak: NEVER export an inactive/already-applied source state as a user action.
-                if (hasUiChecks && input.TweakUiChecks.TryGetValue(t.Id, out var uiState) && uiState.IsChecked && !uiState.IsEnabled)
-                {
-                    sourceApplied.Add(t.Id);
-                    continue;
-                }
-                if (isApplied) continue;
-                bool explicitlyArmed = hasUiChecks
-                    ? input.TweakUiChecks.TryGetValue(t.Id, out var ui) && ui.IsEnabled && ui.IsChecked && input.PendingUserTweakToggles.Contains(t.Id)
-                    : input.PendingUserTweakToggles.Contains(t.Id);
-                if (explicitlyArmed)
-                    explicitIrreversible.Add(t.Id);
-            }
-        }
-
-        List<string> modeTweaks;
-        List<string> lookTweaks;
-        var debloatTweaks = new HashSet<string>(StringComparer.Ordinal);
-        var selectedRuntimes = new HashSet<string>(input.SelectedRuntimes, StringComparer.OrdinalIgnoreCase);
-        var selectedApps = new HashSet<string>(input.SelectedApps, StringComparer.OrdinalIgnoreCase);
-        bool installRuntimes = input.InstallRuntimes;
-        bool installWinUpdates = input.InstallWindowsUpdates;
-        bool installDrivers = input.InstallDrivers;
-        bool muteGpuSound = input.MuteGpuSound;
-
-        if (input.WizardBuilt && input.WizardPlan != null)
-        {
-            var plan = input.WizardPlan;
-            modeTweaks = plan.ModeTweaks
-                .Where(t => t.CanRevert)
-                .Select(t => t.Id)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-            lookTweaks = plan.LookTweaks
-                .Where(t => t.CanRevert)
-                .Select(t => t.Id)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-
-            foreach (var id in modeTweaks.Concat(lookTweaks))
-                selectedReversible.Add(id);
-
-            foreach (var t in plan.DebloatTweaks)
-            {
-                if (sourceApplied.Contains(t.Id)) continue;
-                debloatTweaks.Add(t.Id);
-                if (!t.CanRevert) explicitIrreversible.Add(t.Id);
-                else selectedReversible.Add(t.Id);
-            }
-
-            foreach (var r in plan.Runtimes) selectedRuntimes.Add(r.name);
-            foreach (var a in plan.Apps) selectedApps.Add(a.name);
-            installRuntimes = input.InstallRuntimes && selectedRuntimes.Count > 0;
-            installWinUpdates = plan.InstallWindowsUpdates;
-            installDrivers = plan.InstallDrivers;
-            muteGpuSound = plan.MuteGpuSound;
-        }
-        else
-        {
-            modeTweaks = selectedReversible
-                .Where(id => byId.TryGetValue(id, out var t) && t.CanRevert && t.Risk < 2 && t.Cat != "Защита Windows" && !IsLookTweakId(id))
-                .OrderBy(id => id, StringComparer.Ordinal)
-                .ToList();
-            lookTweaks = selectedReversible
-                .Where(IsLookTweakId)
-                .OrderBy(id => id, StringComparer.Ordinal)
-                .ToList();
-            foreach (var id in explicitIrreversible)
-            {
-                if (byId.TryGetValue(id, out var t) && t.Cat == "Приложения")
-                    debloatTweaks.Add(id);
-            }
-            installRuntimes = selectedRuntimes.Count > 0;
-        }
-
-        return new FirstRunPreset
-        {
-            Version = CurrentVersion,
-            Name = input.Mode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" },
-            Mode = input.Mode,
-            SelectedModeTweaks = modeTweaks,
-            SelectedTweaks = selectedReversible.OrderBy(x => x, StringComparer.Ordinal).ToList(),
-            SourceAppliedTweaks = sourceApplied.OrderBy(x => x, StringComparer.Ordinal).ToList(),
-            RestorePoint = input.RestorePoint,
-            SelectedLook = lookTweaks,
-            SelectedDebloat = debloatTweaks.OrderBy(x => x, StringComparer.Ordinal).ToList(),
-            ExplicitIrreversibleTweaks = explicitIrreversible.OrderBy(x => x, StringComparer.Ordinal).ToList(),
-            InstallRuntimes = installRuntimes,
-            SelectedRuntimes = selectedRuntimes.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(),
-            SelectedApps = selectedApps.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(),
-            StartupDisabled = input.StartupDisabled
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
-                .ToList(),
-            HiddenContextMenu = input.HiddenContextMenu
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList(),
-            InstallWindowsUpdates = installWinUpdates,
-            InstallDrivers = installDrivers,
-            MuteGpuSound = muteGpuSound,
-            AppSettings = input.AppSettings
-        };
-    }
 
     /// <summary>
     /// Resolves an imported preset against the target PC's catalog and current state.
@@ -560,14 +383,17 @@ public sealed class FirstRunPreset
     }
 
     // На исходном ПК отсутствие программы (в т.ч. OneDrive) выглядит как применённый твик.
-    // Единственный источник разрешения на удаление — отдельный явный выбор SelectedDebloat.
+    // Единственный источник разрешения на удаление — отдельный явный выбор SelectedDebloat в v3+.
     internal FirstRunPlan Resolve(
         IEnumerable<Tweak> mode, IEnumerable<Tweak> look, IEnumerable<Tweak> removals,
         IEnumerable<AppItem> runtimes, IEnumerable<AppItem> apps,
         IReadOnlySet<string> applied, IReadOnlySet<string> installed, bool hasGpuSound)
     {
+        bool isLegacy = Version < CurrentVersion;
         var ids = SelectedTweaks.Concat(SelectedModeTweaks).Concat(SelectedLook).ToHashSet(StringComparer.Ordinal);
-        var remove = SelectedDebloat.ToHashSet(StringComparer.Ordinal);
+        var remove = isLegacy
+            ? new HashSet<string>(StringComparer.Ordinal)
+            : SelectedDebloat.Concat(ExplicitIrreversibleTweaks).ToHashSet(StringComparer.Ordinal);
         var runtimeNames = SelectedRuntimes.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var appNames = SelectedApps.ToHashSet(StringComparer.OrdinalIgnoreCase);
         bool Requested(Tweak t) => t.CanRevert && t.Risk < 2 && t.Confirm == null && ids.Contains(t.Id) && !applied.Contains(t.Id);

@@ -16,26 +16,40 @@ public sealed class AppUpdateBatchTests
         var second = Package("Vendor.Two");
         bool stopped = false;
         var calls = new List<string>();
-        var result = AppUpdateBatch.Run([first, second], () => stopped, package =>
-        {
-            calls.Add(package.Id);
-            stopped = true;
-            return QState.Done;
-        }, () => [second], (_, _, _) => { }, count => Assert.Equal(1, count));
+        var result = UpgradeBatchRunner.RunItems(
+            [first, second],
+            upgradeItem: package =>
+            {
+                calls.Add(package.Id);
+                stopped = true;
+                return QState.Done;
+            },
+            isStopRequested: () => stopped,
+            verifyPostUpdates: () => [second],
+            onVerifying: count => Assert.Equal(1, count));
         Assert.Equal(new[] { first.Id }, calls);
-        Assert.Equal(new[] { QState.Done, QState.Cancelled }, result.States);
-        Assert.Empty(result.Unchanged);
+        Assert.Equal(UpgradeItemOutcome.VerifiedSucceeded, result.Items[0].Outcome);
+        Assert.Equal(UpgradeItemOutcome.NotStarted, result.Items[1].Outcome);
+        Assert.Empty(result.Stuck);
     }
 
     [Fact]
     public void StopDuringProgressCallback_StartsNoProcess()
     {
         bool stopped = false;
-        var result = AppUpdateBatch.Run([Package("A"), Package("B")], () => stopped,
-            _ => throw new InvalidOperationException(), () => throw new InvalidOperationException(),
-            (_, state, _) => stopped |= state == QState.Now, _ => Assert.Fail());
-        Assert.All(result.States, s => Assert.Equal(QState.Cancelled, s));
-        Assert.Empty(result.Unchanged);
+        var states = new List<QState>();
+        var result = UpgradeBatchRunner.RunItems(
+            [Package("A"), Package("B")],
+            upgradeItem: _ => throw new InvalidOperationException(),
+            isStopRequested: () => stopped,
+            verifyPostUpdates: () => throw new InvalidOperationException(),
+            onItemStarting: (_, _) => stopped = true,
+            onItemState: (_, _, state, _) => states.Add(state),
+            onVerifying: _ => Assert.Fail());
+        Assert.Empty(result.Started);
+        Assert.All(result.Items, item => Assert.Equal(UpgradeItemOutcome.NotStarted, item.Outcome));
+        Assert.Equal(new[] { QState.Cancelled, QState.Cancelled }, states);
+        Assert.Empty(result.Stuck);
     }
 
     [Fact]
@@ -43,14 +57,21 @@ public sealed class AppUpdateBatchTests
     {
         var packages = new[] { Package("A"), Package("B"), Package("b"), Package("C") };
         var calls = new List<string>();
-        var result = AppUpdateBatch.Run(packages, () => false, package =>
-        {
-            calls.Add(package.Id);
-            return package.Id switch { "A" => QState.Fail, "C" => QState.Skipped, _ => QState.Done };
-        }, () => [packages[0], packages[2], packages[3]], (_, _, _) => { }, count => Assert.Equal(3, count));
+        var result = UpgradeBatchRunner.RunItems(
+            packages,
+            upgradeItem: package =>
+            {
+                calls.Add(package.Id);
+                return package.Id switch { "A" => QState.Fail, "C" => QState.Skipped, _ => QState.Done };
+            },
+            isStopRequested: () => false,
+            verifyPostUpdates: () => [packages[0], packages[2], packages[3]],
+            onVerifying: count => Assert.Equal(3, count));
         Assert.Equal(new[] { "A", "B", "C" }, calls);
-        Assert.Equal(new[] { QState.Fail, QState.Fail, QState.Skipped, QState.Skipped }, result.States);
-        Assert.Equal("B", Assert.Single(result.Unchanged).Id);
+        Assert.Equal(
+            new[] { UpgradeItemOutcome.Failed, UpgradeItemOutcome.Stuck, UpgradeItemOutcome.Skipped },
+            result.Items.Select(x => x.Outcome));
+        Assert.Equal("B", Assert.Single(result.Stuck).Id);
     }
 
     [Fact]
@@ -58,21 +79,35 @@ public sealed class AppUpdateBatchTests
     {
         var first = Package("A");
         var second = Package("B");
-        var result = AppUpdateBatch.Run([first, second], () => false,
-            item => item == first ? QState.Unverified : QState.Done,
-            () => [first, second], (_, _, _) => { }, n => Assert.Equal(1, n));
-        Assert.Equal(new[] { QState.Unverified, QState.Skipped }, result.States);
-        Assert.Empty(result.Unchanged);
+        var states = new List<(int Index, QState State)>();
+        var result = UpgradeBatchRunner.RunItems(
+            [first, second],
+            upgradeItem: item => item == first ? QState.Unverified : QState.Done,
+            isStopRequested: () => false,
+            verifyPostUpdates: () => throw new InvalidOperationException("must not verify on timeout"),
+            onItemState: (i, _, state, _) => states.Add((i, state)));
+        Assert.True(result.InstallerMayBeRunning);
+        Assert.Equal(new[] { (0, QState.Unverified), (1, QState.Skipped) }, states);
+        Assert.Equal(UpgradeItemOutcome.UnverifiedSucceeded, result.Items[0].Outcome);
+        Assert.Equal(UpgradeItemOutcome.NotStarted, result.Items[1].Outcome);
+        Assert.Empty(result.Stuck);
     }
 
     [Fact]
     public void FailedVerification_IsNeitherSuccessNorKnownStuck()
     {
         var transitions = new List<QState>();
-        var result = AppUpdateBatch.Run([Package("A")], () => false, _ => QState.Done,
-            () => null, (_, state, _) => transitions.Add(state), _ => { });
-        Assert.Equal(new[] { QState.Now, QState.Verifying, QState.Unverified }, transitions);
-        Assert.Empty(result.Unchanged);
+        var result = UpgradeBatchRunner.RunItems(
+            [Package("A")],
+            upgradeItem: _ => QState.Done,
+            isStopRequested: () => false,
+            verifyPostUpdates: () => null,
+            onItemStarting: (_, _) => transitions.Add(QState.Now),
+            onItemState: (_, _, state, _) => transitions.Add(state));
+        Assert.Equal(new[] { QState.Now, QState.Verifying }, transitions);
+        Assert.Equal(UpgradeItemOutcome.UnverifiedSucceeded, Assert.Single(result.Items).Outcome);
+        Assert.False(result.VerificationAvailable);
+        Assert.Empty(result.Stuck);
     }
 
     [Fact]
@@ -94,13 +129,18 @@ public sealed class AppUpdateBatchTests
     public void SelfUpdateNeedsIndependentVerification(string refresh)
     {
         var item = Package("Microsoft.AppInstaller");
-        var result = AppUpdateBatch.Run([item], () => false, _ => QState.Verifying,
-            () => refresh switch { "unavailable" => null, "unchanged" => [item], _ => [] },
-            (_, _, _) => { }, n => Assert.Equal(1, n));
+        var result = UpgradeBatchRunner.RunItems(
+            [item],
+            upgradeItem: _ => QState.Verifying,
+            isStopRequested: () => false,
+            verifyPostUpdates: () => refresh switch { "unavailable" => null, "unchanged" => [item], _ => [] },
+            onVerifying: n => Assert.Equal(1, n));
         Assert.Equal(refresh switch
         {
-            "unavailable" => QState.Unverified, "unchanged" => QState.Fail, _ => QState.Done
-        }, Assert.Single(result.States));
-        Assert.Equal(refresh == "unchanged", result.Unchanged.Count == 1);
+            "unavailable" => UpgradeItemOutcome.UnverifiedSucceeded,
+            "unchanged" => UpgradeItemOutcome.Stuck,
+            _ => UpgradeItemOutcome.VerifiedSucceeded
+        }, Assert.Single(result.Items).Outcome);
+        Assert.Equal(refresh == "unchanged", result.Stuck.Count == 1);
     }
 }

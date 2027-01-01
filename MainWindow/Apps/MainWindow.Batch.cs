@@ -99,7 +99,7 @@ public partial class MainWindow
     {
         var keySet = new HashSet<string>(selectedKeys, StringComparer.OrdinalIgnoreCase);
         if (keySet.Count == 0) { Info("Среди отмеченных нет программ, которые можно удалить."); return; }
-        if (_busy)
+        if (ShouldEnqueue)
         {
             EnqueueOrRunSnapshot(
                 $"Массовое удаление программ ({keySet.Count})",
@@ -117,7 +117,15 @@ public partial class MainWindow
         {
             todo = todo.Where(a => BuiltinFor(a) == null).ToList();
             await RemoveBuiltinAsync(builtin);
-            if (todo.Count == 0) { foreach (var k in keySet) _unSel.Remove(k); UpdateUnSelBar(); return; }
+            if (todo.Count == 0)
+            {
+                var remainingKeys = _unApps.Select(UnKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var k in keySet)
+                    if (!remainingKeys.Contains(k)) _unSel.Remove(k);
+                UpdateUnSelBar();
+                return;
+            }
+            if (BlockedByWinInstall("Удали программы")) return;
         }
         if (todo.Count == 0) { Info("Среди отмеченных нет программ, которые можно удалить."); return; }
         bool anyWin = todo.Any(a => a.AppxName != null), anyExe = todo.Any(a => a.AppxName == null);
@@ -280,7 +288,7 @@ public partial class MainWindow
                          : "Среди отмеченных нет установленных программ.");
             return;
         }
-        if (_busy)
+        if (ShouldEnqueue)
         {
             EnqueueOrRunSnapshot(
                 install ? $"Массовая установка программ ({nameSet.Count})" : $"Массовое удаление программ ({nameSet.Count})",
@@ -341,13 +349,8 @@ public partial class MainWindow
         SetStatus(FormatBatchStatus(install ? "Отмеченные программы установлены" : "Отмеченные программы удалены", todo.Count, failed, incomplete));
     }
 
-    /// <summary>«Повторить для неудавшихся» из карточки «Установка»: отмечаем их и ставим заново тем же путём.</summary>
-    private Task RetryInstallAsync(List<string> names)
-    {
-        _appSel.Clear();
-        foreach (var n in names) _appSel.Add(n);
-        return BatchAppsCoreAsync(true, names.ToArray());
-    }
+    /// <summary>«Повторить для неудавшихся» из карточки «Установка»: ставим их заново тем же путём.</summary>
+    private Task RetryInstallAsync(List<string> names) => BatchAppsCoreAsync(true, names.ToArray());
 
     private Task BatchRuntimeAsync(bool install) => BatchRuntimeCoreAsync(install, _runtimeSel.ToArray());
 
@@ -359,7 +362,7 @@ public partial class MainWindow
             Info(install ? "Все отмеченные компоненты уже установлены." : "Среди отмеченных нет установленных компонентов.");
             return;
         }
-        if (_busy)
+        if (ShouldEnqueue)
         {
             EnqueueOrRunSnapshot(
                 install ? $"Установка компонентов ({nameSet.Count})" : $"Удаление компонентов ({nameSet.Count})",
@@ -477,7 +480,7 @@ public partial class MainWindow
             Info(install ? "Среди отмеченных нет пунктов для автоматической установки. Нажми «Сайт» или «В Microsoft Store»." : "Среди отмеченных нет установленного.");
             return;
         }
-        if (_busy)
+        if (ShouldEnqueue)
         {
             EnqueueOrRunSnapshot(
                 install ? $"Установка отмеченного ({nameSet.Count})" : $"Удаление отмеченного ({nameSet.Count})",

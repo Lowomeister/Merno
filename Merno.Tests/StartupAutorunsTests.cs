@@ -46,7 +46,7 @@ public class StartupAutorunsTests
     [InlineData("\"unterminated")]
     [InlineData("shell:AppsFolder\\Some.App!App")]
     [InlineData(@"\\server\share\app.exe")]
-    public void ParseCommandExecutableReturnsNullForInvalidOrNonLocalCommands(string command)
+    public void ParseCommandExecutableReturnsNullForInvalidOrNonLocalCommands(string? command)
     {
         Assert.Null(StartupInspector.ParseCommandExecutable(command, LookupEnv));
     }

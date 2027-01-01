@@ -305,7 +305,7 @@ public static class Cleaner
 
     static (bool Ok, string? Error) EmptyRecycleBinSta()
     {
-        var (ok, err, _) = EmptyRecycleBinCore(null, null, CancellationToken.None, allowFallback: false);
+        var (ok, err, _) = EmptyRecycleBinCore(null, TimeSpan.FromSeconds(20), CancellationToken.None, allowFallback: false);
         return (ok, err);
     }
 

@@ -65,4 +65,31 @@ public sealed class WingetRequestsTests
         });
         Assert.Equal((0, "new"), result);
     }
+
+    [Fact]
+    public void QueryCoalescingIgnoresDifferentTimeoutsAndRespectsMutationGeneration()
+    {
+        using var requests = new WingetRequests();
+        int launches = 0;
+        var r1 = requests.Run("winget.exe", "show --id Vendor.One", 8000, false, _ =>
+        {
+            launches++;
+            var dup = requests.Run("winget.exe", "show --id Vendor.One", 30000, false, _ =>
+            {
+                launches++;
+                return (0, "duplicate");
+            });
+            // Same key despite different timeout -> joins active request and times out waiting on itself.
+            Assert.Equal((-1, Sh.TimedOut), dup);
+            return (0, "first");
+        });
+        Assert.Equal((0, "first"), r1);
+        Assert.Equal(1, launches);
+
+        // A query started after a mutation begins must not join a pre-mutation read.
+        var afterMutationStart = requests.Run("winget.exe", "--version", 5000, false, _ =>
+            requests.Run("winget.exe", "install --id Vendor.One", 5000, false, _ =>
+                requests.Run("winget.exe", "--version", 5000, false, _ => (0, "fresh"))));
+        Assert.Equal((0, "fresh"), afterMutationStart);
+    }
 }
