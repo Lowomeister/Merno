@@ -129,10 +129,12 @@ public static class Cleaner
 
     const uint SC_MANAGER_CONNECT = 0x0001;
     const uint SERVICE_QUERY_STATUS = 0x0004;
-    const uint SERVICE_STOPPED = 1;
-    const uint SERVICE_START_PENDING = 2;
-    const uint SERVICE_STOP_PENDING = 3;
-    const uint SERVICE_RUNNING = 4;
+    internal const uint ServiceStopped = 1;
+    internal const uint ServiceStartPending = 2;
+    internal const uint ServiceStopPending = 3;
+    internal const uint ServiceRunningState = 4;
+    internal const int ErrorServiceAlreadyRunning = 1056;
+    internal const int ErrorServiceNotActive = 1062;
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr OpenSCManagerW(string? machineName, string? databaseName, uint dwAccess);
@@ -145,7 +147,41 @@ public static class Cleaner
 
     // ---- состояние служб через Win32 SCM (без запуска sc.exe) ----
     // Неизвестное состояние не означает, что служба остановлена.
-    static bool? ServiceRunning(string svc)
+    internal static bool? PollServiceState(Func<uint?> queryState, bool? expectedRunning,
+        int timeoutMs, int steadyGraceMs, Action<int> sleep, Func<long> nowMs)
+    {
+        long start = nowMs();
+        int graceLimit = Math.Min(steadyGraceMs, timeoutMs);
+        bool sawExpectedPending = false;
+        while (queryState() is uint state)
+        {
+            if (state == ServiceRunningState)
+            {
+                if (expectedRunning != false || sawExpectedPending || nowMs() - start >= graceLimit)
+                    return true;
+            }
+            else if (state == ServiceStopped)
+            {
+                if (expectedRunning != true || sawExpectedPending || nowMs() - start >= graceLimit)
+                    return false;
+            }
+            else if (state is ServiceStartPending or ServiceStopPending)
+            {
+                if ((expectedRunning == true && state == ServiceStartPending) ||
+                    (expectedRunning == false && state == ServiceStopPending))
+                    sawExpectedPending = true;
+                if (nowMs() - start >= timeoutMs) return null;
+            }
+            else
+            {
+                return null;
+            }
+            sleep(200);
+        }
+        return null;
+    }
+
+    static bool? QueryServiceRunning(string svc, bool? expectedRunning)
     {
         IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
         if (scm == IntPtr.Zero) return null;
@@ -154,16 +190,13 @@ public static class Cleaner
         {
             hSvc = OpenServiceW(scm, svc, SERVICE_QUERY_STATUS);
             if (hSvc == IntPtr.Zero) return null;
-            long start = Environment.TickCount64;
-            while (QueryServiceStatus(hSvc, out var status))
-            {
-                if (status.dwCurrentState == SERVICE_RUNNING) return true;
-                if (status.dwCurrentState == SERVICE_STOPPED) return false;
-                if (status.dwCurrentState is not (SERVICE_START_PENDING or SERVICE_STOP_PENDING)
-                    || Environment.TickCount64 - start >= 30_000) break;
-                Thread.Sleep(200);
-            }
-            return null;
+            return PollServiceState(
+                () => QueryServiceStatus(hSvc, out var status) ? status.dwCurrentState : (uint?)null,
+                expectedRunning,
+                timeoutMs: 30_000,
+                steadyGraceMs: 5_000,
+                Thread.Sleep,
+                () => Environment.TickCount64);
         }
         finally
         {
@@ -171,6 +204,10 @@ public static class Cleaner
             CloseServiceHandle(scm);
         }
     }
+
+    static bool? ServiceRunning(string svc) => QueryServiceRunning(svc, expectedRunning: null);
+
+    static bool? WaitForServiceState(string svc, bool expectedRunning) => QueryServiceRunning(svc, expectedRunning);
 
     /// <summary>Merno сам ставит обновления Windows или драйверы в фоне — кэш обновлений трогать нельзя
     /// (TrustedInstaller на этапе скачивания ещё не запущен, поэтому одной проверки службы мало).</summary>
@@ -454,16 +491,22 @@ public static class Cleaner
     // Снимок обеих служб делаем до первой команды. Даже при тайм-ауте или исключении
     // служба могла успеть остановиться, поэтому проверяем её и в finally.
     internal static string? CleanUpdateCacheCore(Func<string, bool?> running,
-        Func<string, bool, int> change, Action clean, Action<string> warn)
+        Func<string, bool, int> change, Action clean, Action<string> warn,
+        Func<string, bool, bool?>? waitForState = null)
     {
         string[] services = { "wuauserv", "bits" };
         var restore = new Stack<string>();
         var errors = new List<string>();
         // Обработчик журнала может обращаться к окну. Вызываем его после восстановления служб.
         var diagnostics = new List<string>();
-        bool? Read(string service)
+        bool? Read(string service, bool? expectedRunning = null)
         {
-            try { return running(service); }
+            try
+            {
+                return expectedRunning is bool expected && waitForState != null
+                    ? waitForState(service, expected)
+                    : running(service);
+            }
             catch (Exception ex)
             {
                 diagnostics.Add($"Проверка службы {service}: {ex.GetType().Name} (0x{ex.HResult:X8}).");
@@ -477,7 +520,9 @@ public static class Cleaner
             try
             {
                 int code = change(service, start);
-                if (code == 0 && Read(service) == start) return true;
+                bool alreadyInState = start ? code == ErrorServiceAlreadyRunning : code == ErrorServiceNotActive;
+                if ((code == 0 || alreadyInState) && Read(service, code == 0 ? start : null) == start)
+                    return true;
                 diagnostics.Add($"{action} службы {service}: состояние не подтверждено, код sc.exe {code}.");
             }
             catch (Exception ex)
@@ -568,7 +613,8 @@ public static class Cleaner
             // sc.exe адресует одну службу, без каскадной остановки зависимостей net stop /y.
             err = CleanUpdateCacheCore(ServiceRunning,
                 (service, start) => Sh.Run(Sh.Sys32("sc.exe"), $"{(start ? "start" : "stop")} {service}", 60_000).Code,
-                () => CleanFiles(t, catalog.SelectMany(c => c.Paths).ToArray()), Log.Warn);
+                () => CleanFiles(t, catalog.SelectMany(c => c.Paths).ToArray()), Log.Warn,
+                WaitForServiceState);
         }
         else if (t.Dism)
         {

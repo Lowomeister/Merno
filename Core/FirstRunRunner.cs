@@ -347,9 +347,11 @@ public static class FirstRunRunner
             callbacks?.OnStage?.Invoke(id, state, detail);
 
         int completed = 0;
+        int? activeItem = null;
         void SetQueue(int index, FirstRunQueueState state, string note = "")
         {
             if (index < 0 || index >= q.Items.Count) return;
+            activeItem = state == FirstRunQueueState.Now ? index : null;
             if (state is FirstRunQueueState.Done or FirstRunQueueState.Fail)
                 completed = Math.Max(completed, index + 1);
             callbacks?.OnQueue?.Invoke(index, state, note);
@@ -761,7 +763,6 @@ public static class FirstRunRunner
                     }
                     else
                     {
-                        drvRan = true;
                         if (ups.Count > 0)
                         {
                             SetStage("drv", FirstRunStageState.Now, $"Ставлю драйверы ({ups.Count})…");
@@ -770,6 +771,7 @@ public static class FirstRunRunner
                             drvReboot = r.Reboot;
                             drvErr = r.Error;
                         }
+                        drvRan = true;
                         SetQueue(q.Drv, drvErr == null ? FirstRunQueueState.Done : FirstRunQueueState.Fail, drvErr ?? "");
                         SetStage("drv", drvErr == null ? FirstRunStageState.Done : FirstRunStageState.Fail,
                             drvErr != null ? "Не удалось проверить драйверы" : drvOk > 0 ? $"Установлено драйверов: {drvOk}" : "Новых драйверов нет");
@@ -841,7 +843,6 @@ public static class FirstRunRunner
                 }
                 else
                 {
-                    wuRan = true;
                     SetStage("wu", FirstRunStageState.Now, "Ищу обновления Windows…");
                     SetQueue(q.Wu, FirstRunQueueState.Now);
                     var (count, reboot, error) = ops.InstallWindowsUpdates(p =>
@@ -861,6 +862,7 @@ public static class FirstRunRunner
                     wuOk = count;
                     wuReboot = reboot;
                     wuErr = error;
+                    wuRan = true;
                     SetQueue(q.Wu, wuErr == null ? FirstRunQueueState.Done : FirstRunQueueState.Fail, wuErr ?? "");
                     SetStage("wu", wuErr == null ? FirstRunStageState.Done : FirstRunStageState.Fail,
                         wuErr != null ? "Не удалось поставить обновления" : wuOk > 0 ? $"Установлено обновлений: {wuOk}" : "Новых обновлений Windows нет");
@@ -869,11 +871,19 @@ public static class FirstRunRunner
         }
         catch (OperationCanceledException ex) when (stop.IsCancellationRequested)
         {
-            if (ex is UpdateStoppedException updates && completed == q.Wu)
+            // Сохраняем подтверждённые установки, но прерванный этап целиком не засчитываем.
+            var updates = ex as UpdateStoppedException;
+            if (activeItem == q.Drv)
             {
-                wuOk = updates.Installed;
-                wuReboot = updates.Reboot;
-                wuRan = false;
+                drvOk = updates?.Installed ?? 0;
+                drvReboot = updates?.Reboot ?? false;
+                SetStage("drv", FirstRunStageState.Stopped, "Остановлено");
+            }
+            else if (activeItem == q.Wu)
+            {
+                wuOk = updates?.Installed ?? 0;
+                wuReboot = updates?.Reboot ?? false;
+                SetStage("wu", FirstRunStageState.Stopped, "Остановлено");
             }
             stopped = true;
         }
@@ -910,6 +920,8 @@ public static class FirstRunRunner
             doneLines.Add($"Программы: установлено {appOk.Count} из {plan.Apps.Count}");
         if (drvRan && plan.InstallDrivers && drvErr == null)
             doneLines.Add(drvOk > 0 ? $"Драйверы из Windows Update: установлено {drvOk}" : "Драйверы из Windows Update: новых нет");
+        if (stopped && drvOk > 0 && !drvRan)
+            doneLines.Add($"До остановки установлено драйверов: {drvOk}");
         if (sndRan && plan.MuteGpuSound && sndOk)
             doneLines.Add(sndReboot ? "Звук видеокарты отключён (нужна перезагрузка)" : "Звук видеокарты отключён");
         if (wuRan && plan.InstallWindowsUpdates && wuErr == null)

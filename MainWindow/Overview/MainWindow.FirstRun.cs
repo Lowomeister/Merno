@@ -632,7 +632,9 @@ public partial class MainWindow
             if (!await Busy("Проверяю набор настроек…", () =>
             {
                 installed = Apps.Installed(targets);
-                foreach (var t in mode.Concat(_frLookTweaks).Concat(_frDebloatTweaks))
+                foreach (var t in mode.Concat(_frLookTweaks).Concat(_frDebloatTweaks)
+                    .Concat(_tweaks.Where(x => !x.CanRevert && x.Applicable(_ctx.S)))
+                    .DistinctBy(x => x.Id))
                     if (t.IsApplied(_ctx)) applied.Add(t.Id);
             })) return;
             if (_tweakCoordinator.IsDisposed) return;
@@ -660,7 +662,6 @@ public partial class MainWindow
                 extra = extraResult.Tweaks;
             }
             if (_busy || _startLoading || _frView == FrView.Running) { SetStatus("Дождись завершения текущей задачи"); return; }
-            var resolved = FirstRunPreset.ResolveImport(preset, _tweaks, _ctx.S, applied);
             var startup = _startup.Where(it => it.Enabled && !it.Protected && !_startSel.Contains(it)
                 && startupIds.Contains(it.Name)).ToList();
             var hidden = preset.HiddenContextMenu.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -671,16 +672,23 @@ public partial class MainWindow
                 settings.Logo = Icons.FirstOrDefault(i => string.Equals(i.Id, settings.Logo, StringComparison.OrdinalIgnoreCase)).Id;
             }
 
-            var lines = new List<string>();
-            lines.AddRange(FirstRunRunner.BuildQueueLayout(plan).Items.Select(item => "• " + item));
-            // Старые версии отмечали общую очистку автоматически. Даже явно записанная
-            // группа SelectedDebloat требует согласия на этом компьютере.
+            // При отказе от удаления остальные выбранные настройки остаются в плане.
             if (plan.DebloatTweaks.Count > 0)
             {
                 string removals = string.Join("\n\n", plan.DebloatTweaks.Select(t => $"• {t.Name}\n{t.Desc}"));
                 if (!Ask("Включить удаление приложений в план? Отменить удаление через Merno нельзя.\n\n" + removals,
-                    "Проверка набора", MessageBoxImage.Warning, "Включить удаление")) return;
+                    "Проверка набора", MessageBoxImage.Warning, "Включить удаление", "Пропустить удаление"))
+                {
+                    plan = preset.Resolve(mode, _frLookTweaks, _frDebloatTweaks, _frBaseRuntimes, _frAllMainApps,
+                        applied, installed, _frHasGpuSoundOption, includeRemovals: false);
+                }
             }
+
+            var skippedIrreversible = FirstRunPreset.ResolveImport(preset, _tweaks, _ctx.S, applied, plan)
+                .SkippedIrreversibleNames.ToList();
+
+            var lines = new List<string>();
+            lines.AddRange(FirstRunRunner.BuildQueueLayout(plan).Items.Select(item => "• " + item));
             if (plan.NeedsReboot) lines.Add("Может понадобиться перезагрузка.");
             if (extra.Count > 0 || startup.Count > 0 || menu.Count > 0)
             {
@@ -695,20 +703,32 @@ public partial class MainWindow
                 lines.Add("\nИзменить сейчас в Merno");
                 lines.AddRange(changes.Select(change => "• " + change));
             }
-            if (lines.Count == 0) { Info("В наборе нет доступных изменений для этого компьютера."); return; }
+            if (lines.Count == 0)
+            {
+                Info(skippedIrreversible.Count > 0
+                    ? "В наборе нет других доступных изменений для этого компьютера.\n\nПропущенные необратимые действия:\n"
+                      + string.Join("\n", skippedIrreversible.Select(name => "• " + name))
+                    : "В наборе нет доступных изменений для этого компьютера.");
+                return;
+            }
+            if (skippedIrreversible.Count > 0)
+            {
+                lines.Add("\nНе отмечены автоматически (необратимые действия)");
+                lines.AddRange(skippedIrreversible.Select(name => "• " + name));
+            }
             if (startupIds.Count > 0 && !_startupLoaded)
                 lines.Add("\nАвтозагрузка не загружена. Чтобы включить её в набор, открой раздел «Автозагрузка» и повтори импорт.");
             if (!Ask("Заменить текущий выбор в мастере? Системные изменения начнутся только после запуска мастера или отдельного подтверждения.\n\n"
                 + string.Join("\n", lines), "Загрузить набор настроек", MessageBoxImage.Warning, "Загрузить")) return;
             _frAppliedTweaks = applied;
             _frInstalledApps = installed;
-            _frPresetSkippedIrreversible = resolved.SkippedIrreversibleNames.ToList();
+            _frPresetSkippedIrreversible = skippedIrreversible;
             ApplyFirstRunPreset(plan, preset, startup, extra);
             foreach (var (_, cb) in menu) cb.IsChecked = false;
             if (navigateToWizard)
                 ShowPage(PageFirstRun);
-            SetStatus(resolved.SkippedIrreversibleNames.Count > 0
-                ? $"Набор загружен. Пропущено необратимых действий: {resolved.SkippedIrreversibleNames.Count}"
+            SetStatus(skippedIrreversible.Count > 0
+                ? $"Набор загружен. Пропущено необратимых действий: {skippedIrreversible.Count}"
                 : "Набор настроек загружен в мастер");
         }
         catch (Exception ex)

@@ -1002,10 +1002,11 @@ public partial class MainWindow
                             case UpgradeItemOutcome.Stuck:
                                 QueueSet(i, QState.Fail, $"версия осталась {item.Update.From}");
                                 break;
+                            case UpgradeItemOutcome.TimedOut:
+                                QueueSet(i, QState.Unverified, "установщик не завершился за отведённое время");
+                                break;
                             case UpgradeItemOutcome.UnverifiedSucceeded:
-                                QueueSet(i, QState.Unverified, batchResult.InstallerMayBeRunning
-                                    ? "установщик не завершился за отведённое время"
-                                    : "не удалось проверить версию");
+                                QueueSet(i, QState.Unverified, "не удалось проверить версию");
                                 break;
                             case UpgradeItemOutcome.NotStarted:
                                 if (!batchResult.InstallerMayBeRunning)
@@ -1048,7 +1049,8 @@ public partial class MainWindow
         else
             Log.Warn(batchResult.LogSummary);
 
-        if (batchResult.Started.Count > 0)
+        if (batchResult.Started.Count > 0 && (batchResult.InstallerMayBeRunning ||
+            batchResult.PostUpdates != null || !batchResult.VerificationAvailable))
         {
             _updLast = batchResult.PostUpdates;
             _updUiDirty = true;
@@ -1064,7 +1066,9 @@ public partial class MainWindow
                 _updDescriptionTargets.Clear();
                 _updUiDirty = false;
                 BtnAppUpdCheck.IsEnabled = true;
-                RenderUpdatesEmpty("Не получилось проверить версии после обновления. Нажми «Проверить», чтобы обновить список.", warn: true);
+                RenderUpdatesEmpty(batchResult.InstallerMayBeRunning
+                    ? "Установщик может ещё работать. Дождись его завершения и нажми «Проверить»."
+                    : "Не получилось проверить версии после обновления. Нажми «Проверить», чтобы обновить список.", warn: true);
             }
         }
         else

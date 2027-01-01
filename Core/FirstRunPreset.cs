@@ -117,7 +117,8 @@ public sealed class FirstRunPreset
         FirstRunPreset preset,
         IReadOnlyList<Tweak> catalogTweaks,
         SysInfo? targetSysInfo,
-        IReadOnlySet<string> targetAppliedTweaks)
+        IReadOnlySet<string> targetAppliedTweaks,
+        FirstRunPlan? finalPlan = null)
     {
         ArgumentNullException.ThrowIfNull(preset);
         ArgumentNullException.ThrowIfNull(catalogTweaks);
@@ -181,7 +182,7 @@ public sealed class FirstRunPreset
                 // In v3+, irreversible actions are only trusted when unambiguously listed in SelectedDebloat or ExplicitIrreversibleTweaks.
                 // In legacy profiles (Version < 3), irreversible actions are never auto-selected and require explicit user confirmation.
                 bool unambiguousExplicit = !isLegacy && (rawDebloat.Contains(t.Id) || rawExplicitIrrev.Contains(t.Id));
-                if (unambiguousExplicit)
+                if (unambiguousExplicit && (finalPlan == null || finalPlan.DebloatTweaks.Any(item => item.Id == t.Id)))
                 {
                     if (IsWizardDebloatTweak(t, targetSysInfo))
                         debloatOut.Add(t.Id);
@@ -383,15 +384,16 @@ public sealed class FirstRunPreset
     }
 
     // На исходном ПК отсутствие программы (в т.ч. OneDrive) выглядит как применённый твик.
-    // Единственный источник разрешения на удаление — отдельный явный выбор SelectedDebloat в v3+.
+    // Удаления требуют явного выбора в профиле v3+ и согласия на целевом ПК.
     internal FirstRunPlan Resolve(
         IEnumerable<Tweak> mode, IEnumerable<Tweak> look, IEnumerable<Tweak> removals,
         IEnumerable<AppItem> runtimes, IEnumerable<AppItem> apps,
-        IReadOnlySet<string> applied, IReadOnlySet<string> installed, bool hasGpuSound)
+        IReadOnlySet<string> applied, IReadOnlySet<string> installed, bool hasGpuSound,
+        bool includeRemovals = true)
     {
         bool isLegacy = Version < CurrentVersion;
         var ids = SelectedTweaks.Concat(SelectedModeTweaks).Concat(SelectedLook).ToHashSet(StringComparer.Ordinal);
-        var remove = isLegacy
+        var remove = isLegacy || !includeRemovals
             ? new HashSet<string>(StringComparer.Ordinal)
             : SelectedDebloat.Concat(ExplicitIrreversibleTweaks).ToHashSet(StringComparer.Ordinal);
         var runtimeNames = SelectedRuntimes.ToHashSet(StringComparer.OrdinalIgnoreCase);

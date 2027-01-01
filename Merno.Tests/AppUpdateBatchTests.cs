@@ -88,9 +88,33 @@ public sealed class AppUpdateBatchTests
             onItemState: (i, _, state, _) => states.Add((i, state)));
         Assert.True(result.InstallerMayBeRunning);
         Assert.Equal(new[] { (0, QState.Unverified), (1, QState.Skipped) }, states);
-        Assert.Equal(UpgradeItemOutcome.UnverifiedSucceeded, result.Items[0].Outcome);
+        Assert.Equal(UpgradeItemOutcome.TimedOut, result.Items[0].Outcome);
         Assert.Equal(UpgradeItemOutcome.NotStarted, result.Items[1].Outcome);
         Assert.Empty(result.Stuck);
+    }
+
+    [Fact]
+    public void TimeoutAfterSuccess_OnlyLastInstallerTimedOutAndDoesNotTriggerMoreWingetCalls()
+    {
+        var first = Package("Vendor.A");
+        var second = Package("Vendor.B");
+        var third = Package("Vendor.C");
+        bool refreshed = false, stopped = false;
+        var states = new Dictionary<int, QState>();
+        var result = UpgradeBatchRunner.RunItems([first, second, third], item =>
+        {
+            if (item == first) return QState.Done;
+            stopped = true;
+            return QState.Unverified;
+        }, () => stopped, () => { refreshed = true; return []; },
+            onItemState: (i, _, state, _) => states[i] = state);
+        Assert.False(refreshed);
+        Assert.Equal(new[] { UpgradeItemOutcome.UnverifiedSucceeded, UpgradeItemOutcome.TimedOut,
+            UpgradeItemOutcome.NotStarted }, result.Items.Select(x => x.Outcome));
+        Assert.Equal(first, Assert.Single(result.UnverifiedSucceeded));
+        Assert.Equal(QState.Skipped, states[2]);
+        Assert.Contains("Vendor.B", result.StatusText);
+        Assert.Contains("Не проверены версии", result.StatusText);
     }
 
     [Fact]

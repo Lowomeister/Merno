@@ -553,26 +553,77 @@ public class FirstRunRunnerTests
         Assert.Empty(result.Errors);
     }
 
-    [Fact]
-    public void StopBetweenUpdates_PreservesInstalledCountAndRestartFlag()
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void CancelUpdateStage_OnlyCountsCompletedActions(bool cancelDrivers, bool hasStopReport)
     {
         using var stop = new CancellationTokenSource();
-        var plan = FirstRunPlan.Build([], [], [], [], [], false, false, false, true);
+        var plan = FirstRunPlan.Build([], [], [], [], [], false, true, false, true);
+        var queue = new Dictionary<int, FirstRunQueueState>();
+        var stages = new Dictionary<string, FirstRunStageState>();
+
+        (int, bool, string) CancelInstall()
+        {
+            stop.Cancel();
+            if (hasStopReport) UpdateStop.CheckResult("STOP:0:0", stop.Token);
+            throw new OperationCanceledException(stop.Token);
+        }
+
+        var result = FirstRunRunner.Run(plan, new FirstRunOps
+        {
+            FindDriverUpdates = () => (new[] { new DriverUpdate { Id = "drv" } }, null),
+            InstallDrivers = _ => cancelDrivers ? CancelInstall() : (1, true, null),
+            InstallWindowsUpdates = _ => CancelInstall()
+        }, new FirstRunCallbacks
+        {
+            OnStage = (id, state, _) => stages[id] = state,
+            OnQueue = (index, state, _) => queue[index] = state
+        }, stop: stop.Token);
+
+        Assert.True(result.Stopped);
+        Assert.Equal(cancelDrivers ? 0 : 1, result.CompletedActions);
+        Assert.Equal(cancelDrivers ? 0 : 1, result.DriversInstalled);
+        Assert.Equal(!cancelDrivers, result.NeedsReboot);
+        Assert.Equal(0, result.WindowsUpdatesInstalled);
+        Assert.Empty(result.Errors);
+        Assert.DoesNotContain(result.DoneLines, line => line.Contains("новых нет"));
+        Assert.Equal(cancelDrivers ? FirstRunQueueState.Cancelled : FirstRunQueueState.Done, queue[0]);
+        Assert.Equal(FirstRunQueueState.Cancelled, queue[1]);
+        Assert.Equal(FirstRunStageState.Stopped, stages[cancelDrivers ? "drv" : "wu"]);
+        if (cancelDrivers) Assert.DoesNotContain("wu", stages.Keys);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StopBetweenUpdates_PreservesInstalledCountAndRestartFlag(bool drivers)
+    {
+        using var stop = new CancellationTokenSource();
+        var plan = FirstRunPlan.Build([], [], [], [], [], false, drivers, false, !drivers);
+        (int, bool, string) StopAfterFirst()
+        {
+            stop.Cancel();
+            UpdateStop.CheckResult("TOTAL:3\r\nDONE:1|3\r\nSTOP:1:1\r\n", stop.Token);
+            throw new InvalidOperationException("Unexpected continuation");
+        }
         var ops = new FirstRunOps
         {
-            InstallWindowsUpdates = _ =>
-            {
-                stop.Cancel();
-                UpdateStop.CheckResult("TOTAL:3\r\nDONE:1|3\r\nSTOP:1:1\r\n", stop.Token);
-                throw new InvalidOperationException("Unexpected continuation");
-            }
+            FindDriverUpdates = () => (new[] { new DriverUpdate { Id = "drv" } }, null),
+            InstallDrivers = _ => StopAfterFirst(),
+            InstallWindowsUpdates = _ => StopAfterFirst()
         };
         var result = FirstRunRunner.Run(plan, ops, stop: stop.Token);
         Assert.True(result.Stopped);
         Assert.True(result.NeedsReboot);
-        Assert.Equal(1, result.WindowsUpdatesInstalled);
+        Assert.Equal(drivers ? 1 : 0, result.DriversInstalled);
+        Assert.Equal(drivers ? 0 : 1, result.WindowsUpdatesInstalled);
+        Assert.Equal(0, result.CompletedActions);
         Assert.Empty(result.Errors);
-        Assert.Single(result.DoneLines);
+        Assert.Equal(drivers ? "До остановки установлено драйверов: 1" : "До остановки установлено обновлений Windows: 1",
+            Assert.Single(result.DoneLines));
     }
 
     [Fact]

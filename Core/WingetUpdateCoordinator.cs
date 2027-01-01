@@ -469,6 +469,7 @@ internal enum UpgradeItemOutcome
 {
     VerifiedSucceeded,
     UnverifiedSucceeded,
+    TimedOut,
     Failed,
     Stuck,
     NotStarted,
@@ -566,12 +567,6 @@ internal static class UpgradeBatchRunner
 
         for (int i = 0; i < ordered.Count; i++)
         {
-            if (isStopRequested())
-            {
-                for (int j = i; j < ordered.Count; j++)
-                    notStarted.Add(ordered[j]);
-                break;
-            }
             if (installerMayBeRunning)
             {
                 for (int j = i; j < ordered.Count; j++)
@@ -582,6 +577,12 @@ internal static class UpgradeBatchRunner
                 break;
             }
 
+            if (isStopRequested())
+            {
+                for (int j = i; j < ordered.Count; j++)
+                    notStarted.Add(ordered[j]);
+                break;
+            }
             var u = ordered[i];
             onItemStarting?.Invoke(i, u);
             // Обновление интерфейса в onItemStarting могло обработать нажатие «Остановить».
@@ -616,7 +617,7 @@ internal static class UpgradeBatchRunner
 
         List<Apps.WingetUpdate>? postUpdates = null;
         bool needsPostVerify = statesById.Values.Any(s => s is QState.Done or QState.Verifying);
-        if (started.Count > 0 && needsPostVerify)
+        if (started.Count > 0 && needsPostVerify && !installerMayBeRunning)
         {
             onVerifying?.Invoke(started.Count);
             try { postUpdates = verifyPostUpdates(); }
@@ -695,8 +696,7 @@ internal static class UpgradeBatchRunner
 
             if (st == QState.Unverified)
             {
-                unverifiedSucceeded.Add(u);
-                items.Add(new UpgradeItemResult(u, UpgradeItemOutcome.UnverifiedSucceeded, label));
+                items.Add(new UpgradeItemResult(u, UpgradeItemOutcome.TimedOut, label));
                 continue;
             }
 
@@ -761,12 +761,14 @@ internal static class UpgradeBatchRunner
         else if (installerMayBeRunning)
         {
             isErrorStatus = true;
-            var timedOut = unverifiedSucceeded.Count > 0 ? JoinLabels(unverifiedSucceeded) : "";
+            var timedOut = string.Join(", ", items.Where(x => x.Outcome == UpgradeItemOutcome.TimedOut).Select(x => x.DisplayLabel));
             statusText = actualNotStarted.Count > 0
                 ? $"Предыдущий установщик мог не завершиться ({timedOut}). Остальные пропущены: {JoinLabels(actualNotStarted)}"
                 : $"Установщик не завершился за отведённое время ({timedOut}). Проверь его перед новым запуском";
-            logSummary = $"Обновление программ прервано по тайм-ауту: запущено {started.Count} из {ordered.Count}, без подтверждения: {timedOut}" +
-                         (actualNotStarted.Count > 0 ? $", пропущено: {JoinLabels(actualNotStarted)}." : ".");
+            if (unverifiedSucceeded.Count > 0)
+                statusText += $". Не проверены версии: {JoinLabels(unverifiedSucceeded)}";
+            if (failed.Count > 0) statusText += $". Не получилось обновить: {JoinLabels(failed)}";
+            logSummary = $"Обновление программ прервано по тайм-ауту: запущено {started.Count} из {ordered.Count}. {statusText}";
         }
         else if (started.Count == 0)
         {

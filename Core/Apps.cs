@@ -1270,7 +1270,11 @@ public static class Apps
             ResetWinget();
             for (int i = 0; i < 15 && !WingetAvailable(); i++) { Thread.Sleep(2000); ResetWinget(); }
             // Доступность старой версии сама по себе не подтверждает успех обновления.
-            if (!ok && WingetAvailable()) return QState.Verifying;
+            if (!ok && WingetAvailable())
+            {
+                InvalidateAppxCache();
+                return QState.Verifying;
+            }
         }
         if (ok) { InvalidateAppxCache(); Log.Write($"Установщик {u.Name} завершил работу"); } else Log.Warn($"{u.Name}: обновить не получилось (код {code})");
         return ok ? QState.Done : QState.Fail;

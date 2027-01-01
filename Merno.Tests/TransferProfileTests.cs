@@ -159,6 +159,24 @@ public class TransferProfileTests
     }
 
     [Fact]
+    public void DecliningRemovalRetainsSafeChoicesAndReportsOnlyOmittedActions()
+    {
+        var safe = new Tweak { Id = "safe" };
+        var removal = new Tweak { Id = "onedrive", Name = "OneDrive", Cat = "Приложения", CanRevert = false };
+        var preset = new FirstRunPreset { SelectedTweaks = ["safe"], SelectedDebloat = ["onedrive"] };
+        var applied = new HashSet<string>();
+        FirstRunPlan MakePlan(bool allow) => preset.Resolve([safe], [], [removal], [], [], applied,
+            new HashSet<string>(), false, includeRemovals: allow);
+
+        var declined = MakePlan(false);
+        Assert.Equal(safe, Assert.Single(declined.AllTweaks));
+        var result = FirstRunPreset.ResolveImport(preset, [safe, removal], null, applied, declined);
+        Assert.Equal("OneDrive", Assert.Single(result.SkippedIrreversibleNames));
+        Assert.DoesNotContain("onedrive", result.PendingTweakIds);
+        Assert.Empty(FirstRunPreset.ResolveImport(preset, [safe, removal], null, applied, MakePlan(true)).SkippedIrreversibleNames);
+    }
+
+    [Fact]
     public void LegacyPresetResolveExcludesDebloatMatchingResolveImport()
     {
         var removal = new Tweak { Id = "remove_onedrive", Name = "OneDrive", Cat = "Приложения", CanRevert = false };
