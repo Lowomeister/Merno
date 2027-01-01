@@ -210,47 +210,57 @@ public sealed class Theme
         return m.Groups["a"].Success ? $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}" : $"#{c.R:X2}{c.G:X2}{c.B:X2}";
     });
 
+    private const string BaseThemePackUri = "pack://application:,,,/Merno;component/Themes/Teal.xaml";
+
     /// <summary>Подменяет палитру приложения на выбранную тему. Вызывать до создания главного окна.
     /// live — смена темы на ходу: базовую палитру тоже подставляем заново (при запуске она уже стоит).</summary>
     public static bool Apply(Application app, string id, bool live = false)
     {
         var t = Get(id);
-        if (t.IsBase && t.Palette == null && !live) return true;
+        var merged = app.Resources.MergedDictionaries;
+        if (t.IsBase && !live && merged.Count > 0) return true;
         try
         {
-            using var st = typeof(Theme).Assembly.GetManifestResourceStream("theme.xaml");
-            if (st == null) return false;
-            using var rd = new StreamReader(st);
-            var dict = (ResourceDictionary)XamlReader.Parse(t.MapXaml(rd.ReadToEnd()));
-            if (dict["AccentColor"] is Color accentColor)
+            ResourceDictionary dict;
+            if (t.IsBase)
             {
-                var accentDeepColor = dict["AccentDeepColor"] is Color c ? c : accentColor;
-                var grad = new LinearGradientBrush(accentColor, accentDeepColor, new Point(0, 0), new Point(0, 1));
-                grad.Freeze();
-                dict["AccentGrad"] = grad;
-
-                if (t.GlowAccent)
+                dict = new ResourceDictionary { Source = new Uri(BaseThemePackUri, UriKind.Absolute) };
+            }
+            else
+            {
+                using var st = typeof(Theme).Assembly.GetManifestResourceStream("theme.xaml");
+                if (st == null) return false;
+                using var rd = new StreamReader(st);
+                dict = (ResourceDictionary)XamlReader.Parse(t.MapXaml(rd.ReadToEnd()));
+                if (dict["AccentColor"] is Color accentColor)
                 {
-                    var glow = new DropShadowEffect
+                    var accentDeepColor = dict["AccentDeepColor"] is Color c ? c : accentColor;
+                    var grad = new LinearGradientBrush(accentColor, accentDeepColor, new Point(0, 0), new Point(0, 1));
+                    grad.Freeze();
+                    dict["AccentGrad"] = grad;
+
+                    if (t.GlowAccent)
                     {
-                        Color = accentColor,
-                        BlurRadius = 14,
-                        ShadowDepth = 0,
-                        Opacity = 0.38
-                    };
-                    glow.Freeze();
-                    dict["PrimaryGlow"] = glow;
+                        var glow = new DropShadowEffect
+                        {
+                            Color = accentColor,
+                            BlurRadius = 14,
+                            ShadowDepth = 0,
+                            Opacity = 0.38
+                        };
+                        glow.Freeze();
+                        dict["PrimaryGlow"] = glow;
+                    }
+                    else
+                    {
+                        dict["PrimaryGlow"] = null;
+                    }
                 }
                 else
                 {
                     dict["PrimaryGlow"] = null;
                 }
             }
-            else
-            {
-                dict["PrimaryGlow"] = null;
-            }
-            var merged = app.Resources.MergedDictionaries;
             if (merged.Count > 0) merged[0] = dict; else merged.Add(dict);
             return true;
         }

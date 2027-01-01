@@ -2,7 +2,9 @@
 // Copyright © 2026 Merno contributors
 
 using System.IO;
+using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using Merno.Core;
 
 namespace Merno.Tests;
@@ -66,6 +68,113 @@ public class ThemeXamlTests
             Assert.True(Contrast(t.Map(sub), t.Map(panel)) >= 4.5, $"Низкий контраст Sub/Panel в теме {t.Id}");
             Assert.True(Contrast(t.Map(accent), t.Map(panel)) >= 4.5, $"Низкий контраст Accent/Panel в теме {t.Id}");
             Assert.True(Contrast(t.Map(onAccent), t.Map(accent)) >= 4.5, $"Низкий контраст OnAccent/Accent в теме {t.Id}");
+        }
+    }
+
+    [Fact]
+    public void Teal_xaml_соответствует_перекрашенному_Dark_xaml()
+    {
+        string root = SourceRoot();
+        string darkXaml = File.ReadAllText(Path.Combine(root, "Themes", "Dark.xaml"));
+        string tealXaml = File.ReadAllText(Path.Combine(root, "Themes", "Teal.xaml"));
+
+        string expected = Theme.Get("teal").MapXaml(darkXaml);
+        Assert.Equal(expected, tealXaml);
+        Assert.Contains("x:Key=\"AccentGrad\"", tealXaml, StringComparison.Ordinal);
+        Assert.Contains("<x:Null x:Key=\"PrimaryGlow\"/>", tealXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("TextTrimming", tealXaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Все_темы_применяются_и_переключаются_на_ходу_в_STA()
+    {
+        Exception failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var app = new Merno.App();
+                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                app.InitializeComponent();
+
+                Assert.Single(app.Resources.MergedDictionaries);
+                var initialDict = app.Resources.MergedDictionaries[0];
+
+                // Startup short-circuit for base teal theme (and unknown fallback like "dark") reuses precompiled BAML.
+                Assert.True(Theme.Apply(app, "teal", live: false));
+                Assert.Single(app.Resources.MergedDictionaries);
+                Assert.Same(initialDict, app.Resources.MergedDictionaries[0]);
+
+                Assert.True(Theme.Apply(app, "dark", live: false));
+                Assert.Single(app.Resources.MergedDictionaries);
+                Assert.Same(initialDict, app.Resources.MergedDictionaries[0]);
+
+                AssertThemeDictionary(app, Theme.Get("teal"));
+
+                // Every theme in Theme.All loads cleanly via Theme.Apply.
+                foreach (var theme in Theme.All)
+                {
+                    Assert.True(Theme.Apply(app, theme.Id, live: true), $"Theme.Apply failed for {theme.Id}");
+                    Assert.Single(app.Resources.MergedDictionaries);
+                    AssertThemeDictionary(app, theme);
+                }
+
+                // Live theme switching sequence ending back on precompiled BAML teal.
+                string[] liveSequence =
+                {
+                    "teal", "newyear", "black", "ocean", "lavender",
+                    "plasma", "sakura", "peach", "graphite", "teal"
+                };
+                foreach (var id in liveSequence)
+                {
+                    var expected = Theme.Get(id);
+                    Assert.True(Theme.Apply(app, id, live: true), $"Live Theme.Apply failed for {id}");
+                    Assert.Single(app.Resources.MergedDictionaries);
+                    AssertThemeDictionary(app, expected);
+                }
+
+                // Final teal dictionary came from compiled BAML, not XamlReader.Parse.
+                Assert.NotNull(app.Resources.MergedDictionaries[0].Source);
+                Assert.EndsWith("/Themes/Teal.xaml", app.Resources.MergedDictionaries[0].Source.OriginalString, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(60)), "WPF theme verification did not finish");
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    private static void AssertThemeDictionary(Application app, Theme theme)
+    {
+        var dict = app.Resources.MergedDictionaries[0];
+        var expectedAccent = theme.Map((Color)ColorConverter.ConvertFromString("#5CB8A7"));
+        var expectedAccentDeep = theme.Map((Color)ColorConverter.ConvertFromString("#347F73"));
+
+        Assert.Equal(expectedAccent, Assert.IsType<Color>(dict["AccentColor"]));
+        Assert.Equal(expectedAccentDeep, Assert.IsType<Color>(dict["AccentDeepColor"]));
+
+        var grad = Assert.IsType<LinearGradientBrush>(dict["AccentGrad"]);
+        Assert.Equal(new Point(0, 0), grad.StartPoint);
+        Assert.Equal(new Point(0, 1), grad.EndPoint);
+        Assert.Equal(2, grad.GradientStops.Count);
+        Assert.Equal(expectedAccent, grad.GradientStops[0].Color);
+        Assert.Equal(0.0, grad.GradientStops[0].Offset);
+        Assert.Equal(expectedAccentDeep, grad.GradientStops[1].Color);
+        Assert.Equal(1.0, grad.GradientStops[1].Offset);
+
+        Assert.True(dict.Contains("PrimaryGlow"));
+        if (theme.GlowAccent)
+        {
+            var glow = Assert.IsType<DropShadowEffect>(dict["PrimaryGlow"]);
+            Assert.Equal(expectedAccent, glow.Color);
+            Assert.Equal(14, glow.BlurRadius);
+            Assert.Equal(0, glow.ShadowDepth);
+            Assert.Equal(0.38, glow.Opacity, 3);
+        }
+        else
+        {
+            Assert.Null(dict["PrimaryGlow"]);
         }
     }
 
