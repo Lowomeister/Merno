@@ -365,28 +365,28 @@ public partial class MainWindow
         finally { _frBuilding = false; }
     }
 
+    private FirstRunPlan StandardModePlan(string mode) => FirstRunPlan.StandardDefaults(
+        FrModeTweaks(mode), _frLookTweaks, _frBaseRuntimes, FrDefaultAppItemsForMode(mode),
+        _frAppliedTweaks, _frInstalledApps);
+
     private void ApplyFirstRunDefaultsForStandardMode()
     {
+        var defaults = StandardModePlan(_frMode);
+        _frSkipped.Clear();
         _frDisabledModeTweaks.Clear();
         _frSelectedLook.Clear();
-        foreach (var t in _frLookTweaks.Where(t => !_frAppliedTweaks.Contains(t.Id) && (t.Id is "file_ext" or "this_pc" or "classic_menu")))
-            _frSelectedLook.Add(t.Id);
-
+        _frSelectedLook.UnionWith(defaults.LookTweaks.Select(t => t.Id));
         _frSelectedDebloat.Clear();
-        // Удаление приложений всегда требует явного выбора.
-
         _frSelectedRuntimes.Clear();
-        foreach (var rt in _frBaseRuntimes.Where(r => !_frInstalledApps.Contains(r.name)))
-            _frSelectedRuntimes.Add(rt.name);
+        _frSelectedRuntimes.UnionWith(defaults.Runtimes.Select(r => r.name));
         _frInstallRuntimes = _frSelectedRuntimes.Count > 0;
-
         _frSelectedCatalogApps.Clear();
         _frSearchPickedApps.Clear();
-        ApplyFirstRunModeApps(_frMode);
+        _frSelectedCatalogApps.UnionWith(defaults.Apps.Select(a => a.name));
         _frRestorePoint = true;
-        _frWinUpdates = false;
-        _frDriversWu = true;
-        _frMuteGpuSound = false;
+        _frWinUpdates = defaults.InstallWindowsUpdates;
+        _frDriversWu = defaults.InstallDrivers;
+        _frMuteGpuSound = defaults.MuteGpuSound;
     }
 
     private void ApplyFirstRunModeApps(string mode)
@@ -436,7 +436,7 @@ public partial class MainWindow
         }
     }
 
-    private FirstRunPreset BuildCurrentFirstRunPreset()
+    private FirstRunPreset BuildCurrentFirstRunPreset(bool fromWizard)
     {
         var allSelectedTweaks = new HashSet<string>(StringComparer.Ordinal);
         if (_tweakChecks.Count > 0)
@@ -454,7 +454,7 @@ public partial class MainWindow
 
         // После выполнения _frBuilt уже сброшен для обновления при следующем входе.
         // Кнопка сохранения на экране результата всё ещё относится к выбору мастера.
-        var wizard = _frBuilt || _frView == FrView.Done ? BuildFirstRunPlan() : null;
+        var wizard = fromWizard && (_frBuilt || _frView == FrView.Done) ? BuildFirstRunPlan() : null;
         var explicitRemovals = _tweaks.Where(t => t.Cat == "Приложения" && _tweakSel.Contains(t.Id)
             && !TweakOn(t.Id) && _tweakChecks.TryGetValue(t.Id, out var cb) && cb.IsChecked == true)
             .Select(t => t.Id);
@@ -481,9 +481,9 @@ public partial class MainWindow
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        preset.Name = _frMode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" };
-        preset.Mode = _frMode;
-        preset.RestorePoint = _frRestorePoint;
+        preset.Mode = wizard == null ? "custom" : _frMode;
+        preset.Name = preset.Mode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" };
+        preset.RestorePoint = wizard != null && _frRestorePoint;
         preset.StartupDisabled = startupDisabled.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
         preset.HiddenContextMenu = hiddenMenu;
         preset.AppSettings = new AppSettingsSnapshot
@@ -513,9 +513,8 @@ public partial class MainWindow
         _frSelectedRuntimes.UnionWith(plan.Runtimes.Select(r => r.name));
         _frInstallRuntimes = _frSelectedRuntimes.Count > 0;
         _frSelectedCatalogApps.UnionWith(plan.Apps.Select(a => a.name));
-        // Выбор в каталоге общий для установки и удаления. После установки импорты
-        // не должны превращаться в галочки для пакетного удаления.
-        SetPreset(plan.AllTweaks.Concat(extraTweaks).Select(t => t.Id));
+        // Отдельно ставим только галочки из раздела предпросмотра «вне мастера».
+        SetPreset(extraTweaks.Select(t => t.Id));
         foreach (var item in startup) _startSel.Add(item);
         if (startup.Count > 0) RenderStartup();
 
@@ -566,7 +565,7 @@ public partial class MainWindow
         RenderFirstRunAll();
     }
 
-    private void ExportFirstRunPresetDialog()
+    private void ExportFirstRunPresetDialog(bool fromWizard = false)
     {
         var dlg = new Microsoft.Win32.SaveFileDialog
         {
@@ -578,7 +577,7 @@ public partial class MainWindow
 
         try
         {
-            var preset = BuildCurrentFirstRunPreset();
+            var preset = BuildCurrentFirstRunPreset(fromWizard);
             FirstRunPreset.Save(dlg.FileName, preset);
             Info($"Файл настроек Merno сохранён:\n{dlg.FileName}\n\nЕго можно загрузить позже через «Свой набор» или в разделе «Настройки».", "Набор настроек");
         }
@@ -977,7 +976,7 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 8, 0),
             ToolTip = "Сохранить текущий набор настроек в файл, чтобы использовать его позже"
         };
-        savePresetBtn.Click += (_, _) => ExportFirstRunPresetDialog();
+        savePresetBtn.Click += (_, _) => ExportFirstRunPresetDialog(fromWizard: true);
 
         if (!isLast)
         {

@@ -54,7 +54,7 @@ public partial class MainWindow
         PGame.Click += (_, _) => SetPreset(Catalog.Preset("gaming", _tweaks));
         PMin.Click += (_, _) => SetPreset(Catalog.Preset("recommended", _tweaks));
         PSave.Click += (_, _) => ExportFirstRunPresetDialog();
-        PLoad.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: false), "Загрузка набора настроек");
+        PLoad.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: true), "Загрузка набора настроек");
         TweakMore.Click += (_, _) =>
         {
             var cm = TweakMore.ContextMenu;

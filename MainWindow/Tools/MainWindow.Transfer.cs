@@ -48,7 +48,7 @@ public partial class MainWindow
         });
         var savePreset = new Button { Content = "Сохранить набор в файл", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
         var loadPreset = new Button { Content = "Загрузить набор из файла", Style = (Style)FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6, 0, 0) };
-        savePreset.Click += (_, _) => ExportFirstRunPresetDialog();
+        savePreset.Click += (_, _) => ExportFirstRunPresetDialog(fromWizard: _frBuilt && _frView == FrView.Wizard);
         loadPreset.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: true), "Свой набор настроек");
         _actionButtons.Add(savePreset); _actionButtons.Add(loadPreset);
         sp.Children.Add(savePreset); sp.Children.Add(loadPreset);

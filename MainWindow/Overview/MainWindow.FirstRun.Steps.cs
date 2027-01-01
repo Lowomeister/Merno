@@ -29,7 +29,7 @@ public partial class MainWindow
         {
             var d = defs[i];
             bool active = _frMode == d.Id;
-            int count = FrModeTweaks(d.Id).Count;
+            bool resetDefaults = !active && _frMode == "custom";
 
             var card = new Border
             {
@@ -61,6 +61,7 @@ public partial class MainWindow
 
             var modePlan = active
                 ? BuildFirstRunPlan()
+                : resetDefaults ? StandardModePlan(d.Id)
                 : d.Id == "custom"
                     ? FirstRunPlan.Build(
                         Array.Empty<Tweak>(),
@@ -83,8 +84,8 @@ public partial class MainWindow
                         installDrivers: _frDriversWu,
                         muteGpuSound: _frHasGpuSoundOption && _frMuteGpuSound,
                         installWindowsUpdates: _frWinUpdates,
-                        skippedSteps: _frSkipped);
-            var modeOverview = modePlan.BuildOverview(_frSkipped);
+                        skippedSteps: _frSkipped.Where(step => step != 0).ToHashSet());
+            var modeOverview = modePlan.BuildOverview();
             var modeSummary = d.Id == "custom" && !active
                 ? "Старт с нуля · свой набор или импорт из файла"
                 : $"1. Оптимизация: {modeOverview[0].ItemCount} · 2. Внешний вид и очистка: {modeOverview[1].ItemCount} · 3. Компоненты и программы: {modeOverview[2].ItemCount} · 4. Драйверы и обновления: {modeOverview[3].ItemCount}";
@@ -147,7 +148,7 @@ public partial class MainWindow
             var loadBtn = new Button { Content = "Загрузить из файла", Style = (Style)FindResource("Outline"), Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 8, 0) };
             loadBtn.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: false), "Загрузка набора настроек");
             var saveBtn = new Button { Content = "Сохранить в файл", Style = (Style)FindResource("Ghost"), Padding = new Thickness(12, 5, 12, 5) };
-            saveBtn.Click += (_, _) => ExportFirstRunPresetDialog();
+            saveBtn.Click += (_, _) => ExportFirstRunPresetDialog(fromWizard: true);
 
             cBtns.Children.Add(loadBtn);
             cBtns.Children.Add(saveBtn);

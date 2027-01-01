@@ -625,7 +625,7 @@ public partial class MainWindow
         btns.Children.Add(backBtn);
 
         var saveCfgBtn = new Button { Content = "Сохранить в файл", Style = (Style)FindResource("Outline"), Margin = new Thickness(0, 0, 10, 8) };
-        saveCfgBtn.Click += (_, _) => ExportFirstRunPresetDialog();
+        saveCfgBtn.Click += (_, _) => ExportFirstRunPresetDialog(fromWizard: true);
         btns.Children.Add(saveCfgBtn);
 
         var homeBtn = new Button { Content = "Перейти к обзору", Style = (Style)FindResource("Ghost"), Margin = new Thickness(0, 0, 0, 8) };

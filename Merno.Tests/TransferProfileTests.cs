@@ -130,4 +130,31 @@ public class TransferProfileTests
                    new MenuItemInfo { Name = "Hidden", Where = "Folder", Hidden = true }]);
         Assert.Equal(new[] { "Применить — A", "Установить — New", "Скрыть — Item (Files)" }, plan.Actions);
     }
+
+    [Fact]
+    public void ExportUsesRemovalSelectionFromItsOwnPageOnly()
+    {
+        var removal = new Tweak { Id = "onedrive", CanRevert = false };
+        var emptyWizard = FirstRunPlan.Build([], [], [], [], [], false, false, false, false);
+        var wizard = FirstRunPreset.ForExport([removal], [], ["onedrive"], [], [], [], [], emptyWizard);
+        var settings = FirstRunPreset.ForExport([removal], [], ["onedrive"], [], [], [], [], null);
+        Assert.Empty(wizard.SelectedDebloat);
+        Assert.Equal("onedrive", Assert.Single(settings.SelectedDebloat));
+    }
+
+    [Fact]
+    public void StandardModeCardUsesFreshDefaultsWithoutRemovals()
+    {
+        var plan = FirstRunPlan.StandardDefaults([new Tweak { Id = "gamemode" }],
+            [new Tweak { Id = "file_ext" }, new Tweak { Id = "this_pc" }, new Tweak { Id = "conv_other" }],
+            [new AppItem { name = "Installed" }, new AppItem { name = "New" }], [],
+            new HashSet<string> { "this_pc" }, new HashSet<string> { "Installed" });
+        Assert.Equal("file_ext", Assert.Single(plan.LookTweaks).Id);
+        Assert.Equal("New", Assert.Single(plan.Runtimes).name);
+        Assert.Empty(plan.DebloatTweaks);
+        Assert.True(plan.InstallDrivers);
+        Assert.False(plan.InstallWindowsUpdates);
+        Assert.False(plan.MuteGpuSound);
+        Assert.Equal(plan.TotalActionCount, FirstRunRunner.BuildQueueLayout(plan).Items.Count);
+    }
 }
