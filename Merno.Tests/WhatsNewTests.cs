@@ -11,6 +11,19 @@ namespace Merno.Tests;
 
 public class WhatsNewTests
 {
+    [Theory]
+    [InlineData("next:2.5.2", "next:2.5.2", null, false)]
+    [InlineData("next:2.5.2", "2.5.2", null, true)]
+    [InlineData("2.5.2", "", null, true)]
+    [InlineData("2.5.2", "2.5.1", null, true)]
+    [InlineData("2.5.2.2", "2.5.2.1", "2.5.2.1", false)]
+    [InlineData("2.5.2.2", "2.5.2.1", "2.5.2.2", true)]
+    [InlineData("2.5.2.2", "2.5.2.1", "invalid", false)]
+    public void NewsUsesExactDraftMarkerOrNewerRevision(string current, string seen, string? since, bool expected)
+    {
+        Assert.Equal(expected, MainWindow.ShouldShowNews(current, seen, [null, since]));
+    }
+
     [Fact]
     public void ReadSeenWhatsNewVersionPrefersHighestParsedVersionAcrossUserAndCommonDirs()
     {

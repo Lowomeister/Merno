@@ -47,9 +47,6 @@ public partial class MainWindow
             if (TryCopy(Feedback.CollectInfo(_ctx.S?.OneLine() ?? ""))) FbSay("Скопировано. Вставь сведения в сообщение в Telegram или на GitHub.", "Ok");
             else FbSay("Не получилось скопировать. Попробуй ещё раз.", "Warn");
         };
-
-        // отчёт о сбое прошлого запуска — когда окно уже на экране; если открывается «Что нового», то после него
-        Loaded += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(OfferCrashReport));
     }
 
     private void FbSay(string text, string brush) { FbStatus.Text = text; FbStatus.Foreground = B(brush); }
@@ -79,7 +76,7 @@ public partial class MainWindow
     {
         try
         {
-            if (_wnOpen || _wnPending) { _crashOfferDeferred = true; return; }   // не поверх «Что нового»
+            if (_wnOpen || _pendingNews != null) { _crashOfferDeferred = true; return; }   // не поверх «Что нового»
             string? report = CrashReport.TakePending();
             if (report == null) return;
             if (!Ask("Во время прошлого запуска Merno произошёл сбой. Отчёт (без путей к личным папкам и учётных данных) можно скопировать и отправить нам в Telegram. Так мы быстрее исправим проблему.",

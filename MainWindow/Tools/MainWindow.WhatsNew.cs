@@ -63,62 +63,72 @@ public partial class MainWindow
         AtomicFile.Write(path, version);
     }
 
-    private string CurrentWhatsNewKey() =>
-        LoadWhatsNew().Any(v => string.Equals(v.Version, "next", StringComparison.OrdinalIgnoreCase))
-            ? "next:" + App.Version
-            : App.Version;
+    private sealed record PendingNews(string Key, List<WnVersion> Versions);
+    private PendingNews? _pendingNews;
+    private bool _newsShown;
 
-    private static bool HasExactSeenMarker(string marker, params string[] files)
+    internal static bool ShouldShowNews(string currentKey, string seen, IEnumerable<string?> since)
     {
-        foreach (var file in files)
-        {
-            try
-            {
-                if (!string.IsNullOrWhiteSpace(file) && File.Exists(file) && File.ReadAllText(file).Trim() == marker)
-                    return true;
-            }
-            catch { }
-        }
-        return false;
+        if (seen == currentKey) return false;
+        if (currentKey.StartsWith("next:", StringComparison.Ordinal)) return true;
+        // Для доработки той же версии показываем только изменения новее виденного.
+        if (Version.TryParse(seen, out var previous) && Version.TryParse(currentKey, out var current)
+            && previous.Major == current.Major && previous.Minor == current.Minor && previous.Build == current.Build)
+            return since.Any(value => Version.TryParse(value, out var item) && item > previous);
+        return true;
+    }
+
+    private static PendingNews? PrepareNews(bool onboarded)
+    {
+        var versions = LoadWhatsNew();
+        var key = versions.Any(v => string.Equals(v.Version, "next", StringComparison.OrdinalIgnoreCase))
+            ? "next:" + App.Version : App.Version;
+        string seen = ReadSeenWhatsNewVersion(WnSeenFile);
+        if (onboarded && ShouldShowNews(key, seen, versions.SelectMany(v => v.Items).Select(item => item.Since)))
+            return new PendingNews(key, versions);
+        if (seen != key) MarkNewsSeen(key);
+        return null;
+    }
+
+    private static void MarkNewsSeen(string key)
+    {
+        if (AppSettings.ReadOnly) return;
+        try { WriteSeenWhatsNewVersion(WnSeenFile, key); }
+        catch (Exception ex) { Log.Skip("Что нового: " + ex.GetType().Name); }
     }
 
     private void InitWhatsNew()
     {
         BtnWhatsNew.Click += (_, _) => ShowWhatsNew();
-        // On the very first launch, suppress "What's new" so it does not pop over the interactive tour.
-        if (!_settings.Onboarded && ShotDir == null)
+        Loaded += OnNewsLoaded;
+    }
+
+    private void OnNewsLoaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= OnNewsLoaded;
+        Fire(PrepareNotificationsAsync, "Что нового");
+    }
+
+    private async Task PrepareNotificationsAsync()
+    {
+        bool onboarded = _settings.Onboarded || ShotDir != null;
+        var pending = await Task.Run(() => PrepareNews(onboarded));
+        await Dispatcher.InvokeAsync(() =>
         {
-            try { WriteSeenWhatsNewVersion(WnSeenFile, CurrentWhatsNewKey()); } catch { }
-            return;
-        }
-        string currentKey = CurrentWhatsNewKey();
-        if (currentKey.StartsWith("next:", StringComparison.Ordinal) && HasExactSeenMarker(currentKey, WnSeenFile))
-            return;
-        string seen = ReadSeenWhatsNewVersion(WnSeenFile);
-        if (seen == currentKey) return;
-        // доработка той же версии (1.0.0 → 1.0.0.2) — окно не открываем, если в ней нет пункта, помеченного "since" новее виденного
-        if (!currentKey.StartsWith("next:", StringComparison.Ordinal)
-            && System.Version.TryParse(seen, out var sv) && System.Version.TryParse(App.Version, out var cv)
-            && sv.Major == cv.Major && sv.Minor == cv.Minor && sv.Build == cv.Build
-            && !LoadWhatsNew().SelectMany(x => x.Items).Any(it => System.Version.TryParse(it.Since, out var iv) && iv > sv))
-        {
-            try { WriteSeenWhatsNewVersion(WnSeenFile, currentKey); } catch { }
-            return;
-        }
-        _wnPending = true;
-        Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
-        {
-            if (_splashRoot != null) return;   // откроем сразу после завершения стартовой заставки
-            ShowPendingWhatsNew();
-        }));
+            if (!IsLoaded) return;
+            _pendingNews = pending;
+            if (_splashRoot == null) ShowPendingWhatsNew();
+            // Сообщение о сбое ждёт решения о показе обновлений, даже при медленном чтении файла.
+            OfferCrashReport();
+        }, DispatcherPriority.ApplicationIdle);
     }
 
     private void ShowPendingWhatsNew()
     {
-        if (!_wnPending) return;
-        _wnPending = false;
-        try { WriteSeenWhatsNewVersion(WnSeenFile, CurrentWhatsNewKey()); } catch { }
-        ShowWhatsNew();
+        if (_pendingNews is not { } news) return;
+        _pendingNews = null;
+        _ = Task.Run(() => MarkNewsSeen(news.Key));
+        if (!_newsShown) ShowWhatsNew(news.Versions);
     }
 
     private static List<WnVersion> LoadWhatsNew()
@@ -155,7 +165,7 @@ public partial class MainWindow
         return res;
     }
 
-    private void ShowWhatsNew()
+    private void ShowWhatsNew(List<WnVersion>? prepared = null)
     {
         if (_wnWindow != null)
         {
@@ -167,7 +177,7 @@ public partial class MainWindow
             }
             catch { _wnWindow = null; }
         }
-        var versions = LoadWhatsNew();
+        var versions = prepared ?? LoadWhatsNew();
         var win = new Window
         {
             Title = "Что нового", WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -243,15 +253,13 @@ public partial class MainWindow
             // предложение отчёта о сбое ждало, пока окно закроют
             if (_crashOfferDeferred) { _crashOfferDeferred = false; OfferCrashReport(); }
         };
-        try { win.Show(); }
+        try { win.Show(); _newsShown = true; }
         catch (Exception ex) { _wnOpen = false; _wnWindow = null; Log.Warn("Что нового: " + ex.Message); }
     }
 
     /// <summary>Открыто окно «Что нового».</summary>
     private bool _wnOpen;
     private Window? _wnWindow;
-    /// <summary>«Что нового» откроется само после запуска, но ещё не открылось.</summary>
-    private bool _wnPending;
     /// <summary>Предложение отчёта о сбое отложено до закрытия «Что нового».</summary>
     private bool _crashOfferDeferred;
 
