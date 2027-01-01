@@ -60,6 +60,7 @@ public sealed class FirstRunOps
 
     public Func<Tweak, bool> IsTweakApplied { get; set; } = _ => false;
     public Action<Tweak> ApplyTweak { get; set; } = _ => { };
+    public Action InvalidateAppx { get; set; } = () => { };
     public Action<bool> RefreshAppx { get; set; } = _ => { };
 
     public Func<bool> WingetAvailable { get; set; } = () => true;
@@ -96,9 +97,10 @@ public sealed class FirstRunOps
             SaveBackup = Backup.Save,
             IsTweakApplied = t => t.IsApplied(ctx),
             ApplyTweak = t => t.Apply(ctx),
+            InvalidateAppx = ctx.InvalidateAppxCache,
             RefreshAppx = force => ctx.RefreshAppx(force: force),
             WingetAvailable = Apps.WingetAvailable,
-            InstallWinget = () => WingetSetup.Install(null),
+            InstallWinget = () => WingetSetup.Install(null, stop),
             ResetWinget = Apps.ResetWinget,
             InstallApp = a => Apps.Install(a, stop),
             FindDriverUpdates = () =>
@@ -346,7 +348,13 @@ public static class FirstRunRunner
                     ApplyGroup("opt", q.Opt, plan.ModeTweaks, ref optOk);
                     ApplyGroup("look", q.Look, plan.LookTweaks.Concat(plan.DebloatTweaks).ToArray(), ref lookOk);
                 }
-                finally { ops.SaveBackup(); }
+                finally
+                {
+                    // После остановки не запускаем новый опрос PowerShell. При следующем
+                    // обращении к сведениям о пакетах нельзя использовать прежний снимок.
+                    try { ops.SaveBackup(); }
+                    finally { if (stop.IsCancellationRequested || NeedsAppxRefresh(plan.AllTweaks)) ops.InvalidateAppx(); }
+                }
                 stop.ThrowIfCancellationRequested();
                 ops.RefreshAppx(NeedsAppxRefresh(plan.AllTweaks));
             }
@@ -362,6 +370,7 @@ public static class FirstRunRunner
                     SetStage(stId, FirstRunStageState.Now, "Готовлю установщик программ…");
                     stop.ThrowIfCancellationRequested();
                     var (wOk, wErr) = ops.InstallWinget();
+                    stop.ThrowIfCancellationRequested();
                     if (wOk)
                     {
                         ops.ResetWinget();
@@ -517,6 +526,8 @@ public static class FirstRunRunner
                 {
                     string txt = p.Stage switch
                     {
+                        WinStage.Failed => $"Обновление {p.Index} из {p.Total} не установлено. {p.Note}",
+                        WinStage.Done => $"Обновление {p.Index} из {p.Total} установлено",
                         WinStage.Searching => "Ищу обновления Windows…",
                         WinStage.Downloading => p.Total > 0 ? $"Скачиваю обновление {p.Index} из {p.Total}…" : "Скачиваю обновления Windows…",
                         WinStage.Installing => p.Total > 0 ? $"Устанавливаю обновление {p.Index} из {p.Total}…" : "Устанавливаю обновления Windows…",
@@ -540,7 +551,7 @@ public static class FirstRunRunner
                 wuOk = updates.Installed;
                 wuReboot = updates.Reboot;
             }
-            stopped = completed < q.Items.Count;
+            stopped = true;
             for (int i = completed; i < q.Items.Count; i++)
                 SetQueue(i, FirstRunQueueState.Cancelled, "Остановлено");
         }

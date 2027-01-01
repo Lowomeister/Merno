@@ -584,4 +584,41 @@ public class FirstRunRunnerTests
         Assert.Throws<OperationCanceledException>(() => { using var signal = new UpdateStop(stop.Token); });
         Assert.Throws<OperationCanceledException>(() => Apps.Install(null, stop.Token));
     }
+
+    [Fact]
+    public void StopDuringLastTweakKeepsBackupWithoutStartingNewQueries()
+    {
+        using var stop = new CancellationTokenSource();
+        var trace = new List<string>();
+        var plan = FirstRunPlan.Build([], [], [MakeTweak("widgets")], [], [], false, false, false, false);
+        var result = FirstRunRunner.Run(plan, new FirstRunOps
+        {
+            ApplyTweak = _ => stop.Cancel(),
+            SaveBackup = () => trace.Add("backup"),
+            InvalidateAppx = () => trace.Add("invalidate"),
+            RefreshAppx = _ => trace.Add("refresh")
+        }, stop: stop.Token);
+        Assert.True(result.Stopped);
+        Assert.Equal(1, result.LookOk);
+        Assert.Equal(new[] { "backup", "invalidate" }, trace);
+    }
+
+    [Fact]
+    public void StopDuringWingetSetupPreventsAllPackagesAndReadinessChecks()
+    {
+        using var stop = new CancellationTokenSource();
+        var plan = FirstRunPlan.Build([], [], [], [MakeApp("Runtime")], [MakeApp("App")], false, false, false, false);
+        int probes = 0;
+        var result = FirstRunRunner.Run(plan, new FirstRunOps
+        {
+            WingetAvailable = () => { probes++; return false; },
+            InstallWinget = () => { stop.Cancel(); return (true, null); },
+            ResetWinget = () => Assert.Fail("Unexpected restart"),
+            InstallApp = _ => throw new InvalidOperationException()
+        }, stop: stop.Token);
+        Assert.True(result.Stopped);
+        Assert.Equal(1, probes);
+        Assert.Empty(result.Errors);
+        Assert.Equal(0, result.RuntimesOk + result.RuntimesFailed + result.AppsOk + result.AppsFailed);
+    }
 }
