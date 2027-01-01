@@ -54,7 +54,7 @@ public partial class MainWindow
 
         _winterSnow = new WinterSnowOverlay(WinterDriftPath);
         _winterSnow.LoadDrift();
-        _winterSnow.SetLevel(_settingsLoaded ? _settings.SnowLevel : AppSettings.Load().SnowLevel);
+        _winterSnow.SetLevel(_settings.SnowLevel);
         AppSnowLayer.Children.Add(_winterSnow);
 
         MountWinterControls();

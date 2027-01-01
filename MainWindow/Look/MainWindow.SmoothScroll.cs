@@ -48,7 +48,6 @@ public partial class MainWindow
     private void OnSmoothScrollPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (e.Handled || e.Delta == 0) return;
-        if (!_settingsLoaded) return;
 
         var modifiers = Keyboard.Modifiers;
         if ((modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) != 0) return;
@@ -176,7 +175,7 @@ public partial class MainWindow
             _smoothScrollLastRenderingTime = args.RenderingTime;
         }
 
-        if (!_settingsLoaded || !_settings.SmoothAnimations || _smoothScrollTargets.Count == 0)
+        if (!_settings.SmoothAnimations || _smoothScrollTargets.Count == 0)
         {
             _smoothScrollTargets.Clear();
             _smoothScrollKeys.Clear();

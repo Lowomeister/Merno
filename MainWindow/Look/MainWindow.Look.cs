@@ -37,7 +37,6 @@ public partial class MainWindow
             return Icons.Any(i => i.Id == id) ? id : Icons[0].Id;
         }
     }
-    private bool _settingsLoaded;
 
     private static BitmapSource? LoadLogo(string file)
     {

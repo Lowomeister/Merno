@@ -85,11 +85,26 @@ public partial class MainWindow : Window
     internal MainWindow(AppSettings settings, bool collectEarly)
     {
         _settings = settings;
-        _settingsLoaded = true;
         _activeThemeId = ResolveThemeId(settings);
         // Обычный запуск: WMI работает параллельно с разбором XAML. В трее ждём показа окна.
         if (collectEarly) _ = GetOrStartSysInfoTask();
         InitializeComponent();
+        InitWindowLifetime();
+        InitNavigation();
+        InitShellActions();
+        InitAppSearch();
+        InitTourControls();
+        InitWindowPreferences();
+        InitActionButtons();
+        InitHomeControls();
+        InitPageServices();
+        InitAppTabs();
+        InitSystemActions();
+        InitToolLinks();
+    }
+
+    private void InitWindowLifetime()
+    {
         VerText.Text = App.Version;
         Title = $"Merno {App.Version}";
         Log.Written += OnLog;
@@ -126,8 +141,10 @@ public partial class MainWindow : Window
             if (_isResizing) ScheduleTourResize();
             else ShowTour();
         };
+    }
 
-        // навигация
+    private void InitNavigation()
+    {
         foreach (var (nav, page) in new (RadioButton, FrameworkElement)[] {
             (NavTweaks, PageTweaks), (NavClean, PageClean), (NavStartup, PageStartup),
             (NavSystem, PageSystem), (NavTools, PageTools), (NavRollback, PageRollback), (NavHelp, PageHelp), (NavLog, PageLog), (NavSettings, PageSettings), (NavApps, PageApps), (NavRuntime, PageRuntime), (NavStore, PageStore), (NavMenu, PageMenu), (NavQuick, PageQuick), (NavSearch, PageSearch) })
@@ -180,6 +197,10 @@ public partial class MainWindow : Window
         // «Связаться с нами» в меню — это вкладка «Настроек», открываем сразу её
         NavContact.Checked += (_, _) => { if (_navSync) return; SetTabContact.IsChecked = true; if (PageSettings.Visibility != Visibility.Visible) ShowPage(PageSettings); };
         NavToggle.Click += (_, _) => SetSide(!_sideShown, true);
+    }
+
+    private void InitShellActions()
+    {
         StatusBar.MouseLeftButtonUp += (_, _) => OnStatusClick();
         BtnAppSearch.Click += (_, _) => Fire(SearchAppsAsync, "Поиск программ");
         InitMonitor();   // переключение «Драйверы» / «Обновления Windows»; монитор — в «Моём компьютере» (MainWindow.Monitor.cs)
@@ -208,6 +229,10 @@ public partial class MainWindow : Window
             if (k == System.Windows.Input.Key.Snapshot || (win && shift && k == System.Windows.Input.Key.S))
             { Sh.Open("ms-screenclip:"); e.Handled = true; }
         };
+    }
+
+    private void InitAppSearch()
+    {
         AppSearch.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter)
@@ -226,6 +251,10 @@ public partial class MainWindow : Window
         AppSearch.TextChanged += (_, _) => { SyncHint(); OnAppSearchTextChanged(); };
         AppSearch.GotKeyboardFocus += (_, _) => SyncHint();
         AppSearch.LostKeyboardFocus += (_, _) => SyncHint();
+    }
+
+    private void InitTourControls()
+    {
         BtnTour.Click += (_, _) => StartTour(0);
         FeatureHintClose.Click += (_, _) => ClearHint();
         FeatureHintGo.Click += (_, _) =>
@@ -237,6 +266,10 @@ public partial class MainWindow : Window
         TourSkip.Click += (_, _) => ShowTourSkipConfirm();
         TourResumeBtn.Click += (_, _) => HideTourSkipConfirm();
         TourConfirmSkipBtn.Click += (_, _) => EndTour(skipped: true);
+    }
+
+    private void InitWindowPreferences()
+    {
         AboutText.Text = $"Merno {App.Version}";
         SetSide(true, false);   // при каждом запуске меню развёрнуто; свернуть можно стрелкой на время работы
         InitUiScale(); Loaded += (_, _) => ApplyUiScale(resize: false);
@@ -283,11 +316,17 @@ public partial class MainWindow : Window
                 row.MouseLeftButtonUp += (_, e) => { if (cb.IsEnabled && !(e.OriginalSource is DependencyObject d && IsInside(d, cb))) cb.IsChecked = cb.IsChecked != true; };
             }
         }
+    }
 
+    private void InitActionButtons()
+    {
         _actionButtons.AddRange(new[] { BtnCheck, BtnWhySlow, BtnGo, BtnApply, BtnStartApply, BtnMenuApply, BtnClean, BtnScan, BtnRollback, BtnStartRefresh,
                                         BtnRuntimeAll, BtnMenuReset, BtnMenuExplorer, BtnAppSearch, BtnDrvRefresh, BtnWinRefresh, BtnStartAdd, BtnUnRefresh });
         SetOwn(BtnRuntimeAll, false);   // доступны после проверки
+    }
 
+    private void InitHomeControls()
+    {
         BtnCheck.Click += (_, _) => Fire(CheckAsync, "Проверка");
         InitWhySlow();  // "Почему тормозит" diagnostic card on PageHome (MainWindow.WhySlow.cs)
         InitHubs();     // H2 5-Hub header & Concept 3 HubSubNav (MainWindow.Hubs.cs)
@@ -330,7 +369,10 @@ public partial class MainWindow : Window
             if (_lastReport != null) Sh.Open(_lastReport);
             else SetStatus("Отчёт не сохранён. Проверьте, доступен ли рабочий стол и запущен ли Проводник.");
         };
+    }
 
+    private void InitPageServices()
+    {
         InitClean();
 
         BtnStartRefresh.Click += (_, _) => BuildStartup();
@@ -344,6 +386,10 @@ public partial class MainWindow : Window
         InitSorting();    // MainWindow.Builtin.cs
         InitAbout();      // MainWindow.About.cs
         if (ShotDir == null) InitTray();       // MainWindow.Tray.cs
+    }
+
+    private void InitAppTabs()
+    {
         // переключатель частей «Программ»: «Программы» в меню остаются подсвеченными
         void ToPart(FrameworkElement pg) { if (pg.Visibility != Visibility.Visible) { if (NavApps.IsChecked != true) NavApps.IsChecked = true; ShowPage(pg); } }
         foreach (var (rb, pg) in new (RadioButton, FrameworkElement)[] { (ApAInst, PageApps), (ApADel, PageUninstall), (ApAWin, PageStore),
@@ -354,6 +400,10 @@ public partial class MainWindow : Window
         NavApps.Click += (_, _) => { if (PageApps.Visibility != Visibility.Visible) ShowPage(PageApps); };
         StoreFilter.TextChanged += (_, _) => ApplyFilter(StoreFilter, StoreFilterHint, StoreList);
         UnFilter.TextChanged += (_, _) => ApplyFilter(UnFilter, UnFilterHint, UnList);
+    }
+
+    private void InitSystemActions()
+    {
         BtnStartAdd.Click += (_, _) =>
         {
             if (BlockIfForeignProfile("Добавление в автозагрузку")) return;
@@ -369,7 +419,10 @@ public partial class MainWindow : Window
             try { Clipboard.SetText(_ctx.S.ToText()); SetStatus("Скопировано. Вставьте сведения в сообщение."); }
             catch (Exception ex) { Log.Warn("Буфер обмена: " + ex.Message); SetStatus("Не получилось скопировать. Попробуйте ещё раз."); }
         };
+    }
 
+    private void InitToolLinks()
+    {
         BtnRollback.Click += (_, _) => Fire(RollbackAsync, "Откат");
         BtnSysRestore.Click += (_, _) => Sh.Open(Sh.Sys32("rstrui.exe"));
         BtnOpenLogs.Click += (_, _) => Sh.Open(Log.LogDir);
@@ -494,52 +547,38 @@ public partial class MainWindow : Window
     private void SetOwn(Button b, bool on) { _own[b] = on; b.IsEnabled = on && !_busy; }
 
     private bool _sysTempsBuilt;
-    private readonly List<string> _history = new();
-    /// <summary>Куда идти по «Вперёд»: разделы, из которых вернулись «Назад». Обычный переход очищает.</summary>
-    private readonly List<string> _forward = new();
-    private bool _goingBack, _goingForward;
+    private readonly NavigationHistory _history = new();
+    private bool _navigatingHistory;
+    private FrameworkElement[]? _pages;
+    private FrameworkElement[] Pages => _pages ??= new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageSmartAudit, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
 
-    private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageSmartAudit", "PageStartup", "PageApps", "PageAppUpdates", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
+    private string PageName(FrameworkElement page) =>
+        page == PageDrivers && DrvTabWin.IsChecked == true ? "Windows" : page.Name;
 
-    /// <summary>Имя открытого раздела в том же виде, что в истории («Windows» — «Обновления Windows»).</summary>
-    private string? CurrentPageName()
-    {
-        foreach (var n in PageOrder)
-            if (FindName(n) is FrameworkElement p && p.Visibility == Visibility.Visible)
-                return p == PageDrivers && DrvTabWin.IsChecked == true ? "Windows" : n;
-        return null;
-    }
+    private string? CurrentPageName() =>
+        Pages.FirstOrDefault(p => p.Visibility == Visibility.Visible) is { } page ? PageName(page) : null;
 
     private void UpdateNavButtons()
     {
-        BtnBack.IsEnabled = _history.Count > 0;
-        BtnForward.IsEnabled = _forward.Count > 0;
+        BtnBack.IsEnabled = _history.CanGoBack;
+        BtnForward.IsEnabled = _history.CanGoForward;
     }
 
-    private void GoBack()
+    private void GoBack() => NavigateHistory(_history.Back(CurrentPageName()));
+    private void GoForward() => NavigateHistory(_history.Forward(CurrentPageName()));
+
+    private void NavigateHistory(string? name)
     {
-        if (_history.Count == 0) return;
-        var name = _history[^1];
-        _history.RemoveAt(_history.Count - 1);
-        if (CurrentPageName() is string cur) { _forward.Add(cur); if (_forward.Count > 30) _forward.RemoveAt(0); }
-        _goingBack = true;
+        if (name == null) return;
+        _navigatingHistory = true;
         try { ShowPageByName(name); }
-        finally { _goingBack = false; }
-        UpdateNavButtons();
+        finally
+        {
+            _navigatingHistory = false;
+            UpdateNavButtons();
+        }
     }
 
-    private void GoForward()
-    {
-        if (_forward.Count == 0) return;
-        var name = _forward[^1];
-        _forward.RemoveAt(_forward.Count - 1);
-        _goingForward = true;   // текущий раздел уходит в историю «Назад», а список «Вперёд» не очищается
-        try { ShowPageByName(name); }
-        finally { _goingForward = false; }
-        UpdateNavButtons();
-    }
-
-    private FrameworkElement[]? _pages;
     private readonly HashSet<FrameworkElement> _initializedPages = new();
 
     private void EnsurePageContent(FrameworkElement page)
@@ -587,15 +626,10 @@ public partial class MainWindow : Window
             page = PageUninstall;
         }
         EnsurePageContent(page);
-        var pages = _pages ??= new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageSmartAudit, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
+        var pages = Pages;
         int from = Array.FindIndex(pages, p => p.Visibility == Visibility.Visible), to = Array.IndexOf(pages, page);
-        // история для «Назад»
-        if (from >= 0 && from != to && !_goingBack)
-        {
-            _history.Add(pages[from] == PageDrivers && DrvTabWin.IsChecked == true ? "Windows" : pages[from].Name);
-            if (_history.Count > 30) _history.RemoveAt(0);
-            if (!_goingForward && !_goingBack) _forward.Clear();   // новый переход — «Вперёд» больше некуда
-        }
+        if (from >= 0 && from != to && !_navigatingHistory)
+            _history.Leave(PageName(pages[from]));
         UpdateNavButtons();
         foreach (var p in pages)
             p.Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
