@@ -146,7 +146,6 @@ public partial class MainWindow
             stopTimer: StopBannerTimer,
             allowAnimation: ShotDir == null,
             onError: ex => Log.Skip("Баннер: " + ex.Message));
-
         HomeStateCard.IsVisibleChanged += (_, _) => UpdateBanner();
         StateChanged += (_, _) => UpdateBanner();
         IsVisibleChanged += (_, _) => UpdateBanner();

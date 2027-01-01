@@ -58,6 +58,15 @@ public sealed class FirstRunPlan
         _step0Skipped = step0Skipped;
     }
 
+    // Карточка стандартного режима и переход из пустого набора используют одни значения.
+    internal static FirstRunPlan StandardDefaults(IEnumerable<Tweak> mode, IEnumerable<Tweak> look,
+        IEnumerable<AppItem> runtimes, IEnumerable<AppItem> apps,
+        IReadOnlySet<string> applied, IReadOnlySet<string> installed) =>
+        Build(mode,
+            look.Where(t => !applied.Contains(t.Id) && t.Id is "file_ext" or "this_pc" or "classic_menu"),
+            [], runtimes.Where(r => !installed.Contains(r.name)), apps,
+            restorePointRequested: true, installDrivers: true, muteGpuSound: false, installWindowsUpdates: false);
+
     public static FirstRunPlan Build(
         IEnumerable<Tweak>? modeTweaks,
         IEnumerable<Tweak>? lookTweaks,

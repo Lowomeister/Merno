@@ -123,7 +123,7 @@ public partial class MainWindow
         bool anyWin = todo.Any(a => a.AppxName != null), anyExe = todo.Any(a => a.AppxName == null);
         string note = "\n\n" + (anyExe ? "Где возможно, Merno удалит обычные программы без лишних окон. Если установщик запросит подтверждение, его окно откроется по очереди. Запущенные программы могут закрыться, несохранённые данные пропадут." : "")
                     + (anyExe && anyWin ? " " : "") + (anyWin ? "Многие приложения Windows позже можно вернуть из Microsoft Store." : "");
-        if (!Ask($"Удалить {todo.Count} {Plural(todo.Count, "программу", "программы", "программ")}?" + note, "Merno", MessageBoxImage.Warning, "Удалить")) return;
+        if (!Ask($"Удалить {todo.Count} {Plural(todo.Count, "программу", "программы", "программ")}?" + note + BatchTargets(todo.Select(a => a.Name)), "Merno", MessageBoxImage.Warning, "Удалить")) return;
         if (!await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
 
         var failed = new List<string>();
@@ -304,7 +304,7 @@ public partial class MainWindow
         string note = install
             ? "\n\nУстановка может занять несколько минут. Установятся только отмеченные программы."
             : "\n\nУдаление нельзя отменить через Merno: программы придётся ставить заново. Где возможно, Merno удалит их без лишних окон; если установщик запросит подтверждение, откроется его окно. Запущенные программы могут закрыться, несохранённые данные пропадут.";
-        if (!Ask(what + note, "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Установить" : "Удалить")) return;
+        if (!Ask(what + note + BatchTargets(todo.Select(a => a.name)), "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Установить" : "Удалить")) return;
 
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
 
@@ -381,7 +381,7 @@ public partial class MainWindow
         string what = install ? $"Установить отмеченные компоненты ({todo.Count})?" : $"Удалить отмеченные компоненты ({todo.Count})?";
         string note = install ? "\n\nУстановка может занять несколько минут."
             : "\n\nБез этих компонентов некоторые игры и программы могут перестать запускаться.";
-        if (!Ask(what + note, "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Установить" : "Удалить")) return;
+        if (!Ask(what + note + BatchTargets(todo.Select(a => a.name)), "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? "Установить" : "Удалить")) return;
 
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные компоненты")) return;
 
@@ -497,7 +497,7 @@ public partial class MainWindow
             return;
         }
         if (!Ask((install ? $"{g.InstallLabel.Replace(" отмеченные", "")} отмеченные ({todo.Count})?\n\nЭто может занять несколько минут."
-                          : $"Удалить отмеченные ({todo.Count})?\n\nУдаление нельзя отменить через Merno. Запущенные программы могут закрыться, несохранённые данные пропадут."),
+                          : $"Удалить отмеченные ({todo.Count})?\n\nУдаление нельзя отменить через Merno. Запущенные программы могут закрыться, несохранённые данные пропадут.") + BatchTargets(todo.Select(a => a.name)),
                  "Merno", install ? MessageBoxImage.Question : MessageBoxImage.Warning, install ? g.InstallLabel.Replace(" отмеченные", "") : "Удалить")) return;
         if (!install && !await ConfirmCloseProcessesAsync(todo.SelectMany(Uninstall.RunningFor), "отмеченные программы")) return;
         var failed = new List<string>();
@@ -515,6 +515,9 @@ public partial class MainWindow
         if (!install)
             await OfferBatchLeftoverScanAsync(todo.Where(a => !failed.Contains(a.name) && !incomplete.Contains(a.name)).Select(a => (a.name, (string?)null, (string?)null)));
     }
+
+    private static string BatchTargets(IEnumerable<string?> names) =>
+        "\n\n" + string.Join("\n", names.Select(name => "• " + (string.IsNullOrWhiteSpace(name) ? "Без названия" : name.ReplaceLineEndings(" "))));
 
     internal static string FormatBatchStatus(string successMessage, int total, IReadOnlyList<string> failed, IReadOnlyList<string> incomplete)
     {

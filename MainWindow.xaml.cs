@@ -19,11 +19,15 @@ namespace Merno;
 public partial class MainWindow : Window
 {
     private readonly Ctx _ctx = new();
-    private List<Tweak> _tweaks = Catalog.All();
+    private readonly CancellationTokenSource _windowCts = new();
+    private bool _isClosed;
+    private readonly Lazy<List<Tweak>> _tweakCatalog = new(Catalog.All);
+    private List<Tweak> _tweaks => _tweakCatalog.Value;
     private readonly Dictionary<string, CheckBox> _tweakChecks = new();
     private readonly Dictionary<string, FrameworkElement> _tweakRows = new();
     private readonly Dictionary<string, FrameworkElement> _catHeaders = new();
-    private readonly List<CleanTarget> _clean = Cleaner.Targets();
+    private readonly Lazy<List<CleanTarget>> _cleanTargets = new(Cleaner.Targets);
+    private List<CleanTarget> _clean => _cleanTargets.Value;
     private readonly Dictionary<string, CheckBox> _cleanChecks = new();
     private readonly Dictionary<string, TextBlock> _cleanSizes = new();
     private List<StartupItem> _startup = new();
@@ -32,11 +36,14 @@ public partial class MainWindow : Window
     private System.Windows.Threading.DispatcherTimer? _cleanTotalTimer;
     private readonly List<Button> _actionButtons = new();
     private Storyboard? _spin, _pulse;
-    private AppSettings _settings = new();
+    private readonly AppSettings _settings;
     private bool _appsBuilt;
-    private bool _tweaksBuilt, _cleanBuilt, _systemBuilt, _startupBuilt;
-    private bool _windowClosed, _sysInfoUiApplied;
+    private bool _cleanBuilt, _systemBuilt, _startupBuilt;
+    private bool _sysInfoUiApplied;
     private readonly StartupSysInfoCoordinator<SysInfo> _sysInfoCoordinator = new();
+    private readonly TweakStateCoordinator _tweakCoordinator = new();
+    private string[]? _tweakIds;
+    private string[] TweakIds => _tweakIds ??= _tweaks.Select(t => t.Id).ToArray();
     private Task? _appxInitTask;
     private bool _isResizing;
     private bool? _homeCardTight;
@@ -74,16 +81,37 @@ public partial class MainWindow : Window
     private Dictionary<string, (bool ok, bool applied)> _state = new();
     private bool _navSync;
     // поколения сборки списков: если страницу перестроили ещё раз, старая сборка молча выходит
-    private int _genStore, _genMenu, _genUn, _genApps, _genRuntime, _genTweaks, _genFr;
+    private int _genStore, _genMenu, _genUn, _genApps, _genRuntime, _genFr;
 
-    public MainWindow()
+    internal static string ResolveThemeId(AppSettings settings) =>
+        ShotDir != null && Environment.GetEnvironmentVariable("MERNO_SHOT_THEME") is { Length: > 0 } id
+            ? id : settings.Theme;
+
+    public MainWindow() : this(AppSettings.Load(), collectEarly: false) { }
+
+    internal MainWindow(AppSettings settings, bool collectEarly)
     {
+        _settings = settings;
+        _activeThemeId = ResolveThemeId(settings);
+        // Обычный запуск: WMI работает параллельно с разбором XAML. В трее ждём показа окна.
+        if (collectEarly) _ = GetOrStartSysInfoTask();
         InitializeComponent();
-        Closed += (_, _) =>
-        {
-            _windowClosed = true;
-            _sysInfoCoordinator.Dispose();
-        };
+        InitWindowLifetime();
+        InitNavigation();
+        InitShellActions();
+        InitAppSearch();
+        InitTourControls();
+        InitWindowPreferences();
+        InitActionButtons();
+        InitHomeControls();
+        InitPageServices();
+        InitAppTabs();
+        InitSystemActions();
+        InitToolLinks();
+    }
+
+    private void InitWindowLifetime()
+    {
         VerText.Text = App.Version;
         Title = $"Merno {App.Version}";
         Log.Written += OnLog;
@@ -100,9 +128,6 @@ public partial class MainWindow : Window
             var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle);
             source?.AddHook(WndProcResizeHook);
         };
-        _settings = AppSettings.Load();
-        _settingsLoaded = true;
-        _activeThemeId = _settings.Theme;
         ApplyThemeLogo();   // значок в цветах темы (MainWindow.Look.cs)
         ShowStartupSplash();   // плавный стартовый экран (пропускается в --shot) — MainWindow.Splash.cs
         Loaded += (_, _) => Fire(InitAsync, "Запуск");
@@ -123,8 +148,10 @@ public partial class MainWindow : Window
             if (_isResizing) ScheduleTourResize();
             else ShowTour();
         };
+    }
 
-        // навигация
+    private void InitNavigation()
+    {
         foreach (var (nav, page) in new (RadioButton, FrameworkElement)[] {
             (NavTweaks, PageTweaks), (NavClean, PageClean), (NavStartup, PageStartup),
             (NavSystem, PageSystem), (NavTools, PageTools), (NavRollback, PageRollback), (NavHelp, PageHelp), (NavLog, PageLog), (NavSettings, PageSettings), (NavApps, PageApps), (NavRuntime, PageRuntime), (NavStore, PageStore), (NavMenu, PageMenu), (NavQuick, PageQuick), (NavSearch, PageSearch) })
@@ -177,6 +204,10 @@ public partial class MainWindow : Window
         // «Связаться с нами» в меню — это вкладка «Настроек», открываем сразу её
         NavContact.Checked += (_, _) => { if (_navSync) return; SetTabContact.IsChecked = true; if (PageSettings.Visibility != Visibility.Visible) ShowPage(PageSettings); };
         NavToggle.Click += (_, _) => SetSide(!_sideShown, true);
+    }
+
+    private void InitShellActions()
+    {
         StatusBar.MouseLeftButtonUp += (_, _) => OnStatusClick();
         BtnAppSearch.Click += (_, _) => Fire(SearchAppsAsync, "Поиск программ");
         InitMonitor();   // переключение «Драйверы» / «Обновления Windows»; монитор — в «Моём компьютере» (MainWindow.Monitor.cs)
@@ -205,6 +236,10 @@ public partial class MainWindow : Window
             if (k == System.Windows.Input.Key.Snapshot || (win && shift && k == System.Windows.Input.Key.S))
             { Sh.Open("ms-screenclip:"); e.Handled = true; }
         };
+    }
+
+    private void InitAppSearch()
+    {
         AppSearch.KeyDown += (_, e) =>
         {
             if (e.Key == System.Windows.Input.Key.Enter)
@@ -223,6 +258,10 @@ public partial class MainWindow : Window
         AppSearch.TextChanged += (_, _) => { SyncHint(); OnAppSearchTextChanged(); };
         AppSearch.GotKeyboardFocus += (_, _) => SyncHint();
         AppSearch.LostKeyboardFocus += (_, _) => SyncHint();
+    }
+
+    private void InitTourControls()
+    {
         BtnTour.Click += (_, _) => StartTour(0);
         FeatureHintClose.Click += (_, _) => ClearHint();
         FeatureHintGo.Click += (_, _) =>
@@ -234,11 +273,14 @@ public partial class MainWindow : Window
         TourSkip.Click += (_, _) => ShowTourSkipConfirm();
         TourResumeBtn.Click += (_, _) => HideTourSkipConfirm();
         TourConfirmSkipBtn.Click += (_, _) => EndTour(skipped: true);
+    }
+
+    private void InitWindowPreferences()
+    {
         AboutText.Text = $"Merno {App.Version}";
-        BuildLook();   // «Внешний вид» — после загрузки настроек, чтобы отметить выбранную тему
         SetSide(true, false);   // при каждом запуске меню развёрнуто; свернуть можно стрелкой на время работы
         InitUiScale(); Loaded += (_, _) => ApplyUiScale(resize: false);
-        InitNetLimit();   // «Ограничить скорость скачивания» — MainWindow.NetLimit.cs
+        RestoreNetLimit();
         InitBanner();   // живой баннер Главной (луна и вода) — MainWindow.Banner.cs
         SetAdvancedMode(_settings.Advanced, save: false);
         SetAdvanced.IsChecked = _settings.Advanced; SetSideOpen.IsChecked = _settings.SideOpen;
@@ -281,11 +323,17 @@ public partial class MainWindow : Window
                 row.MouseLeftButtonUp += (_, e) => { if (cb.IsEnabled && !(e.OriginalSource is DependencyObject d && IsInside(d, cb))) cb.IsChecked = cb.IsChecked != true; };
             }
         }
+    }
 
+    private void InitActionButtons()
+    {
         _actionButtons.AddRange(new[] { BtnCheck, BtnWhySlow, BtnGo, BtnApply, BtnStartApply, BtnMenuApply, BtnClean, BtnScan, BtnRollback, BtnStartRefresh,
                                         BtnRuntimeAll, BtnMenuReset, BtnMenuExplorer, BtnAppSearch, BtnDrvRefresh, BtnWinRefresh, BtnStartAdd, BtnUnRefresh });
         SetOwn(BtnRuntimeAll, false);   // доступны после проверки
+    }
 
+    private void InitHomeControls()
+    {
         BtnCheck.Click += (_, _) => Fire(CheckAsync, "Проверка");
         InitWhySlow();  // "Почему тормозит" diagnostic card on PageHome (MainWindow.WhySlow.cs)
         InitHubs();     // H2 5-Hub header & Concept 3 HubSubNav (MainWindow.Hubs.cs)
@@ -328,21 +376,27 @@ public partial class MainWindow : Window
             if (_lastReport != null) Sh.Open(_lastReport);
             else SetStatus("Отчёт не сохранён. Проверьте, доступен ли рабочий стол и запущен ли Проводник.");
         };
+    }
 
-        InitTweaks(); InitClean();   // MainWindow.Tweaks.cs, MainWindow.Clean.cs
+    private void InitPageServices()
+    {
+        InitClean();
 
         BtnStartRefresh.Click += (_, _) => BuildStartup();
         InitStartup();   // MainWindow.Startup.cs
-        BuildFaq(); BuildQuick();
         BtnUnRefresh.Click += (_, _) => Fire(BuildUninstallAsync, "Удаление программ");
         // новые части — каждая в своём partial-файле
-        InitFirstRun(); InitTransfer();
+        InitFirstRun();
         InitHomeCommand(); // MainWindow.HomeCommand.cs
         InitWhatsNew();   // MainWindow.WhatsNew.cs
         InitUpdate();     // MainWindow.Update.cs
         InitSorting();    // MainWindow.Builtin.cs
         InitAbout();      // MainWindow.About.cs
         if (ShotDir == null) InitTray();       // MainWindow.Tray.cs
+    }
+
+    private void InitAppTabs()
+    {
         // переключатель частей «Программ»: «Программы» в меню остаются подсвеченными
         void ToPart(FrameworkElement pg) { if (pg.Visibility != Visibility.Visible) { if (NavApps.IsChecked != true) NavApps.IsChecked = true; ShowPage(pg); } }
         foreach (var (rb, pg) in new (RadioButton, FrameworkElement)[] { (ApAInst, PageApps), (ApADel, PageUninstall), (ApAWin, PageStore),
@@ -353,6 +407,10 @@ public partial class MainWindow : Window
         NavApps.Click += (_, _) => { if (PageApps.Visibility != Visibility.Visible) ShowPage(PageApps); };
         StoreFilter.TextChanged += (_, _) => ApplyFilter(StoreFilter, StoreFilterHint, StoreList);
         UnFilter.TextChanged += (_, _) => ApplyFilter(UnFilter, UnFilterHint, UnList);
+    }
+
+    private void InitSystemActions()
+    {
         BtnStartAdd.Click += (_, _) =>
         {
             if (BlockIfForeignProfile("Добавление в автозагрузку")) return;
@@ -368,20 +426,17 @@ public partial class MainWindow : Window
             try { Clipboard.SetText(_ctx.S.ToText()); SetStatus("Скопировано. Вставьте сведения в сообщение."); }
             catch (Exception ex) { Log.Warn("Буфер обмена: " + ex.Message); SetStatus("Не получилось скопировать. Попробуйте ещё раз."); }
         };
+    }
 
+    private void InitToolLinks()
+    {
         BtnRollback.Click += (_, _) => Fire(RollbackAsync, "Откат");
         BtnSysRestore.Click += (_, _) => Sh.Open(Sh.Sys32("rstrui.exe"));
         BtnOpenLogs.Click += (_, _) => Sh.Open(Log.LogDir);
 
-        BuildHelp();
-        BuildTools();
-        InitToolsPage();   // MainWindow.Tools.cs: таймер выключения и быстрые системные утилиты
         // боковые переходы страниц на каркасе PageShell
         BtnToolsRollback.Click += (_, _) => NavRollback.IsChecked = true;
         BtnToolsContact.Click += (_, _) => NavContact.IsChecked = true;
-        BtnQuickEdit.Click += (_, _) => EditQuick();
-        InitQuickAdd();   // карточка «Добавить своё» — MainWindow.Quick.cs
-        QuickSearch.TextChanged += (_, _) => BuildQuickAdv();   // поиск в «Быстром доступе» — MainWindow.Quick.cs
     }
 
     // ================================================================== ИНФРАСТРУКТУРА
@@ -439,7 +494,7 @@ public partial class MainWindow : Window
             int color = side.B << 16 | side.G << 8 | side.R;
             DwmSetWindowAttribute(h, 35, ref color, 4);
         }
-        catch { }
+        catch (Exception ex) { Log.Skip($"Цвет заголовка окна: {ex.GetType().Name}"); }
     }
 
     private Brush B(string key) => (Brush)FindResource(key);
@@ -463,7 +518,7 @@ public partial class MainWindow : Window
     private async void Fire(Func<Task> f, string what)
     {
         try { await f(); }
-        catch (Exception ex) { Log.Warn($"{what}: {ex.Message}"); Log.Skip(ex.ToString()); }
+        catch (Exception ex) { Log.Warn($"Фоновая операция: {ex.GetType().Name} (0x{ex.HResult:X8})"); SetError($"Не удалось выполнить действие «{what}»."); }
     }
 
     /// <summary>Ошибка вместо списка — с кнопкой «Повторить».</summary>
@@ -499,49 +554,88 @@ public partial class MainWindow : Window
     private void SetOwn(Button b, bool on) { _own[b] = on; b.IsEnabled = on && !_busy; }
 
     private bool _sysTempsBuilt;
-    private readonly List<string> _history = new();
-    /// <summary>Куда идти по «Вперёд»: разделы, из которых вернулись «Назад». Обычный переход очищает.</summary>
-    private readonly List<string> _forward = new();
-    private bool _goingBack, _goingForward;
+    private readonly NavigationHistory _history = new();
+    private bool _navigatingHistory;
+    private FrameworkElement[]? _pages;
+    private FrameworkElement[] Pages => _pages ??= new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageSmartAudit, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
 
-    private static readonly string[] PageOrder = { "PageHome", "PageSystem", "PageFirstRun", "PageClean", "PageSmartAudit", "PageStartup", "PageApps", "PageAppUpdates", "PageUninstall", "PageStore", "PageRuntime", "PageDrivers", "PageTools", "PageTweaks", "PageMenu", "PageQuick", "PageHelp", "PageSettings", "PageRollback", "PageLog", "PageSearch" };
+    internal static string ResolveHistoryPageName(string pageName, bool isDriversWinTab, bool isSettingsLookTab, bool isSettingsContactTab) =>
+        pageName switch
+        {
+            "PageDrivers" when isDriversWinTab => "Windows",
+            "PageSettings" when isSettingsLookTab => "Look",
+            "PageSettings" when isSettingsContactTab => "Contact",
+            _ => pageName
+        };
 
-    /// <summary>Имя открытого раздела в том же виде, что в истории («Windows» — «Обновления Windows»).</summary>
-    private string? CurrentPageName()
-    {
-        foreach (var n in PageOrder)
-            if (FindName(n) is FrameworkElement p && p.Visibility == Visibility.Visible)
-                return p == PageDrivers && DrvTabWin.IsChecked == true ? "Windows" : n;
-        return null;
-    }
+    private string PageName(FrameworkElement page) =>
+        ResolveHistoryPageName(
+            page.Name,
+            isDriversWinTab: DrvTabWin.IsChecked == true,
+            isSettingsLookTab: SetTabLook.IsChecked == true,
+            isSettingsContactTab: SetTabContact.IsChecked == true);
+
+    private string? CurrentPageName() =>
+        Pages.FirstOrDefault(p => p.Visibility == Visibility.Visible) is { } page ? PageName(page) : null;
 
     private void UpdateNavButtons()
     {
-        BtnBack.IsEnabled = _history.Count > 0;
-        BtnForward.IsEnabled = _forward.Count > 0;
+        BtnBack.IsEnabled = _history.CanGoBack;
+        BtnForward.IsEnabled = _history.CanGoForward;
     }
 
-    private void GoBack()
+    private void GoBack() => NavigateHistory(_history.Back(CurrentPageName()));
+    private void GoForward() => NavigateHistory(_history.Forward(CurrentPageName()));
+
+    private void NavigateHistory(string? name)
     {
-        if (_history.Count == 0) return;
-        var name = _history[^1];
-        _history.RemoveAt(_history.Count - 1);
-        if (CurrentPageName() is string cur) { _forward.Add(cur); if (_forward.Count > 30) _forward.RemoveAt(0); }
-        _goingBack = true;
+        if (name == null) return;
+        _navigatingHistory = true;
         try { ShowPageByName(name); }
-        finally { _goingBack = false; }
-        UpdateNavButtons();
+        finally
+        {
+            _navigatingHistory = false;
+            UpdateNavButtons();
+        }
     }
 
-    private void GoForward()
+    private readonly HashSet<FrameworkElement> _initializedPages = new();
+
+    private void EnsurePageContent(FrameworkElement page)
     {
-        if (_forward.Count == 0) return;
-        var name = _forward[^1];
-        _forward.RemoveAt(_forward.Count - 1);
-        _goingForward = true;   // текущий раздел уходит в историю «Назад», а список «Вперёд» не очищается
-        try { ShowPageByName(name); }
-        finally { _goingForward = false; }
-        UpdateNavButtons();
+        if (page == PageTweaks) EnsureTweakRows();
+        else if (page == PageHelp && _initializedPages.Add(page))
+        {
+            BuildFaq();
+            BuildHelp();
+        }
+        else if (page == PageQuick && _initializedPages.Add(page))
+        {
+            InitQuickAdd();
+            BtnQuickEdit.Click += (_, _) => EditQuick();
+            QuickSearch.TextChanged += (_, _) => BuildQuickAdv();
+            BuildQuick();
+        }
+        else if (page == PageTools && _initializedPages.Add(page))
+        {
+            BuildTools();
+            InitToolsPage();
+        }
+        else if (page == PageSettings)
+            EnsureSettingsContent();
+    }
+
+    private void EnsureSettingsContent()
+    {
+        if (SetTabLook.IsChecked == true)
+        {
+            if (_initializedPages.Add(SetPanelLook)) BuildLook();
+        }
+        else if (SetTabMain.IsChecked == true && _initializedPages.Add(SetPanelMain))
+        {
+            InitTransfer();
+            InitNetLimitControls();
+        }
     }
 
     private void ShowPage(FrameworkElement page)
@@ -551,15 +645,11 @@ public partial class MainWindow : Window
             UnViewBuiltin.IsChecked = true;
             page = PageUninstall;
         }
-        var pages = new FrameworkElement[] { PageHome, PageSystem, PageFirstRun, PageClean, PageSmartAudit, PageStartup, PageApps, PageAppUpdates, PageUninstall, PageStore, PageRuntime, PageDrivers, PageTools, PageTweaks, PageMenu, PageQuick, PageHelp, PageSettings, PageRollback, PageLog, PageSearch };
+        EnsurePageContent(page);
+        var pages = Pages;
         int from = Array.FindIndex(pages, p => p.Visibility == Visibility.Visible), to = Array.IndexOf(pages, page);
-        // история для «Назад»
-        if (from >= 0 && from != to && !_goingBack)
-        {
-            _history.Add(pages[from] == PageDrivers && DrvTabWin.IsChecked == true ? "Windows" : pages[from].Name);
-            if (_history.Count > 30) _history.RemoveAt(0);
-            if (!_goingForward && !_goingBack) _forward.Clear();   // новый переход — «Вперёд» больше некуда
-        }
+        if (from >= 0 && from != to && !_navigatingHistory)
+            _history.Leave(PageName(pages[from]));
         UpdateNavButtons();
         foreach (var p in pages)
             p.Visibility = p == page ? Visibility.Visible : Visibility.Collapsed;
@@ -590,17 +680,18 @@ public partial class MainWindow : Window
         // «Программы»: три части с общим переключателем
         if (page == PageApps) ApAInst.IsChecked = true;
         if (page == PageUninstall) { ApDDel.IsChecked = true; Fire(BuildUninstallAsync, "Удаление программ"); }   // список свежий при каждом открытии
-        if (page == PageStore) ApWWin.IsChecked = true;
         if (page == PageRollback) BuildBackups();
         if ((page == PageApps || page == PageAppUpdates) && !_appsBuilt) Fire(BuildAppsAsync, "Программы");
         if (page == PageRuntime && !_runtimeBuilt) Fire(BuildRuntimeAsync, "Компоненты");
-        if (page == PageStore) Fire(BuildStoreAsync, "Приложения Windows");
         if (page == PageMenu && _menuItems.Count == 0) Fire(BuildMenuAsync, "Контекстное меню");
-        if (page == PageTweaks && NeedsTweaksUiBuild()) Fire(() => EnsureTweaksBuiltAsync(), "Настройки Windows");
+        if (page == PageTweaks && !HasCompleteTweakState()) Fire(() => EnsureTweaksBuiltAsync(showStatusError: true), "Настройки Windows");
         if (page == PageClean) { EnsureCleanBuilt(); OnCleanShown(); }   // MainWindow.Clean.cs: пересортировка и подсчёт размера в фоне
         if (page == PageDrivers)
         {
-            if (DrvTabWin.IsChecked == true) Fire(BuildWinTabAsync, "Windows");
+            if (DrvTabWin.IsChecked == true)
+            {
+                if (!_winBuilt && !_winSearching) Fire(BuildWinTabAsync, "Windows");
+            }
             else if (!_drvBuilt) Fire(BuildDriversAsync, "Драйверы");
         }
         if (page == PageHome) Fire(RefreshPendingAsync, "Что осталось сделать");
@@ -653,6 +744,7 @@ public partial class MainWindow : Window
         }
         Dispatcher.BeginInvoke(() =>
         {
+            if (_isClosed) return;
             // пока «Журнал» закрыт, текстовое поле не трогаем — заполним при открытии (RefreshLogBox)
             if (PageLog.IsVisible)
             {
@@ -728,6 +820,7 @@ public partial class MainWindow : Window
     /// <summary>Сообщение в строке состояния. Когда Merno не занят — через 10 секунд строка вернётся к покою.</summary>
     private void SetStatus(string text, bool detectError = true)
     {
+        if (_isClosed) return;
         var line = FirstSentence(text);
         if (string.IsNullOrWhiteSpace(line)) { ShowIdle(); return; }
         if (detectError && IsErrorText(line)) { SetError(line); return; }
@@ -799,7 +892,7 @@ public partial class MainWindow : Window
         SetBusy(true, status);
         Exception? error = null;
         try { await Task.Run(work); }
-        catch (Exception ex) { error = ex; Log.Warn("Ошибка: " + ex.Message); Log.Skip(ex.ToString()); }
+        catch (Exception ex) { error = ex; Log.Warn($"Операция прервана: {ex.GetType().Name} (0x{ex.HResult:X8})"); }
         finally { SetBusy(false); }
         // ошибка — не «Готово»: false, и вызывающий не покажет итог успеха (откат, оптимизация, мастер)
         if (error != null) { Warn(ForPerson(error, "Не получилось.") + "\n\nПодробности: «Настройки» → «Журнал»."); return false; }
@@ -852,12 +945,34 @@ public partial class MainWindow : Window
         BuildCleanList();
     }
 
+    private bool HasCompleteTweakState() =>
+        _tweakCoordinator.Current is { } snap && snap.IsCompleteFor(TweakIds);
+
+    // Старт, переход и импорт должны дождаться одного и того же снимка.
+    // После ошибки без снимка следующая попытка запускает проверку заново.
+    private async Task<TweakLoadOutcome> EnsureTweaksBuiltAsync(bool showStatusError = false)
+    {
+        if (_tweakCoordinator.IsDisposed) return new(TweakLoadStatus.Cancelled, null);
+        var outcome = await _tweakCoordinator.EnsureLoadedAsync(TweakIds, ct => CaptureTweakStateAsync(ct, waitForAppx: true));
+        if (_tweakCoordinator.IsDisposed) return new(TweakLoadStatus.Cancelled, null);
+        if (outcome.IsReady)
+        {
+            ApplyTweakSnapshot(outcome.Snapshot!, showStatusError);
+            UpdatePlan();
+        }
+        else if (outcome.Status == TweakLoadStatus.Failed && outcome.Error != null)
+        {
+            ShowTweakLoadError(outcome.Error, showStatusError: showStatusError);
+        }
+        return outcome;
+    }
     private Task<SysInfo>? _sysTask;
+    private readonly Lazy<List<MonitorInfo>> _startupMonitors = new(Display.Monitors);
 
     private Task<SysInfo> GetOrStartSysInfoTask()
     {
         if (_sysTask == null || _sysTask.IsFaulted || _sysTask.IsCanceled)
-            _sysTask = Task.Run(SysInfo.Collect);
+            _sysTask = Task.Run(() => SysInfo.Collect(_startupMonitors));
         return _sysTask;
     }
 
@@ -866,16 +981,19 @@ public partial class MainWindow : Window
         _ctx.S = s;
         HomeSys.Text = s.OneLine() + "  •  " + System.Text.RegularExpressions.Regex.Replace(s.OS ?? "", @"\s*\(сборка.*\)", "").Trim();
         if (s.IsVM) Log.Warn("Обнаружена виртуальная машина. Часть настроек недоступна");
+        _tweakCoordinator.Invalidate(onlyIfMissingSystemInfo: true);
+        if (_tweakRowsRequested && !_tweakCoordinator.IsDisposed)
+            Fire(() => EnsureTweaksBuiltAsync(showStatusError: PageTweaks.IsVisible), "Настройки Windows");
     }
 
     private void PostToUiIfOpen(Action action)
     {
-        if (_windowClosed || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        if (_isClosed || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
         try
         {
             Dispatcher.BeginInvoke(() =>
             {
-                if (_windowClosed || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                if (_isClosed || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
                 action();
             });
         }
@@ -885,7 +1003,7 @@ public partial class MainWindow : Window
 
     private void OnLateSysInfoArrived(SysInfo s)
     {
-        if (_windowClosed) return;
+        if (_isClosed) return;
         // Keep a fresher SysInfo if manual CheckAsync already finished first.
         if (_ctx.S != null && !ReferenceEquals(_ctx.S, s)) return;
         if (_ctx.S == null) ApplySysInfo(s);
@@ -901,7 +1019,8 @@ public partial class MainWindow : Window
         else _systemBuilt = false;
         if (!_busy) ShowIdle();
         Fire(() => CheckTweakDriftAsync(manualCheck: false), "Проверка настроек");
-        Fire(RefreshTweaksForLateSysInfoAsync, "Настройки Windows");
+        if (!_tweakCoordinator.IsDisposed)
+            Fire(() => EnsureTweaksBuiltAsync(showStatusError: PageTweaks.IsVisible), "Настройки Windows");
     }
 
     private async Task InitAsync()
@@ -911,7 +1030,7 @@ public partial class MainWindow : Window
         string done = "Готово к работе";
         try
         {
-            Log.Skip($"Merno {App.Version} запущен. Журнал: {Log.LogFile}");
+            Log.Skip($"Merno {App.Version} запущен.");
             BtnGo.Style = (Style)FindResource("Big");
             SetMark(1, 1); SetMark(2, 0); SetMark(3, 0);
 
@@ -920,47 +1039,54 @@ public partial class MainWindow : Window
             _appxInitTask = Task.Run(() =>
             {
                 try { _ctx.RefreshAppx(); }
-                catch (Exception ex) { Log.Skip("Appx: " + ex.Message); }
+                catch (Exception ex) { Log.Skip("Appx: " + ex.GetType().Name); }
             });
-            var pendingTask = RefreshPendingAsync();
+            var pendingTask = RefreshPendingAsync(_startupMonitors);
 
-            var sysOutcome = await _sysInfoCoordinator.LoadAsync(
-                sysTask,
-                ct => Task.Delay(TimeSpan.FromSeconds(12), ct),
-                onInitial: s =>
-                {
-                    ApplySysInfo(s);
-                    _sysInfoUiApplied = true;
-                },
-                postToUi: PostToUiIfOpen,
-                onLate: OnLateSysInfoArrived,
-                onError: ex =>
-                {
-                    Log.Warn("Сведения о компьютере: " + ex.Message);
-                    Log.Skip(ex.ToString());
-                    done = "Не получилось узнать сведения о компьютере. Нажми «Проверить».";
-                },
-                onLateError: ex =>
-                {
-                    Log.Warn("Сведения о компьютере (отложенно): " + ex.Message);
-                    Log.Skip(ex.ToString());
-                    if (!_busy && _ctx.S == null)
-                        SetStatus("Не получилось узнать сведения о компьютере. Нажми «Проверить».");
-                });
-            if (sysOutcome == StartupSysInfoCoordinator<SysInfo>.InitialOutcome.TimedOut)
+            try
             {
-                Log.Warn("Сведения о компьютере собираются слишком долго; продолжаю запуск.");
-                done = "Сведения о компьютере ещё загружаются…";
+                var sysOutcome = await _sysInfoCoordinator.LoadAsync(
+                    sysTask,
+                    ct =>
+                    {
+                        var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _windowCts.Token);
+                        return Task.Delay(TimeSpan.FromSeconds(12), linked.Token)
+                            .ContinueWith(_ => linked.Dispose(), TaskScheduler.Default);
+                    },
+                    onInitial: s =>
+                    {
+                        ApplySysInfo(s);
+                        _sysInfoUiApplied = true;
+                    },
+                    postToUi: PostToUiIfOpen,
+                    onLate: OnLateSysInfoArrived,
+                    onError: ex =>
+                    {
+                        Log.Warn("Сведения о компьютере: " + ex.GetType().Name);
+                        done = "Не получилось узнать сведения о компьютере. Нажми «Проверить».";
+                    },
+                    onLateError: ex =>
+                    {
+                        Log.Warn("Сведения о компьютере (отложенно): " + ex.GetType().Name);
+                        if (!_busy && _ctx.S == null)
+                            SetStatus("Не получилось узнать сведения о компьютере. Нажми «Проверить».");
+                    });
+                if (sysOutcome == StartupSysInfoCoordinator<SysInfo>.InitialOutcome.TimedOut)
+                {
+                    Log.Warn("Сведения о компьютере собираются слишком долго; продолжаю запуск.");
+                    done = "Сведения о компьютере ещё загружаются…";
+                }
             }
+            catch (OperationCanceledException) when (_isClosed) { return; }
 
-            if (_windowClosed) return;
+            if (_isClosed) return;
             UpdateSplashStatus("Готовлю главную страницу…");
             BuildHwTags();
             UpdateIssueHealth();
             UpdateHomeState();
             BuildHomeRecent();
             await pendingTask;
-            if (_windowClosed) return;
+            if (_isClosed) return;
             UpdatePlan();
             _ready = true;
             _ = CheckTweakDriftAsync(manualCheck: false);
@@ -973,14 +1099,17 @@ public partial class MainWindow : Window
             }
             HelpLine.Visibility = Visibility.Collapsed;
 
-            // Lightweight background scan of tweak states for Home plan/advice/export;
-            // WPF rows on PageTweaks are built lazily only when PageTweaks is actually opened.
-            _ = Dispatcher.BeginInvoke(() => Fire(WarmTweaksStateAsync, "Настройки Windows"), System.Windows.Threading.DispatcherPriority.Background);
+            // В фоне собираем состояния для плана. Строки WPF создаются по запросу.
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (!_isClosed && !_tweakCoordinator.IsDisposed)
+                    Fire(() => EnsureTweaksBuiltAsync(showStatusError: false), "Настройки Windows");
+            }, System.Windows.Threading.DispatcherPriority.Background);
         }
         finally
         {
             DismissStartupSplash();
-            if (!_windowClosed)
+            if (!_isClosed)
                 SetBusy(false, _sysInfoUiApplied && done == "Сведения о компьютере ещё загружаются…" ? "Готово к работе" : done);
         }
     }

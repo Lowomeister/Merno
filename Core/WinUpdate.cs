@@ -41,7 +41,7 @@ public sealed record RawWinUpdateHistory(
     string? SupportUrl = null);
 
 /// <summary>Этап установки обновлений Windows — для подробного хода в интерфейсе.</summary>
-public enum WinStage { Searching, Downloading, Installing, Done }
+public enum WinStage { Searching, Downloading, Installing, Done, Failed }
 
 /// <summary>Один шаг установки: этап, номер обновления, всего обновлений и текущее название.</summary>
 public sealed record WinProgress(WinStage Stage, int Index, int Total, string? Title, string? Note = null);
@@ -261,6 +261,17 @@ public static class WinUpdate
 
     /// <summary>Checks whether the update ID is a valid D-format GUID (8-4-4-4-12).</summary>
     private static bool IsValidGuid(string? id) => IsValidUpdateId(id);
+
+    // Даже «Установить все» на странице обновлений означает показанные пакеты,
+    // а не новые результаты следующего поиска WUA.
+    internal static List<(string Id, string Title)> SnapshotVisible(IEnumerable<WinPending> pending,
+        IEnumerable<string>? selected = null)
+    {
+        var ids = selected?.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return pending.Where(u => !u.IsHidden && IsValidUpdateId(u.Id) && (ids == null || ids.Contains(u.Id!)))
+            .Select(u => (Id: u.Id!.Trim(), Title: string.IsNullOrWhiteSpace(u.Title) ? u.Id! : u.Title))
+            .DistinctBy(item => item.Id, StringComparer.OrdinalIgnoreCase).ToList();
+    }
 
     /// <summary>Strictly validates a KB identifier ("KB1234567" or "1234567", 5 to 9 digits) and returns digits only, or null.</summary>
     public static string? NormalizeKbDigits(string? kb)
@@ -507,60 +518,81 @@ public static class WinUpdate
     }
 
     /// <summary>Parses streaming PowerShell output from Windows Update installation.</summary>
-    internal static (int Installed, bool Reboot, string? Error) ParseInstallOutput(string? output, bool hasSelection, int requestedCount = 0)
+    private static bool TryInstallState(string line, out int installed, out bool reboot)
     {
-        var lines = (output ?? "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+        var parts = line.Split(':');
+        installed = 0;
+        reboot = parts.Length == 3 && parts[2] == "1";
+        return parts.Length == 3 && parts[2] is "0" or "1" &&
+            int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out installed);
+    }
+
+    internal static (int Installed, bool Reboot, string? Error) ParseInstallOutput(string? output,
+        bool hasSelection, int requestedCount = 0, int psCode = 0, string? lastState = null)
+    {
+        var lines = (output ?? "").Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         int? parsedTotal = null;
-        var notes = new List<string>();
-        var skippedIds = new List<string>();
+        int n = 0, notes = 0, skipped = 0;
+        bool reboot = false, invalid = false, finished = false;
         foreach (var l in lines)
         {
-            if (l.StartsWith("TOTAL:") && int.TryParse(l[6..], out var t)) parsedTotal = t;
-            else if (l.StartsWith("NOTE:")) notes.Add(l[5..]);
-            else if (l.StartsWith("SKIPPED:"))
+            if (l.StartsWith("TOTAL:", StringComparison.Ordinal))
             {
-                string sid = l[8..].Trim();
-                if (sid.Length > 0) skippedIds.Add(sid);
+                if (parsedTotal.HasValue || !int.TryParse(l.AsSpan(6), NumberStyles.None, CultureInfo.InvariantCulture, out var t))
+                    invalid = true;
+                else parsedTotal = t;
+            }
+            else if (l.StartsWith("NOTE:", StringComparison.Ordinal)) notes++;
+            else if (l.StartsWith("SKIPPED:", StringComparison.Ordinal)) skipped++;
+            else if (l.StartsWith("ERR:", StringComparison.Ordinal)) invalid = true;
+            else if (l.StartsWith("STATE:", StringComparison.Ordinal) || l.StartsWith("RES:", StringComparison.Ordinal))
+            {
+                if (finished || !TryInstallState(l, out var count, out var restart) ||
+                    parsedTotal == null || count > parsedTotal.Value || count < n || (reboot && !restart))
+                {
+                    invalid = true;
+                    continue;
+                }
+                n = count;
+                reboot = restart;
+                finished = l.StartsWith("RES:", StringComparison.Ordinal);
             }
         }
-
-        var line = lines.LastOrDefault(l => l.StartsWith("RES:") || l.StartsWith("ERR:")) ?? "";
-        if (line.Length == 0 || line.StartsWith("ERR:"))
+        if (invalid || !finished || psCode != 0 || (hasSelection && requestedCount > 0 && parsedTotal > requestedCount))
         {
-            // текст ошибки Windows (часто на английском) — в журнал, человеку — понятная фраза
-            bool slow = output == Sh.TimedOut;
-            Log.Warn("Обновления Windows: " + (line.Length > 0 ? line[4..].Trim() : slow ? "нет ответа" : (string.IsNullOrWhiteSpace(output) ? "нет итога установки" : output)));
-            return (0, false, slow ? "Windows долго не отвечает. Попробуй позже" : "Не удалось установить обновления. Попробуй позже");
+            // При тайм-ауте буфер процесса может ещё заполняться. Используем последнюю
+            // полностью прочитанную контрольную строку, без текста ошибки или названия.
+            if (lastState?.StartsWith("STATE:", StringComparison.Ordinal) == true &&
+                TryInstallState(lastState, out int known, out bool restart) && known >= n)
+            {
+                n = known;
+                reboot |= restart;
+            }
+            Log.Warn($"Обновления Windows: неподтверждённый итог, код процесса {psCode}, установлено {n}.");
+            return (n, reboot, output == Sh.TimedOut
+                ? "Время ожидания истекло. Текущее обновление может ещё устанавливаться. Проверь Центр обновления Windows."
+                : "Не удалось подтвердить результат установки. Проверь историю обновлений Windows.");
         }
-
-        var p = line.Split(':');
-        int n = p.Length > 1 && int.TryParse(p[1], out var x) ? x : 0;
-        bool reboot = p.Length > 2 && p[2] == "1";
 
         if (parsedTotal == 0)
         {
-            if (!hasSelection)
+            if (!hasSelection && notes == 0 && skipped == 0 && !reboot)
             {
                 Log.Ok("Новых обновлений Windows нет");
                 return (0, false, null);
             }
             Log.Warn("Обновления Windows: выбранные обновления не найдены среди ожидающих");
-            return (0, false, "Выбранные обновления не найдены среди ожидающих");
+            return (0, reboot, "Выбранные обновления не найдены среди ожидающих");
         }
 
-        int expected = parsedTotal is int tot && tot > 0 ? tot : n + notes.Count;
-        if (hasSelection && requestedCount > expected) expected = requestedCount;
-
-        bool hasPartialOrFailure = notes.Count > 0 || skippedIds.Count > 0 || (expected > 0 && n < expected) || n == 0;
-        if (hasPartialOrFailure)
+        int expected = Math.Max(parsedTotal.GetValueOrDefault(), hasSelection ? requestedCount : 0);
+        if (notes > 0 || skipped > 0 || n < expected || n == 0)
         {
-            string skipSummary = skippedIds.Count > 0 ? $", не найдены среди ожидающих: {skippedIds.Count}" : "";
-            Log.Warn($"Обновления Windows: установлено {n} из {expected}, замечаний: {notes.Count}{skipSummary}" +
-                     (notes.Count > 0 ? " (" + string.Join("; ", notes.Take(5)) + ")" : ""));
+            Log.Warn($"Обновления Windows: установлено {n} из {expected}, замечаний: {notes}, не найдено: {skipped}.");
             if (n == 0)
                 return (0, reboot, "Не удалось установить обновления Windows. Попробуй позже");
-            return (n, reboot, skippedIds.Count > 0
-                ? $"Установлено обновлений: {n} из {expected} (не найдены среди ожидающих: {skippedIds.Count})"
+            return (n, reboot, skipped > 0
+                ? $"Установлено обновлений: {n} из {expected} (не найдены среди ожидающих: {skipped})"
                 : $"Установлено обновлений: {n} из {expected}, остальные не установились");
         }
 
@@ -572,8 +604,9 @@ public static class WinUpdate
     /// Скачать и установить все ожидающие обновления Windows по одному.
     /// report получает поиск, скачивание и установку каждого обновления — интерфейс показывает это как есть.
     /// </summary>
-    public static (int Installed, bool Reboot, string? Error) InstallAll(Action<WinProgress>? report, ICollection<string>? only = null)
+    public static (int Installed, bool Reboot, string? Error) InstallAll(Action<WinProgress>? report, ICollection<string>? only = null, CancellationToken stop = default)
     {
+        stop.ThrowIfCancellationRequested();
         var (hasSelection, ids, selectionError) = ValidateUpdateSelection(only);
         if (selectionError != null)
         {
@@ -585,13 +618,17 @@ public static class WinUpdate
         if (operation == null) return (0, false, "Очистка или другая установка ещё выполняется. Повтори позже.");
         Log.Write("Устанавливаю обновления Windows…");
         report?.Invoke(new WinProgress(WinStage.Searching, 0, 0, null));
-        int total = 0, current = 0;
+        var progress = new InstallProgress(report);
         // какие обновления ставить: только отмеченные (пусто при only == null — все). В скрипт попадают только проверенные GUID
         string onlyPs = "$only = @(" + string.Join(",", ids.Select(x => "'" + x + "'")) + ")\n";
-        var (_, o) = Sh.PSStream(onlyPs + @"try {
+        using var signal = new UpdateStop(stop);
+        var (psCode, o) = Sh.PSInstall(signal, onlyPs + @"$ErrorActionPreference = 'Stop'
+try {
+  if ($mernoStop -and $mernoStop.WaitOne(0)) { 'STOP:0:0'; return }
   $s = New-Object -ComObject Microsoft.Update.Session
   'STAGE:search'
   $r = $s.CreateUpdateSearcher().Search(""IsInstalled=0 and Type='Software' and IsHidden=0"")
+  if ($r.ResultCode -ne 2) { 'ERR:Search'; return }
   $list = @($r.Updates | Where-Object { $only.Count -eq 0 -or $only -contains [string]$_.Identity.UpdateID })
   if ($only.Count -gt 0) {
     $foundIds = @($list | ForEach-Object { [string]$_.Identity.UpdateID })
@@ -599,34 +636,63 @@ public static class WinUpdate
       if ($foundIds -notcontains $req) { 'SKIPPED:' + $req }
     }
   }
+  function New-MernoUpdateCollection { return ,(New-Object -ComObject Microsoft.Update.UpdateColl) }
+" + InstallLoop + @"} catch { 'ERR:WUA' }", 7_200_000, progress.Accept);
+        UpdateStop.CheckResult(o, stop);
+        return ParseInstallOutput(o, hasSelection, ids.Count, psCode, progress.LastState);
+    }
+
+    // Обработка пакетов отделена от создания сеанса WUA, чтобы проверять её
+    // на синтетических объектах без поиска и установки реальных обновлений.
+    internal const string InstallLoop = @"
   $total = $list.Count
   'TOTAL:' + $total
   if ($total -eq 0) { 'RES:0:0'; return }
   $ok = 0; $reboot = $false; $k = 0
   foreach ($u in $list) {
+    if ($mernoStop -and $mernoStop.WaitOne(0)) { 'STOP:' + $ok + ':' + [int]$reboot; return }
     $k++
-    'ITEM:' + $k + '|' + $u.Title
-    $c = New-Object -ComObject Microsoft.Update.UpdateColl
+    'ITEM:' + $k + '|' + ($u.Title -replace '[\r\n]+', ' ')
+    $c = New-MernoUpdateCollection
     $skip = $false
+    if ($mernoStop.WaitOne(0)) { 'STOP:' + $ok + ':' + [int]$reboot; return }
     try { if (-not $u.EulaAccepted) { $u.AcceptEula() }; [void]$c.Add($u) } catch { $skip = $true; 'NOTE:' + $k + '|лицензия' }
     if (-not $skip) {
+      if ($mernoStop -and $mernoStop.WaitOne(0)) { 'STOP:' + $ok + ':' + [int]$reboot; return }
       'STAGE:download|' + $k + '|' + $total
       try { $d = $s.CreateUpdateDownloader(); $d.Updates = $c; $dr = $d.Download() } catch { $skip = $true; 'NOTE:' + $k + '|скачивание' }
-      if (-not $skip -and $dr.ResultCode -ne 2 -and $dr.ResultCode -ne 3) { $skip = $true; 'NOTE:' + $k + '|скачивание' }
+      if (-not $skip -and ($dr.ResultCode -notin 2,3 -or -not $u.IsDownloaded -or $dr.GetUpdateResult(0).ResultCode -ne 2)) { $skip = $true; 'NOTE:' + $k + '|скачивание' }
     }
     if (-not $skip) {
+      if ($mernoStop -and $mernoStop.WaitOne(0)) { 'STOP:' + $ok + ':' + [int]$reboot; return }
       'STAGE:install|' + $k + '|' + $total
       try { $i = $s.CreateUpdateInstaller(); $i.Updates = $c; $ir = $i.Install() } catch { $skip = $true; 'NOTE:' + $k + '|установка' }
       if (-not $skip) {
-        if ($ir.RebootRequired) { $reboot = $true }
-        if ($ir.ResultCode -eq 2 -and $ir.GetUpdateResult(0).ResultCode -eq 2) { $ok++ } else { 'NOTE:' + $k + '|не установилось|' + $ir.ResultCode + ':' + $ir.GetUpdateResult(0).ResultCode }
+        if ($ir.RebootRequired) { $reboot = $true; 'STATE:' + $ok + ':1' }
+        if ($ir.ResultCode -eq 2 -and $ir.GetUpdateResult(0).ResultCode -eq 2) {
+          $ok++
+          'STATE:' + $ok + ':' + [int]$reboot
+          'DONE:' + $k + '|' + $total
+        } else { 'NOTE:' + $k + '|не установилось' }
       }
     }
-    'DONE:' + $k + '|' + $total
   }
   'RES:' + $ok + ':' + [int]$reboot
-} catch { 'ERR:' + $_.Exception.Message }", line =>
+";
+
+    internal sealed class InstallProgress(Action<WinProgress>? report)
+    {
+        private int total, current;
+        private volatile string? _lastState;
+        internal string? LastState => _lastState;
+
+        internal void Accept(string line)
         {
+            if (line.StartsWith("STATE:", StringComparison.Ordinal))
+            {
+                if (TryInstallState(line, out int count, out _) && count <= total) _lastState = line;
+                return;
+            }
             if (line.StartsWith("TOTAL:") && int.TryParse(line[6..], out var t)) { total = t; return; }
             if (line.StartsWith("ITEM:"))
             {
@@ -645,7 +711,7 @@ public static class WinUpdate
             if (line.StartsWith("NOTE:"))
             {
                 var v = line[5..].Split('|');
-                if (v.Length > 1) report?.Invoke(new WinProgress(WinStage.Searching, current, total, null, NoteText(v[1])));
+                if (v.Length > 1) report?.Invoke(new WinProgress(WinStage.Failed, current, total, null, NoteText(v[1])));
                 return;
             }
             if (line.StartsWith("DONE:"))
@@ -655,8 +721,7 @@ public static class WinUpdate
                 int all = v.Length > 1 && int.TryParse(v[1], out var a) ? a : total;
                 report?.Invoke(new WinProgress(WinStage.Done, idx, all, null));
             }
-        }, 7_200_000);
-        return ParseInstallOutput(o, hasSelection, ids.Count);
+        }
     }
 
     private static readonly Regex KbExtractRegex = new(@"\bKB\s*(\d{5,9})\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);

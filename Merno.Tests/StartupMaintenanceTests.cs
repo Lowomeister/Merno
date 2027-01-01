@@ -8,6 +8,7 @@ using Microsoft.Win32;
 namespace Merno.Tests;
 
 /// <summary>Автозагрузка не должна писать «Готово», когда Windows не подтвердила изменение.</summary>
+[Collection("Private user registry")]
 public class StartupMaintenanceTests
 {
     [Fact]
@@ -42,6 +43,7 @@ public class StartupMaintenanceTests
     [Fact]
     public void RegistryRunEntryIsChangedAndVerified()
     {
+        using var registry = new TestRegistry();
         string rootPath = @"Software\Merno\Tests\Startup-" + Guid.NewGuid().ToString("N");
         string runKey = rootPath + @"\Run";
         string approved = rootPath + @"\StartupApproved\Run";
@@ -105,6 +107,7 @@ public class StartupMaintenanceTests
     [Fact]
     public void StoreStartupStateIsRestoredByRollback()
     {
+        using var registry = new TestRegistry();
         string pkg = "Merno.Tests_" + Guid.NewGuid().ToString("N");
         string taskPath = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData\" + pkg + @"\StartupTask";
         string backupFile = Path.Combine(Path.GetTempPath(), "merno-store-" + Guid.NewGuid().ToString("N") + ".json");
@@ -117,9 +120,9 @@ public class StartupMaintenanceTests
             using (Backup.SessionAt(backupFile))
                 Assert.True(Startup.SetEnabled(item, false));
 
-            Assert.Equal(1, (int)Registry.CurrentUser.OpenSubKey(taskPath).GetValue("State"));
+            using (var key = Registry.CurrentUser.OpenSubKey(taskPath)) Assert.Equal(1, (int)key.GetValue("State"));
             Backup.Rollback(backupFile);
-            Assert.Equal(2, (int)Registry.CurrentUser.OpenSubKey(taskPath).GetValue("State"));
+            using (var key = Registry.CurrentUser.OpenSubKey(taskPath)) Assert.Equal(2, (int)key.GetValue("State"));
         }
         finally
         {
@@ -131,6 +134,7 @@ public class StartupMaintenanceTests
     [Fact]
     public void RemovedRunEntryIsRestoredByRollback()
     {
+        using var registry = new TestRegistry();
         const string runKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         string valueName = "MernoTest" + Guid.NewGuid().ToString("N");
         string backupFile = Path.Combine(Path.GetTempPath(), "merno-run-" + Guid.NewGuid().ToString("N") + ".json");

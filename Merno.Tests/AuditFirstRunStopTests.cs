@@ -86,7 +86,7 @@ public class AuditFirstRunStopTests
             OnQueue = (idx, state, note) => finalQueue[idx] = (state, note)
         };
 
-        var result = FirstRunRunner.Run(plan, ops, callbacks, ct: cts.Token);
+        var result = FirstRunRunner.Run(plan, ops, callbacks, stop: cts.Token);
 
         Assert.Equal(new[] { "a" }, applied);
         Assert.Contains("start:a", trace);
@@ -109,7 +109,9 @@ public class AuditFirstRunStopTests
 
         Assert.Equal(FirstRunStageState.Stopped, finalStages["opt"].State);
         Assert.Contains("Остановлено, выполнено 1 из 3", finalStages["opt"].Detail);
-        Assert.Equal(FirstRunQueueState.Stopped, finalQueue[0].State);
+        Assert.Equal(FirstRunQueueState.Done, finalQueue[0].State);
+        Assert.Equal(FirstRunQueueState.Cancelled, finalQueue[1].State);
+        Assert.Equal(FirstRunQueueState.Cancelled, finalQueue[2].State);
     }
 
     [Fact]
@@ -149,7 +151,7 @@ public class AuditFirstRunStopTests
             OnQueue = (idx, state, note) => finalQueue[idx] = (state, note)
         };
 
-        var result = FirstRunRunner.Run(plan, ops, callbacks, ct: cts.Token);
+        var result = FirstRunRunner.Run(plan, ops, callbacks, stop: cts.Token);
 
         Assert.Equal(new[] { "AppA" }, installed);
         Assert.True(result.Stopped);
@@ -162,9 +164,9 @@ public class AuditFirstRunStopTests
 
         Assert.Equal(FirstRunStageState.Stopped, finalStages["apps"].State);
         Assert.Equal(FirstRunQueueState.Done, finalQueue[0].State);
-        // Unstarted items B and C were never marked Done or Fail.
-        Assert.False(finalQueue.ContainsKey(1));
-        Assert.False(finalQueue.ContainsKey(2));
+        // Unstarted items B and C are marked Cancelled (never Done or Fail).
+        Assert.Equal(FirstRunQueueState.Cancelled, finalQueue[1].State);
+        Assert.Equal(FirstRunQueueState.Cancelled, finalQueue[2].State);
     }
 
     [Fact]
@@ -206,7 +208,7 @@ public class AuditFirstRunStopTests
             OnStage = (id, state, _) => stagesSeen[id] = state
         };
 
-        var result = FirstRunRunner.Run(plan, ops, callbacks, ct: cts.Token);
+        var result = FirstRunRunner.Run(plan, ops, callbacks, stop: cts.Token);
 
         Assert.Equal(new[] { "a" }, applied);
         Assert.True(backupSaved);
@@ -249,7 +251,7 @@ public class AuditFirstRunStopTests
                 run1Applied.Add(t.Id);
             }
         };
-        var res1 = FirstRunRunner.Run(plan, ops1, ct: cts1.Token);
+        var res1 = FirstRunRunner.Run(plan, ops1, stop: cts1.Token);
 
         Assert.True(res1.Stopped);
         Assert.Equal(new[] { "a" }, run1Applied);
@@ -263,7 +265,7 @@ public class AuditFirstRunStopTests
             IsTweakApplied = _ => false,
             ApplyTweak = t => run2Applied.Add(t.Id)
         };
-        var res2 = FirstRunRunner.Run(plan, ops2, ct: cts2.Token);
+        var res2 = FirstRunRunner.Run(plan, ops2, stop: cts2.Token);
 
         Assert.False(res2.Stopped);
         Assert.Equal(new[] { "a", "b", "c" }, run2Applied);
@@ -353,7 +355,7 @@ public class AuditFirstRunStopTests
             OnStage = (id, state, _) => finalStages[id] = state
         };
 
-        var result = FirstRunRunner.Run(plan, ops, callbacks, ct: cts.Token);
+        var result = FirstRunRunner.Run(plan, ops, callbacks, stop: cts.Token);
 
         Assert.False(driversInstalled);
         Assert.False(soundChecked);

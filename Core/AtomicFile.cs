@@ -10,14 +10,16 @@ namespace Merno.Core;
 internal static class AtomicFile
 {
     internal static void Write(string path, string text, Action<string, string>? replace = null)
+        => Write(path, stream => stream.Write(Encoding.UTF8.GetBytes(text)), replace);
+
+    internal static void Write(string path, Action<Stream> write, Action<string, string>? replace = null)
     {
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                var bytes = Encoding.UTF8.GetBytes(text);
-                file.Write(bytes);
+                write(file);
                 file.Flush(flushToDisk: true);
             }
             if (replace == null) File.Move(temp, path, overwrite: true);

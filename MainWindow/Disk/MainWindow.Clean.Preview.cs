@@ -15,8 +15,9 @@ public partial class MainWindow
 
     private readonly Dictionary<string, Border> _cleanPreviewPanels = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, TextBlock> _cleanPreviewChevrons = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, CleanPreviewResult> _cleanPreviewCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (DateTime MeasuredAt, CleanPreviewResult Result)> _cleanPreviewCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _cleanPreviewVisibleLimit = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CleanScanQueue _cleanScans = new(Math.Clamp(Environment.ProcessorCount, 1, 4));
     private readonly HashSet<string> _cleanExpandedIds = new(StringComparer.OrdinalIgnoreCase);
 
     private void ClearCleanPreviewUi()
@@ -29,15 +30,17 @@ public partial class MainWindow
     {
         if (ids == null)
         {
-            _cleanScanCoordinator.InvalidatePreview(null);
+            _cleanScans.CancelAll();
             _cleanPreviewCache.Clear();
             return;
         }
 
-        var idList = ids.Where(id => !string.IsNullOrWhiteSpace(id)).ToList();
-        _cleanScanCoordinator.InvalidatePreview(idList);
-        foreach (var id in idList)
+        foreach (var id in ids)
+        {
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            _cleanScans.Cancel(id, previewOnly: true);
             _cleanPreviewCache.Remove(id);
+        }
     }
 
     private void RefreshExpandedCleanPreviews()
@@ -111,33 +114,40 @@ public partial class MainWindow
         if (_cleanExpandedIds.Contains(c.Id))
         {
             _cleanExpandedIds.Remove(c.Id);
-            _cleanScanCoordinator.CancelPreview(c.Id);
+            _cleanScans.Cancel(c.Id, previewOnly: true);
+            panel.Child = null;
             panel.Visibility = Visibility.Collapsed;
             if (_cleanPreviewChevrons.TryGetValue(c.Id, out var ch)) ch.Text = "\uE76C";
             return;
         }
 
+        if (_cleaning) return;
         _cleanExpandedIds.Add(c.Id);
         panel.Visibility = Visibility.Visible;
         if (_cleanPreviewChevrons.TryGetValue(c.Id, out var chev)) chev.Text = "\uE70D";
         RenderCleanPreviewState(c, panel);
     }
 
+    private CleanPreviewResult? CachedCleanPreview(string id) =>
+        _cleanPreviewCache.TryGetValue(id, out var cached) &&
+        _cleanMeasuredAt.TryGetValue(id, out var at) && cached.MeasuredAt == at &&
+        DateTime.Now - at <= TimeSpan.FromMinutes(2) ? cached.Result : null;
+
     private void RenderCleanPreviewState(CleanTarget c, Border panel)
     {
-        if (_cleanPreviewCache.TryGetValue(c.Id, out var cached))
+        if (CachedCleanPreview(c.Id) is { } cached)
         {
             RenderCleanPreviewResult(c, panel, cached);
             return;
         }
 
-        Fire(() => LoadCleanPreviewAsync(c, panel), "Предпросмотр очистки");
+        if (!PageClean.IsVisible || _cleaning) return;
+        ShowCleanScanning(panel);
+        Fire(() => ScanCleanTargetAsync(c, measuring: false), "Предпросмотр очистки");
     }
 
-    private async Task LoadCleanPreviewAsync(CleanTarget c, Border panel)
+    private void ShowCleanScanning(Border panel)
     {
-        using var ticket = _cleanScanCoordinator.BeginPreview(c.Id);
-
         panel.Child = new TextBlock
         {
             Text = "Сканирую файлы и папки для предпросмотра…",
@@ -145,25 +155,47 @@ public partial class MainWindow
             Foreground = B("Sub"),
             Margin = new Thickness(0, 2, 0, 2)
         };
+    }
 
-        CleanPreviewResult result;
-        try
+    // Размер и крупнейшие файлы получаем за один обход.
+    private Task ScanCleanTargetAsync(CleanTarget c, bool measuring) =>
+        _cleanScans.RunAsync(c.Id, measuring, async token =>
         {
-            result = await _cleanScanCoordinator.RunPreviewAsync(
-                ticket,
-                ct => CleanPreview.Preview(c, CleanPreview.DefaultMaxItems, ct));
-        }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"Предпросмотр очистки ({c.Id}): {ex.Message}");
-            if (!_cleanScanCoordinator.CanCommitPreview(ticket)) return;
-            if (!_cleanExpandedIds.Contains(c.Id)) return;
-            if (_cleanPreviewPanels.TryGetValue(c.Id, out var liveErrPanel) && ReferenceEquals(liveErrPanel, panel))
+            CleanPreviewResult? result = null;
+            try
             {
+                result = await Task.Run(() => CleanPreview.Preview(c, ct: token, maxScanFiles: int.MaxValue), token);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                Log.Warn($"Предпросмотр очистки ({c.Id}): {ex.GetType().Name}");
+            }
+
+            token.ThrowIfCancellationRequested();
+            if (_isClosed) return;
+            c.Size = result == null || c.Dism ? -1 : result.TotalBytes;
+            if (c.Leftovers) c.Count = result?.TotalCount ?? 0;
+            if (result?.ScanTruncated == true) _cleanScanTruncated.Add(c.Id);
+            else _cleanScanTruncated.Remove(c.Id);
+            if (result != null)
+            {
+                var measuredAt = DateTime.Now;
+                _cleanMeasuredAt[c.Id] = measuredAt;
+                _cleanPreviewCache[c.Id] = (measuredAt, result);
+            }
+            else
+            {
+                _cleanMeasuredAt.TryRemove(c.Id, out _);
+                _cleanPreviewCache.Remove(c.Id);
+            }
+
+            SetCleanSize(c);
+            HighlightBiggestClean();
+            UpdateCleanSummary(allowAnimation: false);
+            if (!_cleanExpandedIds.Contains(c.Id) || !_cleanPreviewPanels.TryGetValue(c.Id, out var panel)) return;
+            if (result != null)
+                RenderCleanPreviewResult(c, panel, result);
+            else
                 panel.Child = new TextBlock
                 {
                     Text = "Не удалось получить список файлов для предпросмотра.",
@@ -171,20 +203,7 @@ public partial class MainWindow
                     Foreground = B("Warn"),
                     TextWrapping = TextWrapping.Wrap
                 };
-            }
-            return;
-        }
-
-        bool committed = _cleanScanCoordinator.TryCommitPreview(ticket, () => _cleanPreviewCache[c.Id] = result);
-        if (!committed) return;
-
-        if (_cleanExpandedIds.Contains(c.Id) &&
-            _cleanPreviewPanels.TryGetValue(c.Id, out var livePanel) &&
-            ReferenceEquals(livePanel, panel))
-        {
-            RenderCleanPreviewResult(c, panel, result);
-        }
-    }
+        });
 
     private void RenderCleanPreviewResult(CleanTarget c, Border panel, CleanPreviewResult result)
     {

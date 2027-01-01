@@ -167,6 +167,18 @@ public partial class MainWindow
 
     // ─────────────────────────── ВЫПОЛНЕНИЕ И СОВЕТЫ СПРАВА ───────────────────────────
 
+    private Button? _frStopButton;
+    private void ShowFirstRunStopping()
+    {
+        if (_isClosed) return;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_frView != FrView.Running || _frStopButton == null) return;
+            _frStopButton.IsEnabled = false;
+            _frStopButton.Content = "Остановка после текущего действия…";
+        });
+    }
+
     private void RenderRunningView()
     {
         FirstRunPanel.Children.Clear();
@@ -197,6 +209,21 @@ public partial class MainWindow
             FontSize = 13,
             Margin = new Thickness(0, 0, 0, 14)
         });
+
+        _frStopButton = new Button
+        {
+            Content = "Остановить после текущего действия",
+            Style = (Style)FindResource("ActionNeutral"),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Margin = new Thickness(0, 0, 0, 14)
+        };
+        _frStopButton.Click += (_, _) =>
+        {
+            if (_frView != FrView.Running || !_qRunning || _qTitle != "Мастер настройки") return;
+            RequestQueueStop();
+        };
+        if (_qStop) ShowFirstRunStopping();
+        sp.Children.Add(_frStopButton);
 
         var track = new Border
         {
@@ -253,21 +280,6 @@ public partial class MainWindow
             st.TitleTb = titleTb;
             st.DetailTb = detailTb;
             sp.Children.Add(row);
-        }
-
-        _frRunStopBtn = null;
-        if (_qCanStop)
-        {
-            _frRunStopBtn = new Button
-            {
-                Content = _qStop ? "Остановлю после текущей" : "Остановить после текущей",
-                Style = (Style)FindResource("Outline"),
-                IsEnabled = !_qStop,
-                HorizontalAlignment = HorizontalAlignment.Left,
-                Margin = new Thickness(0, 10, 0, 0)
-            };
-            _frRunStopBtn.Click += (_, _) => RequestQueueStop();
-            sp.Children.Add(_frRunStopBtn);
         }
 
         card.Child = sp;
@@ -507,7 +519,7 @@ public partial class MainWindow
         };
         var sp = new StackPanel();
 
-        bool hasWarn = _frDoneStopped || _frDoneErrors.Count > 0;
+        bool hasWarn = _frStopped || _frDoneErrors.Count > 0;
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
         var icoBox = new Border
         {
@@ -533,19 +545,16 @@ public partial class MainWindow
         head.Children.Add(icoBox);
 
         var hsp = new StackPanel();
-        string doneTitle = _frDoneStopped
-            ? (!string.IsNullOrWhiteSpace(_frDoneSummary) ? _frDoneSummary : "Настройка остановлена")
-            : (_frDoneErrors.Count > 0 ? "Настройка завершена с замечаниями" : "Настройка завершена");
-        string doneSub = _frDoneStopped
+        string doneSub = _frStopped
             ? (_frDoneNeedsReboot
                 ? "Оставшиеся пункты не запускались. Чтобы применённые настройки вступили в силу, перезагрузи компьютер."
-                : "Оставшиеся пункты не запускались. Можно вернуться к мастеру и продолжить позже.")
+                : "Оставшиеся пункты не запускались. Выполненные изменения сохранены.")
             : (_frDoneNeedsReboot
                 ? "Чтобы все системные настройки и обновления вступили в силу, перезагрузи компьютер."
-                : "Все выбранные пункты выполнены.");
+                : _frDoneErrors.Count > 0 ? "Проверь список ошибок ниже." : "Все выбранные пункты выполнены.");
         hsp.Children.Add(new TextBlock
         {
-            Text = doneTitle,
+            Text = FirstRunOutcomeTitle,
             FontSize = 18,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text")
@@ -632,7 +641,7 @@ public partial class MainWindow
         btns.Children.Add(backBtn);
 
         var saveCfgBtn = new Button { Content = "Сохранить в файл", Style = (Style)FindResource("Outline"), Margin = new Thickness(0, 0, 10, 8) };
-        saveCfgBtn.Click += (_, _) => ExportFirstRunPresetDialog();
+        saveCfgBtn.Click += (_, _) => ExportFirstRunPresetDialog(fromWizard: true);
         btns.Children.Add(saveCfgBtn);
 
         var homeBtn = new Button { Content = "Перейти к обзору", Style = (Style)FindResource("Ghost"), Margin = new Thickness(0, 0, 0, 8) };
@@ -673,8 +682,17 @@ public partial class MainWindow
         string timeHint = winUpdates
             ? "В плане есть обновления Windows, настройка может занять 15–40 минут."
             : "Это займёт от пары минут до 15 минут, в зависимости от выбранных программ и драйверов.";
-        if (!Ask($"Начать настройку? {timeHint}\n\nСистемные настройки можно вернуть позже в «Откате изменений». Удаление встроенных приложений отменить нельзя.",
-                 "Мастер настройки", MessageBoxImage.Question, "Начать настройку")) return;
+        var queueLayout = FirstRunRunner.BuildQueueLayout(plan);
+        string actions = string.Join("\n", queueLayout.Items.Select((name, i) => $"{i + 1}. {name}"));
+        if (apps.Count + runtimes.Count > 0)
+            actions += "\nПри необходимости будет установлен диспетчер пакетов winget.";
+        string warning = plan.HasIrreversibleChanges || debTweaks.Count > 0
+            ? "\nНекоторые изменения нельзя отменить. Удалённые приложения придётся устанавливать заново." : "";
+        foreach (var t in plan.AllTweaks.Where(t => t.Risk > 0 || !t.CanRevert || t.Id is "hibernate_off" or "power_high" or "mouse_accel"))
+            warning += $"\n\n{t.Name}. {t.Desc} {t.Hint}".TrimEnd();
+        if (drivers || winUpdates) warning += "\nСостав обновлений определит Windows. Может потребоваться перезагрузка.";
+        if (muteGpu) warning += "\nПропадёт звук через HDMI и DisplayPort.";
+        if (!Ask($"{actions}\n\n{timeHint}{warning}", "Мастер настройки", MessageBoxImage.Warning, "Начать настройку")) return;
 
         // Строим список этапов в правильном порядке
         _frRunStages = new List<FrRunStage>();
@@ -696,14 +714,13 @@ public partial class MainWindow
         _frDoneErrors = new();
         _frDoneNeedsReboot = false;
         _frDoneAppliedTweaks = false;
+        _frStopped = false;
         _frDoneStopped = false;
         _frDoneSummary = "";
 
-        // Пошаговое живое выполнение + нижняя полоска Merno
-        var queueLayout = FirstRunRunner.BuildQueueLayout(plan);
-        QueueStart("Мастер настройки", queueLayout.Items, canStop: plan.TotalActionCount > 1);
-        var stopToken = QueueStopToken;
-
+        QueueStart("Мастер настройки", queueLayout.Items, canStopSingle: true);
+        var stop = QueueStopToken;
+        using var onStop = stop.Register(ShowFirstRunStopping);
         _frView = FrView.Running;
         RenderFirstRunAll();
         if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();
@@ -723,6 +740,7 @@ public partial class MainWindow
                 FirstRunQueueState.Now => QState.Now,
                 FirstRunQueueState.Done => QState.Done,
                 FirstRunQueueState.Stopped => QState.Stopped,
+                FirstRunQueueState.Cancelled => QState.Cancelled,
                 FirstRunQueueState.Wait => QState.Wait,
                 _ => QState.Fail
             }, string.IsNullOrEmpty(note) ? null : note)
@@ -731,11 +749,12 @@ public partial class MainWindow
         FirstRunResult? result = null;
         bool ran = await Busy("Настраиваю компьютер…", () =>
         {
-            result = FirstRunRunner.Run(plan, FirstRunOps.CreateDefault(_ctx, ForPerson), callbacks, queueLayout, stopToken);
+            result = FirstRunRunner.Run(plan, FirstRunOps.CreateDefault(_ctx, ForPerson, stop), callbacks, queueLayout, stop);
         });
 
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
         QueueFinish();
+        _frStopButton = null;
         _frRunStopBtn = null;
         if (!ran || result == null)
         {
@@ -744,6 +763,7 @@ public partial class MainWindow
             return;
         }
 
+        _frStopped = result.Stopped;
         _frDoneLines.AddRange(result.DoneLines);
         _frDoneErrors.AddRange(result.Errors);
         _frDoneAppliedTweaks = result.AppliedTweaks;
@@ -753,12 +773,15 @@ public partial class MainWindow
         await FinishFirstRunAsync();
     }
 
+    private bool _frStopped;
+    private string FirstRunOutcomeTitle => _frStopped
+        ? (!string.IsNullOrWhiteSpace(_frDoneSummary) ? _frDoneSummary : "Настройка остановлена")
+        : _frDoneErrors.Count > 0 ? "Настройка завершена с замечаниями" : "Настройка завершена";
+
     private async Task FinishFirstRunAsync()
     {
-        SetStatus(_frDoneStopped && !string.IsNullOrWhiteSpace(_frDoneSummary)
-            ? _frDoneSummary
-            : _frDoneErrors.Count > 0 ? "Настройка завершена с замечаниями" : "Настройка завершена");
-        if (!_frDoneStopped && !_settings.FirstRunDone) { _settings.FirstRunDone = true; _settings.Save(); }
+        SetStatus(FirstRunOutcomeTitle);
+        if (!_frStopped && _frDoneErrors.Count == 0 && !_settings.FirstRunDone) { _settings.FirstRunDone = true; _settings.Save(); }
         _frView = FrView.Done;
         RenderFirstRunAll();
         if (PageFirstRun.IsVisible) FirstRunMainScroll.ScrollToTop();
@@ -767,6 +790,7 @@ public partial class MainWindow
         _frBuilt = false;
         MarkStartupDirty();
         await BuildTweaksAsync();
+        if (_tweakCoordinator.IsDisposed) return;
         BuildCleanList();
         UpdatePlan();
     }

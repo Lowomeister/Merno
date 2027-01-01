@@ -68,13 +68,6 @@ public partial class MainWindow
         _actionButtons.Add(BtnToolsExplorer);
         _actionButtons.Add(BtnToolsDns);
 
-        _toolsShutdownTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
-        _toolsShutdownTimer.Tick += (_, _) => UpdateToolsShutdownUi();
-        Closed += (_, _) =>
-        {
-            _toolsShutdownTimer?.Stop();
-        };
-
         PageTools.IsVisibleChanged += (_, _) =>
         {
             if (PageTools.IsVisible)
@@ -187,6 +180,16 @@ public partial class MainWindow
         }
     }
 
+    // Таймер также запускается с главной до первого открытия страницы инструментов.
+    private DispatcherTimer EnsureShutdownTimer()
+    {
+        if (_toolsShutdownTimer != null) return _toolsShutdownTimer;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        timer.Tick += (_, _) => UpdateToolsShutdownUi();
+        Closed += (_, _) => timer.Stop();
+        return _toolsShutdownTimer = timer;
+    }
+
     private void UpdateToolsShutdownUi()
     {
         if (ToolsShutdownStatus == null) return;
@@ -232,7 +235,7 @@ public partial class MainWindow
         }
         else
         {
-            _toolsShutdownTimer?.Start();
+            EnsureShutdownTimer().Start();
         }
 
         BtnToolsShutdownCancel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;

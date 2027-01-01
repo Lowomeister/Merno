@@ -8,6 +8,28 @@ namespace Merno.Tests;
 
 public class TaskQueueTests
 {
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task ConfirmationIsEvaluatedAtExecution(bool deferred, bool accepted)
+    {
+        int prompts = 0, calls = 0;
+        var work = TaskQueue.WithConfirmation(() => { prompts++; return accepted; },
+            () => { calls++; return Task.CompletedTask; });
+        if (deferred)
+        {
+            var queue = new TaskQueue();
+            queue.Enqueue("DISM", work);
+            Assert.Equal(0, prompts);
+            Assert.True(queue.TryDequeue(out _, out _, out work, out _));
+        }
+        await work();
+        Assert.Equal(1, prompts);
+        Assert.Equal(accepted ? 1 : 0, calls);
+    }
+
     [Fact]
     public async Task EnqueueDequeue_PreservesFifoOrder()
     {

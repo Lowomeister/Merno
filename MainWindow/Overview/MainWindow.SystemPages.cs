@@ -1015,12 +1015,9 @@ public partial class MainWindow
                 Margin = new Thickness(0, 0, 10, 10),
                 ToolTip = cleanTip
             };
-            tile.Click += (_, _) =>
-            {
-                if (_busy) { EnqueueOrRun(title, act, $"tool:{title}"); return; }
-                if (confirm != null && !MernoDialog(Typo.Nbsp(confirm) ?? confirm, title, btn, "Отмена", safe: warn)) return;
-                Fire(act, title);
-            };
+            tile.Click += (_, _) => EnqueueOrRun(title, TaskQueue.WithConfirmation(
+                () => confirm == null || MernoDialog(Typo.Nbsp(confirm) ?? confirm, title, btn, "Отмена", safe: warn),
+                act), $"tool:{title}");
             _actionButtons.Add(tile);
             ToolList.Children.Insert(insertAt++, tile);
         }
@@ -1204,13 +1201,44 @@ public partial class MainWindow
         if (!await Busy("Возвращаю как было…", () => Backup.Rollback(file))) return;
         BuildBackups();
         await BuildTweaksAsync();
+        if (_tweakCoordinator.IsDisposed) return;
         BuildStartup();
         AskReboot();
     }
 
     protected override void OnClosed(EventArgs e)
     {
+        _isClosed = true;
         if (!_themeSwap) Diag.ExitStep("окно закрыто");
+        try { _windowCts.Cancel(); } catch { }
+        _windowCts.Dispose();
+        _tweakCoordinator.Dispose();
+        _sysInfoCoordinator.Dispose();
+        _updateCoordinator.Dispose();
+        _banner?.Close();
+        CancelCleanBackgroundScans();
+        StopTipTimer();
+        StopTourWatchTimer();
+        LayoutUpdated -= TourFollow;
+        ClearHint();
+        _cleanTotalTimer?.Stop();
+        _statusTimer?.Stop();
+        _tourResizeTimer?.Stop();
+        _navFitTimer?.Stop();
+        _globalSearchDebounce?.Stop();
+        _startSearchDebounce?.Stop();
+        _quickSearchDebounce?.Stop();
+        _featureHighlightTimer?.Stop();
+        _titleHighlightTimer?.Stop();
+        _wnHighlightTimer?.Stop();
+        var appsSearchCts = _appsSearchDebounceCts;
+        _appsSearchDebounceCts = null;
+        if (appsSearchCts != null) { try { appsSearchCts.Cancel(); } catch { } appsSearchCts.Dispose(); }
+        var frSearchCts = _frWingetDebounceCts;
+        _frWingetDebounceCts = null;
+        if (frSearchCts != null) { try { frSearchCts.Cancel(); } catch { } frSearchCts.Dispose(); }
+        _spin?.Stop();
+        _pulse?.Stop();
         Log.Written -= OnLog;
         Apps.Progress -= OnAppProgress;   // после смены темы окно закрывается, а программа работает дальше — не держим старое окно
         DisposeTray();   // MainWindow.Tray.cs

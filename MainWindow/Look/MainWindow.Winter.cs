@@ -52,9 +52,11 @@ public partial class MainWindow
         if (!ActiveTheme.IsNewYear)
             return;
 
-        _winterSnow = new WinterSnowOverlay(WinterDriftPath);
-        _winterSnow.LoadDrift();
-        _winterSnow.SetLevel(_settingsLoaded ? _settings.SnowLevel : AppSettings.Load().SnowLevel);
+        bool allowDriftStorage = CanUseWinterDriftStorage(ShotDir, AppSettings.ReadOnly);
+        _winterSnow = new WinterSnowOverlay(WinterDriftPath, allowDriftStorage);
+        if (allowDriftStorage)
+            _winterSnow.LoadDrift();
+        _winterSnow.SetLevel(_settings.SnowLevel);
         AppSnowLayer.Children.Add(_winterSnow);
 
         MountWinterControls();
@@ -230,7 +232,8 @@ public partial class MainWindow
     {
         if (_winterSnow != null)
         {
-            _winterSnow.SaveDriftIfDirty();
+            if (CanUseWinterDriftStorage(ShotDir, AppSettings.ReadOnly))
+                _winterSnow.SaveDriftIfDirty();
             _winterSnow = null;
         }
         _winterLastShowSpade = false;
@@ -314,6 +317,7 @@ public partial class MainWindow
         }
 
         private readonly string _savePath;
+        private readonly bool _allowStorage;
         private readonly List<Flake> _flakes = new(360 + 16);
         private readonly List<Grain> _grains = new(256);
         private readonly List<Point> _sparkles = new(32);
@@ -363,9 +367,10 @@ public partial class MainWindow
 
         public bool ShowSpade => _maxH >= ShovelDepth;
 
-        public WinterSnowOverlay(string savePath)
+        public WinterSnowOverlay(string savePath, bool allowStorage = true)
         {
             _savePath = savePath;
+            _allowStorage = allowStorage;
             IsHitTestVisible = false;
         }
 
@@ -417,16 +422,20 @@ public partial class MainWindow
             _maxH = 0;
             _changed = false;
             _dirtySave = false;
-            try
+            if (_allowStorage)
             {
-                if (File.Exists(_savePath)) File.Delete(_savePath);
+                try
+                {
+                    if (File.Exists(_savePath)) File.Delete(_savePath);
+                }
+                catch { /* ignore IO errors */ }
             }
-            catch { /* ignore IO errors */ }
             InvalidateVisual();
         }
 
         public void LoadDrift()
         {
+            if (!_allowStorage) return;
             try
             {
                 if (!File.Exists(_savePath)) return;
@@ -439,7 +448,7 @@ public partial class MainWindow
 
         public void SaveDriftIfDirty()
         {
-            if (!_dirtySave || _hu.Length == 0) return;
+            if (!_allowStorage || !_dirtySave || _hu.Length == 0) return;
             _dirtySave = false;
             try
             {

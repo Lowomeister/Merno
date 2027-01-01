@@ -83,7 +83,9 @@ public partial class MainWindow
 
     private void BuildStartup() => BuildStartup(force: false);
 
-    private async void BuildStartup(bool force)
+    private void BuildStartup(bool force) => Fire(() => LoadStartupAsync(force), "Автозагрузка");
+
+    private async Task LoadStartupAsync(bool force)
     {
         if (_startLoading) return;
         if (!force && !PageStartup.IsVisible)
@@ -594,6 +596,10 @@ public partial class MainWindow
         if (_busy) { EnqueueOrRun("Применение автозагрузки", ApplyStartAsync, "startup:apply"); return; }
         var todo = _startSel.ToList();
         if (todo.Count == 0) return;
+        if (_drainingQueue && !Ask("Изменить автозагрузку?\n\n" +
+            string.Join("\n", todo.Select(x => (x.Enabled ? "Выключить: " : "Включить: ") + (x.Title ?? x.Name))),
+            "Автозагрузка", MessageBoxImage.Warning, "Применить")) return;
+        var completed = new List<StartupItem>();
         var prot = todo.Where(x => x.Enabled && x.Protected).ToList();
         if (prot.Count > 0 && !Ask("Это нужно драйверам, защите или античиту. Без них что-то может перестать работать:\n\n" +
                                    string.Join("\n", prot.Select(x => "• " + (x.Title ?? x.Name))) + "\n\nВсё равно выключить?",
@@ -612,6 +618,7 @@ public partial class MainWindow
                         lock (failed) failed.Add(it);
                         return (false, $"Windows всё ещё показывает прежнее состояние: {it.Title ?? it.Name}. Изменение не применено.");
                     }
+                    completed.Add(it);
                     Log.Ok($"{it.Name}: {(on ? "будет запускаться" : "больше не запускается")} вместе с Windows");
                     return (true, "");
                 }
@@ -625,11 +632,11 @@ public partial class MainWindow
         try { Backup.Save(); } catch (Exception ex) { Log.Warn("Автозагрузка, копия: " + ex.Message); }
         if (!ran) return;
         // неудачные строки оставляем отмеченными: человек видит, что изменение не применилось, и может повторить
-        foreach (var it in todo.Except(failed)) _startSel.Remove(it);
+        foreach (var it in completed) _startSel.Remove(it);
         _adviceStartup = _startup;
         RenderCheckAdvice();
         RenderStartup();
-        SetStatus(failed.Count == 0 ? "Готово. Изменения подействуют при следующем запуске Windows (для программ входа после входа в учётную запись)"
+        SetStatus(completed.Count + failed.Count < todo.Count ? $"Остановлено. Изменено {completed.Count} из {todo.Count}." : failed.Count == 0 ? "Готово. Изменения подействуют при следующем запуске Windows (для программ входа после входа в учётную запись)"
                                     : "Не удалось изменить: " + string.Join(", ", failed.Select(x => x.Title ?? x.Name)));
     }
 

@@ -23,7 +23,7 @@ public partial class MainWindow
     /// </summary>
     private bool BlockedByWinInstall(string what)
     {
-        if (!_winInstalling) return false;
+        if (!_winInstalling && !SystemOperation.InstallerFinishing) return false;
         Info($"Сейчас устанавливаются обновления Windows или драйверы. {what} после её окончания: иначе установка оборвётся на середине.", "Подожди");
         return true;
     }
@@ -618,8 +618,8 @@ public partial class MainWindow
 
         // список с галочками: по умолчанию отмечены все видимые; скрытые можно вернуть кнопкой «Показать»
         _winSel.Clear();
-        foreach (var u in list) if (!u.IsHidden && !string.IsNullOrEmpty(u.Id)) _winSel.Add(u.Id);
-        int visibleTotal = list.Count(u => !u.IsHidden);
+        foreach (var u in list) if (!u.IsHidden && WinUpdate.IsValidUpdateId(u.Id)) _winSel.Add(u.Id!);
+        int visibleTotal = _winSel.Count;
         var install = new Button { Content = "Установить отмеченные", Style = (Style)FindResource("ActionInstall"), FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 6, 14, 6) };
         var installAll = new Button { Content = "Установить все", Style = (Style)FindResource("ActionNeutral"), FontSize = 12, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 6, 14, 6), IsEnabled = visibleTotal > 0 && !_winInstalling };
         var count = new TextBlock { Foreground = B("Accent"), FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 8) };
@@ -640,7 +640,7 @@ public partial class MainWindow
             var row = new Border { Style = (Style)FindResource("Row"), Padding = new Thickness(16, 10, 16, 10), Cursor = u.IsHidden ? System.Windows.Input.Cursors.Arrow : System.Windows.Input.Cursors.Hand };
             var dp = new DockPanel();
             bool validId = WinUpdate.IsValidUpdateId(u.Id);
-            var cb = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = !u.IsHidden && (u.Id == null || _winSel.Contains(u.Id)), IsEnabled = !u.IsHidden && u.Id != null,
+            var cb = new CheckBox { Style = (Style)FindResource("Check"), IsChecked = !u.IsHidden && validId && _winSel.Contains(u.Id!), IsEnabled = !u.IsHidden && validId,
                                     VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
             var id = u.Id;
             cb.Checked += (_, _) => { if (id != null && !u.IsHidden) _winSel.Add(id); Upd(); };
@@ -874,7 +874,7 @@ public partial class MainWindow
 
     private async void SetUpdateHiddenAsync(WinPending update, bool hidden)
     {
-        if (_winInstalling || _winSearching) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
+        if (_winInstalling || _winSearching || SystemOperation.InstallerFinishing) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
         string? validId = WinUpdate.NormalizeUpdateId(update.Id);
         if (validId == null) { Warn("Некорректный идентификатор обновления."); return; }
 
@@ -896,7 +896,7 @@ public partial class MainWindow
 
     private async void UninstallKbAsync(InstalledWinUpdate item)
     {
-        if (_winInstalling || _winSearching) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
+        if (_winInstalling || _winSearching || SystemOperation.InstallerFinishing) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
         string? validKb = WinUpdate.NormalizeKbId(item.Kb);
         if (validKb == null) { Warn("Некорректный идентификатор KB."); return; }
 
@@ -932,13 +932,16 @@ public partial class MainWindow
     /// <summary>only — какие обновления ставить (null — все).</summary>
     private async void StartWinUpdateInstall(Button btn, List<string>? only)
     {
-        if (_winInstalling || _winSearching) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
+        if (_winInstalling || _winSearching || SystemOperation.InstallerFinishing) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
         if (_updInstalling) { SetStatus("Подожди: Merno обновляется и скоро перезапустится"); return; }   // иначе перезапуск оборвёт установку
-        int count = only?.Count ?? _winPending.Count;
-        if (count == 0) return;
+        var snapshot = WinUpdate.SnapshotVisible(_winPending, only);
+        int count = snapshot.Count;
+        if (count == 0) { SetStatus("Нет доступных обновлений. Обнови список."); return; }
+        var ids = snapshot.Select(u => u.Id).ToList();
         string question = only == null
             ? $"Установить все найденные обновления Windows ({count})?"
             : $"Установить выбранные обновления Windows ({count})?";
+        question += "\n\n" + string.Join("\n", snapshot.Select(u => "• " + u.Title));
         if (!Ask($"{question}\n\nЭто может занять до часа. Компьютером можно пользоваться как обычно, " +
                  "ход установки будет виден здесь. Перезагружать компьютер до конца установки не нужно.",
                  "Обновления Windows", MessageBoxImage.Question, "Установить обновления")) return;
@@ -952,11 +955,20 @@ public partial class MainWindow
         Log.Head("Обновления Windows");
         _qWinGen = QueueSingle("Обновления Windows", $"Обновления Windows ({count})");
 
-        _ = Task.Run(() =>
+        var result = await RunUpdateInstallerAsync(() =>
+            WinUpdate.InstallAll(p => Dispatcher.BeginInvoke(new Action(() => ShowWinProgress(p))), ids));
+        await FinishWinInstallAsync(result, count);
+    }
+
+    private static async Task<(int Installed, bool Reboot, string? Error)> RunUpdateInstallerAsync(
+        Func<(int Installed, bool Reboot, string? Error)> install)
+    {
+        try { return await Task.Run(install); }
+        catch (Exception ex)
         {
-            var result = WinUpdate.InstallAll(p => Dispatcher.BeginInvoke(new Action(() => ShowWinProgress(p))), only);
-            Dispatcher.BeginInvoke(new Action(async () => await FinishWinInstallAsync(result, count)));
-        });
+            Log.Warn($"Установщик Windows: {ex.GetType().Name} (0x{ex.HResult:X8}).");
+            return (0, false, "Не удалось подтвердить результат установки. Проверь историю обновлений Windows.");
+        }
     }
 
     private int _qWinGen = -1, _qDrvGen = -1;   // полоска внизу (MainWindow.InstallProgress.cs) для фоновых установок
@@ -980,13 +992,14 @@ public partial class MainWindow
         int total = Math.Max(1, p.Total);
         _winBar.Maximum = total;
         _winBar.IsIndeterminate = p.Total <= 0;
-        _winBar.Value = Math.Max(0, p.Index - (p.Stage == WinStage.Done ? 0 : 1));
+        _winBar.Value = Math.Max(0, p.Index - (p.Stage is WinStage.Done or WinStage.Failed ? 0 : 1));
         _winStageText.Text = p.Stage switch
         {
             WinStage.Searching => p.Index > 0 ? $"Проверяю обновление {p.Index} из {total}" : "Ищу обновления Windows…",
             WinStage.Downloading => $"Скачиваю обновление {p.Index} из {total}",
             WinStage.Installing => $"Устанавливаю обновление {p.Index} из {total}",
-            WinStage.Done => $"Установлено {p.Index} из {total}",
+            WinStage.Done => $"Обновление {p.Index} из {total} установлено",
+            WinStage.Failed => $"Обновление {p.Index} из {total} не установлено",
             _ => "Работаю…"
         };
         _winPercentText.Text = p.Total > 0 ? $"{Math.Min(100, (int)Math.Round(_winBar.Value * 100.0 / total))}%" : "";
@@ -1032,7 +1045,7 @@ public partial class MainWindow
     // ---------- установка драйверов (тоже без блокировки программы) ----------
     private async void StartDriverInstall(List<string> ids)
     {
-        if (_winInstalling || _winSearching) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
+        if (_winInstalling || _winSearching || SystemOperation.InstallerFinishing) { SetStatus("Подожди: обновления уже проверяются или устанавливаются"); return; }
         if (_updInstalling) { SetStatus("Подожди: Merno обновляется и скоро перезапустится"); return; }
         ids = (ids ?? new()).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
         if (ids.Count == 0) { SetStatus("Не отмечено ни одного драйвера"); return; }
@@ -1054,11 +1067,8 @@ public partial class MainWindow
         _qDrvGen = QueueSingle("Драйверы", $"Драйверы ({ids.Count})");
         SetStatus("Устанавливаю драйверы в фоне. Можно пользоваться Merno", detectError: false);
 
-        _ = Task.Run(() =>
-        {
-            var result = Drivers.Install(ids);
-            Dispatcher.BeginInvoke(new Action(async () => await FinishDriverInstallAsync(result, ids.Count)));
-        });
+        var result = await RunUpdateInstallerAsync(() => Drivers.Install(ids));
+        await FinishDriverInstallAsync(result, ids.Count);
     }
 
     private async Task FinishDriverInstallAsync((int Installed, bool Reboot, string? Error) r, int count)

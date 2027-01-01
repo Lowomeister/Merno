@@ -86,20 +86,28 @@ public static class Cleaner
         if (operation == null)
         {
             Log.Skip("Очистка WinSxS пропущена: сейчас идёт установка обновлений или драйверов.");
-            return;
+            throw new InvalidOperationException("Очистка WinSxS пропущена. Дождитесь завершения обновлений Windows.");
         }
         var why = WuBusyReason();
         if (why != null)
         {
             Log.Skip($"Очистка WinSxS пропущена: {why}.");
-            return;
+            throw new InvalidOperationException("Очистка WinSxS пропущена. Дождитесь завершения обновлений Windows.");
         }
         onProgress?.Invoke("Глубокая очистка обновлений Windows… Обычно занимает 5–30 минут");
         Log.Head("Глубокая очистка обновлений Windows (DISM WinSxS)");
-        var (code, _) = Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup /Quiet", 1_800_000);
-        if (code == 0) Log.Ok("Глубокая очистка обновлений Windows (DISM) завершена.");
-        else Log.Warn($"DISM /StartComponentCleanup завершился с кодом {code}.");
+        var (code, output) = RunWinSxS();
+        if (WinSxSError(code, output) is { } error) throw new IOException(error);
+        Log.Ok("Глубокая очистка обновлений Windows (DISM) завершена.");
     }
+
+    private static (int Code, string Output) RunWinSxS() =>
+        Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup /Quiet", 1_800_000);
+
+    internal static string? WinSxSError(int code, string output) =>
+        code == 0 ? null : code == -1 && output == Sh.TimedOut
+            ? "Очистка WinSxS может ещё выполняться. Время ожидания DISM истекло. Не выключайте компьютер и не запускайте очистку повторно до завершения DISM."
+            : $"Не удалось очистить WinSxS. Код DISM: {code}.";
 
     [StructLayout(LayoutKind.Sequential)]
     struct SHQUERYRBINFO { public int cbSize; public long i64Size; public long i64NumItems; }
@@ -121,6 +129,9 @@ public static class Cleaner
 
     const uint SC_MANAGER_CONNECT = 0x0001;
     const uint SERVICE_QUERY_STATUS = 0x0004;
+    const uint SERVICE_STOPPED = 1;
+    const uint SERVICE_START_PENDING = 2;
+    const uint SERVICE_STOP_PENDING = 3;
     const uint SERVICE_RUNNING = 4;
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -133,27 +144,32 @@ public static class Cleaner
     static extern bool CloseServiceHandle(IntPtr hSCObject);
 
     // ---- состояние служб через Win32 SCM (без запуска sc.exe) ----
-    static bool ServiceRunning(string svc)
+    // Неизвестное состояние не означает, что служба остановлена.
+    static bool? ServiceRunning(string svc)
     {
         IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
-        if (scm != IntPtr.Zero)
+        if (scm == IntPtr.Zero) return null;
+        IntPtr hSvc = IntPtr.Zero;
+        try
         {
-            IntPtr hSvc = IntPtr.Zero;
-            try
+            hSvc = OpenServiceW(scm, svc, SERVICE_QUERY_STATUS);
+            if (hSvc == IntPtr.Zero) return null;
+            long start = Environment.TickCount64;
+            while (QueryServiceStatus(hSvc, out var status))
             {
-                hSvc = OpenServiceW(scm, svc, SERVICE_QUERY_STATUS);
-                if (hSvc == IntPtr.Zero) return false;
-                return QueryServiceStatus(hSvc, out var status) && status.dwCurrentState == SERVICE_RUNNING;
+                if (status.dwCurrentState == SERVICE_RUNNING) return true;
+                if (status.dwCurrentState == SERVICE_STOPPED) return false;
+                if (status.dwCurrentState is not (SERVICE_START_PENDING or SERVICE_STOP_PENDING)
+                    || Environment.TickCount64 - start >= 30_000) break;
+                Thread.Sleep(200);
             }
-            finally
-            {
-                if (hSvc != IntPtr.Zero) CloseServiceHandle(hSvc);
-                CloseServiceHandle(scm);
-            }
+            return null;
         }
-        var (code, o) = Sh.Run(Sh.Sys32("sc.exe"), $"query {svc}", 15_000);
-        if (code != 0) return false;
-        return System.Text.RegularExpressions.Regex.IsMatch(o ?? "", @":\s*4\s+\w");
+        finally
+        {
+            if (hSvc != IntPtr.Zero) CloseServiceHandle(hSvc);
+            CloseServiceHandle(scm);
+        }
     }
 
     /// <summary>Merno сам ставит обновления Windows или драйверы в фоне — кэш обновлений трогать нельзя
@@ -163,10 +179,12 @@ public static class Cleaner
     /// <summary>Почему сейчас нельзя чистить кэш обновлений (null — можно). Текст продолжает «пропущено: …».</summary>
     static string? WuBusyReason()
     {
-        if (UpdatesInstalling) return "сейчас устанавливаются обновления, повтори очистку позже";
+        if (UpdatesInstalling || SystemOperation.InstallerFinishing) return "сейчас устанавливаются обновления, повтори очистку позже";
         if (Reg.KeyExists("HKLM", @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"))
             return "сначала перезагрузи компьютер";
-        if (ServiceRunning("TrustedInstaller"))
+        var installer = ServiceRunning("TrustedInstaller");
+        if (installer == null) return "не удалось проверить состояние службы установки обновлений";
+        if (installer.Value)
             return "Windows сейчас устанавливает обновления, повтори позже";
         return null;
     }
@@ -185,12 +203,19 @@ public static class Cleaner
         catch { return true; }
     }
 
-    internal static IEnumerable<FileInfo> Files(string dir, CleanTarget target, IEnumerable<string> allowedRoots, bool checkLock = true)
+    internal static IEnumerable<FileInfo> Files(string dir, CleanTarget target, IEnumerable<string> allowedRoots,
+        bool checkLock = true, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         if (!Safe(dir, allowedRoots)) yield break;
         var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint, MatchType = MatchType.Simple };
         IEnumerator<FileInfo> it;
-        try { it = new DirectoryInfo(dir).EnumerateFiles(target.Filter, opts).GetEnumerator(); } catch { yield break; }
+        try { it = new DirectoryInfo(dir).EnumerateFiles(target.Filter, opts).GetEnumerator(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Skip($"Очистка ({target.Id}): папка недоступна ({ex.GetType().Name}).");
+            yield break;
+        }
         DateTime utcNow = DateTime.UtcNow;
         using (it)
         {
@@ -198,10 +223,35 @@ public static class Cleaner
             {
                 // перебор может упасть на середине (папку удалили, диск занят) — тогда просто заканчиваем, а не роняем очистку
                 FileInfo fi;
-                try { if (!it.MoveNext()) break; fi = it.Current; } catch { break; }
+                ct.ThrowIfCancellationRequested();
+                try { if (!it.MoveNext()) break; fi = it.Current; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Log.Skip($"Очистка ({target.Id}): обход папки прерван ({ex.GetType().Name}).");
+                    break;
+                }
                 if (!Busy(fi, target, utcNow, checkLock)) yield return fi;
             }
         }
+    }
+
+    // Both measurement and preview use canonical targets, without opening files for exclusive access.
+    internal static IEnumerable<(string Path, long Bytes)> MeasureFiles(CleanTarget canonical, CancellationToken ct)
+    {
+        int skipped = 0;
+        foreach (var dir in canonical.Paths)
+        foreach (var fi in Files(dir, canonical, canonical.Paths, checkLock: false, ct: ct))
+        {
+            long length;
+            try { length = Math.Max(0, fi.Length); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                skipped++;
+                continue;
+            }
+            yield return (fi.FullName, length);
+        }
+        if (skipped > 0) Log.Skip($"Очистка ({canonical.Id}): недоступных файлов — {skipped}.");
     }
 
     public static long Measure(CleanTarget t)
@@ -217,10 +267,7 @@ public static class Cleaner
         {
             return MeasureRecycleBin();
         }
-        long sum = 0;
-        var allowedRoots = catalog.SelectMany(c => c.Paths).ToArray();
-        foreach (var p in t.Paths) foreach (var f in Files(p, t, allowedRoots, checkLock: false)) { try { sum += f.Length; } catch { } }
-        return sum;
+        return MeasureFiles(t, CancellationToken.None).Sum(f => f.Bytes);
     }
 
     /// <summary>Размер корзины на указанном диске (или по всем дискам, если <paramref name="driveRoot"/> не задан).</summary>
@@ -404,6 +451,85 @@ public static class Cleaner
         return n.Length > 1 && !(char.IsUpper(n[0]) && char.IsUpper(n[1])) ? char.ToLower(n[0]) + n[1..] : n;
     }
 
+    // Снимок обеих служб делаем до первой команды. Даже при тайм-ауте или исключении
+    // служба могла успеть остановиться, поэтому проверяем её и в finally.
+    internal static string? CleanUpdateCacheCore(Func<string, bool?> running,
+        Func<string, bool, int> change, Action clean, Action<string> warn)
+    {
+        string[] services = { "wuauserv", "bits" };
+        var restore = new Stack<string>();
+        var errors = new List<string>();
+        // Обработчик журнала может обращаться к окну. Вызываем его после восстановления служб.
+        var diagnostics = new List<string>();
+        bool? Read(string service)
+        {
+            try { return running(service); }
+            catch (Exception ex)
+            {
+                diagnostics.Add($"Проверка службы {service}: {ex.GetType().Name} (0x{ex.HResult:X8}).");
+                return null;
+            }
+        }
+
+        bool Change(string service, bool start)
+        {
+            string action = start ? "Запуск" : "Остановка";
+            try
+            {
+                int code = change(service, start);
+                if (code == 0 && Read(service) == start) return true;
+                diagnostics.Add($"{action} службы {service}: состояние не подтверждено, код sc.exe {code}.");
+            }
+            catch (Exception ex)
+            {
+                diagnostics.Add($"{action} службы {service}: {ex.GetType().Name} (0x{ex.HResult:X8}).");
+            }
+            return false;
+        }
+
+        var active = new List<string>();
+        foreach (string service in services)
+        {
+            bool? state = Read(service);
+            if (state == null)
+            {
+                diagnostics.ForEach(warn);
+                return $"Не удалось проверить состояние службы {service}. Кэш обновлений не очищен.";
+            }
+            if (state.Value) active.Add(service);
+        }
+        try
+        {
+            foreach (string service in active)
+            {
+                restore.Push(service);
+                if (Change(service, false)) continue;
+                errors.Add($"Не удалось остановить службу {service}. Кэш обновлений не очищен.");
+                break;
+            }
+            if (errors.Count == 0)
+            {
+                // Службу мог повторно запустить другой процесс.
+                if (services.Any(service => Read(service) != false))
+                    errors.Add("Не удалось подтвердить остановку служб. Кэш обновлений не очищен.");
+                else clean();
+            }
+        }
+        catch (Exception ex)
+        {
+            diagnostics.Add($"Очистка кэша обновлений: {ex.GetType().Name} (0x{ex.HResult:X8}).");
+            errors.Add("Не удалось завершить очистку кэша обновлений.");
+        }
+        finally
+        {
+            foreach (string service in restore)
+                if (Read(service) != true && !Change(service, true))
+                    errors.Add($"Не удалось восстановить работу службы {service}. Проверь её состояние.");
+        }
+        diagnostics.ForEach(warn);
+        return errors.Count == 0 ? null : string.Join(" ", errors);
+    }
+
     /// <summary>Очищает пункт. progress получает текущий шаг для строки состояния (вызывается из фонового потока).</summary>
     public static long Clean(CleanTarget t, Action<string>? progress = null) => CleanDetailed(t, progress).Freed;
 
@@ -424,7 +550,6 @@ public static class Cleaner
             return new CleanOutcome(0, true, false, skipMsg);
         }
         void P(string s) { try { progress?.Invoke(s); } catch { } }
-        bool wuWasRunning = false, bitsWasRunning = false;
         if (t.StopWU)
         {
             var why = WuBusyReason();
@@ -436,51 +561,33 @@ public static class Cleaner
             }
         }
         long before = FreeSpace();
+        string? err = null;
         if (t.StopWU)
         {
-            wuWasRunning = ServiceRunning("wuauserv");
-            bitsWasRunning = ServiceRunning("bits");
-            if (wuWasRunning || bitsWasRunning) P("Чищу файлы обновлений…");
-            if (wuWasRunning) Sh.Run(Sh.Sys32("net.exe"), "stop wuauserv /y", 60_000);
-            if (bitsWasRunning) Sh.Run(Sh.Sys32("net.exe"), "stop bits /y", 60_000);
+            P("Чищу файлы обновлений…");
+            // sc.exe адресует одну службу, без каскадной остановки зависимостей net stop /y.
+            err = CleanUpdateCacheCore(ServiceRunning,
+                (service, start) => Sh.Run(Sh.Sys32("sc.exe"), $"{(start ? "start" : "stop")} {service}", 60_000).Code,
+                () => CleanFiles(t, catalog.SelectMany(c => c.Paths).ToArray()), Log.Warn);
         }
-        string? err = null;
-        try
+        else if (t.Dism)
         {
-            if (t.Dism)
-            {
-                P("Удаляю старые копии обновлений Windows. Это может занять 5–30 минут…");
-                Log.Skip("  Чищу хранилище компонентов (DISM /StartComponentCleanup)…");
-                var (dismCode, _) = Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /StartComponentCleanup /Quiet", 1_800_000);
-                if (dismCode != 0)
-                {
-                    Log.Warn($"DISM /StartComponentCleanup завершился с кодом {dismCode}.");
-                    err = "Не удалось очистить старые копии обновлений Windows. Подробности записаны в журнал (Настройки → Журнал).";
-                }
-            }
-            else if (t.Recycle)
-            {
-                P("Чищу корзину…");
-                var (rbOk, rbErr) = EmptyRecycleBinSta();
-                if (!rbOk) err = rbErr;
-            }
-            else if (t.Leftovers) { P("Ищу остатки удалённых программ…"); Leftovers.Clean(P); }
-            else
-            {
-                P(t.StopWU ? "Чищу файлы обновлений…" : $"Чищу: {StepName(t)}…");
-                CleanFiles(t, catalog.SelectMany(c => c.Paths).ToArray());
-            }
+            P("Удаляю старые копии обновлений Windows. Это может занять 5–30 минут…");
+            Log.Skip("  Чищу хранилище компонентов (DISM /StartComponentCleanup)…");
+            var (dismCode, output) = RunWinSxS();
+            err = WinSxSError(dismCode, output);
         }
-        finally
+        else if (t.Recycle)
         {
-            // службы обновлений запускаем обратно в любом случае: если очистка упала на середине,
-            // без этого Windows перестанет обновляться до перезагрузки
-            if (t.StopWU)
-            {   // запускаем обратно только то, что работало до очистки
-                if (wuWasRunning || bitsWasRunning) P("Заканчиваю очистку…");
-                if (bitsWasRunning) Sh.Run(Sh.Sys32("net.exe"), "start bits", 60_000);
-                if (wuWasRunning) Sh.Run(Sh.Sys32("net.exe"), "start wuauserv", 60_000);
-            }
+            P("Чищу корзину…");
+            var (rbOk, rbErr) = EmptyRecycleBinSta();
+            if (!rbOk) err = rbErr;
+        }
+        else if (t.Leftovers) { P("Ищу остатки удалённых программ…"); Leftovers.Clean(P); }
+        else
+        {
+            P($"Чищу: {StepName(t)}…");
+            CleanFiles(t, catalog.SelectMany(c => c.Paths).ToArray());
         }
         long freed = Math.Max(0, FreeSpace() - before);
         if (err != null)
@@ -1459,22 +1566,39 @@ public static class Tools
         Log.Ok(on ? "Windows один раз запустится в безопасном режиме, затем вернётся к обычному запуску" : "Обычный запуск Windows возвращён");
     }
 
-    public static (bool Ok, string Message) Repair()
+    public static (bool Ok, string Message) Repair() => RepairCore(
+        () => Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /RestoreHealth", 3_600_000),
+        () => Sh.Run(Sh.Sys32("sfc.exe"), "/scannow", 3_600_000),
+        Log.Write);
+
+    internal static (bool Ok, string Message) RepairCore(
+        Func<(int Code, string Output)> dism,
+        Func<(int Code, string Output)> sfc,
+        Action<string, LogLevel> log)
     {
-        Log.Head("Проверяю и чиню Windows (от 10 до 30 минут)");
-        var (c1, _) = Sh.Run(Sh.Sys32("dism.exe"), "/Online /Cleanup-Image /RestoreHealth", 3_600_000);
-        Log.Write(c1 == 0 ? "Шаг 1 из 2: образ Windows проверен" : "Шаг 1 из 2: образ Windows проверить не удалось, продолжаю", c1 == 0 ? LogLevel.Ok : LogLevel.Warn);
-        Log.Head("Шаг 2 из 2: проверяю системные файлы");
-        var (c2, _) = Sh.Run(Sh.Sys32("sfc.exe"), "/scannow", 3_600_000);
-        Log.Write(c2 == 0 ? "Готово. Проверка системных файлов завершена" : "Исправить всё не удалось. Перезагрузи компьютер и запусти проверку ещё раз",
-                  c2 == 0 ? LogLevel.Ok : LogLevel.Warn);
+        (bool, string) TimedOut(string tool)
+        {
+            string message = $"Время ожидания {tool} истекло. Проверка может ещё выполняться. Не выключайте компьютер и не запускайте проверку повторно до завершения {tool}.";
+            log(message, LogLevel.Warn);
+            return (false, message);
+        }
+
+        log("Проверяю и чиню Windows (от 10 до 30 минут)", LogLevel.Head);
+        var (c1, dismOutput) = dism();
+        if (c1 == -1 && dismOutput == Sh.TimedOut) return TimedOut("DISM");
+        log(c1 == 0 ? "Шаг 1 из 2: образ Windows проверен" : "Шаг 1 из 2: образ Windows проверить не удалось, продолжаю", c1 == 0 ? LogLevel.Ok : LogLevel.Warn);
+        log("Шаг 2 из 2: проверяю системные файлы", LogLevel.Head);
+        var (c2, sfcOutput) = sfc();
+        if (c2 == -1 && sfcOutput == Sh.TimedOut) return TimedOut("SFC");
+        log(c2 == 0 ? "Готово. Проверка системных файлов завершена" : "Исправить всё не удалось. Перезагрузи компьютер и запусти проверку ещё раз",
+            c2 == 0 ? LogLevel.Ok : LogLevel.Warn);
         if (c1 == 0 && c2 == 0)
-            return (true, "Проверка завершена: ошибок в системных файлах не обнаружено.");
+            return (true, "Проверка системных файлов завершена.");
         var parts = new List<string>();
         if (c1 != 0) parts.Add($"DISM вернул код {c1}");
         if (c2 != 0) parts.Add($"SFC вернул код {c2}");
-        Log.Warn("Проверка Windows завершилась с ошибками: " + string.Join(", ", parts));
-        return (false, "Проверка Windows завершилась с ошибками. Перезагрузи компьютер и повтори проверку; подробности записаны в журнал (Настройки → Журнал).");
+        log("Проверка Windows завершилась с ошибками: " + string.Join(", ", parts), LogLevel.Warn);
+        return (false, "Проверка Windows завершилась с ошибками. Перезагрузи компьютер и повтори проверку. Подробности записаны в журнал (Настройки → Журнал).");
     }
 
     public static (bool Ok, string Message) OptimizeDisks()

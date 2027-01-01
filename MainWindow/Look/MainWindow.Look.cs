@@ -15,10 +15,8 @@ namespace Merno;
 /// </summary>
 public partial class MainWindow
 {
-    private Theme ActiveTheme => Theme.Get(_activeThemeId ??= (ShotDir != null && Environment.GetEnvironmentVariable("MERNO_SHOT_THEME") is { Length: > 0 } envTheme
-        ? envTheme
-        : (_settingsLoaded ? _settings.Theme : AppSettings.Load().Theme)));
-    private string? _activeThemeId;
+    private Theme ActiveTheme => Theme.Get(_activeThemeId);
+    private readonly string _activeThemeId;
 
     /// <summary>Значки на выбор (Настройки → Внешний вид): id, название, описание, файл. Первый — базовый, он же у exe.</summary>
     private static readonly (string Id, string Name, string Hint, string File)[] Icons =
@@ -29,19 +27,16 @@ public partial class MainWindow
     };
 
     /// <summary>Выбранный значок; неизвестное значение — базовый.</summary>
-    /// Значок рисуется в конструкторе окна раньше, чем загружены настройки (там пока new AppSettings() со значением по умолчанию):
-    /// без этой проверки после смены темы новое окно брало плавный значок, хотя выбран пиксельный.
     private string LogoId
     {
         get
         {
             if (ShotDir != null && Environment.GetEnvironmentVariable("MERNO_SHOT_LOGO") is { Length: > 0 } envLogo && Icons.Any(i => i.Id == envLogo))
                 return envLogo;
-            string id = _settingsLoaded ? _settings.Logo : AppSettings.Load().Logo;
+            string id = _settings.Logo;
             return Icons.Any(i => i.Id == id) ? id : Icons[0].Id;
         }
     }
-    private bool _settingsLoaded;
 
     private static BitmapSource? LoadLogo(string file)
     {
@@ -91,6 +86,13 @@ public partial class MainWindow
     private int _appSnowBurstSeed;
     private SnowBurstOverlay? _snowBurstOverlay;
     private bool _appSnowClickHooked;
+    private static bool _snowCapRegistered;
+
+    internal static bool CanUseWinterDriftStorage(string? shotDir, bool readOnlySettings) =>
+        string.IsNullOrEmpty(shotDir) && !readOnlySettings;
+
+    internal static bool ShouldRunAppSnowTimer(string? shotDir, bool readOnlySettings) =>
+        string.IsNullOrEmpty(shotDir) && !readOnlySettings;
 
     private void InitAppSnow()
     {
@@ -99,23 +101,28 @@ public partial class MainWindow
         _snowBurstOverlay = null;
         AppSnowLayer.Children.Clear();
 
-        if (!_appSnowClickHooked)
-        {
-            _appSnowClickHooked = true;
-            AddHandler(PreviewMouseLeftButtonDownEvent, new System.Windows.Input.MouseButtonEventHandler(OnWindowMouseDownSnowBurst), handledEventsToo: true);
-            EventManager.RegisterClassHandler(typeof(Button), FrameworkElement.LoadedEvent, new RoutedEventHandler(OnButtonLoadedSnowCap));
-            IsVisibleChanged += (_, _) => UpdateAppSnowTimer();
-            StateChanged += (_, _) => UpdateAppSnowTimer();
-            Activated += (_, _) => UpdateAppSnowTimer();
-            Deactivated += (_, _) => UpdateAppSnowTimer();
-            Closed += (_, _) => StopAppSnowRendering();
-        }
-
         if (!ActiveTheme.IsNewYear)
         {
             TeardownWinterDressing();
             AppSnowLayer.Visibility = Visibility.Collapsed;
             return;
+        }
+
+        if (!_appSnowClickHooked)
+        {
+            _appSnowClickHooked = true;
+            AddHandler(PreviewMouseLeftButtonDownEvent, new System.Windows.Input.MouseButtonEventHandler(OnWindowMouseDownSnowBurst), handledEventsToo: true);
+            // Обработчик класса живёт весь процесс. Не удерживаем закрытые окна при смене темы.
+            if (!_snowCapRegistered)
+            {
+                EventManager.RegisterClassHandler(typeof(Button), FrameworkElement.LoadedEvent, new RoutedEventHandler(OnButtonLoadedSnowCap));
+                _snowCapRegistered = true;
+            }
+            IsVisibleChanged += (_, _) => UpdateAppSnowTimer();
+            StateChanged += (_, _) => UpdateAppSnowTimer();
+            Activated += (_, _) => UpdateAppSnowTimer();
+            Deactivated += (_, _) => UpdateAppSnowTimer();
+            Closed += (_, _) => StopAppSnowRendering();
         }
 
         AppSnowLayer.Visibility = Visibility.Visible;
@@ -124,6 +131,9 @@ public partial class MainWindow
 
         _snowBurstOverlay = new SnowBurstOverlay();
         AppSnowLayer.Children.Add(_snowBurstOverlay);
+
+        if (!ShouldRunAppSnowTimer(ShotDir, AppSettings.ReadOnly))
+            return;
 
         _appSnowLastTs = System.Diagnostics.Stopwatch.GetTimestamp();
         _appSnowTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Render)
@@ -137,7 +147,7 @@ public partial class MainWindow
     private void UpdateAppSnowTimer()
     {
         if (_appSnowTimer == null) return;
-        bool shouldRun = IsVisible && IsActive && WindowState != WindowState.Minimized;
+        bool shouldRun = !_isClosed && ShouldRunAppSnowTimer(ShotDir, AppSettings.ReadOnly) && IsVisible && IsActive && WindowState != WindowState.Minimized;
         if (shouldRun)
         {
             if (!_appSnowTimer.IsEnabled)
@@ -157,7 +167,8 @@ public partial class MainWindow
     {
         _appSnowTimer?.Stop();
         _appSnowTimer = null;
-        _winterSnow?.SaveDriftIfDirty();
+        if (CanUseWinterDriftStorage(ShotDir, AppSettings.ReadOnly))
+            _winterSnow?.SaveDriftIfDirty();
     }
 
     private void OnAppSnowTick(object? sender, EventArgs e)
@@ -288,12 +299,12 @@ public partial class MainWindow
         }
     }
 
-    private void OnButtonLoadedSnowCap(object sender, RoutedEventArgs e)
+    private static void OnButtonLoadedSnowCap(object sender, RoutedEventArgs e)
     {
-        if (!ActiveTheme.IsNewYear || sender is not Button btn || !btn.IsVisible) return;
-        if (!btn.IsDescendantOf(this)) return;
+        if (sender is not Button btn || !btn.IsVisible) return;
         if (btn.Content is not string txt || txt is not ("Установить" or "Удалить" or "Начать настройку")) return;
 
+        if (GetWindow(btn) is not MainWindow owner || !owner.ActiveTheme.IsNewYear) return;
         var layer = System.Windows.Documents.AdornerLayer.GetAdornerLayer(btn);
         if (layer == null) return;
         var existing = layer.GetAdorners(btn);
@@ -627,10 +638,26 @@ public partial class MainWindow
 
     private void BuildLook()
     {
+        static BitmapSource? LoadPreviewLogo(string file)
+        {
+            try
+            {
+                var b = new BitmapImage();
+                b.BeginInit();
+                b.UriSource = new Uri("pack://application:,,,/Assets/" + file);
+                b.DecodePixelWidth = 32;
+                b.CacheOption = BitmapCacheOption.OnLoad;
+                b.EndInit();
+                b.Freeze();
+                return b;
+            }
+            catch { return null; }
+        }
+
         LookList.Children.Clear();
         var chosen = _settings?.Theme ?? ActiveTheme.Id;
-        var classicLogo = LoadLogo(LogoId == "pixel" ? "logo-pixel.png" : "logo.png");
-        var tangerineLogo = LoadLogo("logo-tangerine.png");
+        var classicLogo = LoadPreviewLogo(LogoId == "pixel" ? "logo-pixel.png" : "logo.png");
+        var tangerineLogo = LoadPreviewLogo("logo-tangerine.png");
         foreach (var t in Theme.All)
         {
             SolidColorBrush P(string hex)
@@ -861,7 +888,7 @@ public partial class MainWindow
             Margin = new Thickness(2, 0, 0, 8)
         });
 
-        int activeLevel = Math.Clamp(_settingsLoaded ? _settings.SnowLevel : AppSettings.Load().SnowLevel, 0, 3);
+        int activeLevel = Math.Clamp(_settings.SnowLevel, 0, 3);
         var row = new WrapPanel { Orientation = Orientation.Horizontal };
 
         for (int i = 0; i < SnowLevelLabels.Length; i++)
@@ -934,31 +961,60 @@ public partial class MainWindow
     /// <summary>Окно закрывается из-за смены темы — не спрашивать про трей и не завершать программу.</summary>
     private bool _themeSwap;
 
+    internal static bool RunThemeSwapWithTrayRollback(
+        Action disposeOldTray,
+        Func<bool> createAndShowNewWindow,
+        Action restoreOldTray,
+        Action<Exception>? onError = null)
+    {
+        disposeOldTray();
+        try
+        {
+            if (createAndShowNewWindow())
+                return true;
+        }
+        catch (Exception ex)
+        {
+            onError?.Invoke(ex);
+        }
+        restoreOldTray();
+        return false;
+    }
+
     /// <summary>Смена темы без перезапуска: подменяем палитру и пересоздаём окно в том же процессе.
     /// Все цвета в разметке подставляются один раз при создании окна, поэтому старое окно перекрасить нельзя — только создать новое.</summary>
     private bool ApplyThemeLive(string id)
     {
         if (ShotDir != null) return false;
         if (!Theme.Apply(Application.Current, id, live: true)) return false;
-        try
-        {
-            var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
-            var w = new MainWindow { OpenLookOnStart = true, WindowStartupLocation = WindowStartupLocation.Manual };
-            if (!bounds.IsEmpty && bounds.Width > 100) { w.Left = bounds.Left; w.Top = bounds.Top; w.Width = bounds.Width; w.Height = bounds.Height; }
-            w.WindowState = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
-            Application.Current.MainWindow = w;   // ShutdownMode=OnMainWindowClose: закрытие старого окна не завершит программу
-            w.Show();
-            Log.Write($"Тема оформления: «{Theme.Get(id).Name}» (без перезапуска)");
-            _themeSwap = true;
-            Close();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("Смена темы на ходу: " + ex.Message);
-            Application.Current.MainWindow = this;
-            return false;
-        }
+        bool hadTray = _tray != null || _showWait != null;
+        MainWindow? created = null;
+        return RunThemeSwapWithTrayRollback(
+            disposeOldTray: () => { if (hadTray) DisposeTray(); },
+            createAndShowNewWindow: () =>
+            {
+                var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+                created = new MainWindow { OpenLookOnStart = true, WindowStartupLocation = WindowStartupLocation.Manual };
+                if (!bounds.IsEmpty && bounds.Width > 100) { created.Left = bounds.Left; created.Top = bounds.Top; created.Width = bounds.Width; created.Height = bounds.Height; }
+                created.WindowState = WindowState == WindowState.Minimized ? WindowState.Normal : WindowState;
+                Application.Current.MainWindow = created;   // ShutdownMode=OnMainWindowClose: закрытие старого окна не завершит программу
+                created.Show();
+                Log.Write($"Тема оформления: «{Theme.Get(id).Name}» (без перезапуска)");
+                _themeSwap = true;
+                Close();
+                return true;
+            },
+            restoreOldTray: () =>
+            {
+                _themeSwap = false;
+                Application.Current.MainWindow = this;
+                if (created != null)
+                {
+                    try { created._themeSwap = true; created.Close(); } catch { }
+                }
+                if (hadTray && !_isClosed) AttachTrayIconAndSignal();
+            },
+            onError: ex => Log.Warn("Смена темы на ходу: " + ex.Message));
     }
 
     /// <summary>Перезапуск Merno: новая копия дождётся, пока закроется эта (Program.cs, --restart &lt;pid&gt;).</summary>

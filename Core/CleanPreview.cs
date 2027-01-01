@@ -29,7 +29,57 @@ public static class CleanPreview
     internal const string ScanLimitNote = "неполная оценка (достигнут лимит 20 000 файлов)";
     internal const string ScanLimitToolTip = "Неполная оценка (достигнут лимит 20 000 файлов). При очистке обработаются все подходящие файлы.";
 
-    /// <summary>Pure single-pass sorting, totaling, and capping helper for preview items.</summary>
+    // The heap root is the worst retained item, including the original order for exact ties.
+    private readonly record struct Candidate(long Bytes, string Path, int Index) : IComparable<Candidate>
+    {
+        public int CompareTo(Candidate other)
+        {
+            int size = Bytes.CompareTo(other.Bytes);
+            if (size != 0) return size;
+            int path = StringComparer.OrdinalIgnoreCase.Compare(other.Path, Path);
+            return path != 0 ? path : other.Index.CompareTo(Index);
+        }
+    }
+
+    private sealed class LargestEntries(int maxItems)
+    {
+        private readonly int _cap = Math.Max(1, maxItems);
+        private readonly PriorityQueue<CleanPreviewItem, Candidate> _heap = new();
+        private long _total;
+        public int Count { get; private set; }
+
+        public void Add(string path, long bytes, CleanPreviewItem? existing = null)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            _total += Math.Max(0, bytes);
+            var candidate = new Candidate(bytes, path, Count++);
+            if (_heap.Count == _cap && _heap.TryPeek(out _, out var worst))
+            {
+                if (candidate.CompareTo(worst) <= 0) return;
+                _heap.DequeueEnqueue(existing ?? new(path, bytes, false), candidate);
+            }
+            else _heap.Enqueue(existing ?? new(path, bytes, false), candidate);
+        }
+
+        public CleanPreviewResult Finish(string id, string name, string? note, bool scanTruncated = false)
+        {
+            var items = new CleanPreviewItem[_heap.Count];
+            for (int i = items.Length - 1; i >= 0; --i) items[i] = _heap.Dequeue();
+            bool listTruncated = Count > _cap;
+            return new(
+                id,
+                name,
+                items,
+                Count,
+                _total,
+                scanTruncated || listTruncated,
+                note,
+                ListTruncated: listTruncated,
+                ScanTruncated: scanTruncated);
+        }
+    }
+
+    /// <summary>Single pass, retaining only the largest entries and the overall totals.</summary>
     public static CleanPreviewResult BuildFromEntries(
         string targetId,
         string targetName,
@@ -38,58 +88,21 @@ public static class CleanPreview
         string? note = null,
         bool scanTruncated = false)
     {
-        int cap = Math.Max(1, maxItems);
-        int initialCapacity = entries is ICollection<CleanPreviewItem> col ? col.Count : 0;
-        var valid = new List<CleanPreviewItem>(initialCapacity);
-        int totalCount = 0;
-        long totalBytes = 0;
-
+        var largest = new LargestEntries(maxItems);
         if (entries != null)
         {
-            foreach (var entry in entries)
-            {
-                if (entry == null || string.IsNullOrWhiteSpace(entry.Path))
-                    continue;
-                valid.Add(entry);
-                totalCount++;
-                totalBytes += Math.Max(0, entry.Bytes);
-            }
+            foreach (var item in entries)
+                if (item != null) largest.Add(item.Path, item.Bytes, item);
         }
-
-        bool listTruncated = totalCount > cap;
-        bool truncated = scanTruncated || listTruncated;
-        IReadOnlyList<CleanPreviewItem> capped = valid.Count == 0
-            ? Array.Empty<CleanPreviewItem>()
-            : valid
-                .OrderByDescending(e => e.Bytes)
-                .ThenBy(e => e.Path, StringComparer.OrdinalIgnoreCase)
-                .Take(cap)
-                .ToList();
-
-        return new CleanPreviewResult(
-            targetId,
-            targetName,
-            capped,
-            totalCount,
-            totalBytes,
-            truncated,
-            note,
-            ListTruncated: listTruncated,
-            ScanTruncated: scanTruncated);
+        return largest.Finish(targetId, targetName, note, scanTruncated);
     }
 
     /// <summary>Enumerates concrete files/folders for a cleanup category strictly read-only and respecting safe local path rules.</summary>
     public static CleanPreviewResult Preview(
         CleanTarget? requested,
         int maxItems = DefaultMaxItems,
-        CancellationToken ct = default)
-        => Preview(requested, maxItems, DefaultMaxScanFiles, ct);
-
-    internal static CleanPreviewResult Preview(
-        CleanTarget? requested,
-        int maxItems,
-        int maxScanFiles,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        int maxScanFiles = DefaultMaxScanFiles)
     {
         ct.ThrowIfCancellationRequested();
         int scanCap = Math.Max(1, maxScanFiles);
@@ -125,10 +138,10 @@ public static class CleanPreview
         if (target.Leftovers)
         {
             ct.ThrowIfCancellationRequested();
-            var (entries, dirs) = Leftovers.Scan();
+            var (entries, dirs) = Leftovers.Scan(ct);
             ct.ThrowIfCancellationRequested();
 
-            var items = new List<CleanPreviewItem>(Math.Min(entries.Count + dirs.Count, scanCap));
+            var items = new LargestEntries(maxItems);
             bool scanTruncated = false;
 
             foreach (var dir in dirs)
@@ -141,7 +154,7 @@ public static class CleanPreview
                 }
                 var (dirBytes, dirTruncated) = SafeDirBytes(dir, scanCap, ct);
                 if (dirTruncated) scanTruncated = true;
-                items.Add(new CleanPreviewItem(dir, dirBytes, true));
+                items.Add(dir, dirBytes, new(dir, dirBytes, true));
             }
 
             if (!scanTruncated)
@@ -155,12 +168,12 @@ public static class CleanPreview
                         break;
                     }
                     string fullKey = string.IsNullOrWhiteSpace(reg.Hive) ? (reg.Path ?? "") : $"{reg.Hive}\\{reg.Path}";
-                    items.Add(new CleanPreviewItem(fullKey, 0, true, "Раздел реестра"));
+                    items.Add(fullKey, 0, new(fullKey, 0, true, "Раздел реестра"));
                 }
             }
 
             string? note = items.Count == 0 ? "Остатки удалённых программ не найдены." : null;
-            return BuildFromEntries(target.Id, target.Name, items, maxItems, note, scanTruncated);
+            return items.Finish(target.Id, target.Name, note, scanTruncated);
         }
 
         var allowedRoots = catalog.SelectMany(c => c.Paths).ToArray();
@@ -178,7 +191,7 @@ public static class CleanPreview
     {
         ct.ThrowIfCancellationRequested();
         int scanCap = Math.Max(1, maxScanFiles);
-        var found = new List<CleanPreviewItem>();
+        var found = new LargestEntries(maxItems);
         bool scanTruncated = false;
 
         foreach (var dir in target.Paths)
@@ -198,13 +211,13 @@ public static class CleanPreview
                     scanTruncated = true;
                     break;
                 }
-                found.Add(new CleanPreviewItem(fi.FullName, len, false));
+                found.Add(fi.FullName, len);
             }
             if (scanTruncated) break;
         }
-
+        ct.ThrowIfCancellationRequested();
         string? emptyNote = found.Count == 0 ? "Нет подходящих файлов для очистки." : null;
-        return BuildFromEntries(targetId, targetName, found, maxItems, emptyNote, scanTruncated);
+        return found.Finish(targetId, targetName, emptyNote, scanTruncated);
     }
 
     /// <summary>Cancellable read-only size measurement for a cleanup target with bounded file scan limit.</summary>

@@ -121,37 +121,23 @@ public partial class MainWindow
         AppsList.Children.Add(BuildAppBundleBar());
         AppsCats.Children.Clear();
         _appChecks.Clear();
-        var cmp = StringComparer.CurrentCultureIgnoreCase;
-
-        if (_appsSortMode == 0)
+        bool first = true;
+        foreach (var section in AppCatalog.Sections(_appsAll, _appsInstalled, _appsSortMode))
         {
-            bool firstCat = true;
-            foreach (var grp in _appsAll.GroupBy(a => a.category))
+            string title = section.Category ?? (_appsSortMode switch
             {
-                string cat = grp.Key ?? "";
-                var head = GroupHeader(cat, grp.Count(), grp.Count(a => _appsInstalled.Contains(a.name)), firstCat);
-                firstCat = false;
-                AppsList.Children.Add(head);
-                AppsCats.Children.Add(CategoryLink(cat, grp.Count(), head));
-                var grid = MakeShowcaseGrid(forApps: true);
-                foreach (var a in grp) grid.Children.Add(AppRow(a, _appsInstalled.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
-                    register: cb => _appChecks[a.name] = cb, grouped: true, card: true));
-                AppsList.Children.Add(grid);
-            }
-        }
-        else
-        {
-            IEnumerable<AppItem> ordered = _appsSortMode switch
-            {
-                1 => _appsAll.OrderBy(a => a.name, cmp),
-                2 => _appsAll.OrderByDescending(a => a.name, cmp),
-                _ => _appsAll.OrderByDescending(a => _appsInstalled.Contains(a.name)).ThenBy(a => a.name, cmp)
-            };
-            string title = _appsSortMode switch { 1 => "Все программы (А–Я)", 2 => "Все программы (Я–А)", _ => "Все программы (по статусу)" };
-            AppsList.Children.Add(GroupHeader(title, _appsAll.Count, _appsAll.Count(a => _appsInstalled.Contains(a.name)), first: true));
+                1 => "Все программы (А–Я)",
+                2 => "Все программы (Я–А)",
+                _ => "Все программы (по статусу)"
+            });
+            var head = GroupHeader(title, section.Rows.Count, section.InstalledCount, first);
+            first = false;
+            AppsList.Children.Add(head);
+            if (section.Category != null) AppsCats.Children.Add(CategoryLink(title, section.Rows.Count, head));
             var grid = MakeShowcaseGrid(forApps: true);
-            foreach (var a in ordered) grid.Children.Add(AppRow(a, _appsInstalled.Contains(a.name), "Сайт", showUninstall: true, selectableSet: _appSel,
-                register: cb => _appChecks[a.name] = cb, grouped: true, card: true));
+            foreach (var (app, installed) in section.Rows)
+                grid.Children.Add(AppRow(app, installed, "Сайт", showUninstall: true, selectableSet: _appSel,
+                    register: cb => _appChecks[app.name] = cb, grouped: true, card: true));
             AppsList.Children.Add(grid);
         }
         UpdateSelBars();
@@ -164,7 +150,7 @@ public partial class MainWindow
         {
         AppsList.Children.Clear();
         AppsList.Children.Add(new TextBlock { Text = "Проверяю, что уже установлено…", Foreground = B("Sub") });
-        var apps = Apps.Load().Where(a => a.tab == null && (_ctx.S == null || Apps.Fits(a, _ctx.S))).ToList();
+        var apps = AppCatalog.VisibleApps(Apps.Load(), _ctx.S);
         HashSet<string> installed = new(); bool wg = false;
         WingetSetup.State wgState = WingetSetup.State.Missing;
         await Task.Run(() => { wgState = WingetSetup.Check(); wg = wgState == WingetSetup.State.Ok; installed = Apps.Installed(apps); });
@@ -259,12 +245,13 @@ public partial class MainWindow
         if (q.Length == 0) { _appsSearchGen++; _searchBox.Children.Clear(); return; }
         if (q.Length < 2) return;
         var cts = new CancellationTokenSource();
+        var token = cts.Token;
         _appsSearchDebounceCts = cts;
         try
         {
-            await Task.Delay(450, cts.Token);
-            if (!cts.Token.IsCancellationRequested && _wingetOk)
-                await SearchAppsAsync(cts.Token);
+            await Task.Delay(450, token);
+            if (!_isClosed && !token.IsCancellationRequested && _wingetOk)
+                await SearchAppsAsync(token);
         }
         catch (OperationCanceledException) { }
     }
@@ -332,23 +319,17 @@ public partial class MainWindow
             catch (Exception ex)
             {
                 if (sgen != _appsSearchGen) return;
-                Log.Warn("Поиск программ: " + ex.Message);
+                Log.Warn($"Поиск программ: {ex.GetType().Name}");
                 _searchBox.Children.Clear();
                 _searchBox.Children.Add(new TextBlock { Text = "Поиск не удался. Проверь интернет и попробуй ещё раз.", Foreground = B("Warn"), Margin = new Thickness(0, 16, 0, 0) });
                 return;
             }
             if (ct.IsCancellationRequested || sgen != _appsSearchGen) return;
             foreach (var a in found) a.trusted = a.winget != null && trusted.Contains(a.winget);
-            found = found
-                .Where(a => !Apps.IsYandex(a.name ?? "") && !Apps.IsYandex(a.winget ?? ""))
-                .GroupBy(a => a.winget ?? a.name, StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.First())
-                .OrderByDescending(a => a.trusted)
-                .ToList();   // проверенные — наверх
+            found = AppCatalog.WingetSearchResults(found, _ctx.S);
             _searchBox.Children.Clear();
         }
-        else found = picks;
-        found = found.Where(a => _ctx.S == null || Apps.Fits(a, _ctx.S)).ToList();
+        else found = picks.Where(a => _ctx.S == null || Apps.Fits(a, _ctx.S)).ToList();
 
         headText.Text = picks != null ? $"Подборка Merno: {(topic ?? "").ToLowerInvariant()}"
                       : found.Count == 0 ? $"По запросу «{q}» ничего не найдено" : $"Найдено по запросу «{q}»: {found.Count}";
@@ -401,6 +382,7 @@ public partial class MainWindow
             DockPanel.SetDock(btn, Dock.Right);
             btn.Click += (_, _) => EnqueueOrRun("Включение установки программ", async () =>
             {
+                if (!Ask(why, "Установщик программ", MessageBoxImage.Question, "Продолжить")) return;
                 (bool Ok, string? Error) r = (false, null);
                 if (!await Busy("Готовлю установку программ…", () => r = WingetSetup.Install(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s, detectError: false)))))) return;
                 if (!r.Ok) { Warn(r.Error ?? "Не удалось включить установку программ."); return; }
@@ -507,7 +489,7 @@ public partial class MainWindow
 
     /// <summary>Полноширинная таблица «Обновления программ» (PageAppUpdates): что можно обновить (winget upgrade), галочки,
     /// моноширинный дифф версий, «Обновить» по одной и «Обновить все (N)».</summary>
-    private async Task BuildUpdatesCardAsync(bool forceRefresh = false)
+    private async Task BuildUpdatesCardAsync(bool forceRefresh = false, bool queryIfMissing = true)
     {
         if (_updRunning) return;
         EnsureUpdatesCoordinatorHooked();
@@ -528,7 +510,7 @@ public partial class MainWindow
             List<InstalledApp>? installed = _unLoaded ? _unApps : Uninstall.TryGetCachedList();
             Task<List<InstalledApp>>? installedTask = installed == null ? Task.Run(() => Uninstall.List()) : null;
 
-            if (all == null)
+            if (all == null && (queryIfMissing || forceRefresh || _updateCoordinator.IsListCheckInFlight))
             {
                 AppUpdSub.Text = "Проверяю обновления…";
                 AppUpdSub.Foreground = B("Sub");
@@ -817,10 +799,15 @@ public partial class MainWindow
             if (PageHome.IsVisible)
                 RenderHomeUpdates();
         }
-        catch (Exception ex) { Log.Skip("Обновления программ: " + ex.Message); }
+        catch (Exception ex)
+        {
+            Log.Warn($"Не удалось загрузить обновления программ ({ex.GetType().Name}).");
+            if (!_isClosed && gen == _appUpdBuildGen)
+                RenderUpdatesEmpty("Не удалось загрузить список обновлений. Попробуй ещё раз.", warn: true);
+        }
         finally
         {
-            if (gen == _appUpdBuildGen)
+            if (!_isClosed && gen == _appUpdBuildGen)
                 BtnAppUpdCheck.IsEnabled = true;
         }
     }
@@ -899,7 +886,7 @@ public partial class MainWindow
 
     private void StartVisibleUpdateDescriptions(int expectedGen)
     {
-        if (!PageAppUpdates.IsVisible || expectedGen != _appUpdBuildGen || _updDescriptionTargets.Count == 0)
+        if (_isClosed || !PageAppUpdates.IsVisible || expectedGen != _appUpdBuildGen || _updDescriptionTargets.Count == 0)
             return;
 
         var targets = _updDescriptionTargets.ToList();
@@ -912,13 +899,13 @@ public partial class MainWindow
         try
         {
             var outcome = await _updateCoordinator.RequestDescriptionAsync(u.Id, u.To);
-            if (!outcome.Applied || string.IsNullOrWhiteSpace(outcome.Description)) return;
+            if (_isClosed || !outcome.Applied || string.IsNullOrWhiteSpace(outcome.Description)) return;
             if (!PageAppUpdates.IsVisible || expectedGen != _appUpdBuildGen) return;
             target.Text = outcome.Description;
             target.ToolTip = outcome.Description;
             target.Visibility = Visibility.Visible;
         }
-        catch { }
+        catch (Exception ex) { Log.Skip($"Не удалось показать описание обновления ({ex.GetType().Name})."); }
     }
 
     private async Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
@@ -955,7 +942,7 @@ public partial class MainWindow
             }
         }
 
-        if (applicable.Count > 1 && !Ask($"Обновить программы ({applicable.Count})?\n\nЗапущенные программы лучше закрыть, чтобы не потерять несохранённые данные. Это может занять несколько минут.", "Merno", MessageBoxImage.Question, "Обновить")) return;
+        if (AppUpdateBatch.RequiresConfirmation(applicable.Count, _drainingQueue) && !Ask($"Обновить программы ({applicable.Count})?\n\nЗапущенные программы лучше закрыть, чтобы не потерять несохранённые данные. Это может занять несколько минут.", "Merno", MessageBoxImage.Question, "Обновить")) return;
 
         EnsureUpdatesCoordinatorHooked();
         BtnAppUpdCheck.IsEnabled = false;
@@ -971,6 +958,7 @@ public partial class MainWindow
         var stuckWorkingCopy = new Dictionary<string, string>(_settings.UpdStuck ?? new(), StringComparer.OrdinalIgnoreCase);
 
         QueueStart("Обновление", applicable.Select(u => u.Name));
+        var stop = QueueStopToken;
         try
         {
             ran = await Busy(applicable.Count == 1 ? $"Обновляю {applicable[0].Name}…" : $"Обновляю программы ({applicable.Count})…", () =>
@@ -978,7 +966,7 @@ public partial class MainWindow
                 batchResult = UpgradeBatchRunner.Run(
                     applicable,
                     upgradeOne: Apps.Upgrade,
-                    isStopRequested: () => _qStop,
+                    isStopRequested: () => stop.IsCancellationRequested || _qStop,
                     verifyPostUpdates: Apps.Updates,
                     stuckMap: stuckWorkingCopy,
                     onItemStarting: (i, u) =>
@@ -1012,10 +1000,10 @@ public partial class MainWindow
                                 QueueSet(i, QState.Fail, $"версия осталась {item.Update.From}");
                                 break;
                             case UpgradeItemOutcome.UnverifiedSucceeded:
-                                QueueSet(i, QState.Wait, "не удалось проверить версию");
+                                QueueSet(i, QState.Unverified, "не удалось проверить версию");
                                 break;
                             case UpgradeItemOutcome.NotStarted:
-                                QueueSet(i, QState.Wait, "остановлено");
+                                QueueSet(i, QState.Cancelled, "остановлено");
                                 break;
                         }
                     }
@@ -1030,6 +1018,7 @@ public partial class MainWindow
             QueueFinish();
         }
 
+        if (_isClosed) return;
         if (!ran || batchResult == null)
         {
             await BuildUpdatesCardAsync(forceRefresh: false);
@@ -1740,13 +1729,7 @@ public partial class MainWindow
     private void ExportAppBundle()
     {
         bool fromSelection = _appSel.Count > 0;
-        var sourceApps = fromSelection
-            ? _appsAll.Where(a => _appSel.Contains(a.name))
-            : _appsAll.Where(a => _appsInstalled.Contains(a.name));
-        var ids = sourceApps
-            .Where(a => !string.IsNullOrWhiteSpace(a.winget))
-            .Select(a => a.winget!)
-            .ToList();
+        var ids = AppCatalog.BundleIds(_appsAll, _appSel, _appsInstalled);
         if (ids.Count == 0)
         {
             SetStatus(fromSelection
@@ -1800,17 +1783,9 @@ public partial class MainWindow
                 return;
             }
 
-            var knownSet = new HashSet<string>(result.KnownIds, StringComparer.OrdinalIgnoreCase);
-            int selectedCount = 0;
-            foreach (var app in _appsAll)
-            {
-                if (string.IsNullOrWhiteSpace(app.winget)) continue;
-                var parts = app.winget.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                if (parts.Any(p => knownSet.Contains(p)))
-                {
-                    if (_appSel.Add(app.name)) selectedCount++;
-                }
-            }
+            int previousCount = _appSel.Count;
+            _appSel.UnionWith(AppCatalog.BundleMatches(_appsAll, result.KnownIds));
+            int selectedCount = _appSel.Count - previousCount;
             if (_appsBuilt) RenderAppsCatalog();
             else UpdateSelBars();
 

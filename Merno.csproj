@@ -52,6 +52,7 @@
     <EmbeddedResource Include="Assets\whatsnew.json" LogicalName="whatsnew.json" />
     <EmbeddedResource Include="Assets\services.json" LogicalName="services.json" />
     <!-- исходник палитры: Core/Theme.cs перекрашивает его под выбранную тему при запуске -->
+    <Page Remove="Themes\Dark.xaml" />
     <EmbeddedResource Include="Themes\Dark.xaml" LogicalName="theme.xaml" />
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\logo.png" />
@@ -61,4 +62,11 @@
     <Resource Include="Assets\splash-moon.png" />
     <Resource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
+  <Target Name="SyncTealTheme"
+          BeforeTargets="MarkupCompilePass1;BeforeBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' And !$(MSBuildProjectName.EndsWith('_wpftmp'))"
+          Inputs="Themes\Dark.xaml;Core\Theme.cs;tools\Sync-TealTheme.ps1"
+          Outputs="Themes\Teal.xaml">
+    <Exec Command="powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\tools\Sync-TealTheme.ps1&quot; -Root &quot;$(MSBuildProjectDirectory)&quot;" />
+  </Target>
 </Project>

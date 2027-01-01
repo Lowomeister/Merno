@@ -26,4 +26,16 @@ public class PrivacyTests
 
     [Fact]
     public void LongLogIsNotCut() => Assert.Equal(5000, CrashReport.Sanitize(new string('a', 5000), int.MaxValue).Length);
+
+    [Theory]
+    [InlineData("Authorization: Bearer private-value")]
+    [InlineData("access_token=private-value")]
+    [InlineData("{\"password\":\"private-value\"}")]
+    [InlineData("Api-Key: private-value")]
+    public void SensitiveFieldsAreNotWrittenToLogs(string line)
+    {
+        var safe = CrashReport.Sanitize(line + "\nNext diagnostic", int.MaxValue);
+        Assert.DoesNotContain("private-value", safe);
+        Assert.Contains("Next diagnostic", safe);
+    }
 }

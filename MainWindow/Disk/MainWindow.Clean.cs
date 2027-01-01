@@ -39,41 +39,28 @@ public partial class MainWindow
 
     private readonly ConcurrentDictionary<string, DateTime> _cleanMeasuredAt = new();
     private readonly Dictionary<string, Panel> _cleanSizeBox = new();
-    private readonly CleanScanCoordinator _cleanScanCoordinator = new();
     private readonly HashSet<string> _cleanScanTruncated = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CleanItemOutcomeKind> _cleanRowOutcomes = new(StringComparer.OrdinalIgnoreCase);
     private sealed record DriveBreakdownState(long SystemBytes, long AppsBytes, long CleanableBytes);
-
-    private enum DiskAnalyzeLimitMode
-    {
-        Top10 = 10,
-        Top30 = 30,
-        All = int.MaxValue
-    }
-
-    private const long DiskAnalyzeNoiseThresholdBytes = 10L * 1024 * 1024;
-    private const int DiskAnalyzeChunkSize = 50;
-    private const int DiskDrillChunkSize = 25;
 
     private readonly Dictionary<string, RadioButton> _diskDriveTabs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<DiskFolderInfo>> _diskAnalyzeCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, long> _diskRootDirectFilesCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DiskFolderContents> _diskDrillCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DriveBreakdownState> _driveBreakdownCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _driveBreakdownMeasuring = new(StringComparer.OrdinalIgnoreCase);
-    private List<DriveInfo> _fixedDrives = new();
+    private string? _driveBreakdownRoot;
+    private List<CleanDriveSnapshot> _fixedDrives = new();
     private bool _cleanMeasuring, _cleanDone, _cleaning, _diskAnalyzing, _suppressCleanCheck, _suppressDriveTab;
     private bool? _diskWorkbenchStacked, _diskStorageTopStacked, _cleanHeaderStacked, _diskAnalyzeHeaderStacked;
-    private int _diskAnalyzeRenderGen, _cleanDiskGen;
-    private int _diskAnalyzeAllRenderCap = DiskAnalyzeChunkSize;
-    private int _diskDrillRenderCap = DiskDrillChunkSize;
+    private int _cleanMeasureGen, _diskAnalyzeRenderGen, _cleanDiskGen;
+    private int _diskAnalyzeAllRenderCap = DiskAnalyzerView.AnalyzeChunkSize;
+    private int _diskDrillRenderCap = DiskAnalyzerView.DrillChunkSize;
     private bool _diskAnalyzeIncludeTiny;
     private DiskAnalyzeLimitMode _diskAnalyzeLimit = DiskAnalyzeLimitMode.Top10;
     private long _cleanFoundTotalBytes;
     private long _cleanSelectedTotalBytes;
     private bool _cleanAnyMeasured;
     private long _windowsFolderBytes;
-    private bool _windowsMeasureStarted;
     private string _selectedAnalyzeDrive = "";
     private string? _diskCurrentFolderPath;
     private CancellationTokenSource? _diskAnalyzeCts;
@@ -90,7 +77,6 @@ public partial class MainWindow
     private double _barTargetWin, _barTargetApps, _barTargetData, _barTargetClean, _barTargetFree = 1.0;
     private long _barAnimStartTicks;
     private double _barAnimDurationMs = 220.0;
-    private long _postCleanBarBoostFreeBytes;
     private bool _cleanBtnBytesInitialized;
     private bool _cleanBtnAnimActive;
     private long _cleanBtnDisplayBytes;
@@ -132,6 +118,7 @@ public partial class MainWindow
         PageClean.ModeChanged += _ => ApplyDiskWorkbenchLayout(DiskWorkbenchGrid.ActualWidth);
         DiskStorageTopGrid.SizeChanged += (_, e) => ApplyDiskStorageTopLayout(e.NewSize.Width);
         CleanPaneHeaderGrid.SizeChanged += (_, e) => ApplyCleanPaneHeaderLayout(e.NewSize.Width);
+        Closed += (_, _) => _cleanScans.Dispose();
         PageClean.IsVisibleChanged += (_, _) =>
         {
             if (!PageClean.IsVisible)
@@ -139,7 +126,6 @@ public partial class MainWindow
         };
         Closed += (_, _) => CancelCleanBackgroundScans();
 
-        Fire(UpdateCleanDiskAsync, "Диск");
         UpdateDiskAnalyzeHeader();
     }
 
@@ -227,16 +213,8 @@ public partial class MainWindow
             var cached = new List<string>(_fixedDrives.Count);
             foreach (var d in _fixedDrives)
             {
-                try
-                {
-                    if (d.DriveType == DriveType.Fixed &&
-                        d.IsReady &&
-                        string.Equals(d.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase))
-                    {
-                        cached.Add(d.Name);
-                    }
-                }
-                catch { }
+                if (d.IsNtfs)
+                    cached.Add(d.Name);
             }
             if (cached.Count > 0)
                 return CleanOperationDispatch.NormalizeDrives(cached).ToList();
@@ -309,12 +287,14 @@ public partial class MainWindow
     private void CancelCleanBackgroundScans()
     {
         StopCleanAnimations();
-        _cleanScanCoordinator.CancelAll();
-        _cleanMeasuring = false;
+        _cleanDiskGen++;
+        _cleanRecheckTimer?.Stop();
+        CancelCleanMeasurements();
+        foreach (var box in _cleanSizeBox.Values) StopSpinners(box);
         try { _diskAnalyzeCts?.Cancel(); } catch (ObjectDisposedException) { }
         CancelDiskDrillScan();
-        try { _driveBreakdownCts?.Cancel(); } catch (ObjectDisposedException) { }
-        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _driveBreakdownCts?.Cancel();
+        _windowsMeasureCts?.Cancel();
     }
 
     private bool ShouldAnimateCleanUi() =>
@@ -352,7 +332,6 @@ public partial class MainWindow
     {
         _barAnimActive = false;
         _cleanBtnAnimActive = false;
-        _postCleanBarBoostFreeBytes = 0;
         if (_cleanAnimHooked)
         {
             _cleanAnimHooked = false;
@@ -830,7 +809,7 @@ public partial class MainWindow
     {
         if (_diskAnalyzeLimit == mode) return;
         _diskAnalyzeLimit = mode;
-        _diskAnalyzeAllRenderCap = DiskAnalyzeChunkSize;
+        _diskAnalyzeAllRenderCap = DiskAnalyzerView.AnalyzeChunkSize;
         _diskAnalyzeIncludeTiny = false;
         UpdateDiskLimitButtons();
 
@@ -850,12 +829,7 @@ public partial class MainWindow
         _btnDiskLimitAll.Style = (Style)FindResource(_diskAnalyzeLimit == DiskAnalyzeLimitMode.All ? "Outline" : "Ghost");
     }
 
-    private string GetDiskLimitShortLabel() => _diskAnalyzeLimit switch
-    {
-        DiskAnalyzeLimitMode.Top10 => "Топ 10",
-        DiskAnalyzeLimitMode.Top30 => "Топ 30",
-        _ => "Все"
-    };
+    private string GetDiskLimitShortLabel() => DiskAnalyzerView.GetLimitShortLabel(_diskAnalyzeLimit);
 
     private Task AnalyzeDiskAsync() => AnalyzeDiskAsync(_selectedAnalyzeDrive);
 
@@ -900,14 +874,14 @@ public partial class MainWindow
         UpdateStorageBar();
 
         _diskAnalyzeCts?.Cancel();
-        try { _driveBreakdownCts?.Cancel(); } catch (ObjectDisposedException) { }
-        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
+        _driveBreakdownCts?.Cancel();
+        _windowsMeasureCts?.Cancel();
         CancelDiskDrillScan();
         _diskCurrentFolderPath = null;
-        _diskDrillRenderCap = DiskDrillChunkSize;
+        _diskDrillRenderCap = DiskAnalyzerView.DrillChunkSize;
         ClearDiskSubfolderStateForDrive(root);
         SetDiskRootModeChrome(isRoot: true);
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         _diskAnalyzeCts = cts;
         _diskAnalyzing = true;
         _diskAnalyzeRenderGen++;
@@ -935,7 +909,7 @@ public partial class MainWindow
             Log.Skip($"Анализ диска {root}: найдено {items.Count} папок за {sw.ElapsedMilliseconds} мс");
             _diskAnalyzeCache[root] = items;
             _diskRootDirectFilesCache[root] = rootDirectBytes;
-            _diskAnalyzeAllRenderCap = DiskAnalyzeChunkSize;
+            _diskAnalyzeAllRenderCap = DiskAnalyzerView.AnalyzeChunkSize;
             _diskAnalyzeIncludeTiny = false;
             RenderDiskAnalyzeResults(root, items);
         }
@@ -961,7 +935,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             if (_diskAnalyzeCts != cts) return;
-            Log.Warn("Анализ диска: " + ex.Message);
+            Log.Warn("Анализ диска: " + ex.GetType().Name);
             DiskAnalyzeStatus.Text = $"Не удалось просканировать диск {letter}.";
             BtnDiskAnalyzeEmpty.Visibility = Visibility.Visible;
             DiskAnalyzeEmpty.Visibility = Visibility.Visible;
@@ -971,6 +945,7 @@ public partial class MainWindow
         {
             if (_diskAnalyzeCts == cts)
             {
+                _diskAnalyzeCts = null;
                 _diskAnalyzing = false;
                 BtnDiskAnalyze.IsEnabled = true;
                 BtnDiskAnalyze.Content = _diskAnalyzeCache.ContainsKey(_selectedAnalyzeDrive) ? "Пересканировать ↻" : "Просканировать";
@@ -1011,8 +986,8 @@ public partial class MainWindow
 
         CancelDiskDrillScan();
         _diskCurrentFolderPath = null;
-        _diskAnalyzeAllRenderCap = DiskAnalyzeChunkSize;
-        _diskDrillRenderCap = DiskDrillChunkSize;
+        _diskAnalyzeAllRenderCap = DiskAnalyzerView.AnalyzeChunkSize;
+        _diskDrillRenderCap = DiskAnalyzerView.DrillChunkSize;
         _diskAnalyzeIncludeTiny = false;
         SetDiskRootModeChrome(isRoot: true);
 
@@ -1048,8 +1023,7 @@ public partial class MainWindow
         CancellationTokenSource? cts = _diskDrillCts;
         _diskDrillCts = null;
         if (cts == null) return;
-        try { cts.Cancel(); }
-        catch (ObjectDisposedException) { }
+        cts.Cancel();
     }
 
     private void ClearDiskSubfolderStateForDrive(string driveRoot)
@@ -1060,8 +1034,7 @@ public partial class MainWindow
     }
 
     private bool IsAtDriveRoot() =>
-        string.IsNullOrEmpty(_diskCurrentFolderPath) ||
-        string.Equals(NormalizeFolderPath(_diskCurrentFolderPath), NormalizeDriveRoot(_selectedAnalyzeDrive), StringComparison.OrdinalIgnoreCase);
+        DiskAnalyzerView.IsAtDriveRoot(_diskCurrentFolderPath, _selectedAnalyzeDrive);
 
     private void SetDiskRootModeChrome(bool isRoot)
     {
@@ -1069,29 +1042,6 @@ public partial class MainWindow
             _diskBreadcrumbBar.Visibility = isRoot ? Visibility.Collapsed : Visibility.Visible;
         if (_diskAnalyzeLimitBox != null)
             _diskAnalyzeLimitBox.Visibility = isRoot ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private List<DiskFolderInfo> GetFilteredDiskFolders(List<DiskFolderInfo> allItems, out int hiddenTinyCount)
-    {
-        hiddenTinyCount = 0;
-        if (_diskAnalyzeLimit == DiskAnalyzeLimitMode.Top10)
-            return allItems.Take(10).ToList();
-        if (_diskAnalyzeLimit == DiskAnalyzeLimitMode.Top30)
-            return allItems.Take(30).ToList();
-
-        if (_diskAnalyzeIncludeTiny || allItems.Count <= 30)
-            return allItems;
-
-        var filtered = new List<DiskFolderInfo>(allItems.Count);
-        for (int i = 0; i < allItems.Count; i++)
-        {
-            var item = allItems[i];
-            if (i < 30 || item.Bytes >= DiskAnalyzeNoiseThresholdBytes)
-                filtered.Add(item);
-            else
-                hiddenTinyCount++;
-        }
-        return filtered;
     }
 
     private void RenderDiskAnalyzeResults(string root, List<DiskFolderInfo> allItems)
@@ -1127,11 +1077,11 @@ public partial class MainWindow
             return;
         }
 
-        List<DiskFolderInfo> filtered = GetFilteredDiskFolders(allItems, out int hiddenTinyCount);
-        int cap = _diskAnalyzeLimit == DiskAnalyzeLimitMode.All ? _diskAnalyzeAllRenderCap : filtered.Count;
-        int renderCount = Math.Min(cap, filtered.Count);
+        var (filtered, hiddenTinyCount) = DiskAnalyzerView.FilterFolders(allItems, _diskAnalyzeLimit, _diskAnalyzeIncludeTiny);
+        var slice = DiskAnalyzerView.SliceRootPage(filtered, _diskAnalyzeLimit, _diskAnalyzeAllRenderCap, hiddenTinyCount);
+        int renderCount = slice.RenderCount;
         long maxBytes = Math.Max(1, Math.Max(allItems[0].Bytes, rootDirectBytes));
-        long shownSum = filtered.Take(renderCount).Sum(x => x.Bytes);
+        long shownSum = slice.ShownBytes;
 
         DiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
         DiskAnalyzeScroll.Visibility = Visibility.Visible;
@@ -1152,7 +1102,7 @@ public partial class MainWindow
             DiskAnalyzeFooterRight.Text = $"Топ {renderCount} · {Sh.Size(shownSum)}";
         }
 
-        bool hasMoreFooter = renderCount < filtered.Count || hiddenTinyCount > 0;
+        bool hasMoreFooter = slice.HasMoreFooter;
         if (rootDirectBytes > 0)
             DiskAnalyzeList.Children.Add(CreateDiskDirectFilesRow(root, rootDirectBytes, maxBytes, isLast: renderCount == 0 && !hasMoreFooter));
 
@@ -1172,7 +1122,7 @@ public partial class MainWindow
     private Border CreateDiskAnalyzeMoreFooter(
         string root,
         List<DiskFolderInfo> allItems,
-        List<DiskFolderInfo> filtered,
+        IReadOnlyList<DiskFolderInfo> filtered,
         int renderedCount,
         int hiddenTinyCount,
         long maxBytes,
@@ -1194,7 +1144,7 @@ public partial class MainWindow
         int remaining = filtered.Count - renderedCount;
         if (remaining > 0)
         {
-            int nextBatch = Math.Min(DiskAnalyzeChunkSize, remaining);
+            int nextBatch = Math.Min(DiskAnalyzerView.AnalyzeChunkSize, remaining);
             var btnMore = new Button
             {
                 Content = $"Показать ещё {nextBatch} (осталось {remaining})",
@@ -1236,7 +1186,7 @@ public partial class MainWindow
         Border oldFooter,
         string root,
         List<DiskFolderInfo> allItems,
-        List<DiskFolderInfo> filtered,
+        IReadOnlyList<DiskFolderInfo> filtered,
         int oldCount,
         int hiddenTinyCount,
         long maxBytes,
@@ -1247,9 +1197,10 @@ public partial class MainWindow
         if (DiskAnalyzeList.Children.Count > 0 && DiskAnalyzeList.Children[^1] is Border lastBlock)
             lastBlock.BorderThickness = new Thickness(0, 0, 0, 1);
 
-        _diskAnalyzeAllRenderCap = Math.Min(filtered.Count, oldCount + DiskAnalyzeChunkSize);
-        int newCount = Math.Min(_diskAnalyzeAllRenderCap, filtered.Count);
-        bool hasMoreFooter = newCount < filtered.Count || hiddenTinyCount > 0;
+        _diskAnalyzeAllRenderCap = DiskAnalyzerView.NextChunkCap(oldCount, filtered.Count, DiskAnalyzerView.AnalyzeChunkSize);
+        var slice = DiskAnalyzerView.SliceRootPage(filtered, DiskAnalyzeLimitMode.All, _diskAnalyzeAllRenderCap, hiddenTinyCount);
+        int newCount = slice.RenderCount;
+        bool hasMoreFooter = slice.HasMoreFooter;
 
         for (int i = oldCount; i < newCount; i++)
         {
@@ -1263,7 +1214,7 @@ public partial class MainWindow
         if (hasMoreFooter)
             DiskAnalyzeList.Children.Add(CreateDiskAnalyzeMoreFooter(root, allItems, filtered, newCount, hiddenTinyCount, maxBytes, renderGen));
 
-        long shownSum = filtered.Take(newCount).Sum(x => x.Bytes);
+        long shownSum = slice.ShownBytes;
         DiskAnalyzeFooterRight.Text = newCount < filtered.Count
             ? $"Показано {newCount} из {filtered.Count} · {Sh.Size(shownSum)}"
             : hiddenTinyCount > 0
@@ -1294,7 +1245,7 @@ public partial class MainWindow
         if (string.Equals(normalizedTarget, driveRoot, StringComparison.OrdinalIgnoreCase))
         {
             _diskCurrentFolderPath = null;
-            _diskDrillRenderCap = DiskDrillChunkSize;
+            _diskDrillRenderCap = DiskAnalyzerView.DrillChunkSize;
             SetDiskRootModeChrome(isRoot: true);
 
             if (_diskAnalyzeCache.TryGetValue(driveRoot, out var cachedRoot))
@@ -1305,7 +1256,7 @@ public partial class MainWindow
         }
 
         _diskCurrentFolderPath = normalizedTarget;
-        _diskDrillRenderCap = DiskDrillChunkSize;
+        _diskDrillRenderCap = DiskAnalyzerView.DrillChunkSize;
         UpdateDiskBreadcrumbBar(normalizedTarget);
 
         if (_diskDrillCache.TryGetValue(normalizedTarget, out DiskFolderContents? cachedContents))
@@ -1350,7 +1301,7 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            Log.Warn("Подпапки диска: " + ex.Message);
+            Log.Warn("Подпапки диска: " + ex.GetType().Name);
             if (_diskAnalyzeRenderGen == renderGen)
             {
                 DiskAnalyzeStatus.Text = $"Не удалось прочитать папку «{GetFolderDisplayName(folderPath)}».";
@@ -1391,10 +1342,11 @@ public partial class MainWindow
         DiskAnalyzeEmpty.Visibility = Visibility.Collapsed;
         DiskAnalyzeScroll.Visibility = Visibility.Visible;
 
+        var slice = DiskAnalyzerView.SliceDrillPage(contents.Subfolders, _diskDrillRenderCap);
         int totalSubs = contents.Subfolders.Count;
-        int renderCount = Math.Min(_diskDrillRenderCap, totalSubs);
+        int renderCount = slice.RenderCount;
         long maxBytes = Math.Max(1, Math.Max(contents.DirectFilesBytes, totalSubs > 0 ? contents.Subfolders[0].Bytes : 0));
-        bool hasMoreFooter = renderCount < totalSubs;
+        bool hasMoreFooter = slice.HasMoreFooter;
 
         if (contents.DirectFilesBytes > 0)
             DiskAnalyzeList.Children.Add(CreateDiskDirectFilesRow(contents.FolderPath, contents.DirectFilesBytes, maxBytes, isLast: renderCount == 0 && !hasMoreFooter));
@@ -1427,13 +1379,14 @@ public partial class MainWindow
             Child = panel
         };
 
-        int remaining = contents.Subfolders.Count - renderedCount;
+        var slice = DiskAnalyzerView.SliceDrillPage(contents.Subfolders, renderedCount);
+        int remaining = slice.Remaining;
         if (remaining > 0)
         {
-            int nextBatch = Math.Min(DiskDrillChunkSize, remaining);
+            int nextBatch = slice.NextBatch;
             var btnMore = new Button
             {
-                Content = remaining <= DiskDrillChunkSize
+                Content = remaining <= DiskAnalyzerView.DrillChunkSize
                     ? $"Показать ещё ({remaining})"
                     : $"Показать ещё {nextBatch} (осталось {remaining})",
                 Style = (Style)FindResource("Ghost"),
@@ -1444,12 +1397,12 @@ public partial class MainWindow
             btnMore.Click += (_, _) =>
             {
                 if (_diskAnalyzeRenderGen != renderGen) return;
-                int targetCount = Math.Min(contents.Subfolders.Count, renderedCount + DiskDrillChunkSize);
+                int targetCount = DiskAnalyzerView.NextChunkCap(renderedCount, contents.Subfolders.Count, DiskAnalyzerView.DrillChunkSize);
                 AppendDiskDrillChunk(wrap, contents, renderedCount, targetCount, maxBytes, renderGen);
             };
             panel.Children.Add(btnMore);
 
-            if (remaining > DiskDrillChunkSize)
+            if (remaining > DiskAnalyzerView.DrillChunkSize)
             {
                 var btnAll = new Button
                 {
@@ -1779,109 +1732,26 @@ public partial class MainWindow
         return btn;
     }
 
-    private static List<(string Label, string Path)> BuildBreadcrumbSegments(string driveRoot, string folderPath)
-    {
-        var segments = new List<(string Label, string Path)>();
-        string normRoot = NormalizeDriveRoot(driveRoot);
-        string normFolder = NormalizeFolderPath(folderPath);
+    private static List<(string Label, string Path)> BuildBreadcrumbSegments(string driveRoot, string folderPath) =>
+        DiskAnalyzerView.BuildBreadcrumbSegments(driveRoot, folderPath);
 
-        string baseRoot = normFolder.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase)
-            ? normRoot
-            : NormalizeDriveRoot(Path.GetPathRoot(normFolder) ?? normRoot);
+    private static string GetParentFolderPath(string folderPath, string driveRoot) =>
+        DiskAnalyzerView.GetParentFolderPath(folderPath, driveRoot);
 
-        if (!string.IsNullOrEmpty(baseRoot))
-            segments.Add((baseRoot, baseRoot));
+    private static string GetFolderDisplayName(string folderPath) =>
+        DiskAnalyzerView.GetFolderDisplayName(folderPath);
 
-        if (normFolder.Length <= baseRoot.Length)
-            return segments;
+    private static string NormalizeFolderPath(string path) =>
+        DiskAnalyzerView.NormalizeFolderPath(path);
 
-        string relative = normFolder.StartsWith(baseRoot, StringComparison.OrdinalIgnoreCase)
-            ? normFolder[baseRoot.Length..]
-            : normFolder;
+    private static string NormalizeDriveRoot(string? root) =>
+        DiskAnalyzerView.NormalizeDriveRoot(root);
 
-        string current = baseRoot;
-        foreach (string part in relative.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries))
-        {
-            current = Path.Combine(current, part);
-            segments.Add((part, current));
-        }
+    private static string FormatRelativePath(string fullPath, string driveRoot, string label) =>
+        DiskAnalyzerView.FormatRelativePath(fullPath, driveRoot, label);
 
-        return segments;
-    }
-
-    private static string GetParentFolderPath(string folderPath, string driveRoot)
-    {
-        string normRoot = NormalizeDriveRoot(driveRoot);
-        string normFolder = NormalizeFolderPath(folderPath);
-        if (string.IsNullOrEmpty(normFolder) || string.Equals(normFolder, normRoot, StringComparison.OrdinalIgnoreCase))
-            return normRoot;
-
-        string? parent = Directory.GetParent(normFolder)?.FullName;
-        if (string.IsNullOrEmpty(parent))
-            return normRoot;
-
-        string normParent = NormalizeFolderPath(parent);
-        return normParent.Length <= normRoot.Length ? normRoot : normParent;
-    }
-
-    private static string GetFolderDisplayName(string folderPath)
-    {
-        string norm = NormalizeFolderPath(folderPath);
-        string name = Path.GetFileName(norm);
-        return string.IsNullOrEmpty(name) ? norm : name;
-    }
-
-    private static string NormalizeFolderPath(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return "";
-        string trimmed = NormalizeDriveRoot(path);
-        try
-        {
-            string full = Path.GetFullPath(trimmed);
-            string? root = Path.GetPathRoot(full);
-            if (!string.IsNullOrEmpty(root) &&
-                string.Equals(
-                    full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                    root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return NormalizeDriveRoot(root);
-            }
-
-            return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-        catch
-        {
-            return trimmed.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        }
-    }
-
-    private static string NormalizeDriveRoot(string? root)
-    {
-        if (string.IsNullOrWhiteSpace(root)) return "";
-        string trimmed = root.Trim();
-        if (trimmed.Length == 2 && char.IsAsciiLetter(trimmed[0]) && trimmed[1] == ':')
-            return trimmed + @"\";
-        return trimmed;
-    }
-
-    private static string FormatRelativePath(string fullPath, string driveRoot, string label)
-    {
-        if (string.IsNullOrWhiteSpace(fullPath)) return "";
-        string rel = fullPath.StartsWith(driveRoot, StringComparison.OrdinalIgnoreCase)
-            ? fullPath[driveRoot.Length..]
-            : fullPath;
-        return string.IsNullOrWhiteSpace(rel) ? label : rel;
-    }
-
-    private static string FormatDriveCapacity(long bytes)
-    {
-        const double Tb = 1024.0 * 1024 * 1024 * 1024;
-        const double Gb = 1024.0 * 1024 * 1024;
-        if (bytes >= Tb)
-            return $"{(bytes / Tb).ToString("0.#", CultureInfo.GetCultureInfo("ru-RU"))} ТБ";
-        return $"{Math.Round(bytes / Gb):0} ГБ";
-    }
+    private static string FormatDriveCapacity(long bytes) =>
+        DiskAnalyzerView.FormatDriveCapacity(bytes);
 
     /// <summary>Страницу открыли: обновить диски, досчитать размеры очистки и после этого измерить папку Windows.</summary>
     private void OnCleanShown()
@@ -1903,12 +1773,16 @@ public partial class MainWindow
         Fire(UpdateCleanDiskAsync, "Диск");
         EnsureDriveBreakdownMeasured(_selectedAnalyzeDrive);
         Fire(MeasureCleanAndThenWindowsAsync, "Очистка: размер");
+        foreach (var c in _clean)
+            if (_cleanExpandedIds.Contains(c.Id) && CachedCleanPreview(c.Id) == null
+                && _cleanPreviewPanels.TryGetValue(c.Id, out var panel))
+                RenderCleanPreviewState(c, panel);
     }
 
     private async Task MeasureCleanAndThenWindowsAsync()
     {
         await MeasureCleanAsync(false);
-        if (PageClean.IsVisible && !_windowsMeasureStarted && _windowsFolderBytes <= 0 && !_cleaning && !_diskAnalyzing)
+        if (PageClean.IsVisible && !_cleanMeasuring && _windowsFolderBytes <= 0 && !_cleaning && !_diskAnalyzing)
             await MeasureWindowsFolderAsync();
     }
 
@@ -1918,25 +1792,26 @@ public partial class MainWindow
         if (string.IsNullOrEmpty(root)) return;
 
         string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
-        if (string.Equals(root, sysRoot, StringComparison.OrdinalIgnoreCase)) return;
-        if (_driveBreakdownCache.ContainsKey(root) || _driveBreakdownMeasuring.Contains(root)) return;
+        if (string.Equals(_driveBreakdownRoot, root, StringComparison.OrdinalIgnoreCase)
+            && _driveBreakdownCts is { IsCancellationRequested: false }) return;
+        _driveBreakdownCts?.Cancel();
+        if (string.Equals(root, sysRoot, StringComparison.OrdinalIgnoreCase) || _driveBreakdownCache.ContainsKey(root)) return;
 
         Fire(() => MeasureDriveBreakdownAsync(root), $"Диск {root.TrimEnd('\\')}: состав");
     }
 
     private async Task MeasureDriveBreakdownAsync(string root)
     {
-        _driveBreakdownCts?.Cancel();
-        var cts = new CancellationTokenSource();
+        using var cts = new CancellationTokenSource();
         _driveBreakdownCts = cts;
-        _driveBreakdownMeasuring.Add(root);
-        UpdateStorageBar(animate: false);
-
+        _driveBreakdownRoot = root;
         try
         {
+            UpdateStorageBar(animate: false);
             var result = await Task.Run(() =>
             {
                 var breakdown = DiskAnalyzer.AnalyzeDriveBreakdown(root, cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
                 long recycle = Cleaner.MeasureRecycleBin(root);
                 return new DriveBreakdownState(breakdown.SystemBytes, breakdown.AppsBytes, recycle);
             }, cts.Token);
@@ -1944,30 +1819,33 @@ public partial class MainWindow
             if (cts.IsCancellationRequested || _driveBreakdownCts != cts) return;
             _driveBreakdownCache[root] = result;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+            // Выбран другой диск или страница закрыта.
         }
         catch (Exception ex)
         {
-            Log.Skip($"Состав диска {root}: {ex.Message}");
+            Log.Skip($"Состав диска {root}: {ex.GetType().Name}");
         }
         finally
         {
-            _driveBreakdownMeasuring.Remove(root);
-            UpdateStorageBar();
+            if (_driveBreakdownCts == cts)
+            {
+                _driveBreakdownCts = null;
+                _driveBreakdownRoot = null;
+                if (PageClean.IsVisible) UpdateStorageBar();
+            }
         }
     }
 
     private async Task MeasureWindowsFolderAsync()
     {
-        if (_windowsMeasureStarted || _windowsFolderBytes > 0) return;
+        if (_windowsMeasureCts is { IsCancellationRequested: false } || _windowsFolderBytes > 0) return;
         string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         if (string.IsNullOrWhiteSpace(winDir)) return;
 
-        try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
         using var cts = new CancellationTokenSource();
         _windowsMeasureCts = cts;
-        _windowsMeasureStarted = true;
 
         try
         {
@@ -1979,16 +1857,13 @@ public partial class MainWindow
                 UpdateStorageBar();
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
-            // Cancelled when leaving PageClean or starting Disk Analyze — allow retry next time.
-            if (_windowsFolderBytes <= 0)
-                _windowsMeasureStarted = false;
+            // Уход со страницы или запуск анализа диска.
         }
-        catch
+        catch (Exception ex)
         {
-            if (_windowsFolderBytes <= 0)
-                _windowsMeasureStarted = false;
+            Log.Skip($"Размер папки Windows недоступен ({ex.GetType().Name}).");
         }
         finally
         {
@@ -2176,12 +2051,11 @@ public partial class MainWindow
     /// <summary>Крупные категории (от 100 МБ) выделяем Warn + SemiBold, остальные — спокойный Sub.</summary>
     private void HighlightBiggestClean()
     {
-        var sizes = _clean.ToDictionary(c => c.Id, c => c.Size);
-        foreach (var (id, tb) in _cleanSizes)
+        foreach (var c in _clean)
         {
-            if (_cleanRowOutcomes.ContainsKey(id)) continue;
-            bool big = sizes.TryGetValue(id, out var sz) && sz >= 100L << 20;
-            bool truncated = _cleanScanTruncated.Contains(id);
+            if (!_cleanSizes.TryGetValue(c.Id, out var tb) || _cleanRowOutcomes.ContainsKey(c.Id)) continue;
+            bool big = c.Size >= 100L << 20;
+            bool truncated = _cleanScanTruncated.Contains(c.Id);
             tb.Foreground = B(big || truncated ? "Warn" : "Sub");
             tb.FontWeight = big ? FontWeights.SemiBold : FontWeights.Normal;
         }
@@ -2255,25 +2129,30 @@ public partial class MainWindow
         try
         {
             string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
-            var drives = await Task.Run(() => DriveInfo.GetDrives()
-                .Where(d => d.DriveType == DriveType.Fixed && d.IsReady && d.TotalSize > 0)
-                .ToList());
+            var drives = await Task.Run(CleanDriveSnapshot.ReadFixed);
             if (gen != _cleanDiskGen) return;
 
             _fixedDrives = drives;
-            _postCleanBarBoostFreeBytes = 0;
             RebuildDiskDriveTabs(_fixedDrives, sysRoot);
             UpdateDiskAnalyzeHeader();
             UpdateStorageBar(animate: true);
         }
-        catch (Exception ex) { Log.Skip("Диск: " + ex.Message); }
+        catch (Exception ex) { Log.Skip("Диск: " + ex.GetType().Name); }
     }
 
-    private void RebuildDiskDriveTabs(List<DriveInfo> drives, string sysRoot)
+    private void RebuildDiskDriveTabs(List<CleanDriveSnapshot> drives, string sysRoot)
     {
         if (drives.Count == 0)
         {
+            DiskDriveTabs.Children.Clear();
+            _diskDriveTabs.Clear();
             DiskDriveTabsBox.Visibility = Visibility.Collapsed;
+            DiskFreeValue.Text = "—";
+            DiskTotalValue.Text = "";
+            DiskBarLegend.Children.Clear();
+            StopCleanAnimations();
+            _barInitialized = false;
+            ApplyBarShares(0, 0, 0, 0, 1, keepVisibleForTransition: false);
             return;
         }
 
@@ -2285,41 +2164,41 @@ public partial class MainWindow
             _selectedAnalyzeDrive = current;
         }
 
-        var newRoots = drives.Select(d => NormalizeDriveRoot(d.Name)).ToList();
-        if (newRoots.Count == _diskDriveTabs.Count && newRoots.All(_diskDriveTabs.ContainsKey))
+        bool rebuild = drives.Count != _diskDriveTabs.Count || drives.Any(d => !_diskDriveTabs.ContainsKey(d.Name));
+        if (rebuild)
         {
-            SelectDriveTab(current);
-            return;
+            DiskDriveTabs.Children.Clear();
+            _diskDriveTabs.Clear();
+            DiskDriveTabsBox.Visibility = Visibility.Visible;
         }
-
-        DiskDriveTabs.Children.Clear();
-        _diskDriveTabs.Clear();
-        DiskDriveTabsBox.Visibility = Visibility.Visible;
 
         _suppressDriveTab = true;
         try
         {
             foreach (var d in drives)
             {
-                string root = NormalizeDriveRoot(d.Name);
+                string root = d.Name;
                 string letter = d.Name.TrimEnd('\\');
                 bool isSys = string.Equals(root, sysRoot, StringComparison.OrdinalIgnoreCase);
                 string cap = FormatDriveCapacity(d.TotalSize);
                 string label = isSys ? $"Диск {letter} (Система · {cap})" : $"Диск {letter} ({cap})";
 
-                var rb = new RadioButton
+                if (!_diskDriveTabs.TryGetValue(root, out var rb))
                 {
-                    Style = (Style)FindResource("Seg"),
-                    GroupName = "diskWorkbenchDrive",
-                    Content = label,
-                    FontSize = 12,
-                    Padding = new Thickness(12, 5, 12, 5),
-                    IsChecked = string.Equals(root, current, StringComparison.OrdinalIgnoreCase),
-                    ToolTip = $"Диск {letter}: свободно {Sh.Size(d.AvailableFreeSpace)} из {Sh.Size(d.TotalSize)}"
-                };
-                rb.Checked += (_, _) => OnDriveTabSelected(root);
-                _diskDriveTabs[root] = rb;
-                DiskDriveTabs.Children.Add(rb);
+                    rb = new RadioButton
+                    {
+                        Style = (Style)FindResource("Seg"),
+                        GroupName = "diskWorkbenchDrive",
+                        FontSize = 12,
+                        Padding = new Thickness(12, 5, 12, 5)
+                    };
+                    rb.Checked += (_, _) => OnDriveTabSelected(root);
+                    _diskDriveTabs[root] = rb;
+                    DiskDriveTabs.Children.Add(rb);
+                }
+                rb.Content = label;
+                rb.IsChecked = string.Equals(root, current, StringComparison.OrdinalIgnoreCase);
+                rb.ToolTip = $"Диск {letter}: свободно {Sh.Size(d.AvailableFreeSpace)} из {Sh.Size(d.TotalSize)}";
             }
         }
         finally
@@ -2333,71 +2212,23 @@ public partial class MainWindow
         if (_fixedDrives.Count == 0) return;
         string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
         string current = NormalizeDriveRoot(_selectedAnalyzeDrive);
-        var drive = _fixedDrives.FirstOrDefault(d => string.Equals(NormalizeDriveRoot(d.Name), current, StringComparison.OrdinalIgnoreCase))
+        var drive = _fixedDrives.FirstOrDefault(d => string.Equals(d.Name, current, StringComparison.OrdinalIgnoreCase))
             ?? _fixedDrives[0];
 
-        long total = Math.Max(1, drive.TotalSize);
-        long freeRaw = Math.Clamp(drive.AvailableFreeSpace, 0, total);
-        long free = _postCleanBarBoostFreeBytes > 0
-            ? Math.Clamp(freeRaw + _postCleanBarBoostFreeBytes, 0, total)
-            : freeRaw;
-        long used = Math.Max(0, total - free);
-        bool isSys = string.Equals(NormalizeDriveRoot(drive.Name), sysRoot, StringComparison.OrdinalIgnoreCase);
+        bool isSys = string.Equals(drive.Name, sysRoot, StringComparison.OrdinalIgnoreCase);
+        var nonSysState = isSys ? null : _driveBreakdownCache.GetValueOrDefault(drive.Name);
+        var usage = isSys
+            ? drive.Usage(_cleanSelectedTotalBytes, _windowsFolderBytes)
+            : drive.Usage(nonSysState?.CleanableBytes ?? 0, nonSysState?.SystemBytes ?? 0, nonSysState?.AppsBytes ?? 0);
+        var (total, free, winBytes, appsBytes, dataBytes, cleanable) = usage;
         bool low = free < total / 10;
 
         DiskFreeValue.Text = Sh.Size(free);
         DiskFreeValue.Foreground = low ? B("Warn") : B("Text");
         DiskTotalValue.Text = $"из {Sh.Size(total)}";
 
-        long cleanable;
-        long winBytes;
-        long appsBytes = 0;
-        long dataBytes;
-        DriveBreakdownState? nonSysState = null;
-
-        if (isSys)
-        {
-            cleanable = Math.Min(used, _cleanSelectedTotalBytes);
-            winBytes = _windowsFolderBytes > 0
-                ? Math.Min(_windowsFolderBytes, Math.Max(0, used - cleanable))
-                : 0;
-            dataBytes = Math.Max(0, used - winBytes - cleanable);
-        }
-        else if (_driveBreakdownCache.TryGetValue(current, out nonSysState))
-        {
-            cleanable = Math.Min(used, nonSysState.CleanableBytes);
-            winBytes = Math.Min(nonSysState.SystemBytes, Math.Max(0, used - cleanable));
-            appsBytes = Math.Min(nonSysState.AppsBytes, Math.Max(0, used - cleanable - winBytes));
-            dataBytes = Math.Max(0, used - cleanable - winBytes - appsBytes);
-        }
-        else
-        {
-            cleanable = 0;
-            winBytes = 0;
-            dataBytes = used;
-        }
-
-        double winShare = winBytes / (double)total;
-        double appsShare = appsBytes / (double)total;
-        double dataShare = dataBytes / (double)total;
-        double cleanShare = cleanable / (double)total;
-        double freeShare = free / (double)total;
-
-        // Если «Можно очистить» > 0, делаем сегмент визуально различимым (минимум 0.9% ширины шкалы) при сохранении точных цифр в легенде.
-        if (cleanable > 0 && cleanShare < 0.009)
-        {
-            double boost = 0.009 - cleanShare;
-            cleanShare = 0.009;
-            if (dataShare > boost + 0.01) dataShare -= boost;
-            else if (appsShare > boost + 0.01) appsShare -= boost;
-            else if (freeShare > boost + 0.01) freeShare -= boost;
-        }
-
-        double targetWin = Math.Max(0, winShare);
-        double targetApps = Math.Max(0, appsShare);
-        double targetData = Math.Max(0, dataShare);
-        double targetClean = Math.Max(0, cleanShare);
-        double targetFree = Math.Max(0.0001, freeShare);
+        var (targetWin, targetApps, targetData, targetClean, targetFree) = usage.Shares(minCleanShare: 0.009);
+        targetFree = Math.Max(0.0001, targetFree);
 
         bool changed =
             Math.Abs(_barCurWin - targetWin) > 0.0002 ||
@@ -2468,8 +2299,8 @@ public partial class MainWindow
         }
         else
         {
-            string busySuffix = _driveBreakdownMeasuring.Contains(current) ? " (анализ…)" : "";
-            DiskBarLegend.Children.Add(LegendItem(B("Accent"), 0.72, false, $"Занято · {Sh.Size(used)}{busySuffix}"));
+            string busySuffix = string.Equals(_driveBreakdownRoot, current, StringComparison.OrdinalIgnoreCase) ? " (анализ…)" : "";
+            DiskBarLegend.Children.Add(LegendItem(B("Accent"), 0.72, false, $"Занято · {Sh.Size(dataBytes)}{busySuffix}"));
         }
 
         DiskBarLegend.Children.Add(LegendItem(B("Bg"), 1.0, true, $"Свободно · {Sh.Size(free)}"));
@@ -2509,60 +2340,32 @@ public partial class MainWindow
     /// </summary>
     private async Task MeasureCleanAsync(bool force)
     {
-        if (_cleaning || (_cleanMeasuring && !force)) return;
+        if (_cleaning || _cleanMeasuring) return;
         var todo = _clean.Where(c => force || c.Size == -2 || !_cleanMeasuredAt.TryGetValue(c.Id, out var at) || DateTime.Now - at > TimeSpan.FromMinutes(2)).ToList();
         if (todo.Count == 0) { UpdateCleanSummary(); return; }
 
-        using var batch = _cleanScanCoordinator.BeginSizeBatch(resetCache: force);
+        int gen = ++_cleanMeasureGen;
         _cleanMeasuring = true;
-        if (force)
+        if (force) InvalidateCleanPreviewCache(todo.Select(c => c.Id));
+        foreach (var c in todo)
         {
-            foreach (var c in todo)
+            if (force)
             {
                 c.Size = -2;
                 _cleanScanTruncated.Remove(c.Id);
             }
-            InvalidateCleanPreviewCache(todo.Select(c => c.Id));
+            if (c.Size == -2) SetCleanSize(c);
+            if (_cleanExpandedIds.Contains(c.Id) && _cleanPreviewPanels.TryGetValue(c.Id, out var panel))
+                ShowCleanScanning(panel);
         }
-        foreach (var c in todo) if (c.Size == -2) SetCleanSize(c);
         UpdateCleanSummary(allowAnimation: false);
         try
         {
-            await Task.WhenAll(todo.Select(async cc =>
-            {
-                CleanMeasureResult measured;
-                try
-                {
-                    measured = await _cleanScanCoordinator.RunSizeItemAsync(batch, ct => CleanPreview.MeasureTarget(cc, ct));
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    Log.Skip($"{cc.Name}: {ex.Message}");
-                    measured = new CleanMeasureResult(-1L, 0, false);
-                }
-
-                bool committed = _cleanScanCoordinator.TryCommitSize(batch, () =>
-                {
-                    cc.Size = measured.Bytes;
-                    if (cc.Leftovers) cc.Count = measured.Count;
-                    _cleanMeasuredAt[cc.Id] = DateTime.Now;
-                    if (measured.ScanTruncated) _cleanScanTruncated.Add(cc.Id);
-                    else _cleanScanTruncated.Remove(cc.Id);
-                });
-                if (!committed) return;
-
-                SetCleanSize(cc);
-                HighlightBiggestClean();
-                UpdateCleanSummary(allowAnimation: false);
-            }));
+            await Task.WhenAll(todo.Select(c => ScanCleanTargetAsync(c, measuring: true)));
         }
         finally
         {
-            if (_cleanScanCoordinator.IsCurrentSizeBatch(batch))
+            if (!_isClosed && gen == _cleanMeasureGen)
             {
                 _cleanMeasuring = false;
                 foreach (var c in _clean) if (c.Size == -2) SetCleanSize(c);
@@ -2572,8 +2375,16 @@ public partial class MainWindow
         }
     }
 
+    private void CancelCleanMeasurements()
+    {
+        _cleanMeasureGen++;
+        _cleanMeasuring = false;
+        _cleanScans.CancelAll();
+    }
+
     /// <summary>«Пересчитать» — после того как что-то удалили.</summary>
-    private Task ScanAsync() => _busy ? Task.CompletedTask : MeasureCleanAsync(true);
+    private Task ScanAsync() => _busy || _cleanMeasuring ? Task.CompletedTask
+        : Task.WhenAll(UpdateCleanDiskAsync(), MeasureCleanAsync(true));
 
     /// <summary>Итог в сводке («Освобождено …»). hide — через 15 секунд плавно вернуться к живой сводке.</summary>
     private void ShowCleanTotal(string label, string value, bool hide, string? bannerText = null, string? toneBrushKey = null)
@@ -2642,8 +2453,8 @@ public partial class MainWindow
     {
         CleanItemOutcomeKind.Succeeded => QState.Done,
         CleanItemOutcomeKind.Failed => QState.Fail,
-        CleanItemOutcomeKind.Skipped => QState.Fail,
-        _ => QState.Wait
+        CleanItemOutcomeKind.Skipped => QState.Skipped,
+        _ => QState.Cancelled
     };
 
     private Task CleanAsync() => CleanSelectedAsync(null);
@@ -2680,8 +2491,11 @@ public partial class MainWindow
         if (sel.Any(c => c.Leftovers) && !Ask("Папки остатков могут содержать настройки и сохранения, в том числе от переносных программ. Удалённые папки нельзя вернуть через откат. Продолжить?",
             "Остатки программ", MessageBoxImage.Warning, "Удалить остатки")) return;
 
-        _cleanScanCoordinator.CancelAll();
-        _cleanMeasuring = false;
+        ++_adviceCleanGeneration;
+        CancelCleanMeasurements();
+        foreach (var c in _clean)
+            if (_cleanExpandedIds.Contains(c.Id) && (sel.Contains(c) || CachedCleanPreview(c.Id) == null))
+                ToggleCleanPreview(c);
         try { _windowsMeasureCts?.Cancel(); } catch (ObjectDisposedException) { }
         foreach (var c in _clean) if (c.Size == -2) SetCleanSize(c);
 
@@ -2690,6 +2504,7 @@ public partial class MainWindow
         bool started;
         CleanBatchSummary? batchSummary = null;
         QueueStart("Очистка", sel.Select(c => c.Name));
+        var stop = QueueStopToken;
         try
         {
             started = await Busy("Чищу…", () =>
@@ -2697,7 +2512,7 @@ public partial class MainWindow
                 Log.Head("Очистка");
                 batchSummary = CleanBatchRunner.Execute(
                     sel,
-                    isStopRequested: () => _qStop,
+                    isStopRequested: () => stop.IsCancellationRequested || _qStop,
                     executeItem: (c, idx, total) =>
                     {
                         string step = $" ({idx + 1} из {total})";
@@ -2719,7 +2534,7 @@ public partial class MainWindow
                         QueueSet(idx, qState, note);
                         Dispatcher.BeginInvoke(() => CleanRowOutcome(c, item));
                     },
-                    onItemException: (c, ex) => Log.Warn($"{c.Name}: {ex.Message}"));
+                    onItemException: (c, ex) => Log.Warn($"Очистка ({c.Id}): {ex.GetType().Name}"));
 
                 Log.Head($"Всего освобождено: {Sh.Size(batchSummary.TotalFreedBytes)}");
                 foreach (var line in batchSummary.LogLines)
@@ -2728,6 +2543,7 @@ public partial class MainWindow
         }
         finally { _cleaning = false; await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background); QueueFinish(); }
 
+        if (_isClosed) return;
         if (!started || batchSummary == null)
         {
             foreach (var c in _clean) SetCleanSize(c);
@@ -2790,8 +2606,6 @@ public partial class MainWindow
         string sysRoot = NormalizeDriveRoot(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\");
         if (executedTargets.Count > 0 && !onlyRecycle)
             _driveBreakdownCache.Remove(sysRoot);
-        if (freed > 0)
-            _postCleanBarBoostFreeBytes = freed;
         UpdateCleanSummary(allowAnimation: true, barDurationMs: DiskBarPostCleanDurationMs);
         if (freed > 0 && summary.IsFullSuccess)
             PulseDiskStorageCardAccent();

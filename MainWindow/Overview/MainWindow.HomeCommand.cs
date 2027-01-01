@@ -107,6 +107,7 @@ public partial class MainWindow
         UpdateHomeTipsVisibility();
         Loaded += (_, _) =>
         {
+            if (_isClosed) return;
             _ = RefreshHomeInspectorAsync();
             _ = RefreshHomeUpdatesAsync(force: false);
         };
@@ -199,6 +200,7 @@ public partial class MainWindow
                 try { await iconsTask; } catch { }
             }
 
+            if (_isClosed) return;
             _homeWingetAvailable = listResult.WingetAvailable;
             _homeUpdCheckedOnce = true;
             if (listResult.WingetAvailable)
@@ -227,9 +229,12 @@ public partial class MainWindow
         finally
         {
             _homeUpdChecking = false;
-            RenderHomeUpdates();
-            if (PageAppUpdates.IsVisible && !_updRunning && force)
-                _ = BuildUpdatesCardAsync(forceRefresh: false);
+            if (!_isClosed)
+            {
+                RenderHomeUpdates();
+                if (PageAppUpdates.IsVisible && !_updRunning && force)
+                    _ = BuildUpdatesCardAsync(forceRefresh: false);
+            }
         }
     }
 
@@ -746,6 +751,8 @@ public partial class MainWindow
                     },
                     () => { try { if (_driversHealthSev == null) _driversHealthSev = Drivers.Problems().Count > 0 ? 2 : 0; } catch { } });
             });
+
+            if (_isClosed) return;
 
             _homeTemps = temps;
             _homeDriveDiskModels = driveModels;

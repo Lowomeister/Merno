@@ -236,6 +236,8 @@ public static partial class CrashReport
 
     [GeneratedRegex(@"\d+")]
     private static partial Regex DigitsRx();
+    [GeneratedRegex(@"(\b(?:authorization|password|passwd|token|access_token|api[_-]?key|client_secret)\b[""']?\s*[:=]\s*|\bBearer\s+)[^\r\n]+", RegexOptions.IgnoreCase)]
+    private static partial Regex SecretRx();
     [GeneratedRegex(@"(?:\\\\\?\\)?[A-Za-z]:[\\/]Users[\\/][^\\/\r\n]+(?=[\\/])", RegexOptions.IgnoreCase)]
     private static partial Regex UserProfilePathRx();
     [GeneratedRegex(@"(?:https?://|file:///)[^\s<>""']+", RegexOptions.IgnoreCase)]
@@ -272,6 +274,7 @@ public static partial class CrashReport
             text = text.Replace(_userProfile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase)
                 .Replace(_userProfileSlash, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
         }
+        text = SecretRx().Replace(text, "$1%REDACTED%");
         text = UserProfilePathRx().Replace(text, "%USERPROFILE%");
         text = UrlRx().Replace(text, "%URL%");
         text = EmailRx().Replace(text, "%EMAIL%");

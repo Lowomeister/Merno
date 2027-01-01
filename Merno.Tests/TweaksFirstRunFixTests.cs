@@ -6,6 +6,7 @@ using Merno.Core;
 
 namespace Merno.Tests;
 
+[Collection("Private user registry")]
 public class TweaksFirstRunFixTests
 {
     [Fact]
@@ -181,6 +182,7 @@ public class TweaksFirstRunFixTests
     [Fact]
     public void TweakIsApplied_ChecksScheduledTaskStateAlongsideRegistry()
     {
+        using var registry = new TestRegistry();
         string regPath = @"Software\Merno\Tests\TaskIsApplied-" + Guid.NewGuid().ToString("N");
         try
         {

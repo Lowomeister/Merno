@@ -157,14 +157,17 @@ public static class Leftovers
     };
 
     /// <summary>Что найдено: записи без программы, папки удалённых программ.</summary>
-    public static (List<LeftoverEntry> Entries, List<string> Dirs) Scan()
+    public static (List<LeftoverEntry> Entries, List<string> Dirs) Scan(CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var entries = new List<LeftoverEntry>();
         var installed = new List<string>();
+        bool incomplete = false;
         var fixedDrives = GetFixedDrives();
         foreach (var hive in new[] { "HKLM", "HKCU" })
             foreach (var root in Roots)
             {
+                ct.ThrowIfCancellationRequested();
                 if (hive == "HKCU" && root.Contains("WOW6432Node", StringComparison.OrdinalIgnoreCase)) continue;
                 try
                 {
@@ -173,6 +176,7 @@ public static class Leftovers
                     if (k == null) continue;
                     foreach (var sub in k.GetSubKeyNames())
                     {
+                        ct.ThrowIfCancellationRequested();
                         try
                         {
                             using var e = k.OpenSubKey(sub);
@@ -194,17 +198,29 @@ public static class Leftovers
                                 installed.Add(name.Trim());
                             }
                         }
-                        catch { }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                        {
+                            incomplete = true;
+                            Log.Skip($"Остатки программ: запись недоступна ({ex.GetType().Name}).");
+                        }
                     }
                 }
-                catch { }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                {
+                    incomplete = true;
+                    Log.Skip($"Остатки программ: раздел недоступен ({ex.GetType().Name}).");
+                }
             }
 
         var dirs = new List<string>();
+        // При неполном списке установленных программ нельзя считать их папки остатками.
+        ct.ThrowIfCancellationRequested();
+        if (incomplete) return (entries, dirs);
         string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         string programDataDir = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         foreach (var (rx, list) in Known)
         {
+            ct.ThrowIfCancellationRequested();
             if (installed.Any(n => rx.IsMatch(n))) continue;   // программа стоит — её данные нужны
             foreach (var d in list)
             {
@@ -545,16 +561,29 @@ public static class Leftovers
     static bool OnFixedDrive(string path, HashSet<char> fixedDrives) =>
         path.Length >= 3 && path[1] == ':' && fixedDrives.Contains(char.ToUpperInvariant(path[0]));
 
-    static long DirSize(string dir)
+    static long DirSize(string dir) => DirSize(dir, CancellationToken.None);
+
+    internal static long DirSize(string dir, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         if (CleanupPaths.ApprovedRoot(dir, new[] { dir }) == null) return 0;
         long sum = 0;
+        int skipped = 0;
         try
         {
             var opts = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
-            foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", opts)) { try { sum += f.Length; } catch { } }
+            foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", opts))
+            {
+                ct.ThrowIfCancellationRequested();
+                try { sum += f.Length; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { skipped++; }
+            }
         }
-        catch { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Skip($"Остатки программ: обход папки прерван ({ex.GetType().Name}).");
+        }
+        if (skipped > 0) Log.Skip($"Остатки программ: недоступных файлов — {skipped}.");
         return sum;
     }
 

@@ -20,8 +20,6 @@ public partial class MainWindow
     private bool _tweakBatchGuard;
     private readonly List<(string Cat, TextBlock Count, List<Tweak> Items)> _tweakCats = new();
     private readonly Dictionary<string, (Border Surface, StackPanel Stack)> _tweakCatSurfaces = new();
-    private readonly LazyTweaksCoordinator<Dictionary<string, (bool ok, bool applied)>> _tweaksCoordinator = new();
-    private Task? _ensureTweaksUiTask;
 
     /// <summary>Единый контейнер групповой таблицы (GroupedSurface): 1px рамка, скругление 8px, 1 колонка во всю ширину.</summary>
     private Border MakeGroupedSurface(out StackPanel stack, Thickness? margin = null)
@@ -56,7 +54,7 @@ public partial class MainWindow
         PGame.Click += (_, _) => SetPreset(Catalog.Preset("gaming", _tweaks));
         PMin.Click += (_, _) => SetPreset(Catalog.Preset("recommended", _tweaks));
         PSave.Click += (_, _) => ExportFirstRunPresetDialog();
-        PLoad.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: false), "Загрузка набора настроек");
+        PLoad.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: true), "Загрузка набора настроек");
         TweakMore.Click += (_, _) =>
         {
             var cm = TweakMore.ContextMenu;
@@ -80,8 +78,10 @@ public partial class MainWindow
         TweakRollbackLink.Click += (_, _) => NavRollback.IsChecked = true;
         PageTweaks.IsVisibleChanged += (_, _) =>
         {
-            if (PageTweaks.IsVisible && NeedsTweaksUiBuild())
-                Fire(() => EnsureTweaksBuiltAsync(), "Настройки Windows");
+            if (!PageTweaks.IsVisible) return;
+            EnsureTweakRows();
+            if (!HasCompleteTweakState())
+                Fire(() => EnsureTweaksBuiltAsync(showStatusError: true), "Настройки Windows");
         };
         SetOwn(BtnApply, false);
         UpdatePresetButtons();
@@ -353,56 +353,129 @@ public partial class MainWindow
     }
 
     // ---------- список настроек ----------
-    private bool NeedsTweaksUiBuild() => _tweaksCoordinator.NeedsUiBuild(_ctx.S);
-
-    private static bool ReadTweaksChosenFromBackups()
+    private async Task<TweakLoadData> CaptureTweakStateAsync(CancellationToken ct, bool waitForAppx)
     {
-        try { return AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); }
-        catch { return false; }
-    }
-
-    private Task<(Dictionary<string, (bool ok, bool applied)> State, bool Chosen)> ScanTweakStateAsync(SysInfo? s) =>
-        Task.Run(() =>
+        if (waitForAppx && _appxInitTask != null)
+            await _appxInitTask.WaitAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        var s = _ctx.S;
+        bool hasSystemInfo = s != null;
+        return await Task.Run(() =>
         {
-            bool chosen = ReadTweaksChosenFromBackups();
-            var state = _tweaks.ToDictionary(t => t.Id, t =>
+            ct.ThrowIfCancellationRequested();
+            bool chosen = false;
+            // копии отката читаются с диска — не в потоке окна
+            try { chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { }
+            var entries = new Dictionary<string, TweakEntryState>(_tweaks.Count, StringComparer.Ordinal);
+            foreach (var t in _tweaks)
             {
+                ct.ThrowIfCancellationRequested();
                 bool ok = false, applied = false;
                 try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); }
                 catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
-                return (ok, applied);
-            });
-            return (state, chosen);
-        });
+                entries[t.Id] = new TweakEntryState(ok, applied);
+            }
+            return new TweakLoadData(entries, chosen, hasSystemInfo);
+        }, ct);
+    }
 
-    private void ApplyTweakStateSnapshot(Dictionary<string, (bool ok, bool applied)> state, bool chosen)
+    private Task BuildTweaksAsync() => RefreshTweaksAsync(showStatusError: true);
+
+    private async Task RefreshTweaksAsync(bool showStatusError)
     {
+        if (_tweakCoordinator.IsDisposed) return;
+        var outcome = await _tweakCoordinator.RefreshAsync(ct => CaptureTweakStateAsync(ct, waitForAppx: false));
+        if (_tweakCoordinator.IsDisposed) return;
+        if (outcome.IsReady) ApplyTweakSnapshot(outcome.Snapshot!, showStatusError);
+        else if (outcome.Status == TweakLoadStatus.Failed && outcome.Error != null)
+            ShowTweakLoadError(outcome.Error, showStatusError: showStatusError);
+    }
+
+    private Task BuildTweaksAsync(Dictionary<string, (bool ok, bool applied)>? precomputedState, bool precomputedChosen)
+    {
+        if (_tweakCoordinator.IsDisposed) return Task.CompletedTask;
+        if (precomputedState == null) return RefreshTweaksAsync(showStatusError: true);
+        var entries = new Dictionary<string, TweakEntryState>(precomputedState.Count, StringComparer.Ordinal);
+        foreach (var (id, st) in precomputedState)
+            entries[id] = new TweakEntryState(st.ok, st.applied);
+        var outcome = _tweakCoordinator.PublishPrecomputed(entries, precomputedChosen, hasSystemInfo: _ctx.S != null);
+        if (outcome.IsReady) ApplyTweakSnapshot(outcome.Snapshot!, showStatusError: PageTweaks.IsVisible);
+        return Task.CompletedTask;
+    }
+
+    private void ApplyTweakSnapshot(TweakSnapshot snapshot, bool showStatusError)
+    {
+        if (_tweakCoordinator.IsDisposed || snapshot.Generation != _tweakCoordinator.Generation) return;
+        var state = new Dictionary<string, (bool ok, bool applied)>(snapshot.Entries.Count, StringComparer.Ordinal);
+        foreach (var (id, entry) in snapshot.Entries)
+            state[id] = (entry.Applicable, entry.Applied);
         _state = state;
         if (_homeChecked)
         {
             // chosen — уже выбирал сам, остальное не навязываем
-            _adviceTodo = chosen ? new() : _tweaks.Where(t => t.Rec && state.TryGetValue(t.Id, out var value) && value.ok && !value.applied).Select(t => t.Id).ToList();
+            _adviceTodo = snapshot.TweaksChosen ? new() : _tweaks.Where(t => t.Rec && state.TryGetValue(t.Id, out var value) && value.ok && !value.applied).Select(t => t.Id).ToList();
             var gameIds = Catalog.Preset("gaming", _tweaks).ToHashSet();
-            _adviceGameTodo = chosen ? new() : _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && state.TryGetValue(t.Id, out var value) && value.ok && !value.applied).Select(t => t.Id).ToList();
+            _adviceGameTodo = snapshot.TweaksChosen ? new() : _tweaks.Where(t => gameIds.Contains(t.Id) && !t.Rec && t.Risk < 2 && t.CanRevert && state.TryGetValue(t.Id, out var value) && value.ok && !value.applied).Select(t => t.Id).ToList();
             RenderCheckAdvice();
         }
-        UpdatePlan();
+        if (_tweakRowsRequested)
+        {
+            try { RenderTweakRows(snapshot.Generation); }
+            catch (Exception ex) { ShowTweakLoadError(ex, showStatusError: showStatusError || PageTweaks.IsVisible); }
+        }
     }
 
-    private void ClearHiddenTweaksUi()
+    private bool _tweaksUiInitialized;
+    private bool _tweakRowsRequested;
+    private int _renderedTweaksGen;
+
+    private void EnsureTweakRows()
+    {
+        if (!_tweaksUiInitialized)
+        {
+            _tweaksUiInitialized = true;
+            InitTweaks();
+        }
+        _tweakRowsRequested = true;
+        if (_tweakCoordinator.IsDisposed) return;
+        var current = _tweakCoordinator.Current;
+        if (current == null || !current.IsCompleteFor(TweakIds)) return;
+        if (_renderedTweaksGen == current.Generation && _tweakChecks.Count == _tweaks.Count) return;
+        try { RenderTweakRows(current.Generation); }
+        catch (Exception ex) { ShowTweakLoadError(ex, showStatusError: true); }
+    }
+
+    private void ShowTweakLoadError(Exception ex, bool showStatusError = true)
+    {
+        Log.Warn("Список настроек: " + ex.Message);
+        Log.Skip(ex.ToString());
+        _renderedTweaksGen = 0;
+        _tweakChecks.Clear(); _tweakRows.Clear(); _tweakRowBars.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); _tweakCatSurfaces.Clear();
+        if (_tweakCoordinator.IsDisposed || (!_tweakRowsRequested && !PageTweaks.IsVisible)) return;
+        if (showStatusError)
+            ShowError(TweakList, "Не получилось загрузить настройки.", () => RefreshTweaksAsync(showStatusError: true));
+        else
+            RenderTweakErrorPlaceholder("Не получилось загрузить настройки.");
+    }
+
+    private void RenderTweakErrorPlaceholder(string msg)
     {
         TweakList.Children.Clear();
-        _tweakChecks.Clear();
-        _tweakRows.Clear();
-        _tweakRowBars.Clear();
-        _catHeaders.Clear();
-        _tweakCats.Clear();
-        _tweakCatSurfaces.Clear();
+        var row = new Border { Style = (Style)FindResource("Row") };
+        var dp = new DockPanel();
+        var btn = new Button { Content = "Повторить", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+        btn.Click += (_, _) => Fire(() => RefreshTweaksAsync(showStatusError: true), "Повтор");
+        DockPanel.SetDock(btn, Dock.Right);
+        dp.Children.Add(btn);
+        dp.Children.Add(new TextBlock { Text = msg, Foreground = B("Warn"), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+        row.Child = dp;
+        TweakList.Children.Add(row);
     }
 
-    private void RenderTweaksUi(Dictionary<string, (bool ok, bool applied)> state)
+    private void RenderTweakRows(int snapshotGen)
     {
-        ClearHiddenTweaksUi();
+        var state = _state;
+        TweakList.Children.Clear(); _tweakChecks.Clear(); _tweakRows.Clear(); _tweakRowBars.Clear(); _catHeaders.Clear(); _tweakCats.Clear(); _tweakCatSurfaces.Clear();
         bool first = true;
         foreach (var cat in Catalog.Categories)
         {
@@ -415,8 +488,8 @@ public partial class MainWindow
             _tweakCatSurfaces[cat] = (surface, stack);
             foreach (var t in items)
             {
-                var (ok, applied) = state.TryGetValue(t.Id, out var st) ? st : (false, false);
-                stack.Children.Add(TweakRow(t, ok, applied));
+                var entry = state.TryGetValue(t.Id, out var st) ? st : (ok: false, applied: false);
+                stack.Children.Add(TweakRow(t, entry.ok, entry.applied));
             }
             UpdateGroupDividers(stack);
             TweakList.Children.Add(surface);
@@ -424,132 +497,7 @@ public partial class MainWindow
         FilterTweaks();
         UpdateCount();
         SyncTweakPreviewAfterBuild();
-    }
-
-    /// <summary>
-    /// Hydrates lightweight tweak state in the background for Home advice, plan preview, and preset export
-    /// without building heavy WPF rows until PageTweaks is opened.
-    /// </summary>
-    private async Task WarmTweaksStateAsync()
-    {
-        if (_windowClosed) return;
-        if (_appxInitTask is { IsCompleted: false } appx)
-        {
-            try { await appx; } catch { }
-        }
-        if (_windowClosed) return;
-        var s = _ctx.S;
-        try
-        {
-            await _tweaksCoordinator.WarmStateAsync(
-                scanState: () => ScanTweakStateAsync(s),
-                onStateApplied: ApplyTweakStateSnapshot,
-                onInvalidateHiddenUi: ClearHiddenTweaksUi,
-                stateTag: s);
-            _tweaksBuilt = _tweaksCoordinator.UiBuilt && !_tweaksCoordinator.UiDirty;
-        }
-        catch (Exception ex)
-        {
-            Log.Skip("Прогрев настроек Windows: " + ex.Message);
-        }
-    }
-
-    private async Task RefreshTweaksForLateSysInfoAsync()
-    {
-        if (_windowClosed) return;
-        if (PageTweaks.IsVisible)
-            await EnsureTweaksBuiltAsync();
-        else
-            await WarmTweaksStateAsync();
-    }
-
-    private Task EnsureTweaksBuiltAsync(bool forceRescan = false)
-    {
-        if (!forceRescan && !NeedsTweaksUiBuild()) return Task.CompletedTask;
-        if (!forceRescan && _ensureTweaksUiTask is { IsCompleted: false } existing) return existing;
-        var task = EnsureTweaksBuiltCoreAsync(forceRescan);
-        _ensureTweaksUiTask = task;
-        return task;
-    }
-
-    private async Task EnsureTweaksBuiltCoreAsync(bool forceRescan)
-    {
-        int gen = ++_genTweaks;
-        try
-        {
-            if (_appxInitTask is { IsCompleted: false } appx)
-            {
-                try { await appx; } catch { }
-            }
-            if (_windowClosed || gen != _genTweaks) return;
-
-            var s = _ctx.S;
-            await _tweaksCoordinator.EnsureUiBuiltAsync(
-                scanState: () => ScanTweakStateAsync(s),
-                onStateApplied: ApplyTweakStateSnapshot,
-                renderUi: RenderTweaksUi,
-                isStillVisible: () => !_windowClosed && PageTweaks.IsVisible,
-                currentStateTag: s,
-                forceRescan: forceRescan);
-            _tweaksBuilt = _tweaksCoordinator.UiBuilt && !_tweaksCoordinator.UiDirty;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("Список настроек: " + ex.Message); Log.Skip(ex.ToString());
-            if (gen == _genTweaks)
-            {
-                _tweaksCoordinator.MarkUiFailed();
-                _tweaksBuilt = false;
-                ClearHiddenTweaksUi();
-                if (PageTweaks.IsVisible)
-                    ShowError(TweakList, "Не получилось загрузить настройки.", () => EnsureTweaksBuiltAsync(forceRescan: true));
-            }
-        }
-    }
-
-    private Task BuildTweaksAsync() => BuildTweaksAsync(precomputedState: null, precomputedChosen: null);
-
-    private async Task BuildTweaksAsync(Dictionary<string, (bool ok, bool applied)>? precomputedState, bool? precomputedChosen)
-    {
-        int gen = ++_genTweaks;
-        try
-        {
-            var s = _ctx.S;
-            Dictionary<string, (bool ok, bool applied)> state;
-            bool chosen;
-            if (precomputedState != null)
-            {
-                state = precomputedState;
-                chosen = precomputedChosen ?? await Task.Run(ReadTweaksChosenFromBackups);
-            }
-            else
-            {
-                (state, chosen) = await ScanTweakStateAsync(s);
-            }
-            if (gen != _genTweaks || _windowClosed) return;
-
-            _tweaksCoordinator.ApplyState(
-                state,
-                chosen,
-                isPageVisible: PageTweaks.IsVisible,
-                onStateApplied: ApplyTweakStateSnapshot,
-                renderUi: RenderTweaksUi,
-                onInvalidateHiddenUi: ClearHiddenTweaksUi,
-                stateTag: s);
-            _tweaksBuilt = _tweaksCoordinator.UiBuilt && !_tweaksCoordinator.UiDirty;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("Список настроек: " + ex.Message); Log.Skip(ex.ToString());
-            if (gen == _genTweaks)
-            {
-                _tweaksCoordinator.MarkUiFailed();
-                _tweaksBuilt = false;
-                ClearHiddenTweaksUi();
-                if (PageTweaks.IsVisible)
-                    ShowError(TweakList, "Не получилось загрузить настройки.", () => EnsureTweaksBuiltAsync(forceRescan: true));
-            }
-        }
+        _renderedTweaksGen = snapshotGen;
     }
 
     /// <summary>Компактная 1-строчная строка настройки: [CheckBox] Название слева, [Осторожно/Риск] + [⋯] справа, описание в ToolTip.</summary>
@@ -728,7 +676,7 @@ public partial class MainWindow
 
         foreach (var (b, name, desc, id) in new[] {
             (PRec, "Обычный", "16 рекомендованных настроек, которые можно вернуть", "recommended"),
-            (PGame, "Игровой", "Обычный + 8 настроек для игр и питания", "gaming") })
+            (PGame, "Игровой", "Обычный + игровой режим и оптимизация оконных игр", "gaming") })
         {
             int? add = null; bool allOn = false;
             IReadOnlyList<string> toAddNames = Array.Empty<string>();
@@ -842,10 +790,19 @@ public partial class MainWindow
         try
         {
             foreach (var id in ids)
-                if (_tweakChecks.TryGetValue(id, out var cb) && cb.IsEnabled && !TweakOn(id)) cb.IsChecked = true;
+            {
+                if (_tweakChecks.TryGetValue(id, out var cb))
+                {
+                    if (cb.IsEnabled && !TweakOn(id)) cb.IsChecked = true;
+                }
+                else if (_state.TryGetValue(id, out var st) && st.ok && !st.applied)
+                {
+                    _tweakSel.Add(id);
+                }
+            }
         }
         finally { _tweakBatchGuard = false; }
-        UpdateCount();
+        if (_tweakChecks.Count > 0) UpdateCount();
     }
 
     /// <summary>Поиск + фильтр «Все / Изменено / Только изменённые / Осторожно». Пустые разделы прячутся вместе со ссылкой в «Разделах».</summary>
@@ -1006,26 +963,34 @@ public partial class MainWindow
     /// <summary>Перепроверяет только изменённые настройки вместо повторного прохода по всему каталогу.</summary>
     private async Task RefreshTweaksSubsetAsync(IEnumerable<Tweak> changedTweaks)
     {
+        if (_tweakCoordinator.IsDisposed) return;
         var changedList = changedTweaks?.DistinctBy(t => t.Id).ToList() ?? new List<Tweak>();
-        if (_state.Count < _tweaks.Count || changedList.Count == 0)
-        {
-            await BuildTweaksAsync();
-            return;
-        }
+        var subsetIds = changedList.Select(t => t.Id).ToArray();
         var s = _ctx.S;
-        var updated = new Dictionary<string, (bool ok, bool applied)>(_state);
-        bool chosen = false;
-        await Task.Run(() =>
-        {
-            chosen = ReadTweaksChosenFromBackups();
-            foreach (var t in changedList)
+        var outcome = await _tweakCoordinator.RefreshSubsetAsync(
+            TweakIds,
+            subsetIds,
+            ct => Task.Run(() =>
             {
-                bool ok = false, applied = false;
-                try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); } catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
-                updated[t.Id] = (ok, applied);
-            }
-        });
-        await BuildTweaksAsync(updated, chosen);
+                ct.ThrowIfCancellationRequested();
+                bool chosen = false;
+                try { chosen = AdvicePolicy.TweaksChosen(Backup.List().Select(b => b.Data)); } catch { }
+                var updates = new Dictionary<string, TweakEntryState>(changedList.Count, StringComparer.Ordinal);
+                foreach (var t in changedList)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    bool ok = false, applied = false;
+                    try { ok = t.Applicable(s); applied = ok && t.IsApplied(_ctx); }
+                    catch (Exception ex) { Log.Skip($"{t.Name}: {ex.Message}"); }
+                    updates[t.Id] = new TweakEntryState(ok, applied);
+                }
+                return new TweakSubsetData(updates, chosen);
+            }, ct),
+            ct => CaptureTweakStateAsync(ct, waitForAppx: false));
+        if (_tweakCoordinator.IsDisposed) return;
+        if (outcome.IsReady) ApplyTweakSnapshot(outcome.Snapshot!, showStatusError: true);
+        else if (outcome.Status == TweakLoadStatus.Failed && outcome.Error != null)
+            ShowTweakLoadError(outcome.Error, showStatusError: true);
     }
 
     /// <summary>«Применить»: включить новые галочки, выключить снятые.</summary>
@@ -1152,6 +1117,7 @@ public partial class MainWindow
         if (touched.Count > 0)
         {
             await RefreshTweaksSubsetAsync(touched);
+            if (_tweakCoordinator.IsDisposed) return;
             _ = Dispatcher.BeginInvoke(() => TweakScroll.ScrollToVerticalOffset(offset), System.Windows.Threading.DispatcherPriority.Loaded);
         }
         else

@@ -56,9 +56,10 @@ public class IconResolutionTests
         using var server = NamedPipeServerStreamAcl.Create(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous, 65536, 65536, security);
         using var client = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
-        var connecting = client.ConnectAsync(5000);
-        await server.WaitForConnectionAsync();
-        await connecting;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var waiting = server.WaitForConnectionAsync(timeout.Token);
+        await client.ConnectAsync(5000, timeout.Token);
+        await waiting;
         Assert.True(server.IsConnected);
     }
 }

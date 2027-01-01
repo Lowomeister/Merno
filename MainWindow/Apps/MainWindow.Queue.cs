@@ -111,8 +111,8 @@ public partial class MainWindow
         }
         catch (Exception ex)
         {
-            Log.Warn($"Очередь ({title}): {ex.Message}");
-            Log.Skip(ex.ToString());
+            Log.Warn($"Очередь задач: {ex.GetType().Name} (0x{ex.HResult:X8})");
+            SetError("Не удалось выполнить задачу из очереди.");
         }
         finally
         {

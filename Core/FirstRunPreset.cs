@@ -15,14 +15,31 @@ public sealed class AppSettingsSnapshot
 {
     public string? Theme { get; set; }
     public string? Logo { get; set; }
-    public int UiScale { get; set; }
-    public int DownloadLimitMbps { get; set; }
-    public int CloseAction { get; set; }
-    public bool AutoUpdateCheck { get; set; } = true;
-    public bool Advanced { get; set; }
-    public int SortStartup { get; set; }
-    public int SortUninstall { get; set; }
-    public int SortClean { get; set; }
+    // Отсутствие поля в старом профиле не должно менять локальную настройку.
+    public int? UiScale { get; set; }
+    public int? DownloadLimitMbps { get; set; }
+    public int? CloseAction { get; set; }
+    public bool? AutoUpdateCheck { get; set; }
+    public bool? Advanced { get; set; }
+    public int? SortStartup { get; set; }
+    public int? SortUninstall { get; set; }
+    public int? SortClean { get; set; }
+
+    internal IEnumerable<string> Changes(AppSettings current)
+    {
+        if (Theme != null && Theme != current.Theme) yield return $"Тема после перезапуска — {Theme}";
+        if (Logo != null && Logo != current.Logo) yield return $"Значок — {Logo}";
+        if (UiScale is int scale && scale != current.UiScale) yield return "Масштаб — " + (scale == 0 ? "авто" : $"{scale}%");
+        if (CloseAction is int close && close != current.CloseAction)
+            yield return "При закрытии окна — " + (close switch { 1 => "сворачивать в трей", 2 => "выходить", _ => "спрашивать" });
+        if (AutoUpdateCheck is bool check && check != current.AutoUpdateCheck)
+            yield return check ? "Включить проверку обновлений Merno" : "Выключить проверку обновлений Merno";
+        if (Advanced is bool advanced && advanced != current.Advanced)
+            yield return advanced ? "Включить расширенный режим" : "Выключить расширенный режим";
+        if (SortStartup is int startup && startup != current.SortStartup) yield return $"Сортировка автозагрузки — вариант {startup + 1}";
+        if (SortUninstall is int uninstall && uninstall != current.SortUninstall) yield return $"Сортировка программ — вариант {uninstall + 1}";
+        if (SortClean is int clean && clean != current.SortClean) yield return $"Сортировка очистки — вариант {clean + 1}";
+    }
 }
 
 /// <summary>Snapshot of source machine and UI state used to build a portable <see cref="FirstRunPreset"/>.</summary>
@@ -82,6 +99,7 @@ public sealed class FirstRunPreset
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         WriteIndented = true,
+        AllowDuplicateProperties = false,
         PropertyNameCaseInsensitive = true
     };
 
@@ -444,65 +462,122 @@ public sealed class FirstRunPreset
         File.WriteAllText(path, json);
     }
 
-    public static FirstRunPreset? Load(string path) =>
-        LoadFromJson(File.ReadAllText(path));
+    public static FirstRunPreset Load(string path) => Parse(File.ReadAllText(path));
 
-    public static FirstRunPreset? LoadFromJson(string json)
+    public static FirstRunPreset LoadFromJson(string json) => Parse(json);
+
+    internal static FirstRunPreset Parse(string json)
     {
         using var doc = JsonDocument.Parse(json);
-        bool hasExplicitVersion = false;
-        if (doc.RootElement.ValueKind == JsonValueKind.Object)
-        {
-            // Support legacy TweaksPlanner JSON files: { "tweaks": [...] }
-            if (doc.RootElement.TryGetProperty("tweaks", out var legacyTweaks) &&
-                legacyTweaks.ValueKind == JsonValueKind.Array &&
-                !doc.RootElement.TryGetProperty("selectedTweaks", out _) &&
-                !doc.RootElement.TryGetProperty("SelectedTweaks", out _) &&
-                !doc.RootElement.TryGetProperty("selectedModeTweaks", out _) &&
-                !doc.RootElement.TryGetProperty("SelectedModeTweaks", out _))
-            {
-                var ids = legacyTweaks.EnumerateArray()
-                    .Where(e => e.ValueKind == JsonValueKind.String)
-                    .Select(e => e.GetString()!)
-                    .Where(s => !string.IsNullOrWhiteSpace(s))
-                    .Distinct(StringComparer.Ordinal)
-                    .ToList();
-                return new FirstRunPreset
-                {
-                    Version = 1,
-                    Mode = "custom",
-                    SelectedTweaks = ids,
-                    SelectedModeTweaks = new List<string>(ids)
-                };
-            }
+        var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Пустой профиль");
+        var fields = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in root.EnumerateObject())
+            if (!fields.TryAdd(field.Name, field.Value)) throw new InvalidDataException("Повторяющийся параметр");
+        if (fields.TryGetValue("app", out var app) && (app.ValueKind != JsonValueKind.String || app.GetString() != "Merno"))
+            throw new InvalidDataException("Файл другой программы");
 
-            foreach (var prop in doc.RootElement.EnumerateObject())
+        // Старый TweaksPlanner записывал версию приложения строкой, а не номер схемы.
+        if (fields.TryGetValue("tweaks", out var legacy) && legacy.ValueKind == JsonValueKind.Array
+            && !fields.ContainsKey(nameof(SelectedTweaks)) && !fields.ContainsKey(nameof(SelectedModeTweaks)))
+        {
+            if (fields.TryGetValue("version", out var version) && version.ValueKind != JsonValueKind.String
+                && (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out int schema) || schema is < 1 or > CurrentVersion))
+                throw new InvalidDataException("Неизвестная версия профиля");
+            var ids = Normalize(legacy.Deserialize<List<string>>());
+            return new FirstRunPreset
             {
-                if (prop.Name.Equals("Version", StringComparison.OrdinalIgnoreCase) &&
-                    prop.Value.ValueKind == JsonValueKind.Number)
-                {
-                    hasExplicitVersion = true;
-                    break;
-                }
-            }
+                Version = 1,
+                Mode = "custom",
+                SelectedTweaks = ids,
+                SelectedModeTweaks = new(ids)
+            };
         }
 
-        var preset = JsonSerializer.Deserialize<FirstRunPreset>(json, JsonOpts);
-        if (preset == null) return null;
-
+        bool hasExplicitVersion = fields.TryGetValue("version", out var verProp) && verProp.ValueKind == JsonValueKind.Number;
+        var preset = root.Deserialize<FirstRunPreset>(JsonOpts);
+        if (preset == null || (hasExplicitVersion && preset.Version is < 1 or > CurrentVersion))
+            throw new InvalidDataException("Неизвестная версия профиля");
         if (!hasExplicitVersion)
             preset.Version = 2;
 
-        preset.SelectedModeTweaks ??= new();
-        preset.SelectedTweaks ??= new();
-        preset.SourceAppliedTweaks ??= new();
-        preset.SelectedLook ??= new();
-        preset.SelectedDebloat ??= new();
-        preset.ExplicitIrreversibleTweaks ??= new();
-        preset.SelectedRuntimes ??= new();
-        preset.SelectedApps ??= new();
-        preset.StartupDisabled ??= new();
-        preset.HiddenContextMenu ??= new();
+        preset.SelectedTweaks = Normalize(preset.SelectedTweaks);
+        preset.SelectedModeTweaks = Normalize(preset.SelectedModeTweaks);
+        preset.SourceAppliedTweaks = Normalize(preset.SourceAppliedTweaks);
+        preset.SelectedLook = Normalize(preset.SelectedLook);
+        preset.SelectedDebloat = Normalize(preset.SelectedDebloat);
+        preset.ExplicitIrreversibleTweaks = Normalize(preset.ExplicitIrreversibleTweaks);
+        preset.SelectedApps = Normalize(preset.SelectedApps);
+        preset.SelectedRuntimes = Normalize(preset.SelectedRuntimes);
+        preset.StartupDisabled = Normalize(preset.StartupDisabled);
+        preset.HiddenContextMenu = Normalize(preset.HiddenContextMenu);
+        if (preset.AppSettings is { } settings)
+        {
+            if (settings.UiScale is not (0 or >= 50 and <= 200)) settings.UiScale = null;
+            if (settings.CloseAction is < 0 or > 2) settings.CloseAction = null;
+            if (settings.SortStartup is < 0 or > 3) settings.SortStartup = null;
+            if (settings.SortUninstall is < 0 or > 2) settings.SortUninstall = null;
+            if (settings.SortClean is < 0 or > 2) settings.SortClean = null;
+        }
         return preset;
+    }
+
+    private static List<string> Normalize(List<string>? ids) =>
+        ids?.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList() ?? new();
+
+    // Общие галочки каталога обозначают как установку, так и удаление. В профиль
+    // переносим только установку. Состояние необратимых твиков не переносим вовсе.
+    internal static FirstRunPreset ForExport(
+        IEnumerable<Tweak> catalog, IEnumerable<string> checkedIds, IEnumerable<string> explicitRemovals,
+        IEnumerable<string> selectedRuntimes, IEnumerable<string> installedRuntimes,
+        IEnumerable<string> selectedApps, IEnumerable<string> installedApps, FirstRunPlan? wizard)
+    {
+        var ids = checkedIds.Intersect(catalog.Where(t => t.CanRevert).Select(t => t.Id), StringComparer.Ordinal)
+            .ToHashSet(StringComparer.Ordinal);
+        if (wizard != null)
+            ids.UnionWith(wizard.AllTweaks.Where(t => t.CanRevert).Select(t => t.Id));
+
+        static List<string> Installations(IEnumerable<string> selected, IEnumerable<string> installed,
+            IEnumerable<AppItem>? planned) => selected.Except(installed, StringComparer.OrdinalIgnoreCase)
+                .Union(planned?.Select(a => a.name) ?? [], StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList();
+
+        var runtimes = Installations(selectedRuntimes, installedRuntimes, wizard?.Runtimes);
+        var tweaks = ids.OrderBy(x => x, StringComparer.Ordinal).ToList();
+        return new FirstRunPreset
+        {
+            SelectedTweaks = tweaks,
+            SelectedModeTweaks = wizard?.ModeTweaks.Select(t => t.Id).ToList() ?? new(tweaks),
+            SelectedLook = wizard?.LookTweaks.Select(t => t.Id).ToList() ?? new(),
+            SelectedDebloat = wizard?.DebloatTweaks.Select(t => t.Id).ToList() ?? explicitRemovals.ToList(),
+            SelectedApps = Installations(selectedApps, installedApps, wizard?.Apps),
+            SelectedRuntimes = runtimes,
+            InstallRuntimes = runtimes.Count > 0,
+            InstallWindowsUpdates = wizard?.InstallWindowsUpdates == true,
+            InstallDrivers = wizard?.InstallDrivers == true,
+            MuteGpuSound = wizard?.MuteGpuSound == true
+        };
+    }
+
+    // На исходном ПК отсутствие программы (в т.ч. OneDrive) выглядит как применённый твик.
+    // Единственный источник разрешения на удаление — отдельный явный выбор SelectedDebloat.
+    internal FirstRunPlan Resolve(
+        IEnumerable<Tweak> mode, IEnumerable<Tweak> look, IEnumerable<Tweak> removals,
+        IEnumerable<AppItem> runtimes, IEnumerable<AppItem> apps,
+        IReadOnlySet<string> applied, IReadOnlySet<string> installed, bool hasGpuSound)
+    {
+        var ids = SelectedTweaks.Concat(SelectedModeTweaks).Concat(SelectedLook).ToHashSet(StringComparer.Ordinal);
+        var remove = SelectedDebloat.ToHashSet(StringComparer.Ordinal);
+        var runtimeNames = SelectedRuntimes.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var appNames = SelectedApps.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        bool Requested(Tweak t) => t.CanRevert && t.Risk < 2 && t.Confirm == null && ids.Contains(t.Id) && !applied.Contains(t.Id);
+        return FirstRunPlan.Build(
+            mode.Where(Requested),
+            look.Where(Requested),
+            removals.Where(t => remove.Contains(t.Id) && !applied.Contains(t.Id)),
+            runtimes.Where(r => InstallRuntimes && runtimeNames.Contains(r.name) && !installed.Contains(r.name)),
+            apps.Where(a => appNames.Contains(a.name) && !installed.Contains(a.name))
+                .DistinctBy(a => a.winget ?? a.name, StringComparer.OrdinalIgnoreCase),
+            RestorePoint, InstallDrivers, MuteGpuSound && hasGpuSound, InstallWindowsUpdates);
     }
 }

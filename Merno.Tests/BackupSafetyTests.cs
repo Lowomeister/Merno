@@ -46,6 +46,24 @@ public class BackupSafetyTests
     }
 
     [Fact]
+    public void UnchangedSessionSkipsRewriteButMetadataIsPersisted()
+    {
+        using var area = new Area();
+        using (Backup.SessionAt(area.File))
+        {
+            Backup.RecordEntry(Entry());
+            // Без FileShare.Delete повторная замена на Windows завершилась бы ошибкой.
+            using (var locked = File.OpenRead(area.File)) Backup.Save();
+            Backup.Current.Title = "Новое название";
+            Backup.Current.Tweaks.Add("example");
+        }
+        var restored = Backup.ReadData(area.File);
+        Assert.Equal("Новое название", restored.Title);
+        Assert.Contains("example", restored.Tweaks);
+        Assert.Single(restored.Reg);
+    }
+
+    [Fact]
     public void FailedFinalSaveStillClosesSession()
     {
         using var area = new Area();

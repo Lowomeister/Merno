@@ -286,19 +286,27 @@ public partial class MainWindow
         var toMeasure = _clean
             .Where(c => ((c.Default && !c.Dism) || c.Recycle) && (changedIds == null || changedIds.Contains(c.Id) || c.Size < 0))
             .ToList();
+        var previous = toMeasure.Select(c => _cleanMeasuredAt.GetValueOrDefault(c.Id)).ToArray();
+        var sizes = new long[toMeasure.Count];
         if (toMeasure.Count > 0)
         {
-            await Task.Run(() =>
-            {
-                Parallel.ForEach(toMeasure, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Math.Max(1, Environment.ProcessorCount)) }, c =>
+            await Task.Run(() => Parallel.For(0, toMeasure.Count,
+                new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 4) },
+                (i, loop) =>
                 {
-                    long sz = Cleaner.Measure(c);
-                    c.Size = sz;
-                    _cleanMeasuredAt[c.Id] = DateTime.Now;
-                });
-            });
+                    if (generation != Volatile.Read(ref _adviceCleanGeneration)) { loop.Stop(); return; }
+                    sizes[i] = Cleaner.Measure(toMeasure[i]);
+                }));
         }
         if (generation != _adviceCleanGeneration) return;
+        // Публикуем только актуальные результаты на потоке окна. Вкладка диска могла уже обновить размер.
+        for (int i = 0; i < toMeasure.Count; i++)
+        {
+            var c = toMeasure[i];
+            if (_cleanMeasuredAt.GetValueOrDefault(c.Id) != previous[i]) continue;
+            c.Size = sizes[i];
+            _cleanMeasuredAt[c.Id] = DateTime.Now;
+        }
         _adviceJunk = _clean.Where(c => c.Default && !c.Dism && !c.Recycle).Sum(c => Math.Max(0, c.Size));
         _adviceRecycle = _clean.Where(c => c.Recycle).Sum(c => Math.Max(0, c.Size));
         _homeJunk = _adviceJunk;
@@ -416,6 +424,7 @@ public partial class MainWindow
         _ = RefreshHomeInspectorAsync();
         if (_updLast == null) _ = RefreshHomeUpdatesAsync(force: false);
         await BuildTweaksAsync(checkedState, chosen);
+        if (_tweakCoordinator.IsDisposed) return;
         CheckTweakDriftFromState(checkedState, s, manualCheck: true);
         UpdatePlan();
     }
@@ -538,19 +547,19 @@ public partial class MainWindow
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         // необратимое (удаление приложений: debloat, widgets…) — только вручную, как в мастере первого запуска
         List<Tweak> list;
-        if (_state.Count >= _tweaks.Count)
+        if (HasCompleteTweakState())
         {
-            list = _tweaks.Where(t => ids.Contains(t.Id) && t.Risk < 2 && t.CanRevert && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied).ToList();
+            list = _tweaks.Where(t => ids.Contains(t.Id) && HomeOptimization.Allowed(t) && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied).ToList();
         }
         else
         {
             var sys = _ctx.S;
-            list = await Task.Run(() => _tweaks.Where(t => ids.Contains(t.Id) && t.Applicable(sys) && t.Risk < 2 && t.CanRevert && !t.IsApplied(_ctx)).ToList());
+            list = await Task.Run(() => _tweaks.Where(t => ids.Contains(t.Id) && t.Applicable(sys) && HomeOptimization.Allowed(t) && !t.IsApplied(_ctx)).ToList());
         }
         // точка восстановления — только если будут включены настройки «Осторожно»: обычные Merno откатывает сам
         bool doClean = HomeClean.IsChecked == true,
              doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, list);
-        var cleanList = doClean ? _clean.Where(c => c.Default).ToList() : new();
+        var cleanList = doClean ? _clean.Where(HomeOptimization.DefaultCleanup).ToList() : new();
         var preview = ChangePreview.Build(list, cleanList, _ctx.S, doRp);
         if (preview.Count == 0) { SetStatus("Всё уже настроено"); return; }
 
@@ -568,52 +577,59 @@ public partial class MainWindow
             if (rpOk) rpLine = RpLine();
         }
 
+        if (doClean)
+        {
+            ++_adviceCleanGeneration;
+            CancelCleanMeasurements();
+            ResetCleanedTargets(cleanList, _cleanMeasuredAt);
+            InvalidateCleanPreviewCache(cleanList.Select(c => c.Id));
+        }
         GoDone.Visibility = Visibility.Collapsed;
         GoProgress.Visibility = Visibility.Visible;
         GoBar.Value = 0;
-        int total = list.Count + cleanList.Count + 1, step = 0;
-        void Step(string text) => Dispatcher.Invoke(() => { GoStep.Text = text; GoBar.Value = 100.0 * step / total; GoPercent.Text = $"{(int)GoBar.Value}%"; });
+        void Step(string text, int step, int total) => Dispatcher.Invoke(() =>
+        {
+            GoStep.Text = text;
+            GoBar.Value = 100.0 * step / total;
+            GoPercent.Text = $"{(int)GoBar.Value}%";
+        });
 
-        var applied = new List<Tweak>(); long freed = 0;
+        HomeOptimization.Result? result = null;
         if (!await Busy("Оптимизирую…", () =>
         {
             Log.Head($"Оптимизация: профиль «{profile}»");
-            using var backupSession = Backup.Session();
-            foreach (var t in list)
-            {
-                Step(t.Name);
-                try
-                {
-                    if (t.IsApplied(_ctx)) { step++; continue; }
-                    t.Apply(_ctx); applied.Add(t); Log.Ok(t.Name);
-                }
-                catch (Exception ex) { Log.Warn($"{t.Name}: {ex.Message}"); }
-                step++;
-            }
-            Backup.Save();
-            foreach (var c in cleanList) { Step("Чищу: " + c.Name); freed += Cleaner.Clean(c); step++; }
-            Step("Сохраняю отчёт…");
-            if (NeedsAppxRefresh(applied)) _ctx.RefreshAppx(force: true);
-            _lastReport = Report.Write(_ctx.S, applied, freed);
-            step++; Step("Готово");
-        })) { GoProgress.Visibility = Visibility.Collapsed; return; }
+            result = HomeOptimization.RunConfirmed(list, cleanList, FirstRunOps.CreateDefault(_ctx, ForPerson),
+                target => Cleaner.CleanDetailed(target), (done, bytes) => Report.Write(_ctx.S, done, bytes), Step, Log.Ok);
+        }) || result == null) { GoProgress.Visibility = Visibility.Collapsed; return; }
 
+        var applied = result.Applied;
+        long freed = result.Freed;
+        _lastReport = result.ReportPath;
         GoProgress.Visibility = Visibility.Collapsed;
         GoDone.Visibility = Visibility.Visible; BuildHomeRecent();
-        GoDoneTitle.Text = applied.Count > 0 || freed > 0 ? "Готово" : "Все выбранные настройки уже применены";
+        GoDoneTitle.Text = result.HasIssues ? "Не все действия выполнены" : applied.Count > 0 || cleanList.Count > 0 ? "Готово" : "Все выбранные настройки уже применены";
         GoDoneText.Text = $"Применено настроек: {applied.Count}." + (doClean ? $" Освобождено места: {Sh.Size(freed)}." : "") +
                           (doRp && !rpOk ? " Точку восстановления создать не получилось, но «Откат изменений» работает." : "") +
                           (doRp && rpOk ? rpLine : "") +
                           (_lastReport != null ? "\nОтчёт сохранён на рабочем столе." : "\nОтчёт сохранить не удалось, но сделанные изменения в силе.") +
-                          " Перезагрузи компьютер, чтобы всё заработало.";
-        SetMark(1, 2); SetMark(2, 2); SetMark(3, 2);
+                          (applied.Count > 0 ? " Перезагрузи компьютер, чтобы всё заработало." : "");
+        if (result.HasIssues)
+        {
+            if (result.Failed.Count > 0) GoDoneText.Text += "\nНе выполнено: " + string.Join(", ", result.Failed);
+            if (result.Skipped.Count > 0) GoDoneText.Text += "\nПропущено: " + string.Join(", ", result.Skipped);
+            SetError(result.Failed.Count + result.Skipped.Count > 0
+                ? "Часть действий пропущена или завершилась ошибкой." : "Не удалось сохранить отчёт.");
+        }
+        else { SetMark(1, 2); SetMark(2, 2); SetMark(3, 2); }
         if (applied.Count > 0)
         {
             TweakDrift.RecordTweakChanges(_settings, applied.Select(t => t.Id), null, TweakDrift.BuildSnapshot(_ctx.S));
             _settings.Save();
             RemoveRestoredFromDrift(applied.Select(t => t.Id));
         }
-        await RefreshTweaksSubsetAsync(applied.Count > 0 ? applied : list);
+        // Перепроверяем также пропущенные и частично применённые настройки.
+        await RefreshTweaksSubsetAsync(list);
+        if (_tweakCoordinator.IsDisposed) return;
         if (_health.ContainsKey("tweaks"))
         {
             // после «Начать» человек уже выбрал сам — остальные рекомендуемые не навязываем (AdvicePolicy.TweaksChosen)
@@ -633,13 +649,8 @@ public partial class MainWindow
         return found ? $"\nТочка восстановления создана в {when:HH:mm}." : "";
     }
 
-    /// <summary>Первые несколько пунктов dry-run для диалога; полный список — в «Что будет изменено».</summary>
-    private static string PreviewText(List<ChangePreviewItem> preview, int max = 12)
-    {
-        var lines = preview.Take(max).Select(p => "• " + p.Name + (string.IsNullOrEmpty(p.Detail) ? "" : ": " + p.Detail)).ToList();
-        if (preview.Count > max) lines.Add($"… и ещё {preview.Count - max}");
-        return string.Join("\n", lines);
-    }
+    private static string PreviewText(List<ChangePreviewItem> preview) =>
+        string.Join("\n", preview.Select(p => "• " + p.Name + (string.IsNullOrEmpty(p.Detail) ? "" : ": " + p.Detail)));
 
     /// <summary>Состояние шага: 0 — впереди, 1 — текущий, 2 — выполнен.</summary>
     private void SetMark(int n, int state)
@@ -1041,6 +1052,7 @@ public partial class MainWindow
             RemoveRestoredFromDrift(applied.Select(t => t.Id));
         }
         await RefreshTweaksSubsetAsync(selected);
+        if (_tweakCoordinator.IsDisposed) return;
         var summary = SummarizeApplyResult(selected.Count, applied.Count, 0, failed, Array.Empty<string>(), applied.Any(t => t.Reboot));
         if (summary.DialogMessage != null) Warn(summary.DialogMessage);
         SetStatus(summary.StatusText);
@@ -1052,11 +1064,11 @@ public partial class MainWindow
         if (_ctx.S == null || PlanList == null || Wizard.Visibility != Visibility.Visible) return;
         string profile = ProfGame.IsChecked == true ? "gaming" : "recommended";
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
-        var list = _tweaks.Where(t => ids.Contains(t.Id) && t.Risk < 2 && t.CanRevert && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied).ToList();
+        var list = _tweaks.Where(t => ids.Contains(t.Id) && HomeOptimization.Allowed(t) && _state.TryGetValue(t.Id, out var st) && st.ok && !st.applied).ToList();
         bool doClean = HomeClean.IsChecked == true;
-        var cleanList = doClean ? _clean.Where(c => c.Default).ToList() : new List<CleanTarget>();
+        var cleanList = doClean ? _clean.Where(HomeOptimization.DefaultCleanup).ToList() : new List<CleanTarget>();
         // точка восстановления — только если будут включены настройки «Осторожно»: обычные Merno откатывает сам
-        bool doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && list.Any(t => t.Risk >= 1);
+        bool doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, list);
         var preview = ChangePreview.Build(list, cleanList, _ctx.S, doRp);
         // всё из режима уже включено — раскрывать нечего, пункт не показываем
         PlanExpander.Visibility = preview.Count == 0 ? Visibility.Collapsed : Visibility.Visible;

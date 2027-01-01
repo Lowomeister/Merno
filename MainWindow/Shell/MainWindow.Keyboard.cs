@@ -233,7 +233,7 @@ public partial class MainWindow
         }
 
         // Navigate back if history exists
-        if (_history.Count > 0)
+        if (_history.CanGoBack)
         {
             GoBack();
             return true;

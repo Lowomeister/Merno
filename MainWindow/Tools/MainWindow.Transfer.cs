@@ -48,7 +48,7 @@ public partial class MainWindow
         });
         var savePreset = new Button { Content = "Сохранить набор в файл", Style = (Style)FindResource("Outline"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 12, 0, 0), Padding = new Thickness(14, 8, 14, 8) };
         var loadPreset = new Button { Content = "Загрузить набор из файла", Style = (Style)FindResource("Ghost"), HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 6, 0, 0) };
-        savePreset.Click += (_, _) => ExportFirstRunPresetDialog();
+        savePreset.Click += (_, _) => ExportFirstRunPresetDialog(fromWizard: _frBuilt && _frView == FrView.Wizard);
         loadPreset.Click += (_, _) => Fire(() => ImportFirstRunPresetDialogAsync(navigateToWizard: true), "Свой набор настроек");
         _actionButtons.Add(savePreset); _actionButtons.Add(loadPreset);
         sp.Children.Add(savePreset); sp.Children.Add(loadPreset);
@@ -65,10 +65,10 @@ public partial class MainWindow
         if (!await Busy("Сохраняю настройки…", () =>
         {
             try { d = Transfer.Collect(_ctx, tweaks); Transfer.Save(dlg.FileName, d); }
-            catch (Exception ex) { err = ex.ToString(); }
+            catch (Exception ex) { err = ex.GetType().Name; }
         })) return;
         if (err != null || d == null) { if (err != null) Log.Warn("Перенос, сохранение: " + err); Warn("Не удалось сохранить файл переноса. Выбери другую папку."); return; }
-        Log.Ok("Файл переноса сохранён: " + System.IO.Path.GetFileName(dlg.FileName));
+        Log.Ok("Файл переноса сохранён");
         Info($"Сохранено. Настроек: {d.appliedTweaks.Count}, программ: {d.installedCatalogApps.Count}, пунктов меню: {d.hiddenContextMenu.Count}.\n\n" +
              "Скопируй файл на новый компьютер и нажми там «Загрузить из файла».\n\n" +
              "Не переносятся: оформление (тема и значок), лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа», их нужно настроить отдельно.");
@@ -80,28 +80,29 @@ public partial class MainWindow
         if (_ctx.S == null) { SetStatus("Подожди пару секунд, Merno ещё загружается"); return; }
         var dlg = new Microsoft.Win32.OpenFileDialog { Filter = Transfer.Filter };
         if (dlg.ShowDialog(this) != true) return;
-        TransferData d;
-        try { d = Transfer.Load(dlg.FileName); }
-        catch (Exception ex) { Log.Warn("Перенос, чтение: " + ex.Message); Warn("Не удалось прочитать файл. Возможно, это не файл переноса Merno."); return; }
-        if (d == null) { Warn("Файл пустой или испорчен. Сохрани его заново."); return; }
+        TransferPlan? plan = null;
+        var catalog = _tweaks.ToList();
+        string path = dlg.FileName;
+        if (!await Busy("Проверяю файл переноса…", () =>
+        {
+            try
+            {
+                plan = Transfer.Plan(Transfer.Load(path), _ctx, catalog, Apps.Load(),
+                    items => Apps.Installed(items), () => ShellMenu.Scan());
+            }
+            catch (Exception ex) { Log.Warn("Чтение файла переноса: " + ex.GetType().Name); }
+        })) return;
+        if (plan == null) { Warn("Не удалось проверить набор. Убедись, что файл совместим с Merno."); return; }
 
-        var ids = (d.appliedTweaks ?? new()).ToHashSet();
-        // рискованное и необратимое (удаление приложений, Edge, OneDrive) при переносе не применяем
-        var (tweaks, skipped) = Transfer.SelectImportTweaks(d, _tweaks, _ctx.S);
-        var names = (d.installedCatalogApps ?? new()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var apps = Apps.Load().Where(a => a.tab == null && names.Contains(a.name) && !string.IsNullOrEmpty(a.winget) && !Apps.IsYandex(a.name) && !Apps.IsYandex(a.winget)).ToList();
-        var menu = (d.hiddenContextMenu ?? new()).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        if (tweaks.Count + apps.Count + menu.Count == 0) { Info("В файле нет ничего, что можно применить на этом компьютере."); return; }
+        var (tweaks, apps, menu) = plan;
+        if (tweaks.Count + apps.Count + menu.Count == 0) { Info("В файле нет доступных изменений для этого компьютера."); return; }
         bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.TransferImport);
-        if (!Ask($"Файл переноса от {d.date:dd.MM.yyyy}.\n\n" +
-                 $"• Настроек: {tweaks.Count}" + (ids.Count - skipped > tweaks.Count ? $" (ещё {ids.Count - skipped - tweaks.Count} не подходят этому компьютеру)" : "") + "\n" +
-                 (skipped > 0 ? $"• Пропущено рискованных: {skipped}\n" : "") +
-                 $"• Программ: {apps.Count} (установленные будут пропущены)\n" +
-                 $"• Скрыть пунктов меню: {menu.Count}\n" +
-                 "\nОформление, лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа» не переносятся, их нужно настроить отдельно.\n\n" +
-                 "Продолжить?",
-                 "Перенос", MessageBoxImage.Question, "Перенести")) return;
+        var lines = plan.Actions.ToList();
+        var preview = string.Join("\n", lines.Select(line => "• " + line));
+        if (menu.Count > 0) preview += "\n\nПосле скрытия пунктов меню Проводник перезапустится. Сначала заверши копирование файлов.";
+        if (tweaks.Any(t => t.Reboot)) preview += "\nМожет потребоваться перезагрузка.";
+        if (needsRp) preview += "\nПеред переносом можно будет создать точку восстановления.";
+        if (!Ask(preview, "Перенос", MessageBoxImage.Warning, "Перенести")) return;
 
         if (needsRp)
         {
@@ -109,75 +110,107 @@ public partial class MainWindow
             if (!proceed) return;
         }
 
-        int total = tweaks.Count + apps.Count + (menu.Count > 0 ? 1 : 0), step = 0;
-        void Step(string text) { step++; Dispatcher.Invoke(() => SetStatus($"{step} из {total}: {text}")); }
-        // полоска внизу: настройки одним пунктом, программы по одной, меню
-        var qn = new List<string>();
-        if (tweaks.Count > 0) qn.Add($"Настройки Windows ({tweaks.Count})");
-        qn.AddRange(apps.Select(a => a.name));
-        if (menu.Count > 0) qn.Add("Контекстное меню");
-
-        QueueStart("Перенос", qn, canStop: total > 1);
-        var stopToken = QueueStopToken;
-        var ops = new TransferRunOps
+        int tOk = 0, hidden = 0, menuFail = 0; var aOk = new List<string>(); var aFail = new List<string>(); bool noWinget = false;
+        int step = 0;
+        QueueStart("Перенос", lines);
+        var stop = QueueStopToken;
+        bool BeginStep(out int index)
         {
-            BeginBackupSession = Backup.Session,
-            SaveBackup = Backup.Save,
-            RefreshAppx = () => _ctx.RefreshAppx(),
-            IsTweakApplied = t => t.IsApplied(_ctx),
-            ApplyTweak = t => t.Apply(_ctx),
-            WingetAvailable = Apps.WingetAvailable,
-            InstalledApps = list => Apps.Installed(list),
-            InstallApp = a => Apps.Install(a),
-            ScanMenu = () => ShellMenu.Scan(),
-            SetMenuHidden = ShellMenu.SetHidden,
-            RestartExplorer = ShellMenu.RestartExplorer,
-            OnStep = Step,
-            OnQueue = (index, state, note) => QueueSet(index, state switch
-            {
-                FirstRunQueueState.Now => QState.Now,
-                FirstRunQueueState.Done => QState.Done,
-                FirstRunQueueState.Stopped => QState.Stopped,
-                FirstRunQueueState.Wait => QState.Wait,
-                _ => QState.Fail
-            }, string.IsNullOrEmpty(note) ? null : note),
-            LogHead = Log.Head,
-            LogOk = Log.Ok,
-            LogWarn = Log.Warn,
-            FormatError = (ex, fallback) => ForPerson(ex, fallback)
-        };
-
-        TransferRunResult? res = null;
+            index = step;
+            if (stop.IsCancellationRequested) return false;
+            Dispatcher.Invoke(() => SetStatus($"{step + 1} из {lines.Count}: {lines[step]}"));
+            if (stop.IsCancellationRequested) return false;
+            step++;
+            QueueSet(index, QState.Now);
+            return true;
+        }
         bool ran = await Busy("Переношу настройки…", () =>
         {
-            res = Transfer.RunImport(tweaks, apps, menu, ops, stopToken);
+            Log.Head("Перенос с другого компьютера");
+            if (tweaks.Count > 0)
+            {
+                using var backupSession = Backup.Session();
+                try
+                {
+                    foreach (var t in tweaks)
+                    {
+                        if (!BeginStep(out int index)) break;
+                        try
+                        {
+                            t.Apply(_ctx);
+                            tOk++;
+                            QueueSet(index, QState.Done);
+                        }
+                        catch (Exception ex)
+                        {
+                            Log.Warn($"Перенос, настройка {t.Id}: {ex.GetType().Name}");
+                            QueueSet(index, QState.Fail, "Не удалось применить");
+                        }
+                    }
+                }
+                finally
+                {
+                    Backup.Save();
+                }
+            }
+            if (apps.Count > 0 && !stop.IsCancellationRequested)
+            {
+                noWinget = !Apps.WingetAvailable();
+                if (stop.IsCancellationRequested) return;
+                var inst = Apps.Installed(apps);
+                foreach (var a in apps)
+                {
+                    if (!BeginStep(out int index)) break;
+                    if (inst.Contains(a.name)) { QueueSet(index, QState.Skipped, "Уже установлено"); continue; }
+                    if (noWinget) { aFail.Add(a.name); QueueSet(index, QState.Fail, "Нет установщика программ"); continue; }
+                    try
+                    {
+                        var (ok, message) = Apps.Install(a, stop);
+                        (ok ? aOk : aFail).Add(a.name);
+                        QueueSet(index, ok ? QState.Done : QState.Fail, ok ? null : message);
+                    }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
+                    catch (Exception ex)
+                    {
+                        aFail.Add(a.name);
+                        Log.Warn($"Перенос, установка {a.name}: {ex.GetType().Name}");
+                        QueueSet(index, QState.Fail, "Не получилось установить");
+                    }
+                }
+            }
+            foreach (var it in menu)
+            {
+                if (!BeginStep(out int index)) break;
+                try
+                {
+                    var (ok, _) = ShellMenu.SetHidden(it, true);
+                    if (ok) hidden++; else menuFail++;
+                    QueueSet(index, ok ? QState.Done : QState.Fail);
+                }
+                catch (Exception ex)
+                {
+                    menuFail++;
+                    Log.Warn("Перенос, контекстное меню: " + ex.GetType().Name);
+                    QueueSet(index, QState.Fail);
+                }
+            }
+            if (hidden > 0 && !stop.IsCancellationRequested) ShellMenu.RestartExplorer();
         });
         await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         QueueFinish();
-        if (!ran || res == null) return;
+        if (!ran) return;
 
-        var lines = new List<string>();
-        if (res.Stopped) lines.Add(res.SummaryMessage + ".");
-        string tweaksLine = $"Применено настроек: {res.TweaksApplied} из {tweaks.Count}"
-            + (res.TweaksSkipped > 0 ? $" (уже включены: {res.TweaksSkipped})" : "")
-            + (res.TweaksFailed > 0 ? $" (ошибок: {res.TweaksFailed})" : "") + ".";
-        lines.Add(tweaksLine);
-        if (res.NoWinget)
-            lines.Add("Программы не установлены. Скачай «Установщик приложения» из Microsoft Store.");
-        else
-            lines.Add($"Установлено программ: {res.AppsInstalled.Count}." + (res.AppsFailed.Count > 0 ? " Не удалось: " + string.Join(", ", res.AppsFailed) + "." : ""));
-        lines.Add($"Скрыто пунктов меню: {res.MenuHidden}." + (res.MenuFailed > 0 ? $" Не удалось скрыть: {res.MenuFailed}." : ""));
-        if (res.NeedsReboot)
-            lines.Add("\nПерезагрузи компьютер, чтобы всё заработало.");
-
-        string msg = string.Join("\n", lines);
-        if (res.Stopped) SetStatus(res.SummaryMessage);
-        if (res.Stopped || res.TweaksFailed > 0 || res.AppsFailed.Count > 0 || res.MenuFailed > 0)
-            Warn(msg, "Перенос");
-        else
-            Info(msg, "Перенос");
+        bool stopped = stop.IsCancellationRequested;
+        var msg = (stopped ? $"Перенос остановлен. Обработано {step} из {lines.Count}.\n" : "") +
+                  $"Применено настроек: {tOk} из {tweaks.Count}.\n" +
+                  (noWinget ? "Программы не установлены. Скачай «Установщик приложения» из Microsoft Store.\n" : $"Установлено программ: {aOk.Count}." + (aFail.Count > 0 ? " Не удалось: " + string.Join(", ", aFail) + "." : "") + "\n") +
+                  $"Скрыто пунктов меню: {hidden}." + (menuFail > 0 ? $" Не удалось скрыть: {menuFail}." : "") +
+                  (hidden > 0 && stopped ? "\nЧтобы меню обновилось, перезапусти Проводник." : "") +
+                  (tOk > 0 && tweaks.Any(t => t.Reboot) ? "\nМожет потребоваться перезагрузка компьютера." : "");
+        if (stopped || tOk != tweaks.Count || aFail.Count > 0 || menuFail > 0) Warn(msg, "Перенос"); else Info(msg, "Перенос");
         _appsBuilt = false;
         await BuildTweaksAsync();
+        if (_tweakCoordinator.IsDisposed) return;
         UpdatePlan();
     }
 }
