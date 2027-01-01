@@ -9,20 +9,22 @@ namespace Merno.Core;
 // действий WUA. Уже запущенные Download и Install не прерываются.
 internal sealed class UpdateStop : IDisposable
 {
-    private readonly EventWaitHandle? _event;
+    private readonly EventWaitHandle _event;
     private readonly CancellationTokenRegistration _registration;
-    internal string Script { get; } = "$mernoStop = $null\n";
+    internal string Script { get; }
 
     internal UpdateStop(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!token.CanBeCanceled) return;
         string name = $@"Local\Merno.Stop.{Guid.NewGuid():N}";
         _event = new EventWaitHandle(false, EventResetMode.ManualReset, name);
-        _registration = token.Register(() => _event.Set());
+        _registration = token.Register(RequestStop);
         Script = $"try {{ $mernoStop = [System.Threading.EventWaitHandle]::OpenExisting('{name}') }} " +
                  "catch { 'ERR:Не удалось подключить сигнал остановки'; return }\n";
     }
+
+    // Тайм-аут также запрашивает остановку до следующего пакета.
+    internal void RequestStop() => _event.Set();
 
     internal static void CheckResult(string output, CancellationToken token)
     {
@@ -39,7 +41,7 @@ internal sealed class UpdateStop : IDisposable
     public void Dispose()
     {
         _registration.Dispose();
-        _event?.Dispose();
+        _event.Dispose();
     }
 }
 

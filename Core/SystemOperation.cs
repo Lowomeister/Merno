@@ -18,8 +18,24 @@ internal static class SystemOperation
     private static readonly SemaphoreSlim Gate = new(1, 1);
     [ThreadStatic] private static int _depth;
 
+    private static int _finishing;
+    internal static bool InstallerFinishing => Volatile.Read(ref _finishing) > 0;
     /// <summary>Занять без повторного входа: null — уже идёт другая операция.</summary>
-    internal static IDisposable? TryEnter() => Gate.Wait(0) ? new Lease() : null;
+    internal static IDisposable? TryEnter() => !InstallerFinishing && Gate.Wait(0) ? new Lease() : null;
+
+    // Тайм-аут ожидания не завершает установку. Пока PowerShell выходит на границе
+    // пакетов, удерживаем процесс и не допускаем конкурирующую операцию.
+    internal static async Task FinishInstallerAsync(System.Diagnostics.Process installer)
+    {
+        Interlocked.Increment(ref _finishing);
+        try { await installer.WaitForExitAsync().ConfigureAwait(false); }
+        catch (Exception ex) { Log.Warn($"Ожидание установщика: {ex.GetType().Name}"); }
+        finally
+        {
+            installer.Dispose();
+            Interlocked.Decrement(ref _finishing);
+        }
+    }
 
     /// <summary>Занять с повторным входом внутри той же операции. null — уже идёт другая операция.</summary>
     internal static IDisposable? Enter()

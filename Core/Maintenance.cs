@@ -179,7 +179,7 @@ public static class Cleaner
     /// <summary>Почему сейчас нельзя чистить кэш обновлений (null — можно). Текст продолжает «пропущено: …».</summary>
     static string? WuBusyReason()
     {
-        if (UpdatesInstalling) return "сейчас устанавливаются обновления, повтори очистку позже";
+        if (UpdatesInstalling || SystemOperation.InstallerFinishing) return "сейчас устанавливаются обновления, повтори очистку позже";
         if (Reg.KeyExists("HKLM", @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"))
             return "сначала перезагрузи компьютер";
         var installer = ServiceRunning("TrustedInstaller");

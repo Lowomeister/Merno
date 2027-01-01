@@ -331,10 +331,16 @@ public static class Sh
             ? WingetRequests.Shared.Run(file!, args ?? "", timeoutMs, true, ms => RunStreamCore(file, args, null, onLine, ms), onLine != null)
             : RunStreamCore(file, args, stdin: null, onLine, timeoutMs);
 
-    private static (int Code, string Output) RunStreamCore(string? file, string? args, string? stdin, Action<string>? onLine, int timeoutMs)
+    internal static (int Code, string Output) PSInstall(UpdateStop signal, string script, int timeoutMs,
+        Action<string>? onLine = null) =>
+        RunStreamCore(Resolve("powershell.exe"), PsStdinCommand,
+            PowerShellScript(signal.Script + script, stream: true), onLine, timeoutMs, signal);
+
+    private static (int Code, string Output) RunStreamCore(string? file, string? args, string? stdin, Action<string>? onLine, int timeoutMs, UpdateStop? installer = null)
     {
         file = Resolve(file);
         if (file == null) return (-1, "Программа недоступна или её путь небезопасен.");
+        Process? owned = null;
         try
         {
             bool isPs = file.EndsWith("powershell.exe", StringComparison.OrdinalIgnoreCase);
@@ -352,10 +358,10 @@ public static class Sh
             };
             if (stdin != null) psi.StandardInputEncoding = isPs ? new UTF8Encoding(false) : OemEncoding();
             ProcessEnvironment.Configure(psi);
-            using var p = Process.Start(psi);
+            var p = owned = Process.Start(psi);
             if (p == null) return (-1, "не удалось запустить " + System.IO.Path.GetFileName(file));
-            var outTask = BoundedOutput.ReadAsync(p.StandardOutput, onLine);
-            var errTask = BoundedOutput.ReadAsync(p.StandardError, onLine);
+            var outTask = BoundedOutput.ReadAsync(p.StandardOutput, onLine == null ? null : line => Volatile.Read(ref onLine)?.Invoke(line));
+            var errTask = BoundedOutput.ReadAsync(p.StandardError, installer == null ? onLine : null);
             ObserveReadFailure(outTask);
             ObserveReadFailure(errTask);
             if (stdin != null)
@@ -371,6 +377,15 @@ public static class Sh
             bool exited = p.WaitForExit(timeoutMs);
             if (!exited)
             {
+                if (installer != null)
+                {
+                    Interlocked.Exchange(ref onLine, null);
+                    installer.RequestStop();
+                    _ = SystemOperation.FinishInstallerAsync(p);
+                    owned = null;
+                    Log.Warn("Превышено время ожидания. Установщик завершает текущее действие.");
+                    return (-1, TimedOut);
+                }
                 StopTimedOutProcess(p, file);
                 if (WingetRequests.IsWinget(file)) return (-1, TimedOut);
             }
@@ -381,6 +396,7 @@ public static class Sh
             return !exited || outTask.Result.Truncated || errTask.Result.Truncated ? (-1, output) : (p.ExitCode, output);
         }
         catch (Exception ex) { return (-1, ex.Message); }
+        finally { owned?.Dispose(); }
     }
 
     public static string Sys32(string exe) => System.IO.Path.Combine(Environment.SystemDirectory, exe);
