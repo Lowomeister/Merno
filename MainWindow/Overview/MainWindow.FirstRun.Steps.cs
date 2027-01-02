@@ -22,7 +22,7 @@ public partial class MainWindow
         {
             ("rec", "Обычный", "По умолчанию", "Отключает часть телеметрии, рекламных блоков и фоновых задач. Подойдёт большинству."),
             ("gaming", "Игровой", "Для игр", "Добавляет игровой режим Windows и оптимизацию оконных игр. Прирост кадров не гарантируется."),
-            ("custom", "Свой набор", "Вручную", "Выбери пункты с нуля, сохрани в файл или загрузи готовый набор.")
+            ("custom", "Свой набор", "Вручную", "Выбери нужные пункты, сохрани в файл или загрузи готовый набор.")
         };
 
         for (int i = 0; i < defs.Length; i++)
@@ -68,7 +68,7 @@ public partial class MainWindow
                         Array.Empty<Tweak>(),
                         Array.Empty<Tweak>(),
                         Array.Empty<AppItem>(),
-                        Array.Empty<AppItem>(),
+                        FrAppsForMode(d.Id),
                         restorePointRequested: false,
                         installDrivers: false,
                         muteGpuSound: false,
@@ -79,16 +79,17 @@ public partial class MainWindow
                         FrSelectedLookItems(),
                         FrSelectedDebloatItems(),
                         FrSelectedRuntimeItems(),
-                        FrDefaultAppItemsForMode(d.Id),
+                        FrAppsForMode(d.Id),
                         restorePointRequested: _frRestorePoint,
                         installDrivers: _frDriversWu,
                         muteGpuSound: _frHasGpuSoundOption && _frMuteGpuSound,
                         installWindowsUpdates: _frWinUpdates,
                         skippedSteps: _frSkipped.Where(step => step != 0).ToHashSet());
-            var modeOverview = modePlan.BuildOverview();
-            var modeSummary = d.Id == "custom" && !active
+            var modeOverview = modePlan.BuildOverview(
+                _frAppsPickedExplicitly && _frSkipped.Contains(2) ? new HashSet<int> { 2 } : null);
+            var modeSummary = d.Id == "custom" && !active && !_frAppsPickedExplicitly
                 ? "Старт с нуля · свой набор или импорт из файла"
-                : $"1. Оптимизация: {modeOverview[0].ItemCount} · 2. Внешний вид и очистка: {modeOverview[1].ItemCount} · 3. Компоненты и программы: {modeOverview[2].ItemCount} · 4. Драйверы и обновления: {modeOverview[3].ItemCount}";
+                : string.Join(" · ", modeOverview.Select(stage => $"{stage.Title}: {stage.ItemCount}"));
             sp.Children.Add(new TextBlock
             {
                 Text = modeSummary,
@@ -108,6 +109,7 @@ public partial class MainWindow
                 if (_frMode != d.Id)
                 {
                     bool wasCustom = _frMode == "custom";
+                    bool keepAppsSkipped = _frAppsPickedExplicitly && _frSkipped.Contains(2);
                     _frMode = d.Id;
                     _frPresetSkippedIrreversible.Clear();
                     if (d.Id == "custom")
@@ -124,6 +126,7 @@ public partial class MainWindow
                         _frDisabledModeTweaks.Clear();
                         ApplyFirstRunModeApps(d.Id);
                     }
+                    if (keepAppsSkipped) _frSkipped.Add(2);
                 }
                 RenderFirstRunAll();
             };
@@ -156,7 +159,7 @@ public partial class MainWindow
             cdp.Children.Add(cBtns);
             cdp.Children.Add(new TextBlock
             {
-                Text = "Свой набор: отметь нужные пункты на четырёх этапах с нуля или загрузи сохранённый файл настроек Merno.",
+                Text = "Отметь нужные пункты на четырёх этапах или загрузи сохранённый файл настроек Merno.",
                 FontSize = 12,
                 Foreground = B("Sub"),
                 TextWrapping = TextWrapping.Wrap,
@@ -252,7 +255,7 @@ public partial class MainWindow
             on => { FrAutoUnskip(0); _frRestorePoint = on; RenderPlanSide(); RenderStepper(); }));
     }
 
-    // ───────── ШАГ 2: ВНЕШНИЙ ВИД И ОЧИСТКА ─────────
+    // ───────── ШАГ 2: ВНЕШНИЙ ВИД И ВСТРОЕННЫЕ ПРИЛОЖЕНИЯ ─────────
     private void BuildStep2LookAndDebloat(StackPanel host)
     {
         host.Children.Add(FrGroupHeader("Внешний вид и удобство", null));
@@ -531,7 +534,7 @@ public partial class MainWindow
                     var key = item.winget ?? item.name;
                     pickedGrid.Children.Add(FrAppTile(item, isSelected: true, isInstalled: false, highlight: true, badgeText: "winget", onToggle: on =>
                     {
-                        FrAutoUnskip(2);
+                        FrAppSelectionEdited();
                         if (!on) _frSearchPickedApps.Remove(key);
                         RefreshAppsArea(); RenderPlanSide(); RenderStepper();
                     }));
@@ -559,7 +562,7 @@ public partial class MainWindow
                         bool sel = !inst && _frSelectedCatalogApps.Contains(app.name);
                         g.Children.Add(FrAppTile(app, sel, inst, highlight: false, badgeText: app.category, onToggle: on =>
                         {
-                            FrAutoUnskip(2);
+                            FrAppSelectionEdited();
                             if (on) _frSelectedCatalogApps.Add(app.name); else _frSelectedCatalogApps.Remove(app.name);
                             RenderPlanSide(); RenderStepper();
                         }));
@@ -602,7 +605,7 @@ public partial class MainWindow
                         bool sel = _frSearchPickedApps.ContainsKey(key);
                         wgGrid.Children.Add(FrAppTile(app, sel, isInstalled: false, highlight: sel, badgeText: "winget", onToggle: on =>
                         {
-                            FrAutoUnskip(2);
+                            FrAppSelectionEdited();
                             if (on) _frSearchPickedApps[key] = app; else _frSearchPickedApps.Remove(key);
                             RefreshAppsArea(); RenderPlanSide(); RenderStepper();
                         }));
@@ -629,7 +632,7 @@ public partial class MainWindow
             var btnPop = new Button { Content = "Отметить стандарт профиля", Style = (Style)FindResource("Link"), FontSize = 12, Margin = new Thickness(0, 0, 14, 0) };
             btnPop.Click += (_, _) =>
             {
-                FrAutoUnskip(2);
+                FrAppSelectionEdited();
                 var presetNames = new HashSet<string>(
                     _frMode == "custom" ? FrOrdinaryAppNames : FrDefaultAppNamesForMode(_frMode),
                     StringComparer.OrdinalIgnoreCase);
@@ -641,7 +644,7 @@ public partial class MainWindow
             var btnClear = new Button { Content = "Снять все", Style = (Style)FindResource("Link"), Foreground = B("Sub"), FontSize = 12 };
             btnClear.Click += (_, _) =>
             {
-                FrAutoUnskip(2);
+                FrAppSelectionEdited();
                 _frSelectedCatalogApps.Clear();
                 _frSearchPickedApps.Clear();
                 RefreshAppsArea(); RenderPlanSide(); RenderStepper();
@@ -667,7 +670,7 @@ public partial class MainWindow
                 bool sel = !inst && _frSelectedCatalogApps.Contains(app.name);
                 grid.Children.Add(FrAppTile(app, sel, inst, highlight: false, badgeText: ShortAppCat(app.category), onToggle: on =>
                 {
-                    FrAutoUnskip(2);
+                    FrAppSelectionEdited();
                     if (on) _frSelectedCatalogApps.Add(app.name); else _frSelectedCatalogApps.Remove(app.name);
                     RefreshAppsArea(); RenderPlanSide(); RenderStepper();
                 }));

@@ -1,0 +1,393 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#nullable enable
+
+using System;
+using System.Collections;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
+using Merno;
+using Merno.Core;
+
+internal static class Program
+{
+    private const BindingFlags AnyMember = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+
+    // Log's static constructor runs maintenance independently of AppSettings.ReadOnly.
+    // Only allow existing, protected data and log directories under an ordinary token.
+    private static void CheckDataDirectory()
+    {
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Merno");
+        var policy = typeof(AppSettings).Assembly.GetType("Merno.Core.TrustedDataDirectory", true)!;
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        policy.GetMethod("RejectReparseAncestors", flags)!.Invoke(null, new object[] { root });
+        if (!Directory.Exists(Path.Combine(root, "logs")) ||
+            policy.GetMethod("TrustedTree", flags)!.Invoke(null, new object[] { root, true }) is not true)
+            throw new InvalidOperationException("Protected Merno data and logs directories required.");
+    }
+
+    private static double Ms(long begin, long end) => Math.Round(Stopwatch.GetElapsedTime(begin, end).TotalMilliseconds, 3);
+    private static object? GetF(object obj, string name) => obj.GetType().GetField(name, AnyMember)?.GetValue(obj);
+    private static int CountChildren(object win, string fieldName) => GetF(win, fieldName) is Panel p ? p.Children.Count : 0;
+    private static int CountCollection(object win, string fieldName) => GetF(win, fieldName) is ICollection c ? c.Count : 0;
+
+    private static object? CallM(object obj, string name, params object?[] args)
+    {
+        foreach (var m in obj.GetType().GetMethods(AnyMember))
+        {
+            if (m.Name != name) continue;
+            if (m.GetParameters().Length == args.Length) return m.Invoke(obj, args);
+        }
+        throw new MissingMethodException(obj.GetType().Name, name);
+    }
+
+    private static void Pump(DispatcherPriority priority = DispatcherPriority.Background)
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) return;
+        var frame = new DispatcherFrame();
+        dispatcher.BeginInvoke(priority, new DispatcherOperationCallback(_ =>
+        {
+            frame.Continue = false;
+            return null;
+        }), null);
+        Dispatcher.PushFrame(frame);
+    }
+
+    private static bool WaitUntil(Func<bool> cond, int timeoutMs)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!cond() && sw.ElapsedMilliseconds < timeoutMs)
+        {
+            if (Dispatcher.CurrentDispatcher.HasShutdownStarted) return cond();
+            Pump(DispatcherPriority.Background);
+            if (!cond()) Thread.Sleep(5);
+        }
+        return cond();
+    }
+
+    private static bool IsPageShellBuilt(FrameworkElement page)
+    {
+        var prop = page.GetType().GetProperty("IsBuilt", AnyMember);
+        if (prop == null) return true; // Older builds before lazy PageShell build eagerly.
+        return prop.GetValue(page) is true;
+    }
+
+    private static bool IsControlInteractive(object win, string fieldName, bool required)
+    {
+        var ctrl = GetF(win, fieldName) as UIElement;
+        if (ctrl == null) return !required;
+        return ctrl.IsEnabled && ctrl.IsHitTestVisible;
+    }
+
+    private static bool IsFirstInteractive(MainWindow w, bool loaded)
+    {
+        if (!loaded || !w.IsLoaded || !w.IsVisible) return false;
+        if (GetF(w, "_ready") is not true) return false;
+        if (GetF(w, "_busy") is true) return false;
+        if (GetF(w, "_splashRoot") is UIElement splash && splash.IsHitTestVisible) return false;
+        return IsControlInteractive(w, "BtnGo", required: true)
+            && IsControlInteractive(w, "BtnCheck", required: true)
+            && IsControlInteractive(w, "HubApps", required: false);
+    }
+
+    private readonly record struct AppsCatalogState(
+        bool Ready,
+        int ExpectedItems,
+        int CardCount,
+        int CheckCount,
+        int PanelChildren);
+
+    private static AppsCatalogState InspectAppsCatalog(MainWindow w, FrameworkElement pageApps)
+    {
+        bool visible = pageApps.Visibility == Visibility.Visible && pageApps.IsVisible && IsPageShellBuilt(pageApps);
+        bool built = GetF(w, "_appsBuilt") is true;
+        bool hasSearchBox = GetF(w, "_searchBox") != null;
+        int expected = CountCollection(w, "_appsAll");
+        int checks = CountCollection(w, "_appChecks");
+        int panelChildren = 0;
+        int cards = 0;
+        if (GetF(w, "AppsList") is Panel list)
+        {
+            panelChildren = list.Children.Count;
+            foreach (var grid in list.Children.OfType<UniformGrid>())
+                cards += grid.Children.Count;
+        }
+
+        bool populated = expected == 0
+            ? panelChildren >= 2
+            : cards >= expected && checks > 0;
+        bool ready = visible && built && hasSearchBox && populated;
+        return new AppsCatalogState(ready, expected, cards, checks, panelChildren);
+    }
+
+    private static bool TryGetAppsCatalogError(MainWindow w, out string? error)
+    {
+        error = null;
+        if (GetF(w, "_appsBuilt") is true) return false;
+        if (GetF(w, "_searchBox") != null) return false;
+        if (GetF(w, "AppsList") is not Panel list || list.Children.Count != 1 || list.Children[0] is not Border)
+            return false;
+
+        // Loading state places a TextBlock in AppsList; ShowError clears AppsList and inserts a single Border.
+        error = GetF(w, "_error") as string ?? "AppsList rendered ShowError state.";
+        return true;
+    }
+
+    private static bool HasShotRunnerInterfered(MainWindow w, string shotDir, double expectedWidth, double expectedHeight, FrameworkElement? expectedPage)
+    {
+        if (File.Exists(Path.Combine(shotDir, "shots.txt"))) return true;
+        if (Directory.Exists(shotDir) && Directory.EnumerateFiles(shotDir, "*.png").Any()) return true;
+        if (Math.Abs(w.Width - expectedWidth) > 1.0 || Math.Abs(w.Height - expectedHeight) > 1.0) return true;
+        if (expectedPage != null && !expectedPage.IsVisible) return true;
+        return false;
+    }
+
+    private static MainWindow CreateMainWindow(AppSettings settings)
+    {
+        var ctor = typeof(MainWindow).GetConstructor(
+            AnyMember,
+            binder: null,
+            new[] { typeof(AppSettings), typeof(bool) },
+            modifiers: null);
+        MainWindow w = ctor != null
+            ? (MainWindow)ctor.Invoke(new object[] { settings, true })
+            : new MainWindow();
+        w.Left = -20000;
+        w.Top = 0;
+        w.Width = 1100;
+        w.Height = 700;
+        w.ShowInTaskbar = false;
+        w.ShowActivated = false;
+        w.WindowStartupLocation = WindowStartupLocation.Manual;
+        return w;
+    }
+
+    private static (bool Ready, double? ElapsedMs) MeasureSimplePage(
+        MainWindow w,
+        Action openAction,
+        Func<bool> readyCond,
+        int timeoutMs)
+    {
+        var t0 = Stopwatch.GetTimestamp();
+        openAction();
+        w.UpdateLayout();
+        bool ok = WaitUntil(readyCond, timeoutMs);
+        if (ok)
+        {
+            w.UpdateLayout();
+            Pump(DispatcherPriority.Render);
+        }
+        var t1 = Stopwatch.GetTimestamp();
+        return (ok, ok ? Ms(t0, t1) : null);
+    }
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        string? shotDir = null;
+        try
+        {
+            if (Environment.IsPrivilegedProcess)
+                throw new InvalidOperationException("Run the probe without elevation.");
+            CheckDataDirectory();
+
+            long launchStart = long.Parse(args[0]);
+            int startupTimeoutMs = args.Length > 1 ? int.Parse(args[1]) : 20000;
+            int appsTimeoutMs = args.Length > 2 ? int.Parse(args[2]) : 30000;
+            string themeId = args.Length > 3 && !string.IsNullOrWhiteSpace(args[3]) ? args[3] : "teal";
+            bool includeOtherPages = args.Length <= 4 || args[4] != "0";
+
+            AppSettings.ReadOnly = true;
+            shotDir = Path.Combine(AppContext.BaseDirectory, "shot-sink");
+            Directory.CreateDirectory(shotDir);
+            typeof(MainWindow).GetField("ShotDir", AnyMember)!.SetValue(null, shotDir);
+            // Future-proof: if MainWindow exposes a static SuppressShotRunner guard, enable it so RunShotsAsync never runs.
+            var suppressField = typeof(MainWindow).GetField("SuppressShotRunner", AnyMember);
+            if (suppressField != null && suppressField.FieldType == typeof(bool))
+                suppressField.SetValue(null, true);
+
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+            var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.InitializeComponent();
+            Theme.Apply(app, themeId);
+
+            var settings = AppSettings.Load();
+            long ctorStart = Stopwatch.GetTimestamp();
+            var w = CreateMainWindow(settings);
+            long ctorEnd = Stopwatch.GetTimestamp();
+
+            bool loaded = false;
+            long loadedTs = 0;
+            w.Loaded += (_, _) =>
+            {
+                loaded = true;
+                loadedTs = Stopwatch.GetTimestamp();
+            };
+
+            w.Show();
+            bool startupReady = WaitUntil(() => IsFirstInteractive(w, loaded), startupTimeoutMs);
+            if (startupReady)
+            {
+                w.UpdateLayout();
+                Pump(DispatcherPriority.Render);
+            }
+            long interactiveTs = Stopwatch.GetTimestamp();
+            long interactiveWs = Environment.WorkingSet;
+            long interactiveManaged = GC.GetTotalMemory(false);
+
+            var home = (FrameworkElement)GetF(w, "PageHome")!;
+            var pageApps = (FrameworkElement)GetF(w, "PageApps")!;
+            var pageTweaks = (FrameworkElement)GetF(w, "PageTweaks")!;
+            var pageClean = (FrameworkElement)GetF(w, "PageClean")!;
+
+            void GoHome()
+            {
+                CallM(w, "ShowPage", home);
+                w.UpdateLayout();
+                Pump(DispatcherPriority.Background);
+            }
+
+            double initialW = w.Width;
+            double initialH = w.Height;
+            bool shotInterfered = HasShotRunnerInterfered(w, shotDir, initialW, initialH, expectedPage: null);
+
+            // Measure PageApps FIRST right after startup readiness using the strict catalog criterion.
+            string? appsError = null;
+            long appsT0 = Stopwatch.GetTimestamp();
+            CallM(w, "ShowPage", pageApps);
+            w.UpdateLayout();
+            Pump(DispatcherPriority.Render);
+            long appsShellTs = Stopwatch.GetTimestamp();
+
+            AppsCatalogState appsState = InspectAppsCatalog(w, pageApps);
+            var appsSw = Stopwatch.StartNew();
+            while (!appsState.Ready && appsSw.ElapsedMilliseconds < appsTimeoutMs)
+            {
+                if (TryGetAppsCatalogError(w, out appsError)) break;
+                if (Dispatcher.CurrentDispatcher.HasShutdownStarted) break;
+                Pump(DispatcherPriority.Background);
+                appsState = InspectAppsCatalog(w, pageApps);
+                if (!appsState.Ready) Thread.Sleep(5);
+            }
+            if (appsState.Ready)
+            {
+                w.UpdateLayout();
+                Pump(DispatcherPriority.Render);
+            }
+            long appsReadyTs = Stopwatch.GetTimestamp();
+            bool appsTimedOut = !appsState.Ready && appsError == null;
+            double? appsCatalogReadyMs = appsState.Ready ? Ms(appsT0, appsReadyTs) : null;
+            shotInterfered |= HasShotRunnerInterfered(w, shotDir, initialW, initialH, pageApps);
+
+            bool appsRepeatReady = false;
+            double? appsRepeatMs = null;
+            if (appsState.Ready)
+            {
+                GoHome();
+                var rep = MeasureSimplePage(
+                    w,
+                    () => CallM(w, "ShowPage", pageApps),
+                    () => InspectAppsCatalog(w, pageApps).Ready,
+                    timeoutMs: 5000);
+                appsRepeatReady = rep.Ready;
+                appsRepeatMs = rep.ElapsedMs;
+                shotInterfered |= HasShotRunnerInterfered(w, shotDir, initialW, initialH, pageApps);
+            }
+            GoHome();
+
+            double? lookFirstMs = null, lookRepeatMs = null;
+            double? tweaksFirstMs = null, tweaksRepeatMs = null;
+            double? cleanFirstMs = null, cleanRepeatMs = null;
+
+            if (includeOtherPages && !Dispatcher.CurrentDispatcher.HasShutdownStarted)
+            {
+                lookFirstMs = MeasureSimplePage(w, () => CallM(w, "ShowPageByName", "Look"), () => CountChildren(w, "LookList") > 0, 10000).ElapsedMs;
+                GoHome();
+                lookRepeatMs = MeasureSimplePage(w, () => CallM(w, "ShowPageByName", "Look"), () => CountChildren(w, "LookList") > 0, 5000).ElapsedMs;
+                GoHome();
+
+                WaitUntil(() => CountCollection(w, "_state") > 0, 5000);
+                tweaksFirstMs = MeasureSimplePage(
+                    w,
+                    () => CallM(w, "ShowPage", pageTweaks),
+                    () => pageTweaks.IsVisible && IsPageShellBuilt(pageTweaks) && CountCollection(w, "_tweakChecks") > 0,
+                    10000).ElapsedMs;
+                GoHome();
+                tweaksRepeatMs = MeasureSimplePage(
+                    w,
+                    () => CallM(w, "ShowPage", pageTweaks),
+                    () => pageTweaks.IsVisible && IsPageShellBuilt(pageTweaks) && CountCollection(w, "_tweakChecks") > 0,
+                    5000).ElapsedMs;
+                GoHome();
+
+                cleanFirstMs = MeasureSimplePage(
+                    w,
+                    () => CallM(w, "ShowPage", pageClean),
+                    () => pageClean.IsVisible && IsPageShellBuilt(pageClean) && GetF(w, "_cleanBuilt") is true && CountChildren(w, "CleanList") > 0,
+                    10000).ElapsedMs;
+                GoHome();
+                cleanRepeatMs = MeasureSimplePage(
+                    w,
+                    () => CallM(w, "ShowPage", pageClean),
+                    () => pageClean.IsVisible && IsPageShellBuilt(pageClean) && CountChildren(w, "CleanList") > 0,
+                    5000).ElapsedMs;
+                GoHome();
+            }
+
+            shotInterfered |= HasShotRunnerInterfered(w, shotDir, initialW, initialH, expectedPage: null);
+            long finalWs = Environment.WorkingSet;
+            long finalManaged = GC.GetTotalMemory(false);
+            App.ForceExit = true;
+            w.Close();
+            Pump(DispatcherPriority.Background);
+
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                StartupReady = startupReady,
+                StartupTimedOut = !startupReady,
+                LaunchToWindowMs = Ms(launchStart, ctorEnd),
+                LaunchToLoadedMs = loaded ? Ms(launchStart, loadedTs) : (double?)null,
+                LaunchToFirstInteractiveMs = startupReady ? Ms(launchStart, interactiveTs) : (double?)null,
+                WindowToLoadedMs = loaded ? Ms(ctorStart, loadedTs) : (double?)null,
+                WindowToFirstInteractiveMs = startupReady ? Ms(ctorStart, interactiveTs) : (double?)null,
+                AppsReady = appsState.Ready,
+                AppsTimedOut = appsTimedOut,
+                AppsError = appsError,
+                AppsExpectedItems = appsState.ExpectedItems,
+                AppsCardCount = appsState.CardCount,
+                AppsCheckCount = appsState.CheckCount,
+                AppsPanelChildren = appsState.PanelChildren,
+                AppsShellOpenMs = Ms(appsT0, appsShellTs),
+                AppsCatalogReadyMs = appsCatalogReadyMs,
+                AppsRepeatReady = appsRepeatReady,
+                AppsRepeatMs = appsRepeatMs,
+                LookFirstMs = lookFirstMs,
+                LookRepeatMs = lookRepeatMs,
+                TweaksFirstMs = tweaksFirstMs,
+                TweaksRepeatMs = tweaksRepeatMs,
+                CleanFirstMs = cleanFirstMs,
+                CleanRepeatMs = cleanRepeatMs,
+                ShotRunnerInterfered = shotInterfered,
+                InteractiveWorkingSetBytes = interactiveWs,
+                InteractiveManagedBytes = interactiveManaged,
+                FinalWorkingSetBytes = finalWs,
+                FinalManagedBytes = finalManaged
+            }));
+            Environment.Exit(0);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex);
+            return 1;
+        }
+    }
+}

@@ -9,6 +9,7 @@ namespace Merno.Core;
 internal sealed class WingetRequests : IDisposable
 {
     internal static readonly WingetRequests Shared = new();
+    internal const string UpgradeListArguments = "upgrade --accept-source-agreements --disable-interactivity";
     private readonly SemaphoreSlim _queries = new(2, 2);
     private readonly record struct Query(string File, string Args, bool Stream);
     private sealed record PendingQuery(long Generation, TaskCompletionSource<(int Code, string Output)> Tcs);
@@ -22,7 +23,8 @@ internal sealed class WingetRequests : IDisposable
     internal static bool IsQuery(string args) =>
         args == "--version" || args.StartsWith("show ", StringComparison.Ordinal) ||
         args.StartsWith("search ", StringComparison.Ordinal) ||
-        args == "upgrade --accept-source-agreements --disable-interactivity";
+        args == UpgradeListArguments || args == UpgradeListArguments + " --source winget" ||
+        args == UpgradeListArguments + " --source msstore";
 
     internal (int Code, string Output) Run(string file, string args, int timeout, bool stream,
         Func<int, (int Code, string Output)> launch, bool hasCallback = false, CancellationToken ct = default)

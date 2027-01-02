@@ -65,7 +65,7 @@ public sealed class FirstRunPlan
         Build(mode,
             look.Where(t => !applied.Contains(t.Id) && t.Id is "file_ext" or "this_pc" or "classic_menu"),
             [], runtimes.Where(r => !installed.Contains(r.name)), apps,
-            restorePointRequested: true, installDrivers: true, muteGpuSound: false, installWindowsUpdates: false);
+            restorePointRequested: true, installDrivers: false, muteGpuSound: false, installWindowsUpdates: false);
 
     public static FirstRunPlan Build(
         IEnumerable<Tweak>? modeTweaks,
@@ -207,7 +207,7 @@ public sealed class FirstRunPlan
         return new[]
         {
             new FirstRunStageOverview(0, "1. Оптимизация", skip0, stage0Groups),
-            new FirstRunStageOverview(1, "2. Внешний вид и очистка", skip1, stage1Groups),
+            new FirstRunStageOverview(1, "2. Внешний вид и встроенные приложения", skip1, stage1Groups),
             new FirstRunStageOverview(2, "3. Компоненты и программы", skip2, stage2Groups),
             new FirstRunStageOverview(3, "4. Драйверы и обновления", skip3, stage3Groups)
         };

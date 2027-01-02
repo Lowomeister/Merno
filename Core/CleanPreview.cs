@@ -16,7 +16,8 @@ public sealed record CleanPreviewResult(
     bool Truncated,
     string? Note = null,
     bool ListTruncated = false,
-    bool ScanTruncated = false);
+    bool ScanTruncated = false,
+    bool SizeUnavailable = false);
 
 /// <summary>Read-only preview and cancellable size enumerator for disk cleanup categories (BleachBit-style).</summary>
 public static class CleanPreview
@@ -122,15 +123,9 @@ public static class CleanPreview
         if (target.Recycle)
         {
             ct.ThrowIfCancellationRequested();
-            long rbBytes = Cleaner.MeasureRecycleBin();
+            var estimate = Cleaner.MeasureRecycleBinEstimate();
             ct.ThrowIfCancellationRequested();
-            string note = rbBytes > 0
-                ? $"Содержимое корзины Windows ({Sh.Size(rbBytes)}). Просмотр отдельных файлов недоступен без прав оболочки; при очистке корзина будет полностью опустошена."
-                : "Корзина Windows пуста.";
-            var items = rbBytes > 0
-                ? new[] { new CleanPreviewItem("Корзина Windows", rbBytes, true, "Все удалённые файлы") }
-                : Array.Empty<CleanPreviewItem>();
-            return BuildFromEntries(target.Id, target.Name, items, maxItems, note);
+            return PreviewRecycleBin(target.Id, target.Name, estimate, maxItems);
         }
 
         if (target.Leftovers)
@@ -138,10 +133,93 @@ public static class CleanPreview
             ct.ThrowIfCancellationRequested();
             var (entries, dirs) = Leftovers.Scan(ct);
             ct.ThrowIfCancellationRequested();
+            return PreviewLeftovers(target.Id, target.Name, entries, dirs, maxItems, scanCap, ct);
+        }
 
-            var items = new LargestEntries(maxItems);
-            bool scanTruncated = false;
+        var allowedRoots = catalog.SelectMany(c => c.Paths).ToArray();
+        return PreviewDirectories(target.Id, target.Name, target, allowedRoots, maxItems, scanCap, ct);
+    }
 
+    internal static CleanPreviewResult PreviewRecycleBin(
+        string targetId,
+        string targetName,
+        Cleaner.RecycleBinEstimate estimate,
+        int maxItems = DefaultMaxItems)
+    {
+        if (estimate == null || estimate.MeasurementUnavailable)
+        {
+            return new CleanPreviewResult(
+                targetId,
+                targetName,
+                Array.Empty<CleanPreviewItem>(),
+                0,
+                0,
+                false,
+                "Не удалось измерить размер корзины по томам. При очистке корзина будет опустошена на всех доступных дисках.",
+                ListTruncated: false,
+                ScanTruncated: false,
+                SizeUnavailable: true);
+        }
+
+        long totalBytes = estimate.TotalBytes ?? 0;
+        var items = new List<CleanPreviewItem>();
+        foreach (var vol in estimate.Volumes)
+        {
+            if (!vol.Available || !vol.Bytes.HasValue || vol.Bytes.Value <= 0) continue;
+            string label = vol.VolumeRoot.TrimEnd('\\');
+            string? volNote = vol.ItemCount is long count and > 0
+                ? $"{count} {PluralElement((int)Math.Min(int.MaxValue, count))}"
+                : "Удалённые файлы";
+            items.Add(new CleanPreviewItem($"Корзина ({label})", vol.Bytes.Value, true, volNote));
+        }
+
+        var missingVolumes = estimate.Volumes
+            .Where(v => !v.Available)
+            .Select(v => v.VolumeRoot.TrimEnd('\\'))
+            .ToList();
+
+        string note;
+        if (totalBytes > 0)
+        {
+            string baseNote = $"Содержимое корзины Windows ({Sh.Size(totalBytes)}). Просмотр отдельных файлов недоступен без прав оболочки; при очистке корзина будет полностью опустошена.";
+            note = missingVolumes.Count > 0
+                ? $"{baseNote} Не удалось измерить тома: {string.Join(", ", missingVolumes)}."
+                : baseNote;
+        }
+        else if (missingVolumes.Count > 0)
+        {
+            note = $"На измеренных томах корзина пуста, но часть томов не удалось измерить ({string.Join(", ", missingVolumes)}).";
+        }
+        else
+        {
+            note = "Корзина Windows пуста.";
+        }
+
+        return BuildFromEntries(targetId, targetName, items, maxItems, note);
+    }
+
+    /// <summary>
+    /// Previews Leftovers using ONE shared traversal file budget across the entire category (all folders combined),
+    /// keeping the display cap (<paramref name="maxItems"/>) completely independent.
+    /// </summary>
+    internal static CleanPreviewResult PreviewLeftovers(
+        string targetId,
+        string targetName,
+        IReadOnlyList<LeftoverEntry>? entries,
+        IReadOnlyList<string>? dirs,
+        int maxItems = DefaultMaxItems,
+        int maxScanFiles = DefaultMaxScanFiles,
+        CancellationToken ct = default,
+        Func<string, int, CancellationToken, (long Bytes, int FilesVisited, bool Truncated)>? measureDir = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        int scanCap = Math.Max(1, maxScanFiles);
+        int remainingFileBudget = scanCap;
+        var items = new LargestEntries(maxItems);
+        bool scanTruncated = false;
+
+        if (dirs != null)
+        {
             foreach (var dir in dirs)
             {
                 ct.ThrowIfCancellationRequested();
@@ -150,32 +228,39 @@ public static class CleanPreview
                     scanTruncated = true;
                     break;
                 }
-                var (dirBytes, dirTruncated) = SafeDirBytes(dir, scanCap, ct);
-                if (dirTruncated) scanTruncated = true;
-                items.Add(dir, dirBytes, new(dir, dirBytes, true));
-            }
 
-            if (!scanTruncated)
-            {
-                foreach (var reg in entries)
+                var (dirBytes, filesVisited, dirTruncated) = measureDir != null
+                    ? measureDir(dir, remainingFileBudget, ct)
+                    : SafeDirBytes(dir, remainingFileBudget, ct);
+
+                remainingFileBudget = Math.Max(0, remainingFileBudget - Math.Max(0, filesVisited));
+                items.Add(dir, dirBytes, new(dir, dirBytes, true));
+
+                if (dirTruncated)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    if (items.Count >= scanCap)
-                    {
-                        scanTruncated = true;
-                        break;
-                    }
-                    string fullKey = string.IsNullOrWhiteSpace(reg.Hive) ? (reg.Path ?? "") : $"{reg.Hive}\\{reg.Path}";
-                    items.Add(fullKey, 0, new(fullKey, 0, true, "Раздел реестра"));
+                    scanTruncated = true;
+                    break;
                 }
             }
-
-            string? note = items.Count == 0 ? "Остатки удалённых программ не найдены." : null;
-            return items.Finish(target.Id, target.Name, note, scanTruncated);
         }
 
-        var allowedRoots = catalog.SelectMany(c => c.Paths).ToArray();
-        return PreviewDirectories(target.Id, target.Name, target, allowedRoots, maxItems, scanCap, ct);
+        if (!scanTruncated && entries != null)
+        {
+            foreach (var reg in entries)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (items.Count >= scanCap)
+                {
+                    scanTruncated = true;
+                    break;
+                }
+                string fullKey = string.IsNullOrWhiteSpace(reg.Hive) ? (reg.Path ?? "") : $"{reg.Hive}\\{reg.Path}";
+                items.Add(fullKey, 0, new(fullKey, 0, true, "Раздел реестра"));
+            }
+        }
+
+        string? note = items.Count == 0 ? "Остатки удалённых программ не найдены." : null;
+        return items.Finish(targetId, targetName, note, scanTruncated);
     }
 
     internal static CleanPreviewResult PreviewDirectories(
@@ -332,33 +417,57 @@ public static class CleanPreview
         return "записей";
     }
 
-    private static (long Bytes, bool Truncated) SafeDirBytes(string dir, int maxScanFiles, CancellationToken ct)
+    internal static (long Bytes, int FilesVisited, bool Truncated) SafeDirBytes(
+        string dir,
+        int remainingFileBudget,
+        CancellationToken ct,
+        Func<string, CancellationToken, IEnumerable<long>>? fileSizesProvider = null)
     {
         ct.ThrowIfCancellationRequested();
+        int budget = Math.Max(0, remainingFileBudget);
         try
         {
-            if (!SafeFs.IsLocalNoLinks(dir) || !Directory.Exists(dir)) return (0, false);
+            if (fileSizesProvider != null)
+            {
+                long sum = 0;
+                int seen = 0;
+                bool truncated = false;
+                foreach (long len in fileSizesProvider(dir, ct))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (seen >= budget)
+                    {
+                        truncated = true;
+                        break;
+                    }
+                    seen++;
+                    sum += Math.Max(0, len);
+                }
+                return (sum, seen, truncated);
+            }
+
+            if (!SafeFs.IsLocalNoLinks(dir) || !Directory.Exists(dir)) return (0, 0, false);
             var opts = new EnumerationOptions
             {
                 RecurseSubdirectories = true,
                 IgnoreInaccessible = true,
                 AttributesToSkip = FileAttributes.ReparsePoint
             };
-            long sum = 0;
-            int seen = 0;
-            bool truncated = false;
+            long realSum = 0;
+            int realSeen = 0;
+            bool realTruncated = false;
             foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("*", opts))
             {
                 ct.ThrowIfCancellationRequested();
-                if (seen >= maxScanFiles)
+                if (realSeen >= budget)
                 {
-                    truncated = true;
+                    realTruncated = true;
                     break;
                 }
-                seen++;
-                try { sum += Math.Max(0, fi.Length); } catch { }
+                realSeen++;
+                try { realSum += Math.Max(0, fi.Length); } catch { }
             }
-            return (sum, truncated);
+            return (realSum, realSeen, realTruncated);
         }
         catch (OperationCanceledException)
         {
@@ -366,7 +475,7 @@ public static class CleanPreview
         }
         catch
         {
-            return (0, false);
+            return (0, 0, false);
         }
     }
 }

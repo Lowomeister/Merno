@@ -641,16 +641,32 @@ public static class Apps
             if (!IsWingetId(id)) { Log.Warn($"{a.name}: некорректный ID пакета winget"); return (false, $"Не удалось установить {a.name}: в каталоге неверный ID пакета."); }
             string source = string.Equals(a.source, "msstore", StringComparison.OrdinalIgnoreCase) ? "msstore" : "winget";
             string args = $"install --id {id} --exact --source {source} --silent --accept-source-agreements --accept-package-agreements --disable-interactivity";
-            var (code, outp) = WingetLive(a.name, args, 7_200_000);
+            var (code, outp, cancelled, installStarted) = WingetLive(a.name, args, 7_200_000, stop);
+            if (cancelled)
+            {
+                Log.Skip(installStarted
+                    ? $"{a.name}: ожидание установщика отменено пользователем."
+                    : $"{a.name}: скачивание отменено пользователем.");
+                stop.ThrowIfCancellationRequested();
+                return (false, Sh.Cancelled);
+            }
             if (code == HashMismatch)
             {
                 // 0x8A150011: производитель уже выложил новый установщик, а каталог winget помнит старый хеш (так бывает у Chrome).
                 // Проверку не обходим — она защищает от подменённого файла. Обновляем каталог и пробуем ещё раз.
                 Log.Write($"{a.name}: каталог winget отстал от сайта, обновляю каталог и пробую ещё раз…");
                 stop.ThrowIfCancellationRequested();
-                Sh.Run(Exe, "source update --name winget", 180_000);
+                Sh.RunCancellable(Exe, "source update --name winget", 180_000, quiet: true, stop);
                 stop.ThrowIfCancellationRequested();
-                (code, outp) = WingetLive(a.name, args, 7_200_000);
+                (code, outp, cancelled, installStarted) = WingetLive(a.name, args, 7_200_000, stop);
+                if (cancelled)
+                {
+                    Log.Skip(installStarted
+                        ? $"{a.name}: ожидание установщика отменено пользователем."
+                        : $"{a.name}: скачивание отменено пользователем.");
+                    stop.ThrowIfCancellationRequested();
+                    return (false, Sh.Cancelled);
+                }
                 if (code == HashMismatch)
                 {
                     Log.Warn($"{a.name}: каталог winget ещё не знает новую версию с сайта (код {code})");
@@ -663,8 +679,11 @@ public static class Apps
             if (code == -1978334967) { Log.Ok($"{a.name}: установлено, заработает после перезагрузки"); continue; }
             if (code == -1 && outp == Sh.TimedOut)
                 return (false, "Время ожидания истекло. Установщик может ещё работать. Проверь результат перед повтором.");
-            Log.Warn($"{a.name}: установить не получилось (код {code})");
-            return (false, $"Не удалось установить «{a.name}». Попробуй скачать вручную, нажав «Сайт».");
+            string? reason = DescribeWingetError(code);
+            Log.Warn(reason != null ? $"{a.name}: {reason} (код {code})" : $"{a.name}: установить не получилось (код {code})");
+            return (false, reason != null
+                ? $"Не удалось установить «{a.name}»: {reason}"
+                : $"Не удалось установить «{a.name}». Попробуй скачать вручную, нажав «Сайт».");
         }
         InvalidateAppxCache();
         Log.Ok($"Установлено: {a.name}.");
@@ -809,78 +828,286 @@ public static class Apps
     }
 
     // ---------- ход установки ----------
-    /// <summary>Что сейчас делает winget: «Discord: скачиваю — 23 МБ · 0:41». Приходит из фонового потока.
-    /// winget при перенаправленном выводе не печатает проценты — поэтому этап, скачанные мегабайты и время.</summary>
+    /// <summary>Что сейчас делает winget: «Discord: скачиваю (23 / 110 МБ, 21%) · 0:41». Приходит из фонового потока.
+    /// winget при перенаправленном выводе не печатает проценты — поэтому этап, скачанные мегабайты (из Delivery Optimization или папки WinGet) и время.</summary>
     public static event Action<string>? Progress;
 
-    /// <summary>winget с отчётом о ходе работы (событие Progress раз в секунду).</summary>
-    static (int Code, string Output) WingetLive(string name, string args, int timeoutMs)
+    /// <summary>Точный процент скачивания текущего пакета (0..100), когда Delivery Optimization сообщает размер файла; null — процент неизвестен или скачивание завершено.</summary>
+    public static event Action<double?>? ProgressPercent;
+
+    internal readonly record struct DoFileEntry(long DownloadedBytes, long TotalBytes, int Status, string SourceUrl, bool IsBackground);
+    internal readonly record struct DownloadProgressInfo(long DownloadedBytes, long TotalBytes, double? Percent);
+
+    /// <summary>Понятное описание частых кодов ошибок winget (0x8A15xxxx).</summary>
+    internal static string? DescribeWingetError(int code) => code switch
+    {
+        -1978334959 or -1978334975 => "программа или её файлы сейчас используются другим приложением (закрой программу или использующие её приложения и попробуй снова)",
+        -1978334972 => "файлы программы заняты другим процессом (закрой программу и попробуй снова)",
+        -1978334974 => "сейчас уже идёт другая установка Windows, дождись её окончания",
+        -1978334968 => "недостаточно свободного места на диске",
+        -1978334970 => "установка отменена",
+        HashMismatch => "хеш установщика не совпал с каталогом winget (попробуй позже)",
+        _ => null
+    };
+
+    /// <summary>Вытаскивает URL из строки вывода winget вроде «Downloading https://...».</summary>
+    internal static string? ExtractUrlFromLine(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return null;
+        int idx = line.IndexOf("https://", StringComparison.OrdinalIgnoreCase);
+        if (idx < 0) idx = line.IndexOf("http://", StringComparison.OrdinalIgnoreCase);
+        if (idx < 0) return null;
+        string rest = line[idx..].Trim();
+        int space = rest.IndexOfAny(new[] { ' ', '\t', '"', '\'' });
+        string url = space > 0 ? rest[..space] : rest;
+        return url.Length > 10 ? url : null;
+    }
+
+    private static string? UrlFileName(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return null;
+        string name = Path.GetFileName(uri.AbsolutePath);
+        return !string.IsNullOrWhiteSpace(name) && name.Length >= 4 ? name : null;
+    }
+
+    /// <summary>Выбирает подходящую запись Delivery Optimization для текущей загрузки winget.</summary>
+    internal static DownloadProgressInfo? SelectDeliveryOptimizationProgress(IEnumerable<DoFileEntry>? entries, string? expectedUrl)
+    {
+        if (entries == null) return null;
+        var list = entries.Where(e => e.DownloadedBytes > 0).ToList();
+        if (list.Count == 0) return null;
+
+        DoFileEntry? match = null;
+        if (!string.IsNullOrWhiteSpace(expectedUrl))
+        {
+            string? expectedFile = UrlFileName(expectedUrl);
+            var urlMatches = list.Where(e =>
+                !string.IsNullOrWhiteSpace(e.SourceUrl) &&
+                (e.SourceUrl.Equals(expectedUrl, StringComparison.OrdinalIgnoreCase)
+                 || e.SourceUrl.Contains(expectedUrl, StringComparison.OrdinalIgnoreCase)
+                 || expectedUrl.Contains(e.SourceUrl, StringComparison.OrdinalIgnoreCase)
+                 || (expectedFile != null && e.SourceUrl.Contains(expectedFile, StringComparison.OrdinalIgnoreCase))))
+                .ToList();
+            if (urlMatches.Count > 0)
+            {
+                match = urlMatches
+                    .OrderBy(e => e.Status == 0 ? 0 : 1)
+                    .ThenByDescending(e => e.TotalBytes > 0 ? 1 : 0)
+                    .ThenByDescending(e => e.DownloadedBytes)
+                    .First();
+            }
+        }
+
+        // Fallback: активная foreground-загрузка Delivery Optimization (winget использует IsBackground = false).
+        match ??= list
+            .Where(e => e.Status == 0 && !e.IsBackground)
+            .OrderByDescending(e => e.TotalBytes > 0 ? 1 : 0)
+            .ThenByDescending(e => e.DownloadedBytes)
+            .Cast<DoFileEntry?>()
+            .FirstOrDefault();
+
+        if (match is not DoFileEntry chosen) return null;
+        double? pct = chosen.TotalBytes > 0
+            ? Math.Clamp(chosen.DownloadedBytes * 100.0 / chosen.TotalBytes, 0, 100)
+            : null;
+        return new DownloadProgressInfo(chosen.DownloadedBytes, chosen.TotalBytes, pct);
+    }
+
+    internal static string FormatDownloadProgress(DownloadProgressInfo info)
+    {
+        if (info.DownloadedBytes <= 0) return "";
+        double gotMb = info.DownloadedBytes / 1048576.0;
+        if (info.TotalBytes > 0 && info.Percent is double pct)
+        {
+            double totalMb = info.TotalBytes / 1048576.0;
+            return $" ({gotMb:0.#} / {totalMb:0.#} МБ, {(int)Math.Round(pct)}%)";
+        }
+        return $" ({gotMb:0.#} МБ)";
+    }
+
+    private static DownloadProgressInfo? QueryDeliveryOptimizationProgress(string? expectedUrl)
+    {
+        var entries = new List<DoFileEntry>();
+        bool ok = Wmi.TryQuery(
+            "SELECT FileSize, TotalBytesDownloaded, Status, SourceURL, IsBackground FROM MSFT_DeliveryOptimizationFile",
+            row =>
+            {
+                long downloaded = (long)Math.Min(long.MaxValue, Wmi.ULong(row, "TotalBytesDownloaded"));
+                if (downloaded <= 0) return;
+                long total = (long)Math.Min(long.MaxValue, Wmi.ULong(row, "FileSize"));
+                int status = Wmi.Int(row, "Status", -1);
+                string url = Wmi.Str(row, "SourceURL");
+                bool isBg = Wmi.Bool(row, "IsBackground") ?? false;
+                entries.Add(new DoFileEntry(downloaded, total, status, url, isBg));
+            },
+            @"root\Microsoft\Windows\DeliveryOptimization");
+        return ok ? SelectDeliveryOptimizationProgress(entries, expectedUrl) : null;
+    }
+
+    /// <summary>winget с отчётом о ходе работы (события Progress и ProgressPercent раз в секунду) и поддержкой отмены.</summary>
+    static (int Code, string Output, bool Cancelled, bool InstallStarted) WingetLive(string name, string args, int timeoutMs,
+        CancellationToken ct = default, bool keepInstallerOnCancel = false)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var started = DateTime.Now.AddSeconds(-2);
         string stage = "готовлюсь";
         bool downloading = false;
+        bool installing = false;
+        string? downloadUrl = null;
+        int reporting = 0;
         string tmp = Path.Combine(ProcessEnvironment.TempDirectory, "WinGet");
+        void EmitPercent(double? pct)
+        {
+            try { ProgressPercent?.Invoke(pct); } catch { }
+        }
         void Report()
         {
-            string t = $"{(int)sw.Elapsed.TotalMinutes}:{sw.Elapsed.Seconds:00}";
-            string size = "";
-            if (downloading)
+            if (Interlocked.CompareExchange(ref reporting, 1, 0) != 0) return;
+            try
             {
-                try
+                if (ct.IsCancellationRequested) return;
+                string t = $"{(int)sw.Elapsed.TotalMinutes}:{sw.Elapsed.Seconds:00}";
+                string size = "";
+                if (Volatile.Read(ref downloading))
                 {
-                    // самый свежий файл в папке загрузок winget — его размер растёт по ходу скачивания
-                    long bytes = new DirectoryInfo(tmp).Exists
-                        ? new DirectoryInfo(tmp).EnumerateFiles("*", SearchOption.AllDirectories)
-                            .Where(f => f.LastWriteTime >= started && f.DirectoryName?.Contains(@"\cache", StringComparison.OrdinalIgnoreCase) != true)
-                            .Select(f => f.Length).DefaultIfEmpty(0).Max()
-                        : 0;
-                    if (bytes > 0) size = $" ({bytes / 1048576.0:0.#} МБ)";
+                    // 1) winget по умолчанию качает через Delivery Optimization (DO создаёт 0-байтовый DOxxxx.tmp
+                    //    и переносит файл в папку WinGet только на 100%). Берём реальный прогресс прямо из DO WMI.
+                    var doInfo = QueryDeliveryOptimizationProgress(Volatile.Read(ref downloadUrl));
+                    if (doInfo is DownloadProgressInfo info && info.DownloadedBytes > 0)
+                    {
+                        size = FormatDownloadProgress(info);
+                        EmitPercent(info.Percent);
+                    }
+                    else
+                    {
+                        EmitPercent(null);
+                        try
+                        {
+                            // 2) Запасной вариант (WinINet): самый свежий файл в папке загрузок winget.
+                            long bytes = new DirectoryInfo(tmp).Exists
+                                ? new DirectoryInfo(tmp).EnumerateFiles("*", SearchOption.AllDirectories)
+                                    .Where(f => f.LastWriteTime >= started && f.DirectoryName?.Contains(@"\cache", StringComparison.OrdinalIgnoreCase) != true)
+                                    .Select(f => f.Length).DefaultIfEmpty(0).Max()
+                                : 0;
+                            if (bytes > 0) size = $" ({bytes / 1048576.0:0.#} МБ)";
+                        }
+                        catch { }
+                    }
                 }
-                catch { }
+                else
+                {
+                    EmitPercent(null);
+                }
+                try { Progress?.Invoke($"{name}: {Volatile.Read(ref stage)}{size} · {t}"); } catch { }
             }
-            try { Progress?.Invoke($"{name}: {stage}{size} · {t}"); } catch { }
+            finally
+            {
+                Volatile.Write(ref reporting, 0);
+            }
         }
         using var timer = new System.Threading.Timer(_ => Report(), null, 0, 1000);
-        var r = Sh.RunStream(Exe, args, line =>
+        try
         {
-            var l = line.Trim();
-            if (l.StartsWith("Downloading", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Скачивание", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Загрузка", StringComparison.OrdinalIgnoreCase))
-            { stage = "скачиваю"; downloading = true; }
-            else if (l.StartsWith("Starting package install", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Запуск установки", StringComparison.OrdinalIgnoreCase)
-                     || l.StartsWith("Starting package uninstall", StringComparison.OrdinalIgnoreCase) || l.Contains("verified installer hash", StringComparison.OrdinalIgnoreCase)
-                     || l.Contains("хэш установщика", StringComparison.OrdinalIgnoreCase))
-            { stage = "устанавливаю (может занять пару минут)"; downloading = false; }
-            else if (l.StartsWith("Found ", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Найдено", StringComparison.OrdinalIgnoreCase))
-                stage = "нашёл, начинаю";
-        }, timeoutMs);
-        timer.Change(Timeout.Infinite, Timeout.Infinite);
-        if (r.Code != 0 && r.Code != -1978335189)
-            Log.Skip($"    winget: код {r.Code}");
-        return r;
+            var r = Sh.RunStream(Exe, args, line =>
+            {
+                var l = line.Trim();
+                if (l.StartsWith("Downloading", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Скачивание", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Загрузка", StringComparison.OrdinalIgnoreCase))
+                {
+                    string? url = ExtractUrlFromLine(l);
+                    if (url != null) Volatile.Write(ref downloadUrl, url);
+                    Volatile.Write(ref stage, "скачиваю");
+                    Volatile.Write(ref downloading, true);
+                }
+                else if (l.StartsWith("Starting package install", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Запуск установки", StringComparison.OrdinalIgnoreCase)
+                         || l.StartsWith("Starting package uninstall", StringComparison.OrdinalIgnoreCase) || l.Contains("verified installer hash", StringComparison.OrdinalIgnoreCase)
+                         || l.Contains("хэш установщика", StringComparison.OrdinalIgnoreCase))
+                {
+                    Volatile.Write(ref stage, "устанавливаю (может занять пару минут)");
+                    Volatile.Write(ref downloading, false);
+                    Volatile.Write(ref installing, true);
+                    EmitPercent(null);
+                }
+                else if (l.StartsWith("Found ", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Найдено", StringComparison.OrdinalIgnoreCase))
+                    Volatile.Write(ref stage, "нашёл, начинаю");
+            }, timeoutMs, ct, installerStarted: keepInstallerOnCancel ? () => Volatile.Read(ref installing) : null);
+            bool cancelled = ct.IsCancellationRequested && r.Code == -1 && r.Output is Sh.Cancelled or Sh.InstallerWaitCancelled;
+            if (!cancelled && r.Code != 0 && r.Code != -1978335189)
+                Log.Skip($"    winget: код {r.Code}");
+            return (r.Code, r.Output, cancelled, Volatile.Read(ref installing));
+        }
+        finally
+        {
+            timer.Change(Timeout.Infinite, Timeout.Infinite);
+            EmitPercent(null);
+        }
     }
 
     // ---------- обновления установленных программ (winget upgrade) ----------
-    public sealed record WingetUpdate(string Name, string Id, string From, string To);
+    public sealed record WingetUpdate(string Name, string Id, string From, string To)
+    {
+        public string? Source { get; init; }
+    }
 
-    /// <summary>Что можно обновить: таблица «winget upgrade» (один вызов, ~5 с).
-    /// Пустой список — обновлений нет; null — проверить не получилось (winget не ответил).</summary>
-    public static List<WingetUpdate>? Updates()
+    internal sealed record UpdateScan(List<WingetUpdate>? Updates, bool IsPartial = false)
+    {
+        // Отсутствие пакета в частичном списке не подтверждает, что версия изменилась.
+        internal List<WingetUpdate>? ForVerification => IsPartial ? null : Updates;
+    }
+
+    public static List<WingetUpdate>? Updates() => ScanUpdates().ForVerification;
+
+    internal static UpdateScan ScanUpdates()
     {
         for (int attempt = 0; attempt < 2; attempt++)
         {
             if (attempt > 0) { Thread.Sleep(3000); ResetWinget(); }   // после обновления самого winget путь и пакет меняются
             if (!WingetAvailable()) continue;
-            var (code, o) = Sh.RunStream(Exe, "upgrade --accept-source-agreements --disable-interactivity", null, 180_000);
-            var res = ParseUpgrades(o, out bool table);
-            if (table && code == 0) return res;
-            // таблицы нет: либо обновлений нет (код 0, обычный текст), либо winget сломался
-            if (code == 0 && !string.IsNullOrWhiteSpace(o)) return res;
-            Log.Skip($"Обновления программ: winget не ответил (код {code})");
-            if (o == Sh.TimedOut) return null;
+            bool timedOut = false;
+            var scan = ReadUpdateScan(source =>
+            {
+                const string args = WingetRequests.UpgradeListArguments;
+                var result = source == null
+                    ? Sh.RunStream(Exe, args, null, 180_000)
+                    : Sh.RunStream(Exe, args + " --source " + source, null, 45_000);
+                timedOut |= result.Output == Sh.TimedOut;
+                if (result.Code != 0)
+                    Log.Skip($"Обновления программ ({source ?? "все источники"}): winget не ответил (код {result.Code})");
+                return result;
+            });
+            if (scan.Updates != null || timedOut) return scan;
         }
-        return null;
+        return new UpdateScan(null);
     }
+
+    internal static UpdateScan ReadUpdateScan(Func<string?, (int Code, string Output)> read)
+    {
+        var (code, output) = read(null);
+        var combined = ParseUpgrades(output, out _);
+        if (code == 0 && !string.IsNullOrWhiteSpace(output) && !HasUpdateSourceError(output))
+            return new UpdateScan(combined);
+
+        List<WingetUpdate>? updates = null;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string source in new[] { "winget", "msstore" })
+        {
+            (code, output) = read(source);
+            if (code != 0 || string.IsNullOrWhiteSpace(output) || HasUpdateSourceError(output)) continue;
+            updates ??= new List<WingetUpdate>();
+            foreach (var update in ParseUpgrades(output, out _))
+                if (seen.Add(update.Id)) updates.Add(update with { Source = source });
+        }
+        foreach (var update in combined)
+            if (seen.Add(update.Id)) (updates ??= new List<WingetUpdate>()).Add(update);
+        // Даже оба штатных источника не представляют настроенные пользователем каталоги.
+        return new UpdateScan(updates, IsPartial: updates != null);
+    }
+
+    private static bool HasUpdateSourceError(string output) =>
+        output.Contains("0x8a15003b", StringComparison.OrdinalIgnoreCase) ||
+        output.Split('\r', '\n').Any(line =>
+            line.TrimStart().StartsWith("Failed when searching source", StringComparison.OrdinalIgnoreCase) ||
+            line.TrimStart().StartsWith("Не удалось выполнить поиск источника", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Разбор таблицы «winget upgrade». Колонки ищем по строке из «-----» и словам заголовка над ней —
     /// так не важен язык winget (Name/Имя, Id/ИД…). «Крутилки» перед таблицей уже отрезаны (RunStream делит по \r).</summary>
@@ -909,7 +1136,11 @@ public static class Apps
             string id = Col(l, cId, cVer);
             if (!Regex.IsMatch(id, @"^[\w.\-+]+$")) continue;
             if (!seenIds.Add(id)) continue;   // одна и та же программа может встретиться дважды в таблице winget
-            res.Add(new WingetUpdate(Col(l, 0, cId), id, Col(l, cVer, cAv), Col(l, cAv, cSrc)));
+            string source = cSrc < 0 ? "" : Col(l, cSrc, -1);
+            res.Add(new WingetUpdate(Col(l, 0, cId), id, Col(l, cVer, cAv), Col(l, cAv, cSrc))
+            {
+                Source = source.Length == 0 ? null : source
+            });
         }
         return res;
     }
@@ -1237,10 +1468,23 @@ public static class Apps
     }
 
     /// <summary>Обновить одну программу через winget (или LoaderSpot для Spotify).</summary>
-    public static bool Upgrade(WingetUpdate u) => UpgradeItem(u) is QState.Done or QState.Skipped;
+    public static bool Upgrade(WingetUpdate u) => UpgradeItem(u, CancellationToken.None) is QState.Done or QState.Skipped;
 
-    internal static QState UpgradeItem(WingetUpdate u)
+    internal static QState UpgradeItem(WingetUpdate u) => UpgradeItem(u, CancellationToken.None);
+
+    internal static string BuildUpgradeArguments(WingetUpdate update)
     {
+        string args = $"upgrade --id {update.Id} --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity";
+        string? source = update.Source?.Trim();
+        // Без источника winget обращается в том числе к Microsoft Store, даже для точного ID другого каталога.
+        if (!string.IsNullOrEmpty(source) && !source.StartsWith('-') && !source.Any(char.IsControl))
+            args += " --source " + StartupElevation.QuoteWin32Arg(source);
+        return args;
+    }
+
+    internal static QState UpgradeItem(WingetUpdate u, CancellationToken stop)
+    {
+        if (stop.IsCancellationRequested) return QState.Cancelled;
         using var operation = SystemOperation.Enter();
         if (operation == null) { Log.Skip(SystemOperation.BusyMessage); return QState.Fail; }
         if (u == null || !IsWingetId(u.Id)) return QState.Fail;
@@ -1250,17 +1494,39 @@ public static class Apps
         if (u.Id.Equals("Spotify.Spotify", StringComparison.OrdinalIgnoreCase)
             || u.Name.Equals("Spotify", StringComparison.OrdinalIgnoreCase))
         {
-            var sp = InstallSpotify(new AppItem { name = "Spotify", winget = "Spotify.Spotify", loader = "spotify" }, CancellationToken.None);
-            if (sp.Ok)
+            try
             {
-                InvalidateAppxCache();
-                Log.Write($"Установщик {u.Name} завершил работу (LoaderSpot)");
-                return QState.Done;
+                var sp = InstallSpotify(new AppItem { name = "Spotify", winget = "Spotify.Spotify", loader = "spotify" }, stop);
+                if (sp.Ok)
+                {
+                    InvalidateAppxCache();
+                    Log.Write($"Установщик {u.Name} завершил работу (LoaderSpot)");
+                    return QState.Done;
+                }
+                Log.Warn("Spotify обновление через LoaderSpot: " + sp.Message + ". Пробую winget…");
             }
-            Log.Warn("Spotify обновление через LoaderSpot: " + sp.Message + ". Пробую winget…");
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                Log.Skip($"{u.Name}: обновление отменено пользователем.");
+                return QState.Cancelled;
+            }
         }
 
-        var (code, output) = WingetLive(u.Name, $"upgrade --id {u.Id} --exact --silent --accept-source-agreements --accept-package-agreements --disable-interactivity", 7_200_000);
+        if (stop.IsCancellationRequested)
+        {
+            Log.Skip($"{u.Name}: обновление отменено пользователем.");
+            return QState.Cancelled;
+        }
+
+        var (code, output, cancelled, _) = WingetLive(u.Name, BuildUpgradeArguments(u), 7_200_000, stop, keepInstallerOnCancel: true);
+        if (cancelled)
+        {
+            bool waitingCancelled = output == Sh.InstallerWaitCancelled;
+            Log.Skip(waitingCancelled
+                ? $"{u.Name}: ожидание установщика отменено пользователем."
+                : $"{u.Name}: скачивание отменено пользователем.");
+            return waitingCancelled ? QState.InstallerWaitCancelled : QState.Cancelled;
+        }
         if (code == -1 && output == Sh.TimedOut) return QState.Unverified;
         if (code == -1978335189) return QState.Skipped;   // 0x8A15002B — уже последняя версия
         bool ok = code is 0 or -1978334967;
@@ -1276,7 +1542,18 @@ public static class Apps
                 return QState.Verifying;
             }
         }
-        if (ok) { InvalidateAppxCache(); Log.Write($"Установщик {u.Name} завершил работу"); } else Log.Warn($"{u.Name}: обновить не получилось (код {code})");
+        if (ok)
+        {
+            InvalidateAppxCache();
+            Log.Write($"Установщик {u.Name} завершил работу");
+        }
+        else
+        {
+            string? reason = DescribeWingetError(code);
+            Log.Warn(reason != null
+                ? $"{u.Name}: {reason} (код {code})"
+                : $"{u.Name}: обновить не получилось (код {code})");
+        }
         return ok ? QState.Done : QState.Fail;
     }
 
@@ -1451,7 +1728,8 @@ public static class Apps
         Func<bool> isStopRequested,
         Action<int, RuntimeQueueVisualState, string?>? onItemVisualState = null,
         Action<int, AppItem>? onItemStarting = null,
-        Action<AppItem>? onItemInstalled = null)
+        Action<AppItem>? onItemInstalled = null,
+        CancellationToken stop = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(isStillNeededAsync);
@@ -1460,22 +1738,29 @@ public static class Apps
         ArgumentNullException.ThrowIfNull(isStopRequested);
 
         var results = new List<RuntimeItemInstallResult>(snapshot.Count);
+        bool IsStopped() => stop.IsCancellationRequested || isStopRequested();
+
+        void MarkRemainingNotStarted(int fromIndex)
+        {
+            for (int j = fromIndex; j < snapshot.Count; j++)
+            {
+                var pendingApp = snapshot[j];
+                const string stopNote = "остановлено";
+                onItemVisualState?.Invoke(j, RuntimeQueueVisualState.Wait, stopNote);
+                results.Add(new RuntimeItemInstallResult(
+                    pendingApp,
+                    RuntimeItemInstallState.NotStarted,
+                    RuntimeQueueVisualState.Wait,
+                    IsGreenSuccess: false,
+                    Note: stopNote));
+            }
+        }
+
         for (int i = 0; i < snapshot.Count; i++)
         {
-            if (isStopRequested())
+            if (IsStopped())
             {
-                for (int j = i; j < snapshot.Count; j++)
-                {
-                    var pendingApp = snapshot[j];
-                    const string stopNote = "остановлено";
-                    onItemVisualState?.Invoke(j, RuntimeQueueVisualState.Wait, stopNote);
-                    results.Add(new RuntimeItemInstallResult(
-                        pendingApp,
-                        RuntimeItemInstallState.NotStarted,
-                        RuntimeQueueVisualState.Wait,
-                        IsGreenSuccess: false,
-                        Note: stopNote));
-                }
+                MarkRemainingNotStarted(i);
                 break;
             }
 
@@ -1497,6 +1782,12 @@ public static class Apps
             try { needed = await isStillNeededAsync(app); }
             catch { needed = true; }
 
+            if (IsStopped())
+            {
+                MarkRemainingNotStarted(i);
+                break;
+            }
+
             if (!needed)
             {
                 const string alreadyNote = "пропущено: уже установлен";
@@ -1508,6 +1799,12 @@ public static class Apps
                     IsGreenSuccess: false,
                     Note: alreadyNote));
                 continue;
+            }
+
+            if (IsStopped())
+            {
+                MarkRemainingNotStarted(i);
+                break;
             }
 
             onItemStarting?.Invoke(i, app);
@@ -1525,6 +1822,17 @@ public static class Apps
                     RuntimeQueueVisualState.Done,
                     IsGreenSuccess: true,
                     Note: null));
+            }
+            else if (!r.Ran && string.Equals(r.Message, Sh.Cancelled, StringComparison.Ordinal))
+            {
+                bool stoppedAll = IsStopped();
+                onItemVisualState?.Invoke(i, RuntimeQueueVisualState.Wait, Sh.Cancelled);
+                results.Add(new RuntimeItemInstallResult(
+                    app,
+                    stoppedAll ? RuntimeItemInstallState.NotStarted : RuntimeItemInstallState.Skipped,
+                    RuntimeQueueVisualState.Wait,
+                    IsGreenSuccess: false,
+                    Note: "Отменено"));
             }
             else
             {
@@ -1682,7 +1990,10 @@ public static class Apps
 
     /// <summary>Установить или удалить — для пакетных действий.</summary>
     public static (bool Ok, string? Message) InstallOrUninstall(AppItem? a, bool install) =>
-        install ? Install(a) : Uninstall(a);
+        InstallOrUninstall(a, install, CancellationToken.None);
+
+    internal static (bool Ok, string? Message) InstallOrUninstall(AppItem? a, bool install, CancellationToken stop) =>
+        install ? Install(a, stop) : Uninstall(a);
 
     /// <summary>Проверка результата удаления только по реестру/пакетам, без эвристики по оставшимся папкам и ярлыкам.</summary>
     private static bool? CatalogPresent(AppItem a)

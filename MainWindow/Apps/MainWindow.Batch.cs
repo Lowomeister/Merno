@@ -20,8 +20,10 @@ public partial class MainWindow
     private HashSet<string> _runtimeInstalled = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CheckBox> _runtimeChecks = new(StringComparer.OrdinalIgnoreCase);
 
-    private readonly HashSet<string> _appSel = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _runtimeSel = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string>? _appSelField;
+    private HashSet<string> _appSel => _appSelField ??= new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string>? _runtimeSelField;
+    private HashSet<string> _runtimeSel => _runtimeSelField ??= new(StringComparer.OrdinalIgnoreCase);
 
     private TextBlock? _appsSelCount, _runtimeSelCount;
     private Button? _appsSelInstall, _appsSelRemove, _runtimeSelInstall, _runtimeSelRemove;
@@ -64,10 +66,32 @@ public partial class MainWindow
 
     // «Программы» → «Удалить»: галочки у программ, которые можно удалить; выбор хранится по ключу и переживает перерисовку
     private readonly Dictionary<string, CheckBox> _unChecks = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _unSel = new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string>? _unSelField;
+    private HashSet<string> _unSel => _unSelField ??= new(StringComparer.OrdinalIgnoreCase);
     private TextBlock? _unSelCount;
     private Button? _unSelInstall, _unSelRemove;
     private const string UnSelHint = "Чтобы удалить несколько программ разом, отметь их галочками.";
+
+    internal sealed class BatchUninstallTestBridge
+    {
+        public Func<bool>? IsBlockedByWindows { get; init; }
+        public Func<IReadOnlyList<InstalledApp>>? GetLiveInstalledApps { get; init; }
+        public Func<IReadOnlyList<InstalledApp>, bool>? Confirm { get; init; }
+        public Func<IReadOnlyList<InstalledApp>, Task<bool>>? ConfirmCloseProcessesAsync { get; init; }
+        public Func<InstalledApp, Task<(bool Ok, string? Error)>>? RemoveAppAsync { get; init; }
+        public Action<string>? OnInfo { get; init; }
+    }
+
+    private BatchUninstallTestBridge? _batchUninstallTestBridge;
+
+    internal HashSet<string> UnSelForTest => _unSel;
+    internal BatchUninstallTestBridge? BatchUninstallTestBridgeForTest
+    {
+        get => _batchUninstallTestBridge;
+        set => _batchUninstallTestBridge = value;
+    }
+    internal static string UnKeyForTest(InstalledApp a) => UnKey(a);
+    internal Task BatchUninstallForTestAsync() => BatchUninstallAsync();
 
     private static string UnKey(InstalledApp a) => (a.Name ?? "") + "|" + (a.AppxName ?? a.UninstallCmd ?? "");
 
@@ -93,22 +117,65 @@ public partial class MainWindow
         }
     }
 
-    private Task BatchUninstallAsync() => BatchUninstallCoreAsync(_unSel.ToArray());
+    private Task BatchUninstallAsync() => RequestBatchUninstallAsync(_unSel.ToArray());
 
-    private async Task BatchUninstallCoreAsync(string[] selectedKeys)
+    private Task RequestBatchUninstallAsync(string[] selectedKeys)
+    {
+        var snapshot = (selectedKeys ?? Array.Empty<string>())
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (snapshot.Length == 0)
+        {
+            if (_batchUninstallTestBridge?.OnInfo != null)
+                _batchUninstallTestBridge.OnInfo("Среди отмеченных нет программ, которые можно удалить.");
+            else
+                Info("Среди отмеченных нет программ, которые можно удалить.");
+            return Task.CompletedTask;
+        }
+
+        return SubmitOrExecuteSnapshotAsync(
+            $"Массовое удаление программ ({snapshot.Length})",
+            "batch:uninstall",
+            snapshot,
+            snapshot,
+            ExecuteBatchUninstallAsync);
+    }
+
+    private async Task ExecuteBatchUninstallAsync(string[] selectedKeys)
     {
         var keySet = new HashSet<string>(selectedKeys, StringComparer.OrdinalIgnoreCase);
-        if (keySet.Count == 0) { Info("Среди отмеченных нет программ, которые можно удалить."); return; }
-        if (ShouldEnqueue)
+        if (keySet.Count == 0)
         {
-            EnqueueOrRunSnapshot(
-                $"Массовое удаление программ ({keySet.Count})",
-                "batch:uninstall",
-                selectedKeys.ToArray(),
-                keySet,
-                BatchUninstallCoreAsync);
+            if (_batchUninstallTestBridge?.OnInfo != null)
+                _batchUninstallTestBridge.OnInfo("Среди отмеченных нет программ, которые можно удалить.");
+            else
+                Info("Среди отмеченных нет программ, которые можно удалить.");
             return;
         }
+
+        if (_batchUninstallTestBridge != null)
+        {
+            var bridge = _batchUninstallTestBridge;
+            if (bridge.IsBlockedByWindows?.Invoke() == true) return;
+            var liveApps = bridge.GetLiveInstalledApps?.Invoke() ?? Array.Empty<InstalledApp>();
+            var todoTest = liveApps.Where(a => !a.System && keySet.Contains(UnKey(a))).ToList();
+            if (todoTest.Count == 0)
+            {
+                bridge.OnInfo?.Invoke("Среди отмеченных нет программ, которые можно удалить.");
+                return;
+            }
+            if (bridge.Confirm != null && !bridge.Confirm(todoTest)) return;
+            if (bridge.ConfirmCloseProcessesAsync != null && !await bridge.ConfirmCloseProcessesAsync(todoTest)) return;
+            if (bridge.RemoveAppAsync != null)
+            {
+                foreach (var a in todoTest)
+                    await bridge.RemoveAppAsync(a);
+            }
+            foreach (var k in keySet) _unSel.Remove(k);
+            return;
+        }
+
         if (BlockedByWinInstall("Удали программы")) return;
         var todo = _unApps.Where(a => !a.System && keySet.Contains(UnKey(a))).ToList();
         // Edge, OneDrive и приложения Windows из списка — своим способом и с предупреждением; остальное — как обычно
@@ -139,9 +206,10 @@ public partial class MainWindow
         var stopped = new List<string>();
         int i = 0;
         QueueStart("Удаление", todo.Select(a => string.IsNullOrEmpty(a.Name) ? "Без названия" : a.Name));
+        var stop = QueueStopToken;
         foreach (var a in todo)
         {
-            if (_qStop)
+            if (stop.IsCancellationRequested)
             {
                 for (int j = i; j < todo.Count; j++)
                     stopped.Add(string.IsNullOrEmpty(todo[j].Name) ? "Без названия" : todo[j].Name);
@@ -277,25 +345,39 @@ public partial class MainWindow
         if (set == _drvGrp.Sel) UpdateGroupBar(_drvGrp);
     }
 
-    private Task BatchAppsAsync(bool install) => BatchAppsCoreAsync(install, _appSel.ToArray());
+    private sealed record BatchSelectionRequest(bool Install, string[] SelectedNames);
 
-    private async Task BatchAppsCoreAsync(bool install, string[] selectedNames)
+    private Task BatchAppsAsync(bool install) => RequestBatchAppsAsync(install, _appSel.ToArray());
+
+    private Task RequestBatchAppsAsync(bool install, string[] selectedNames)
     {
-        var nameSet = new HashSet<string>(selectedNames, StringComparer.OrdinalIgnoreCase);
+        var snapshot = (selectedNames ?? Array.Empty<string>())
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (snapshot.Length == 0)
+        {
+            Info(install ? "Среди отмеченных нет программ для автоматической установки. Нажми «Сайт», чтобы скачать их вручную."
+                         : "Среди отмеченных нет установленных программ.");
+            return Task.CompletedTask;
+        }
+
+        return SubmitOrExecuteSnapshotAsync(
+            install ? $"Массовая установка программ ({snapshot.Length})" : $"Массовое удаление программ ({snapshot.Length})",
+            install ? "batch:apps:install" : "batch:apps:remove",
+            new BatchSelectionRequest(install, snapshot),
+            snapshot,
+            ExecuteBatchAppsAsync);
+    }
+
+    private async Task ExecuteBatchAppsAsync(BatchSelectionRequest request)
+    {
+        bool install = request.Install;
+        var nameSet = new HashSet<string>(request.SelectedNames, StringComparer.OrdinalIgnoreCase);
         if (nameSet.Count == 0)
         {
             Info(install ? "Среди отмеченных нет программ для автоматической установки. Нажми «Сайт», чтобы скачать их вручную."
                          : "Среди отмеченных нет установленных программ.");
-            return;
-        }
-        if (ShouldEnqueue)
-        {
-            EnqueueOrRunSnapshot(
-                install ? $"Массовая установка программ ({nameSet.Count})" : $"Массовое удаление программ ({nameSet.Count})",
-                install ? "batch:apps:install" : "batch:apps:remove",
-                (Install: install, Names: selectedNames.ToArray()),
-                nameSet,
-                snap => BatchAppsCoreAsync(snap.Install, snap.Names));
             return;
         }
         if (BlockedByWinInstall(install ? "Установи программы" : "Удали программы")) return;
@@ -318,25 +400,38 @@ public partial class MainWindow
 
         var failed = new List<string>();
         var incomplete = new List<string>();
-        QueueStart(install ? "Установка" : "Удаление", todo.Select(a => a.name), install ? RetryInstallAsync : null, card: true);
+        QueueStart(install ? "Установка" : "Удаление", todo.Select(a => a.name), install ? RetryInstallAsync : null, card: true, canCancelCurrent: install);
+        var stop = QueueStopToken;
         bool ran = await Busy(install ? $"Устанавливаю отмеченные программы ({todo.Count})…" : $"Удаляю отмеченные программы ({todo.Count})…", () =>
         {
             for (int i = 0; i < todo.Count; i++)
             {
-                if (_qStop)
+                if (stop.IsCancellationRequested)
                 {
                     for (int j = i; j < todo.Count; j++) incomplete.Add(todo[j].name);
-                    break;   // «Остановить после текущей»
+                    break;
                 }
                 var a = todo[i];
                 QueueSet(i, QState.Now);
+                using var itemCts = install ? BeginQueueItemToken() : null;
                 try
                 {
-                    var r = Apps.InstallOrUninstall(a, install);
+                    var r = Apps.InstallOrUninstall(a, install, itemCts?.Token ?? CancellationToken.None);
                     if (!r.Ok) failed.Add(a.name);
                     QueueSet(i, r.Ok ? QState.Done : QState.Fail, r.Ok ? null : r.Message);
                 }
+                catch (OperationCanceledException) when (install && (itemCts?.IsCancellationRequested == true || stop.IsCancellationRequested))
+                {
+                    incomplete.Add(a.name);
+                    QueueSet(i, QState.Cancelled, "Отменено");
+                    if (stop.IsCancellationRequested)
+                    {
+                        for (int j = i + 1; j < todo.Count; j++) incomplete.Add(todo[j].name);
+                        break;
+                    }
+                }
                 catch (Exception ex) { failed.Add(a.name); Log.Warn($"{a.name}: {ex.Message}"); QueueSet(i, QState.Fail, ForPerson(ex)); }
+                finally { if (install) EndQueueItemToken(); }
             }
         });
         await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);   // дождаться последних QueueSet
@@ -350,26 +445,37 @@ public partial class MainWindow
     }
 
     /// <summary>«Повторить для неудавшихся» из карточки «Установка»: ставим их заново тем же путём.</summary>
-    private Task RetryInstallAsync(List<string> names) => BatchAppsCoreAsync(true, names.ToArray());
+    private Task RetryInstallAsync(List<string> names) => RequestBatchAppsAsync(true, names.ToArray());
 
-    private Task BatchRuntimeAsync(bool install) => BatchRuntimeCoreAsync(install, _runtimeSel.ToArray());
+    private Task BatchRuntimeAsync(bool install) => RequestBatchRuntimeAsync(install, _runtimeSel.ToArray());
 
-    private async Task BatchRuntimeCoreAsync(bool install, string[] selectedNames)
+    private Task RequestBatchRuntimeAsync(bool install, string[] selectedNames)
     {
-        var nameSet = new HashSet<string>(selectedNames, StringComparer.OrdinalIgnoreCase);
+        var snapshot = (selectedNames ?? Array.Empty<string>())
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (snapshot.Length == 0)
+        {
+            Info(install ? "Все отмеченные компоненты уже установлены." : "Среди отмеченных нет установленных компонентов.");
+            return Task.CompletedTask;
+        }
+
+        return SubmitOrExecuteSnapshotAsync(
+            install ? $"Установка компонентов ({snapshot.Length})" : $"Удаление компонентов ({snapshot.Length})",
+            install ? "batch:runtime:install" : "batch:runtime:remove",
+            new BatchSelectionRequest(install, snapshot),
+            snapshot,
+            ExecuteBatchRuntimeAsync);
+    }
+
+    private async Task ExecuteBatchRuntimeAsync(BatchSelectionRequest request)
+    {
+        bool install = request.Install;
+        var nameSet = new HashSet<string>(request.SelectedNames, StringComparer.OrdinalIgnoreCase);
         if (nameSet.Count == 0)
         {
             Info(install ? "Все отмеченные компоненты уже установлены." : "Среди отмеченных нет установленных компонентов.");
-            return;
-        }
-        if (ShouldEnqueue)
-        {
-            EnqueueOrRunSnapshot(
-                install ? $"Установка компонентов ({nameSet.Count})" : $"Удаление компонентов ({nameSet.Count})",
-                install ? "batch:runtime:install" : "batch:runtime:remove",
-                (Install: install, Names: selectedNames.ToArray()),
-                nameSet,
-                snap => BatchRuntimeCoreAsync(snap.Install, snap.Names));
             return;
         }
         if (BlockedByWinInstall(install ? "Установи компоненты" : "Удали компоненты")) return;
@@ -392,11 +498,11 @@ public partial class MainWindow
         var incomplete = new List<string>();
         if (!await QueueRun(install ? "Установка компонентов" : "Удаление компонентов",
                             install ? $"Устанавливаю отмеченные компоненты ({todo.Count})…" : $"Удаляю отмеченные компоненты ({todo.Count})…",
-                            todo, a => a.name, a =>
+                            todo, a => a.name, (a, ct) =>
                             {
-                                var r = Apps.InstallOrUninstall(a, install);
+                                var r = Apps.InstallOrUninstall(a, install, ct);
                                 return (r.Ok, r.Message);
-                            }, failed, incomplete)) return;
+                            }, canCancelCurrent: install, failed, incomplete)) return;
 
         foreach (var n in nameSet) _runtimeSel.Remove(n);
         _runtimeBuilt = false;
@@ -470,24 +576,38 @@ public partial class MainWindow
     private void OnDrvDockInstallClick(object sender, RoutedEventArgs e) => Fire(() => BatchGroupAsync(_drvGrp, true), "Установка программ");
     private void OnDrvDockRemoveClick(object sender, RoutedEventArgs e) => Fire(() => BatchGroupAsync(_drvGrp, false), "Удаление программ");
 
-    private Task BatchGroupAsync(AppSelGroup g, bool install) => BatchGroupCoreAsync(g, install, g.Sel.ToArray());
+    private sealed record BatchGroupRequest(AppSelGroup Group, bool Install, string[] SelectedNames);
 
-    private async Task BatchGroupCoreAsync(AppSelGroup g, bool install, string[] selectedNames)
+    private Task BatchGroupAsync(AppSelGroup g, bool install) => RequestBatchGroupAsync(g, install, g.Sel.ToArray());
+
+    private Task RequestBatchGroupAsync(AppSelGroup g, bool install, string[] selectedNames)
     {
-        var nameSet = new HashSet<string>(selectedNames, StringComparer.OrdinalIgnoreCase);
+        var snapshot = (selectedNames ?? Array.Empty<string>())
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (snapshot.Length == 0)
+        {
+            Info(install ? "Среди отмеченных нет пунктов для автоматической установки. Нажми «Сайт» или «В Microsoft Store»." : "Среди отмеченных нет установленного.");
+            return Task.CompletedTask;
+        }
+
+        return SubmitOrExecuteSnapshotAsync(
+            install ? $"Установка отмеченного ({snapshot.Length})" : $"Удаление отмеченного ({snapshot.Length})",
+            $"batch:group:{g.What}:{(install ? "install" : "remove")}",
+            new BatchGroupRequest(g, install, snapshot),
+            snapshot,
+            ExecuteBatchGroupAsync);
+    }
+
+    private async Task ExecuteBatchGroupAsync(BatchGroupRequest request)
+    {
+        var g = request.Group;
+        bool install = request.Install;
+        var nameSet = new HashSet<string>(request.SelectedNames, StringComparer.OrdinalIgnoreCase);
         if (nameSet.Count == 0)
         {
             Info(install ? "Среди отмеченных нет пунктов для автоматической установки. Нажми «Сайт» или «В Microsoft Store»." : "Среди отмеченных нет установленного.");
-            return;
-        }
-        if (ShouldEnqueue)
-        {
-            EnqueueOrRunSnapshot(
-                install ? $"Установка отмеченного ({nameSet.Count})" : $"Удаление отмеченного ({nameSet.Count})",
-                $"batch:group:{g.What}:{(install ? "install" : "remove")}",
-                (Group: g, Install: install, Names: selectedNames.ToArray()),
-                nameSet,
-                snap => BatchGroupCoreAsync(snap.Group, snap.Install, snap.Names));
             return;
         }
         if (BlockedByWinInstall(install ? "Установи отмеченное" : "Удали отмеченное")) return;
@@ -507,11 +627,11 @@ public partial class MainWindow
         var incomplete = new List<string>();
         if (!await QueueRun(install ? "Установка" : "Удаление",
                             install ? $"Устанавливаю отмеченные ({todo.Count})…" : $"Удаляю отмеченные ({todo.Count})…",
-                            todo, a => a.name, a =>
+                            todo, a => a.name, (a, ct) =>
                             {
-                                var r = Apps.InstallOrUninstall(a, install);
+                                var r = Apps.InstallOrUninstall(a, install, ct);
                                 return (r.Ok, r.Message);
-                            }, failed, incomplete)) return;
+                            }, canCancelCurrent: install, failed, incomplete)) return;
         foreach (var n in nameSet) g.Sel.Remove(n);
         if (g.Rebuild != null) await g.Rebuild();
         SetStatus(FormatBatchStatus(install ? $"Установлено: {todo.Count}" : $"Удалено: {todo.Count}", todo.Count, failed, incomplete));

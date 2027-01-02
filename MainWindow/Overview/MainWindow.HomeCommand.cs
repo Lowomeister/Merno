@@ -19,6 +19,7 @@ public partial class MainWindow
 {
     private int _shutdownMinutes;
     private bool _homeUpdChecking;
+    private int _homeUpdCheckGen;
     private bool? _homeWingetAvailable;
     private bool _homeUpdCheckedOnce;
     private bool _homeInspectorLoaded;
@@ -179,13 +180,15 @@ public partial class MainWindow
         if (_updRunning) return;
         if (_homeUpdChecking && !force) return;
         if (force) _homeHiddenUpdates.Clear();
-        if (!force && _updLast != null && !_updateCoordinator.IsListCheckInFlight)
+        if (!force && _updLast != null && !_updateCoordinator.IsListCheckInFlight &&
+            (_updateCoordinator.ListVersion == 0 || _updateCoordinator.TryGetCachedList() != null))
         {
             RenderHomeUpdates();
             return;
         }
 
         EnsureUpdatesCoordinatorHooked();
+        int checkGen = ++_homeUpdCheckGen;
         _homeUpdChecking = true;
         RenderHomeUpdates();
         try
@@ -200,13 +203,16 @@ public partial class MainWindow
                 try { await iconsTask; } catch { }
             }
 
-            if (_isClosed) return;
+            if (_isClosed || _updRunning || checkGen != _homeUpdCheckGen || !_updateCoordinator.IsListResultCurrent(listResult))
+                return;
+
             _homeWingetAvailable = listResult.WingetAvailable;
             _homeUpdCheckedOnce = true;
             if (listResult.WingetAvailable)
             {
                 _wingetOk = true;
                 _updLast = listResult.Updates;
+                _updListIsPartial = listResult.IsPartial;
                 _updUiDirty = true;
                 var (updatable, _) = GetHomeUpdatableApps();
                 _appUpdatesCount = updatable.Count;
@@ -216,6 +222,7 @@ public partial class MainWindow
             {
                 _wingetOk = false;
                 _updLast = null;
+                _updListIsPartial = false;
                 _updUiDirty = true;
                 _appUpdatesCount = 0;
                 OnAppUpdatesCountChanged(0);
@@ -224,15 +231,17 @@ public partial class MainWindow
         catch (Exception ex)
         {
             Log.Skip("Обновления на Главной: " + ex.Message);
-            _homeUpdCheckedOnce = true;
+            if (checkGen == _homeUpdCheckGen)
+                _homeUpdCheckedOnce = true;
         }
         finally
         {
-            _homeUpdChecking = false;
+            if (checkGen == _homeUpdCheckGen)
+                _homeUpdChecking = false;
             if (!_isClosed)
             {
                 RenderHomeUpdates();
-                if (PageAppUpdates.IsVisible && !_updRunning && force)
+                if (PageAppUpdates.IsVisible && !_updRunning && force && checkGen == _homeUpdCheckGen)
                     _ = BuildUpdatesCardAsync(forceRefresh: false);
             }
         }
@@ -333,8 +342,11 @@ public partial class MainWindow
         }
 
         var (updatable, stuckCount) = GetHomeUpdatableApps();
+        if (_updListIsPartial)
+            AddCompactState("\uE7BA", B("Warn"), "Проверены не все источники обновлений", "Показаны результаты доступных источников.");
         if (updatable.Count == 0)
         {
+            if (_updListIsPartial) return;
             string sub = stuckCount > 0
                 ? $"Через установщик обновлений нет. Ещё {stuckCount} {Plural(stuckCount, "программу", "программы", "программ")} нужно обновить вручную."
                 : "Доступных через установщик обновлений не найдено.";

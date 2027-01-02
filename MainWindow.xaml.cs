@@ -121,6 +121,7 @@ public partial class MainWindow : Window
             if (_logVisible && _logStale) Dispatcher.BeginInvoke(RefreshLogBox, System.Windows.Threading.DispatcherPriority.Background);
         };
         Apps.Progress += OnAppProgress;   // ход установки/обновления программ — в строку состояния (MainWindow.Apps.cs)
+        Apps.ProgressPercent += OnAppProgressPercent;
         FitToWorkArea();
         SourceInitialized += (_, _) =>
         {

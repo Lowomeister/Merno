@@ -31,7 +31,7 @@ public partial class MainWindow
     private static readonly (string Title, string Short)[] FrStepMeta =
     {
         ("Оптимизация", "Режим и защита"),
-        ("Внешний вид и очистка", "Интерфейс и приложения"),
+        ("Внешний вид и встроенные приложения", "Интерфейс и приложения"),
         ("Компоненты и программы", "Библиотеки и программы"),
         ("Драйверы и обновления", "Система и устройства")
     };
@@ -150,8 +150,9 @@ public partial class MainWindow
     private readonly HashSet<string> _frSelectedRuntimes = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _frSelectedCatalogApps = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AppItem> _frSearchPickedApps = new(StringComparer.OrdinalIgnoreCase); // key = winget or name
+    private bool _frAppsPickedExplicitly;
     private bool _frWinUpdates; // снята по умолчанию, чтобы не задерживать на 20-40 минут без ведома пользователя
-    private bool _frDriversWu = true;
+    private bool _frDriversWu;
     private bool _frMuteGpuSound;
 
     // Поиск на Шаге 3
@@ -368,8 +369,11 @@ public partial class MainWindow
     }
 
     private FirstRunPlan StandardModePlan(string mode) => FirstRunPlan.StandardDefaults(
-        FrModeTweaks(mode), _frLookTweaks, _frBaseRuntimes, FrDefaultAppItemsForMode(mode),
+        FrModeTweaks(mode), _frLookTweaks, _frBaseRuntimes, FrAppsForMode(mode),
         _frAppliedTweaks, _frInstalledApps);
+
+    private List<AppItem> FrAppsForMode(string mode) =>
+        _frAppsPickedExplicitly ? FrSelectedAllApps() : FrDefaultAppItemsForMode(mode);
 
     private void ApplyFirstRunDefaultsForStandardMode()
     {
@@ -382,9 +386,7 @@ public partial class MainWindow
         _frSelectedRuntimes.Clear();
         _frSelectedRuntimes.UnionWith(defaults.Runtimes.Select(r => r.name));
         _frInstallRuntimes = _frSelectedRuntimes.Count > 0;
-        _frSelectedCatalogApps.Clear();
-        _frSearchPickedApps.Clear();
-        _frSelectedCatalogApps.UnionWith(defaults.Apps.Select(a => a.name));
+        ApplyFirstRunModeApps(_frMode);
         _frRestorePoint = true;
         _frWinUpdates = defaults.InstallWindowsUpdates;
         _frDriversWu = defaults.InstallDrivers;
@@ -393,8 +395,8 @@ public partial class MainWindow
 
     private void ApplyFirstRunModeApps(string mode)
     {
+        if (_frAppsPickedExplicitly) return;
         _frSelectedCatalogApps.Clear();
-        _frSearchPickedApps.Clear();
         foreach (var app in FrDefaultAppItemsForMode(mode))
             _frSelectedCatalogApps.Add(app.name);
     }
@@ -408,8 +410,7 @@ public partial class MainWindow
         _frSelectedDebloat.Clear();
         _frInstallRuntimes = false;
         _frSelectedRuntimes.Clear();
-        _frSelectedCatalogApps.Clear();
-        _frSearchPickedApps.Clear();
+        ApplyFirstRunModeApps("custom");
         _frRestorePoint = false;
         _frWinUpdates = false;
         _frDriversWu = false;
@@ -515,6 +516,9 @@ public partial class MainWindow
     {
         _frMode = "custom";
         ApplyFirstRunEmptyCustomMode();
+        _frAppsPickedExplicitly = true;
+        _frSelectedCatalogApps.Clear();
+        _frSearchPickedApps.Clear();
         _frTweaksExpanded = true;
         _frDisabledModeTweaks.ExceptWith(plan.ModeTweaks.Select(t => t.Id));
         _frSelectedLook.UnionWith(plan.LookTweaks.Select(t => t.Id));
@@ -774,6 +778,12 @@ public partial class MainWindow
     }
 
     private void FrAutoUnskip(int stepIdx) => _frSkipped.Remove(stepIdx);
+
+    private void FrAppSelectionEdited()
+    {
+        _frAppsPickedExplicitly = true;
+        FrAutoUnskip(2);
+    }
 
     private FirstRunPlan BuildFirstRunPlan() => FirstRunPlan.Build(
         FrActiveModeTweaks(),

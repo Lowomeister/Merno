@@ -87,6 +87,29 @@ public class WindowsInstallProgressTests
         Assert.NotNull(available);
     }
 
+    [Fact]
+    public async Task CancellingStreamWaitKeepsStartedInstallerAndBlocksOtherOperations()
+    {
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        int started = 0;
+        var (code, output) = Sh.RunStream(Sh.Sys32(@"WindowsPowerShell\v1.0\powershell.exe"),
+            "-NoProfile -NonInteractive -Command \"Write-Output 'installer-started'; Start-Sleep -Seconds 3\"",
+            line =>
+            {
+                if (line != "installer-started") return;
+                Volatile.Write(ref started, 1);
+                stop.Cancel();
+            }, 15_000, stop.Token, installerStarted: () => Volatile.Read(ref started) == 1);
+
+        Assert.Equal(-1, code);
+        Assert.Equal(Sh.InstallerWaitCancelled, output);
+        using (var blocked = SystemOperation.TryEnter()) Assert.Null(blocked);
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (SystemOperation.InstallerFinishing) await Task.Delay(20, wait.Token);
+        using var available = SystemOperation.TryEnter();
+        Assert.NotNull(available);
+    }
+
     // Only the loop is run. No Windows Update session, COM objects or actual installers.
     private const string FakeSession = """
         $ErrorActionPreference = 'Stop'

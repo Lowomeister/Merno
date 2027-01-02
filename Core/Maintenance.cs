@@ -291,35 +291,354 @@ public static class Cleaner
         if (skipped > 0) Log.Skip($"Очистка ({canonical.Id}): недоступных файлов — {skipped}.");
     }
 
-    public static long Measure(CleanTarget t)
+    public static long Measure(CleanTarget t, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var requested = t;
         var catalog = Targets();
-        var ct = CanonicalTarget(t, catalog);
-        if (ct == null) return 0;
-        t = ct;
+        var canonical = CanonicalTarget(t, catalog);
+        if (canonical == null) return 0;
+        t = canonical;
         if (t.Dism) return -1;
-        if (t.Leftovers) { long s = Leftovers.Measure(out var n); requested.Count = n; return s; }
+        if (t.Leftovers)
+        {
+            ct.ThrowIfCancellationRequested();
+            long s = Leftovers.Measure(out var n);
+            ct.ThrowIfCancellationRequested();
+            requested.Count = n;
+            return s;
+        }
         if (t.Recycle)
         {
-            return MeasureRecycleBin();
+            ct.ThrowIfCancellationRequested();
+            var estimate = MeasureRecycleBinEstimate();
+            ct.ThrowIfCancellationRequested();
+            return estimate.MeasurementUnavailable ? -1 : estimate.TotalBytes ?? 0;
         }
-        return MeasureFiles(t, CancellationToken.None).Sum(f => f.Bytes);
+        long total = 0;
+        foreach (var (_, bytes) in MeasureFiles(t, ct))
+            total += bytes;
+        return total;
+    }
+
+    public sealed record RecycleBinVolumeEstimate(
+        string VolumeRoot,
+        long? Bytes,
+        long? ItemCount,
+        bool Available);
+
+    public sealed record RecycleBinEstimate(
+        IReadOnlyList<RecycleBinVolumeEstimate> Volumes,
+        long? TotalBytes,
+        int AvailableVolumeCount,
+        int UnavailableVolumeCount)
+    {
+        public bool AnyUnavailable => UnavailableVolumeCount > 0;
+        public bool MeasurementUnavailable => AvailableVolumeCount == 0;
+    }
+
+    public sealed record RecycleBinVolumeFreed(
+        string VolumeRoot,
+        long? FreedBytes,
+        bool Available);
+
+    public sealed record RecycleBinCleanAccounting(
+        IReadOnlyList<RecycleBinVolumeFreed> Volumes,
+        long? TotalFreedBytes,
+        bool MeasurementUnavailable,
+        bool PartiallyUnavailable);
+
+    internal static IReadOnlyList<string> EnumerateFixedReadyVolumeRoots()
+    {
+        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var d in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
+                    string? root = NormalizeDriveRoot(d.Name);
+                    if (!string.IsNullOrEmpty(root)) roots.Add(root);
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        var sorted = roots.ToArray();
+        Array.Sort(sorted, StringComparer.OrdinalIgnoreCase);
+        return sorted;
+    }
+
+    internal static (bool Ok, long Bytes, long Items) TryQueryRecycleBinDetails(string? driveRoot)
+    {
+        try
+        {
+            string? root = NormalizeDriveRoot(driveRoot);
+            var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
+            if (SHQueryRecycleBin(root, ref info) != 0)
+                return (false, 0, 0);
+            return (true, Math.Max(0, info.i64Size), Math.Max(0, info.i64NumItems));
+        }
+        catch
+        {
+            return (false, 0, 0);
+        }
+    }
+
+    internal static long? TryQueryRecycleBinSize(string? driveRoot)
+    {
+        var (ok, bytes, _) = TryQueryRecycleBinDetails(driveRoot);
+        return ok ? bytes : null;
+    }
+
+    internal static long? TryGetAvailableFreeSpace(string? driveRoot)
+    {
+        try
+        {
+            string? root = NormalizeDriveRoot(driveRoot);
+            if (string.IsNullOrEmpty(root)) return null;
+            return new DriveInfo(root).AvailableFreeSpace;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Measures Recycle Bin separately per fixed volume and aggregates total cross-volume estimate.</summary>
+    public static RecycleBinEstimate MeasureRecycleBinEstimate() =>
+        MeasureRecycleBinEstimateCore(EnumerateFixedReadyVolumeRoots, TryQueryRecycleBinDetails);
+
+    internal static RecycleBinEstimate MeasureRecycleBinEstimateCore(
+        Func<IReadOnlyList<string>> enumerateVolumes,
+        Func<string, (bool Ok, long Bytes, long Items)> queryVolumeRecycleBin)
+    {
+        ArgumentNullException.ThrowIfNull(enumerateVolumes);
+        ArgumentNullException.ThrowIfNull(queryVolumeRecycleBin);
+
+        IReadOnlyList<string> rawRoots;
+        try { rawRoots = enumerateVolumes() ?? Array.Empty<string>(); }
+        catch { rawRoots = Array.Empty<string>(); }
+
+        var normalized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in rawRoots)
+        {
+            string? root = NormalizeDriveRoot(raw);
+            if (!string.IsNullOrEmpty(root)) normalized.Add(root);
+        }
+
+        var sortedRoots = normalized.ToArray();
+        Array.Sort(sortedRoots, StringComparer.OrdinalIgnoreCase);
+
+        if (sortedRoots.Length == 0)
+            return new RecycleBinEstimate(Array.Empty<RecycleBinVolumeEstimate>(), null, 0, 0);
+
+        var volumes = new List<RecycleBinVolumeEstimate>(sortedRoots.Length);
+        long total = 0;
+        int available = 0;
+        int unavailable = 0;
+
+        foreach (var root in sortedRoots)
+        {
+            (bool ok, long bytes, long items) res;
+            try { res = queryVolumeRecycleBin(root); }
+            catch { res = (false, 0, 0); }
+
+            if (res.ok)
+            {
+                long safeBytes = Math.Max(0, res.bytes);
+                long safeItems = Math.Max(0, res.items);
+                volumes.Add(new RecycleBinVolumeEstimate(root, safeBytes, safeItems, Available: true));
+                total += safeBytes;
+                available++;
+            }
+            else
+            {
+                volumes.Add(new RecycleBinVolumeEstimate(root, null, null, Available: false));
+                unavailable++;
+            }
+        }
+
+        return new RecycleBinEstimate(
+            Volumes: volumes,
+            TotalBytes: available == 0 ? null : total,
+            AvailableVolumeCount: available,
+            UnavailableVolumeCount: unavailable);
+    }
+
+    internal static RecycleBinCleanAccounting ComputeRecycleBinFreed(
+        IReadOnlyList<string> volumeRoots,
+        IReadOnlyDictionary<string, long?> beforeRecycleBytes,
+        IReadOnlyDictionary<string, long?> afterRecycleBytes,
+        IReadOnlyDictionary<string, long?> beforeFreeBytes,
+        IReadOnlyDictionary<string, long?> afterFreeBytes)
+    {
+        var normalized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (volumeRoots != null)
+        {
+            foreach (var raw in volumeRoots)
+            {
+                string? root = NormalizeDriveRoot(raw);
+                if (!string.IsNullOrEmpty(root)) normalized.Add(root);
+            }
+        }
+
+        var sorted = normalized.ToArray();
+        Array.Sort(sorted, StringComparer.OrdinalIgnoreCase);
+        if (sorted.Length == 0)
+            return new RecycleBinCleanAccounting(Array.Empty<RecycleBinVolumeFreed>(), null, MeasurementUnavailable: true, PartiallyUnavailable: false);
+
+        var perVolume = new List<RecycleBinVolumeFreed>(sorted.Length);
+        long totalFreed = 0;
+        int available = 0;
+        int unavailable = 0;
+
+        foreach (var root in sorted)
+        {
+            long? beforeRb = beforeRecycleBytes.TryGetValue(root, out var bRb) ? bRb : null;
+            long? afterRb = afterRecycleBytes.TryGetValue(root, out var aRb) ? aRb : null;
+            long? beforeFree = beforeFreeBytes.TryGetValue(root, out var bFr) ? bFr : null;
+            long? afterFree = afterFreeBytes.TryGetValue(root, out var aFr) ? aFr : null;
+
+            bool hasRb = beforeRb.HasValue && afterRb.HasValue;
+            bool hasFree = beforeFree.HasValue && afterFree.HasValue;
+
+            if (!hasRb && !hasFree)
+            {
+                perVolume.Add(new RecycleBinVolumeFreed(root, null, Available: false));
+                unavailable++;
+                continue;
+            }
+
+            long freed;
+            if (hasRb && hasFree)
+            {
+                long rbDelta = Math.Max(0, beforeRb!.Value - afterRb!.Value);
+                long freeDelta = Math.Max(0, afterFree!.Value - beforeFree!.Value);
+                freed = (beforeRb.Value == 0 && afterRb.Value == 0)
+                    ? 0
+                    : (freeDelta > 0 ? freeDelta : rbDelta);
+            }
+            else if (hasFree)
+            {
+                freed = Math.Max(0, afterFree!.Value - beforeFree!.Value);
+            }
+            else
+            {
+                freed = Math.Max(0, beforeRb!.Value - afterRb!.Value);
+            }
+
+            perVolume.Add(new RecycleBinVolumeFreed(root, freed, Available: true));
+            totalFreed += freed;
+            available++;
+        }
+
+        bool measurementUnavailable = available == 0;
+        bool partiallyUnavailable = available > 0 && unavailable > 0;
+        return new RecycleBinCleanAccounting(
+            Volumes: perVolume,
+            TotalFreedBytes: measurementUnavailable ? null : totalFreed,
+            MeasurementUnavailable: measurementUnavailable,
+            PartiallyUnavailable: partiallyUnavailable);
+    }
+
+    internal static CleanOutcome CleanRecycleBinCore(
+        string targetName,
+        Func<IReadOnlyList<string>> enumerateVolumes,
+        Func<string, long?> queryRecycleBin,
+        Func<string, long?> queryFreeSpace,
+        Func<(bool Ok, string? Error)> emptyRecycleBin,
+        Action<string>? logOk = null,
+        Action<string>? logWarn = null)
+    {
+        IReadOnlyList<string> volumes;
+        try { volumes = enumerateVolumes() ?? Array.Empty<string>(); }
+        catch { volumes = Array.Empty<string>(); }
+
+        var normalized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var raw in volumes)
+        {
+            string? root = NormalizeDriveRoot(raw);
+            if (!string.IsNullOrEmpty(root)) normalized.Add(root);
+        }
+        var sortedVolumes = normalized.ToArray();
+        Array.Sort(sortedVolumes, StringComparer.OrdinalIgnoreCase);
+
+        var beforeRb = new Dictionary<string, long?>(StringComparer.OrdinalIgnoreCase);
+        var beforeFree = new Dictionary<string, long?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in sortedVolumes)
+        {
+            try { beforeRb[root] = queryRecycleBin(root); } catch { beforeRb[root] = null; }
+            try { beforeFree[root] = queryFreeSpace(root); } catch { beforeFree[root] = null; }
+        }
+
+        var (rbOk, rbErr) = emptyRecycleBin();
+
+        var afterRb = new Dictionary<string, long?>(StringComparer.OrdinalIgnoreCase);
+        var afterFree = new Dictionary<string, long?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in sortedVolumes)
+        {
+            try { afterRb[root] = queryRecycleBin(root); } catch { afterRb[root] = null; }
+            try { afterFree[root] = queryFreeSpace(root); } catch { afterFree[root] = null; }
+        }
+
+        var accounting = ComputeRecycleBinFreed(sortedVolumes, beforeRb, afterRb, beforeFree, afterFree);
+
+        if (!rbOk)
+        {
+            string errMsg = string.IsNullOrWhiteSpace(rbErr)
+                ? "Не удалось очистить корзину. Возможно, часть файлов занята."
+                : rbErr;
+            (logWarn ?? Log.Warn)($"{targetName}: {errMsg}");
+            return new CleanOutcome(
+                accounting.TotalFreedBytes ?? 0,
+                Skipped: false,
+                Failed: true,
+                Message: errMsg,
+                FreedUnavailable: accounting.MeasurementUnavailable || accounting.PartiallyUnavailable);
+        }
+
+        if (accounting.MeasurementUnavailable)
+        {
+            const string msg = "Корзина очищена, но измерить освобождённое место по томам не удалось.";
+            (logWarn ?? Log.Warn)($"{targetName}: {msg}");
+            return new CleanOutcome(0, Skipped: false, Failed: false, Message: msg, FreedUnavailable: true);
+        }
+
+        long totalFreed = accounting.TotalFreedBytes ?? 0;
+        if (accounting.PartiallyUnavailable)
+        {
+            var missing = accounting.Volumes
+                .Where(v => !v.Available)
+                .Select(v => v.VolumeRoot.TrimEnd('\\'))
+                .ToList();
+            string msg = $"Часть томов не удалось измерить ({string.Join(", ", missing)}).";
+            (logOk ?? Log.Ok)($"{targetName}: освобождено {Sh.Size(totalFreed)} ({msg})");
+            return new CleanOutcome(totalFreed, Skipped: false, Failed: false, Message: msg, FreedUnavailable: true);
+        }
+
+        var volDetails = accounting.Volumes
+            .Where(v => v.Available && v.FreedBytes > 0)
+            .Select(v => $"{v.VolumeRoot.TrimEnd('\\')} {Sh.Size(v.FreedBytes!.Value)}")
+            .ToList();
+        string suffix = volDetails.Count > 0 ? $" ({string.Join(", ", volDetails)})" : "";
+        (logOk ?? Log.Ok)($"{targetName}: освобождено {Sh.Size(totalFreed)}{suffix}");
+        return new CleanOutcome(totalFreed, Skipped: false, Failed: false, Message: null, FreedUnavailable: false);
     }
 
     /// <summary>Размер корзины на указанном диске (или по всем дискам, если <paramref name="driveRoot"/> не задан).</summary>
     public static long MeasureRecycleBin(string? driveRoot = null)
     {
-        try
+        if (string.IsNullOrWhiteSpace(driveRoot))
         {
-            string? root = string.IsNullOrWhiteSpace(driveRoot) ? null : driveRoot.Trim();
-            var info = new SHQUERYRBINFO { cbSize = Marshal.SizeOf<SHQUERYRBINFO>() };
-            return SHQueryRecycleBin(root, ref info) == 0 ? Math.Max(0, info.i64Size) : 0;
+            var estimate = MeasureRecycleBinEstimate();
+            if (!estimate.MeasurementUnavailable)
+                return estimate.TotalBytes ?? 0;
         }
-        catch
-        {
-            return 0;
-        }
+        var (ok, bytes, _) = TryQueryRecycleBinDetails(driveRoot);
+        return ok ? bytes : 0;
     }
 
     internal static void CleanFiles(CleanTarget target, IReadOnlyCollection<string> allowedRoots)
@@ -338,7 +657,12 @@ public static class Cleaner
 
     static long FreeSpace() => new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!).AvailableFreeSpace;
 
-    public readonly record struct CleanOutcome(long Freed, bool Skipped, bool Failed, string? Message);
+    public readonly record struct CleanOutcome(
+        long Freed,
+        bool Skipped,
+        bool Failed,
+        string? Message,
+        bool FreedUnavailable = false);
 
     static (bool Ok, string? Error) EmptyRecycleBinSta()
     {
@@ -605,6 +929,16 @@ public static class Cleaner
                 return new CleanOutcome(0, true, false, skipMsg);
             }
         }
+        if (t.Recycle)
+        {
+            P("Чищу корзину…");
+            return CleanRecycleBinCore(
+                t.Name,
+                EnumerateFixedReadyVolumeRoots,
+                TryQueryRecycleBinSize,
+                TryGetAvailableFreeSpace,
+                EmptyRecycleBinSta);
+        }
         long before = FreeSpace();
         string? err = null;
         if (t.StopWU)
@@ -622,12 +956,6 @@ public static class Cleaner
             Log.Skip("  Чищу хранилище компонентов (DISM /StartComponentCleanup)…");
             var (dismCode, output) = RunWinSxS();
             err = WinSxSError(dismCode, output);
-        }
-        else if (t.Recycle)
-        {
-            P("Чищу корзину…");
-            var (rbOk, rbErr) = EmptyRecycleBinSta();
-            if (!rbOk) err = rbErr;
         }
         else if (t.Leftovers) { P("Ищу остатки удалённых программ…"); Leftovers.Clean(P); }
         else
@@ -1647,36 +1975,326 @@ public static class Tools
         return (false, "Проверка Windows завершилась с ошибками. Перезагрузи компьютер и повтори проверку. Подробности записаны в журнал (Настройки → Журнал).");
     }
 
-    public static (bool Ok, string Message) OptimizeDisks()
+    public sealed record OptimizeVolumeTarget(
+        string DriveLetter,
+        string? VolumeGuidPath = null,
+        uint? VolumeSerialNumber = null,
+        string? DevicePath = null)
     {
-        Log.Head("Ускоряю диски");
-        var (code, o) = Sh.PS(@"
-Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -and $_.FileSystem -eq 'NTFS' -and $_.DriveType -eq 'Fixed' } | ForEach-Object {
-  $dl = $_.DriveLetter
-  # Windows сама выбирает: TRIM для SSD, дефрагментация для HDD
-  try { Optimize-Volume -DriveLetter $dl -ErrorAction Stop; ""Диск ${dl}: готово"" }
+        public bool HasIdentity =>
+            !string.IsNullOrWhiteSpace(VolumeGuidPath) ||
+            VolumeSerialNumber.HasValue ||
+            !string.IsNullOrWhiteSpace(DevicePath);
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetVolumeNameForVolumeMountPointW(
+        string lpszVolumeMountPoint,
+        StringBuilder lpszVolumeName,
+        uint cchBufferLength);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetVolumeInformationW(
+        string lpRootPathName,
+        StringBuilder? lpVolumeNameBuffer,
+        int nVolumeNameSize,
+        out uint lpVolumeSerialNumber,
+        out uint lpMaximumComponentLength,
+        out uint lpFileSystemFlags,
+        StringBuilder? lpFileSystemNameBuffer,
+        int nFileSystemNameSize);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint QueryDosDeviceW(
+        string lpDeviceName,
+        StringBuilder lpTargetPath,
+        uint ucchMax);
+
+    internal static string? NormalizeVolumeDriveLetter(string? drive)
+    {
+        if (string.IsNullOrWhiteSpace(drive)) return null;
+        string trimmed = drive.Trim();
+        if (trimmed.Length == 0 || !char.IsAsciiLetter(trimmed[0])) return null;
+        if (trimmed.Length == 1) return char.ToUpperInvariant(trimmed[0]).ToString();
+        if (trimmed[1] == ':') return char.ToUpperInvariant(trimmed[0]).ToString();
+        return null;
+    }
+
+    internal static string? NormalizeVolumeGuidPath(string? guidPath)
+    {
+        if (string.IsNullOrWhiteSpace(guidPath)) return null;
+        string trimmed = guidPath.Trim();
+        return trimmed.Length == 0 ? null : trimmed.TrimEnd('\\');
+    }
+
+    internal static string? NormalizeVolumeDevicePath(string? devicePath)
+    {
+        if (string.IsNullOrWhiteSpace(devicePath)) return null;
+        string trimmed = devicePath.Trim();
+        return trimmed.Length == 0 ? null : trimmed;
+    }
+
+    internal static OptimizeVolumeTarget? NormalizeVolumeTarget(OptimizeVolumeTarget? volume)
+    {
+        if (volume == null) return null;
+        string? letter = NormalizeVolumeDriveLetter(volume.DriveLetter);
+        if (letter == null) return null;
+        return new OptimizeVolumeTarget(
+            letter,
+            NormalizeVolumeGuidPath(volume.VolumeGuidPath),
+            volume.VolumeSerialNumber,
+            NormalizeVolumeDevicePath(volume.DevicePath));
+    }
+
+    internal static bool MatchesVolumeTarget(OptimizeVolumeTarget saved, OptimizeVolumeTarget live)
+    {
+        string? savedLetter = NormalizeVolumeDriveLetter(saved.DriveLetter);
+        string? liveLetter = NormalizeVolumeDriveLetter(live.DriveLetter);
+        if (savedLetter == null || liveLetter == null || !string.Equals(savedLetter, liveLetter, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string? savedGuid = NormalizeVolumeGuidPath(saved.VolumeGuidPath);
+        string? liveGuid = NormalizeVolumeGuidPath(live.VolumeGuidPath);
+        string? savedDevice = NormalizeVolumeDevicePath(saved.DevicePath);
+        string? liveDevice = NormalizeVolumeDevicePath(live.DevicePath);
+
+        // Any conflicting mutually present identity field immediately rejects the match.
+        if (savedGuid != null && liveGuid != null && !string.Equals(savedGuid, liveGuid, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (saved.VolumeSerialNumber.HasValue && live.VolumeSerialNumber.HasValue && saved.VolumeSerialNumber.Value != live.VolumeSerialNumber.Value)
+            return false;
+        if (savedDevice != null && liveDevice != null && !string.Equals(savedDevice, liveDevice, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        bool savedHasIdentity = savedGuid != null || saved.VolumeSerialNumber.HasValue || savedDevice != null;
+        if (!savedHasIdentity)
+            return true;
+
+        // When saved captured volume identity, require at least one matching identity proof on live.
+        bool matchedGuid = savedGuid != null && liveGuid != null && string.Equals(savedGuid, liveGuid, StringComparison.OrdinalIgnoreCase);
+        bool matchedSerial = saved.VolumeSerialNumber.HasValue && live.VolumeSerialNumber.HasValue && saved.VolumeSerialNumber.Value == live.VolumeSerialNumber.Value;
+        bool matchedDevice = savedDevice != null && liveDevice != null && string.Equals(savedDevice, liveDevice, StringComparison.OrdinalIgnoreCase);
+        return matchedGuid || matchedSerial || matchedDevice;
+    }
+
+    /// <summary>
+    /// Computes the strict intersection of saved target volumes and currently eligible Fixed NTFS volumes,
+    /// enforcing volume identity when captured and never adding volumes absent from <paramref name="savedTargets"/>.
+    /// </summary>
+    internal static IReadOnlyList<OptimizeVolumeTarget> IntersectOptimizeVolumes(
+        IEnumerable<OptimizeVolumeTarget>? savedTargets,
+        IEnumerable<OptimizeVolumeTarget>? liveEligibleVolumes)
+    {
+        if (savedTargets == null || liveEligibleVolumes == null)
+            return Array.Empty<OptimizeVolumeTarget>();
+
+        var liveList = new List<OptimizeVolumeTarget>();
+        foreach (var raw in liveEligibleVolumes)
+        {
+            var norm = NormalizeVolumeTarget(raw);
+            if (norm != null) liveList.Add(norm);
+        }
+        if (liveList.Count == 0)
+            return Array.Empty<OptimizeVolumeTarget>();
+
+        var matched = new Dictionary<string, OptimizeVolumeTarget>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rawSaved in savedTargets)
+        {
+            var saved = NormalizeVolumeTarget(rawSaved);
+            if (saved == null) continue;
+
+            var liveMatch = liveList.FirstOrDefault(live => MatchesVolumeTarget(saved, live));
+            if (liveMatch == null) continue;
+
+            // Preserve the verified live/saved identity fields on the intersected target.
+            var resolved = new OptimizeVolumeTarget(
+                liveMatch.DriveLetter,
+                liveMatch.VolumeGuidPath ?? saved.VolumeGuidPath,
+                liveMatch.VolumeSerialNumber ?? saved.VolumeSerialNumber,
+                liveMatch.DevicePath ?? saved.DevicePath);
+            matched[resolved.DriveLetter] = resolved;
+        }
+
+        if (matched.Count == 0)
+            return Array.Empty<OptimizeVolumeTarget>();
+
+        return matched.Values
+            .OrderBy(v => v.DriveLetter, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    /// <summary>Enumerates currently eligible Fixed NTFS volumes with their OS volume identity (GUID, serial, device path).</summary>
+    public static IReadOnlyList<OptimizeVolumeTarget> GetEligibleFixedNtfsVolumes()
+    {
+        var result = new Dictionary<string, OptimizeVolumeTarget>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var d in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
+                    if (!string.Equals(d.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase)) continue;
+                    string? letter = NormalizeVolumeDriveLetter(d.Name);
+                    if (letter == null) continue;
+
+                    string root = letter + ":\\";
+                    string? guidPath = null;
+                    try
+                    {
+                        var guidBuf = new StringBuilder(128);
+                        if (GetVolumeNameForVolumeMountPointW(root, guidBuf, (uint)guidBuf.Capacity))
+                            guidPath = NormalizeVolumeGuidPath(guidBuf.ToString());
+                    }
+                    catch { }
+
+                    uint? serial = null;
+                    try
+                    {
+                        var fsBuf = new StringBuilder(64);
+                        if (GetVolumeInformationW(root, null, 0, out uint s, out _, out _, fsBuf, fsBuf.Capacity))
+                            serial = s;
+                    }
+                    catch { }
+
+                    string? devicePath = null;
+                    try
+                    {
+                        var devBuf = new StringBuilder(512);
+                        if (QueryDosDeviceW(letter + ":", devBuf, (uint)devBuf.Capacity) > 0)
+                        {
+                            string rawDev = devBuf.ToString();
+                            int nul = rawDev.IndexOf('\0');
+                            devicePath = NormalizeVolumeDevicePath(nul >= 0 ? rawDev[..nul] : rawDev);
+                        }
+                    }
+                    catch { }
+
+                    result[letter] = new OptimizeVolumeTarget(letter, guidPath, serial, devicePath);
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        return result.Values
+            .OrderBy(v => v.DriveLetter, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    private static string EscapePowerShellSingleQuoted(string value) =>
+        value.Replace("\r", "", StringComparison.Ordinal)
+             .Replace("\n", "", StringComparison.Ordinal)
+             .Replace("\0", "", StringComparison.Ordinal)
+             .Replace("'", "''", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Builds a PowerShell script targeting ONLY the explicit intersected volumes (never re-expanding to all Fixed NTFS drives)
+    /// and re-checking filesystem, drive type, and volume GUID right before Optimize-Volume.
+    /// </summary>
+    internal static string BuildOptimizeVolumesScript(IReadOnlyList<OptimizeVolumeTarget> targets)
+    {
+        var entries = new List<string>(targets.Count);
+        foreach (var raw in targets)
+        {
+            var t = NormalizeVolumeTarget(raw);
+            if (t == null) continue;
+            string guidLiteral = string.IsNullOrWhiteSpace(t.VolumeGuidPath)
+                ? ""
+                : EscapePowerShellSingleQuoted(t.VolumeGuidPath);
+            entries.Add($"  @{{ Letter = '{t.DriveLetter}'; Guid = '{guidLiteral}' }}");
+        }
+
+        return "$targets = @(\n" + string.Join("\n", entries) + "\n)\n" + @"foreach ($t in $targets) {
+  $dl = $t.Letter
+  $expectedGuid = $t.Guid
+  try {
+    $vol = Get-Volume -DriveLetter $dl -ErrorAction Stop
+    if ($vol.FileSystem -ne 'NTFS' -or $vol.DriveType -ne 'Fixed') {
+      ""Диск ${dl}: пропущен (неподходящий том)""
+      continue
+    }
+    if ($expectedGuid) {
+      $actualGuid = if ($vol.Path) { $vol.Path } else { $vol.UniqueId }
+      if (-not $actualGuid -or -not $actualGuid.TrimEnd('\').Equals($expectedGuid.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+        ""Диск ${dl}: пропущен (том изменился)""
+        continue
+      }
+    }
+    # Windows сама выбирает: TRIM для SSD, дефрагментация для HDD
+    Optimize-Volume -DriveLetter $dl -ErrorAction Stop
+    ""Диск ${dl}: готово""
+  }
   catch { ""Диск ${dl}: не удалось оптимизировать"" }
-}", 7_200_000);
-        var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+}";
+    }
+
+    public static (bool Ok, string Message) OptimizeDisks() =>
+        OptimizeDisks(GetEligibleFixedNtfsVolumes());
+
+    public static (bool Ok, string Message) OptimizeDisks(IReadOnlyCollection<OptimizeVolumeTarget> targetVolumes) =>
+        OptimizeDisksCore(
+            targetVolumes,
+            targets => Sh.PS(BuildOptimizeVolumesScript(targets), 7_200_000),
+            GetEligibleFixedNtfsVolumes);
+
+    internal static (bool Ok, string Message) OptimizeDisksCore(
+        IEnumerable<OptimizeVolumeTarget>? targetVolumes,
+        Func<IReadOnlyList<OptimizeVolumeTarget>, (int Code, string Output)> runPowerShell,
+        Func<IReadOnlyList<OptimizeVolumeTarget>>? readLiveVolumes = null)
+    {
+        ArgumentNullException.ThrowIfNull(runPowerShell);
+
+        IReadOnlyList<OptimizeVolumeTarget> requested;
+        if (targetVolumes == null)
+        {
+            requested = Array.Empty<OptimizeVolumeTarget>();
+        }
+        else if (readLiveVolumes != null)
+        {
+            requested = IntersectOptimizeVolumes(targetVolumes, readLiveVolumes());
+        }
+        else
+        {
+            var dedup = new Dictionary<string, OptimizeVolumeTarget>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in targetVolumes)
+            {
+                var norm = NormalizeVolumeTarget(raw);
+                if (norm != null) dedup[norm.DriveLetter] = norm;
+            }
+            requested = dedup.Values.OrderBy(v => v.DriveLetter, StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        if (requested.Count == 0)
+        {
+            const string noneMsg = "Подходящие локальные диски для оптимизации не найдены.";
+            Log.Skip(noneMsg);
+            return (false, noneMsg);
+        }
+
+        Log.Head($"Ускоряю диски ({string.Join(", ", requested.Select(v => v.DriveLetter + ":"))})");
+        var (code, o) = runPowerShell(requested);
+        var lines = (o ?? "").Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
         if (code != 0 && lines.Count == 0)
         {
             Log.Warn("Не удалось оптимизировать диски: " + (string.IsNullOrWhiteSpace(o) ? $"код {code}" : o.Trim()));
             return (false, "Не удалось оптимизировать диски. Подробности записаны в журнал (Настройки → Журнал).");
         }
-        var failed = new List<string>();
+        var issues = new List<string>();
         foreach (var l in lines)
         {
-            if (l.Contains("не удалось", StringComparison.OrdinalIgnoreCase))
+            if (l.Contains("не удалось", StringComparison.OrdinalIgnoreCase) ||
+                l.Contains("пропущен", StringComparison.OrdinalIgnoreCase))
             {
                 Log.Warn(l);
-                failed.Add(l);
+                issues.Add(l);
             }
             else Log.Ok(l);
         }
-        if (code != 0 || failed.Count > 0)
+        if (code != 0 || issues.Count > 0)
         {
-            if (failed.Count == 0) Log.Warn($"Оптимизация дисков завершилась с кодом {code}");
-            string msg = failed.Count > 0 ? string.Join("; ", failed) : "Не удалось оптимизировать диски. Подробности записаны в журнал (Настройки → Журнал).";
+            if (issues.Count == 0) Log.Warn($"Оптимизация дисков завершилась с кодом {code}");
+            string msg = issues.Count > 0 ? string.Join("; ", issues) : "Не удалось оптимизировать диски. Подробности записаны в журнал (Настройки → Журнал).";
             return (false, msg);
         }
         return (true, lines.Count > 0 ? string.Join("; ", lines) : "Оптимизация дисков завершена.");

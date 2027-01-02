@@ -657,11 +657,72 @@ public partial class MainWindow
 
     // ─────────────────────────── ЗАПУСК НАСТРОЙКИ ───────────────────────────
 
-    private async Task FirstRunGoAsync()
-    {
-        if (ShouldEnqueue) { EnqueueOrRun("Первая настройка", FirstRunGoAsync, "firstrun:go"); return; }
+    private sealed record FirstRunExecutionSnapshot(FirstRunPlan Plan, string Mode);
 
-        var plan = BuildFirstRunPlan();
+    private Func<FirstRunPlan>? _firstRunPlanBuilderForTest;
+    private Func<FirstRunPlan, string, bool, Task>? _firstRunExecutorForTest;
+
+    internal Func<FirstRunPlan>? FirstRunPlanBuilderForTest
+    {
+        get => _firstRunPlanBuilderForTest;
+        set => _firstRunPlanBuilderForTest = value;
+    }
+
+    internal Func<FirstRunPlan, string, bool, Task>? FirstRunExecutorForTest
+    {
+        get => _firstRunExecutorForTest;
+        set => _firstRunExecutorForTest = value;
+    }
+
+    internal string FirstRunModeForTest { get => _frMode; set => _frMode = value; }
+    internal Task FirstRunGoForTestAsync() => FirstRunGoAsync();
+
+    internal static IReadOnlyList<string> BuildFirstRunTargetIds(FirstRunPlan plan, string mode)
+    {
+        var ids = new List<string>
+        {
+            "mode:" + (string.IsNullOrWhiteSpace(mode) ? "rec" : mode.Trim().ToLowerInvariant())
+        };
+        foreach (var t in plan.ModeTweaks) ids.Add("mode-tweak:" + t.Id);
+        foreach (var t in plan.LookTweaks) ids.Add("look:" + t.Id);
+        foreach (var t in plan.DebloatTweaks) ids.Add("debloat:" + t.Id);
+        foreach (var r in plan.Runtimes) ids.Add("runtime:" + (string.IsNullOrWhiteSpace(r.winget) ? r.name : r.winget));
+        foreach (var a in plan.Apps) ids.Add("app:" + (string.IsNullOrWhiteSpace(a.winget) ? a.name : a.winget));
+        if (plan.WillCreateRestorePoint) ids.Add("flag:rp");
+        if (plan.InstallDrivers) ids.Add("flag:drivers");
+        if (plan.MuteGpuSound) ids.Add("flag:mute-gpu");
+        if (plan.InstallWindowsUpdates) ids.Add("flag:win-updates");
+        return ids;
+    }
+
+    private Task FirstRunGoAsync()
+    {
+        var plan = _firstRunPlanBuilderForTest != null ? _firstRunPlanBuilderForTest() : BuildFirstRunPlan();
+        if (plan.StageCount == 0)
+        {
+            ReportQueueStatus("Отметь хотя бы один пункт на любом этапе", "Мастер настройки", showBalloon: false);
+            return Task.CompletedTask;
+        }
+
+        string mode = string.IsNullOrWhiteSpace(_frMode) ? "rec" : _frMode;
+        var snapshot = new FirstRunExecutionSnapshot(plan, mode);
+        return SubmitOrExecuteSnapshotAsync(
+            "Первая настройка",
+            "firstrun:go",
+            snapshot,
+            BuildFirstRunTargetIds(plan, mode),
+            ExecuteFirstRunAsync);
+    }
+
+    private async Task ExecuteFirstRunAsync(FirstRunExecutionSnapshot snapshot)
+    {
+        if (_firstRunExecutorForTest != null)
+        {
+            await _firstRunExecutorForTest(snapshot.Plan, snapshot.Mode, _drainingQueue);
+            return;
+        }
+
+        var plan = snapshot.Plan;
         var modeTweaks = plan.ModeTweaks;
         var lookTweaks = plan.LookTweaks;
         var debTweaks = plan.DebloatTweaks;
@@ -676,6 +737,8 @@ public partial class MainWindow
             SetStatus("Отметь хотя бы один пункт на любом этапе");
             return;
         }
+        if ((apps.Count > 0 || runtimes.Count > 0 || drivers || winUpdates) && BlockedByWinInstall("Запусти мастер настройки"))
+            return;
 
         bool rp = plan.WillCreateRestorePoint;
 
@@ -699,10 +762,10 @@ public partial class MainWindow
         if (rp) _frRunStages.Add(new FrRunStage { Id = "rp", Title = "Точка восстановления" });
         if (modeTweaks.Count > 0)
         {
-            string mName = _frMode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" };
+            string mName = snapshot.Mode switch { "gaming" => "Игровой", "custom" => "Свой набор", _ => "Обычный" };
             _frRunStages.Add(new FrRunStage { Id = "opt", Title = $"Оптимизация ({mName})" });
         }
-        if (lookTweaks.Count + debTweaks.Count > 0) _frRunStages.Add(new FrRunStage { Id = "look", Title = "Внешний вид и очистка" });
+        if (lookTweaks.Count + debTweaks.Count > 0) _frRunStages.Add(new FrRunStage { Id = "look", Title = "Внешний вид и встроенные приложения" });
         if (runtimes.Count > 0) _frRunStages.Add(new FrRunStage { Id = "rt", Title = $"Базовые компоненты ({runtimes.Count})" });
         if (apps.Count > 0) _frRunStages.Add(new FrRunStage { Id = "apps", Title = $"Программы ({apps.Count}): " + string.Join(", ", apps.Take(4).Select(a => a.name)) + (apps.Count > 4 ? $" и ещё {apps.Count - 4}" : "") });
         if (drivers) _frRunStages.Add(new FrRunStage { Id = "drv", Title = "Драйверы из Windows Update" });

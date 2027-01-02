@@ -152,7 +152,7 @@ public class TransferProfileTests
         Assert.Equal("file_ext", Assert.Single(plan.LookTweaks).Id);
         Assert.Equal("New", Assert.Single(plan.Runtimes).name);
         Assert.Empty(plan.DebloatTweaks);
-        Assert.True(plan.InstallDrivers);
+        Assert.False(plan.InstallDrivers);
         Assert.False(plan.InstallWindowsUpdates);
         Assert.False(plan.MuteGpuSound);
         Assert.Equal(plan.TotalActionCount, FirstRunRunner.BuildQueueLayout(plan).Items.Count);

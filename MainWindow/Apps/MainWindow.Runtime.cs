@@ -268,17 +268,12 @@ public partial class MainWindow
     private Task RemoveRuntimeAsync(AppItem a, Border row)
     {
         var req = new RuntimeUninstallRequest(a, row);
-        if (_busy)
-        {
-            EnqueueOrRunSnapshot(
-                $"Удаление компонента {a.name}",
-                "runtime:uninstall",
-                req,
-                new[] { CatalogAppTargetId(a) },
-                RemoveRuntimeCoreAsync);
-            return Task.CompletedTask;
-        }
-        return RemoveRuntimeCoreAsync(req);
+        return SubmitOrExecuteSnapshotAsync(
+            $"Удаление компонента {a.name}",
+            "runtime:uninstall",
+            req,
+            new[] { CatalogAppTargetId(a) },
+            RemoveRuntimeCoreAsync);
     }
 
     private async Task RemoveRuntimeCoreAsync(RuntimeUninstallRequest req)
@@ -359,17 +354,12 @@ public partial class MainWindow
             UpdateRuntimeAll();
             return Task.CompletedTask;
         }
-        if (_busy)
-        {
-            EnqueueOrRunSnapshot(
-                "Установка компонентов",
-                "runtime:install-all",
-                snapshot,
-                snapshot.Select(CatalogAppTargetId),
-                InstallRuntimeBatchAsync);
-            return Task.CompletedTask;
-        }
-        return InstallRuntimeBatchAsync(snapshot);
+        return SubmitOrExecuteSnapshotAsync(
+            "Установка компонентов",
+            "runtime:install-all",
+            snapshot,
+            snapshot.Select(CatalogAppTargetId),
+            InstallRuntimeBatchAsync);
     }
 
     private static QState MapRuntimeQueueState(Apps.RuntimeQueueVisualState state) => state switch
@@ -385,7 +375,8 @@ public partial class MainWindow
         if (snapshot == null || snapshot.Count == 0) { UpdateRuntimeAll(); return; }
 
         SetOwn(BtnRuntimeAll, false);
-        QueueStart("Установка компонентов", snapshot.Select(a => a.name));
+        QueueStart("Установка компонентов", snapshot.Select(a => a.name), canCancelCurrent: true);
+        var stop = QueueStopToken;
 
         Apps.RuntimeBatchInstallSummary summary;
         try
@@ -396,12 +387,29 @@ public partial class MainWindow
                 canAutoInstall: app => _wingetOk && AutoInstallable(app),
                 installOneAsync: async (index, app) =>
                 {
+                    if (stop.IsCancellationRequested) return (false, false, null);
                     (bool Ok, string? Message) r = (false, null);
-                    bool ran = await Busy($"Устанавливаю {app.name} ({index + 1} из {snapshot.Count})…", () => r = Apps.Install(app));
-                    return (ran, r.Ok, r.Message);
+                    bool cancelled = false;
+                    bool ran = await Busy($"Устанавливаю {app.name} ({index + 1} из {snapshot.Count})…", () =>
+                    {
+                        using var itemCts = BeginQueueItemToken();
+                        try { r = Apps.Install(app, itemCts.Token); }
+                        catch (OperationCanceledException) when (itemCts.IsCancellationRequested)
+                        {
+                            cancelled = true;
+                            r = (false, Sh.Cancelled);
+                        }
+                        finally { EndQueueItemToken(); }
+                    });
+                    if (cancelled) QueueSet(index, QState.Cancelled, "Отменено");
+                    return (ran && !cancelled, r.Ok, r.Message);
                 },
-                isStopRequested: () => _qStop,
-                onItemVisualState: (index, visualState, note) => QueueSet(index, MapRuntimeQueueState(visualState), note),
+                isStopRequested: () => stop.IsCancellationRequested,
+                onItemVisualState: (index, visualState, note) =>
+                {
+                    if (note == Sh.Cancelled) QueueSet(index, QState.Cancelled, "Отменено");
+                    else QueueSet(index, MapRuntimeQueueState(visualState), note);
+                },
                 onItemStarting: (index, _) => QueueSet(index, QState.Now),
                 onItemInstalled: app =>
                 {
@@ -409,7 +417,8 @@ public partial class MainWindow
                     match.MarkDone?.Invoke();
                     _runtimeRows.RemoveAll(x => x.App == app || string.Equals(x.App.name, app.name, StringComparison.OrdinalIgnoreCase));
                     _runtimeInstalled.Add(app.name);
-                });
+                },
+                stop: stop);
         }
         finally
         {

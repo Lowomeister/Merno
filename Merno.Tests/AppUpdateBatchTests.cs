@@ -167,4 +167,109 @@ public sealed class AppUpdateBatchTests
         }, Assert.Single(result.Items).Outcome);
         Assert.Equal(refresh == "unchanged", result.Stuck.Count == 1);
     }
+
+    [Fact]
+    public void CancelledSingleUpdate_DoesNotVerifyOrMarkStuck()
+    {
+        var obs = new Apps.WingetUpdate("OBS Studio", "OBSProject.OBSStudio", "33.0.3", "33.1.0");
+        bool stopped = false;
+        bool verified = false;
+        var states = new List<QState>();
+        var result = UpgradeBatchRunner.RunItems(
+            [obs],
+            upgradeItem: _ =>
+            {
+                stopped = true;
+                return QState.Cancelled;
+            },
+            isStopRequested: () => stopped,
+            verifyPostUpdates: () =>
+            {
+                verified = true;
+                return [];
+            },
+            onItemState: (_, _, state, _) => states.Add(state),
+            onVerifying: _ => Assert.Fail());
+
+        Assert.Equal(obs, Assert.Single(result.Started));
+        Assert.Equal(new[] { QState.Cancelled }, states);
+        Assert.Equal(UpgradeItemOutcome.Cancelled, Assert.Single(result.Items).Outcome);
+        Assert.False(verified);
+        Assert.Empty(result.Stuck);
+        Assert.Empty(result.Failed);
+        Assert.False(result.IsErrorStatus);
+        Assert.False(result.IsFullSuccess);
+        Assert.Contains("отменено", result.StatusText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void SkippedFirstUpdate_ContinuesToSecondAndNeverMarksSkippedAsStuck()
+    {
+        var slow = new Apps.WingetUpdate("OBS Studio", "OBSProject.OBSStudio", "33.0.3", "33.1.0");
+        var fast = new Apps.WingetUpdate("7-Zip", "7zip.7zip", "24.08", "24.09");
+        var calls = new List<string>();
+        var result = UpgradeBatchRunner.RunItems(
+            [slow, fast],
+            upgradeItem: u =>
+            {
+                calls.Add(u.Id);
+                return u == slow ? QState.Cancelled : QState.Done;
+            },
+            isStopRequested: () => false,
+            verifyPostUpdates: () => [slow]);
+
+        Assert.Equal(new[] { slow.Id, fast.Id }, calls);
+        Assert.Equal(new[] { UpgradeItemOutcome.Cancelled, UpgradeItemOutcome.VerifiedSucceeded },
+            result.Items.Select(x => x.Outcome));
+        Assert.Empty(result.Stuck);
+        Assert.Empty(result.Failed);
+        Assert.Single(result.VerifiedSucceeded);
+        Assert.False(result.IsErrorStatus);
+    }
+
+    [Fact]
+    public void CancelledBatchUpdate_StopsRemainingItemsCleanly()
+    {
+        var first = Package("Vendor.One");
+        var second = Package("Vendor.Two");
+        bool stopAll = false;
+        var result = UpgradeBatchRunner.RunItems(
+            [first, second],
+            upgradeItem: _ => { stopAll = true; return QState.Cancelled; },
+            isStopRequested: () => stopAll,
+            verifyPostUpdates: () => throw new InvalidOperationException("must not verify"));
+
+        Assert.Equal(new[] { UpgradeItemOutcome.Cancelled, UpgradeItemOutcome.NotStarted },
+            result.Items.Select(x => x.Outcome));
+        Assert.Empty(result.Stuck);
+        Assert.Empty(result.Failed);
+        Assert.False(result.IsErrorStatus);
+    }
+
+    [Fact]
+    public void CancellingInstallerWait_DoesNotStartOrVerifyRemainingUpdates()
+    {
+        var first = Package("Vendor.One");
+        var second = Package("Vendor.Two");
+        var calls = new List<Apps.WingetUpdate>();
+        bool verified = false;
+
+        var result = UpgradeBatchRunner.RunItems([first, second],
+            upgradeItem: update =>
+            {
+                calls.Add(update);
+                return QState.InstallerWaitCancelled;
+            },
+            isStopRequested: () => false,
+            verifyPostUpdates: () => { verified = true; return []; });
+
+        Assert.Equal(first, Assert.Single(calls));
+        Assert.False(verified);
+        Assert.True(result.InstallerMayBeRunning);
+        Assert.Equal(new[] { UpgradeItemOutcome.InstallerWaitCancelled, UpgradeItemOutcome.NotStarted },
+            result.Items.Select(x => x.Outcome));
+        Assert.Contains(Sh.InstallerWaitCancelled, result.StatusText);
+        Assert.Empty(result.Failed);
+        Assert.False(result.IsErrorStatus);
+    }
 }

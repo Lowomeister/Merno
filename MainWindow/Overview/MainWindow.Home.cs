@@ -281,32 +281,59 @@ public partial class MainWindow
     private async Task RefreshCleanupAdviceAsync(IReadOnlyCollection<CleanTarget>? cleanedTargets = null)
     {
         if (!_homeChecked) return;
+        _cleanScans.CancelScope(CleanScanScopes.HomeAdvice);
         int generation = ++_adviceCleanGeneration;
         var changedIds = cleanedTargets?.Select(c => c.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var toMeasure = _clean
             .Where(c => ((c.Default && !c.Dism) || c.Recycle) && (changedIds == null || changedIds.Contains(c.Id) || c.Size < 0))
             .ToList();
-        var previous = toMeasure.Select(c => _cleanMeasuredAt.GetValueOrDefault(c.Id)).ToArray();
-        var sizes = new long[toMeasure.Count];
+
         if (toMeasure.Count > 0)
         {
-            await Task.Run(() => Parallel.For(0, toMeasure.Count,
-                new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 4) },
-                (i, loop) =>
+            var measured = new Dictionary<string, CleanMeasurementSnapshot>(StringComparer.OrdinalIgnoreCase);
+            var gate = new object();
+            var tasks = toMeasure.Select(c =>
+            {
+                long version = _cleanScans.GetVersion(c.Id);
+                return _cleanScans.RunScopedAsync(c.Id, CleanScanScopes.HomeAdvice, requiresComplete: true, async token =>
                 {
-                    if (generation != Volatile.Read(ref _adviceCleanGeneration)) { loop.Stop(); return; }
-                    sizes[i] = Cleaner.Measure(toMeasure[i]);
-                }));
+                    long sz = await Task.Run(() => Cleaner.Measure(c, token), token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested || generation != Volatile.Read(ref _adviceCleanGeneration))
+                        return;
+                    bool unavailable = sz < 0 && c.Recycle;
+                    if (_cleanScans.TryPublish(
+                        c.Id,
+                        version,
+                        sz,
+                        c.Count,
+                        isComplete: !unavailable,
+                        preview: null,
+                        out var effective,
+                        ct: token,
+                        sizeUnavailable: unavailable))
+                    {
+                        lock (gate)
+                            measured[c.Id] = effective;
+                    }
+                });
+            }).ToArray();
+
+            await Task.WhenAll(tasks);
+
+            if (_isClosed || generation != _adviceCleanGeneration) return;
+
+            // Публикуем только актуальные результаты на потоке окна через единую проверку версий и полноты.
+            foreach (var c in toMeasure)
+            {
+                if (!measured.TryGetValue(c.Id, out var snap)) continue;
+                if (_cleanScans.GetVersion(c.Id) != snap.Version) continue;
+                c.Size = snap.SizeUnavailable ? -1 : snap.Bytes;
+                _cleanMeasuredAt[c.Id] = snap.MeasuredAt;
+                if (snap.IsComplete || snap.SizeUnavailable) _cleanScanTruncated.Remove(c.Id);
+                else _cleanScanTruncated.Add(c.Id);
+            }
         }
-        if (generation != _adviceCleanGeneration) return;
-        // Публикуем только актуальные результаты на потоке окна. Вкладка диска могла уже обновить размер.
-        for (int i = 0; i < toMeasure.Count; i++)
-        {
-            var c = toMeasure[i];
-            if (_cleanMeasuredAt.GetValueOrDefault(c.Id) != previous[i]) continue;
-            c.Size = sizes[i];
-            _cleanMeasuredAt[c.Id] = DateTime.Now;
-        }
+        if (_isClosed || generation != _adviceCleanGeneration) return;
         _adviceJunk = _clean.Where(c => c.Default && !c.Dism && !c.Recycle).Sum(c => Math.Max(0, c.Size));
         _adviceRecycle = _clean.Where(c => c.Recycle).Sum(c => Math.Max(0, c.Size));
         _homeJunk = _adviceJunk;
@@ -314,9 +341,12 @@ public partial class MainWindow
         RenderCheckAdvice();
     }
 
-    private async Task CheckAsync()
+    private Task CheckAsync() =>
+        SubmitOrExecuteAsync("Проверка компьютера", ExecuteCheckAsync, "home:check");
+
+    private async Task ExecuteCheckAsync()
     {
-        if (ShouldEnqueue) { EnqueueOrRun("Проверка компьютера", CheckAsync, "home:check"); return; }
+        _cleanScans.CancelScope(CleanScanScopes.HomeAdvice);
         ++_adviceCleanGeneration;
         long junk = 0, recycle = 0; int recTotal = 0; bool chosen = false;
         List<string> todo = new(), gameTodo = new();
@@ -324,6 +354,13 @@ public partial class MainWindow
         Dictionary<string, (bool ok, bool applied)>? checkedState = null;
         SysInfo? s = null;
         WhySlowReport? whySlowReport = null;
+        var cleanTargets = _clean.Where(c => c.Default && !c.Dism).ToList();
+        var bin = _clean.FirstOrDefault(c => c.Recycle);
+        var scanTargets = new List<CleanTarget>(cleanTargets.Count + (bin != null ? 1 : 0));
+        scanTargets.AddRange(cleanTargets);
+        if (bin != null) scanTargets.Add(bin);
+        var measuredSnapshots = new Dictionary<string, CleanMeasurementSnapshot>(StringComparer.OrdinalIgnoreCase);
+        var measuredGate = new object();
         BtnCheck.Content = "Проверяю…";
         try
         {
@@ -331,8 +368,6 @@ public partial class MainWindow
             {
                 var totalSw = System.Diagnostics.Stopwatch.StartNew();
                 long sysMs = 0, appxMs = 0, cleanMs = 0, startMs = 0;
-                var cleanTargets = _clean.Where(c => c.Default && !c.Dism).ToList();
-                var bin = _clean.FirstOrDefault(c => c.Recycle);
 
                 // Независимые этапы проверки идут параллельно — заметно быстрее, чем подряд.
                 Parallel.Invoke(
@@ -351,16 +386,30 @@ public partial class MainWindow
                     () =>
                     {
                         var sw = System.Diagnostics.Stopwatch.StartNew();
-                        long localJunk = 0;
-                        Parallel.ForEach(cleanTargets, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) }, t =>
+                        var scanTasks = scanTargets.Select(t =>
                         {
-                            long sz = Cleaner.Measure(t);
-                            t.Size = sz;
-                            _cleanMeasuredAt[t.Id] = DateTime.Now;
-                            if (sz > 0) Interlocked.Add(ref localJunk, sz);
-                        });
-                        junk = localJunk;
-                        if (bin != null) recycle = Cleaner.Measure(bin);
+                            long version = _cleanScans.GetVersion(t.Id);
+                            return _cleanScans.RunScopedAsync(t.Id, CleanScanScopes.HomeCheck, requiresComplete: true, async token =>
+                            {
+                                long sz = await Task.Run(() => Cleaner.Measure(t, token), token).ConfigureAwait(false);
+                                bool unavailable = sz < 0 && t.Recycle;
+                                if (_cleanScans.TryPublish(
+                                    t.Id,
+                                    version,
+                                    sz,
+                                    t.Count,
+                                    isComplete: !unavailable,
+                                    preview: null,
+                                    out var effective,
+                                    ct: token,
+                                    sizeUnavailable: unavailable))
+                                {
+                                    lock (measuredGate)
+                                        measuredSnapshots[t.Id] = effective;
+                                }
+                            });
+                        }).ToArray();
+                        Task.WhenAll(scanTasks).GetAwaiter().GetResult();
                         cleanMs = sw.ElapsedMilliseconds;
                     },
                     () =>
@@ -397,6 +446,18 @@ public partial class MainWindow
         {
             BtnCheck.Content = "Проверить";
         }
+        foreach (var t in scanTargets)
+        {
+            if (!measuredSnapshots.TryGetValue(t.Id, out var snap)) continue;
+            if (_cleanScans.GetVersion(t.Id) != snap.Version) continue;
+            t.Size = snap.SizeUnavailable ? -1 : snap.Bytes;
+            if (t.Leftovers) t.Count = snap.Count;
+            _cleanMeasuredAt[t.Id] = snap.MeasuredAt;
+            if (snap.IsComplete || snap.SizeUnavailable) _cleanScanTruncated.Remove(t.Id);
+            else _cleanScanTruncated.Add(t.Id);
+        }
+        junk = cleanTargets.Sum(t => Math.Max(0, t.Size));
+        recycle = bin != null ? Math.Max(0, bin.Size) : 0;
         if (s == null) { Warn("Не получилось проверить компьютер. Попробуй ещё раз."); return; }
         _ctx.S = s;
         HomeSys.Text = s.OneLine() + "  •  " + s.OS;
@@ -539,11 +600,30 @@ public partial class MainWindow
         else SetHealth("issues", tips > 0 ? 1 : 0, $"Есть {tips} {Plural(tips, "совет", "совета", "советов")}. Подробнее в разделе «Обзор»");
     }
 
-    private async Task OptimizeAsync()
+    internal sealed record HomeOptimizeRequestSnapshot(string Profile, bool DoClean, bool RequestRestorePoint);
+
+    internal static string[] BuildHomeOptimizeTargetKeys(HomeOptimizeRequestSnapshot snap) =>
+        new[] { $"profile:{snap.Profile}", $"clean:{snap.DoClean}", $"rp:{snap.RequestRestorePoint}" };
+
+    private Task OptimizeAsync()
+    {
+        if (_ctx.S == null) { SetStatus("Подожди пару секунд, Merno ещё загружается"); return Task.CompletedTask; }
+        var snap = new HomeOptimizeRequestSnapshot(
+            Profile: ProfGame.IsChecked == true ? "gaming" : "recommended",
+            DoClean: HomeClean.IsChecked == true,
+            RequestRestorePoint: HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible);
+        return SubmitOrExecuteSnapshotAsync(
+            "Оптимизация Windows",
+            "home:optimize",
+            snap,
+            BuildHomeOptimizeTargetKeys(snap),
+            ExecuteOptimizeAsync);
+    }
+
+    private async Task ExecuteOptimizeAsync(HomeOptimizeRequestSnapshot snap)
     {
         if (_ctx.S == null) { SetStatus("Подожди пару секунд, Merno ещё загружается"); return; }
-        if (ShouldEnqueue) { EnqueueOrRun("Оптимизация Windows", OptimizeAsync, "home:optimize"); return; }
-        string profile = ProfGame.IsChecked == true ? "gaming" : "recommended";
+        string profile = snap.Profile;
         var ids = Catalog.Preset(profile, _tweaks).ToHashSet();
         // необратимое (удаление приложений: debloat, widgets…) — только вручную, как в мастере первого запуска
         List<Tweak> list;
@@ -557,8 +637,8 @@ public partial class MainWindow
             list = await Task.Run(() => _tweaks.Where(t => ids.Contains(t.Id) && t.Applicable(sys) && HomeOptimization.Allowed(t) && !t.IsApplied(_ctx)).ToList());
         }
         // точка восстановления — только если будут включены настройки «Осторожно»: обычные Merno откатывает сам
-        bool doClean = HomeClean.IsChecked == true,
-             doRp = HomeRP.IsChecked == true && HomeRP.Visibility == Visibility.Visible && RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, list);
+        bool doClean = snap.DoClean,
+             doRp = snap.RequestRestorePoint && RestorePointPolicy.ShouldCreate(RestorePointOperation.Tweaks, list);
         var cleanList = doClean ? _clean.Where(HomeOptimization.DefaultCleanup).ToList() : new();
         var preview = ChangePreview.Build(list, cleanList, _ctx.S, doRp);
         if (preview.Count == 0) { SetStatus("Всё уже настроено"); return; }
@@ -579,10 +659,8 @@ public partial class MainWindow
 
         if (doClean)
         {
-            ++_adviceCleanGeneration;
             CancelCleanMeasurements();
-            ResetCleanedTargets(cleanList, _cleanMeasuredAt);
-            InvalidateCleanPreviewCache(cleanList.Select(c => c.Id));
+            InvalidateCleanCategoriesAfterChanges(cleanList.Select(c => c.Id));
         }
         GoDone.Visibility = Visibility.Collapsed;
         GoProgress.Visibility = Visibility.Visible;
@@ -995,15 +1073,58 @@ public partial class MainWindow
         UpdateHomeTipsVisibility();
     }
 
-    private async Task ReapplyDriftedTweaksAsync()
+    internal static string[] CaptureSelectedDriftedIds(IEnumerable<Tweak> drifted, Func<string, bool> isChecked) =>
+        drifted
+            .Where(t => isChecked(t.Id))
+            .Select(t => t.Id)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+    internal static List<Tweak> ResolveReapplyDriftedTweaks(
+        IEnumerable<Tweak> currentDrifted,
+        IEnumerable<string> capturedIds,
+        Func<Tweak, bool> isStillApplicable)
     {
-        if (ShouldEnqueue) { EnqueueOrRun("Возврат настроек", ReapplyDriftedTweaksAsync, "home:reapply-drift"); return; }
-        var selected = _driftDrifted
-            .Where(t => _driftChecks.TryGetValue(t.Id, out var cb) && cb.IsChecked == true)
+        var idSet = new HashSet<string>(capturedIds, StringComparer.OrdinalIgnoreCase);
+        return currentDrifted
+            .Where(t => idSet.Contains(t.Id) && isStillApplicable(t))
             .ToList();
-        if (selected.Count == 0)
+    }
+
+    private Task ReapplyDriftedTweaksAsync()
+    {
+        var selectedIds = CaptureSelectedDriftedIds(
+            _driftDrifted,
+            id => _driftChecks.TryGetValue(id, out var cb) && cb.IsChecked == true);
+        if (selectedIds.Length == 0)
         {
             SetStatus("Выбери хотя бы одну настройку для возврата");
+            return Task.CompletedTask;
+        }
+
+        return SubmitOrExecuteSnapshotAsync(
+            $"Возврат настроек ({selectedIds.Length})",
+            "home:reapply-drift",
+            selectedIds,
+            selectedIds,
+            ExecuteReapplyDriftedTweaksAsync);
+    }
+
+    private async Task ExecuteReapplyDriftedTweaksAsync(string[] selectedIds)
+    {
+        var sys = _ctx.S;
+        var selected = ResolveReapplyDriftedTweaks(
+            _driftDrifted,
+            selectedIds,
+            t =>
+            {
+                if (_state.TryGetValue(t.Id, out var st))
+                    return st.ok && !st.applied;
+                return sys == null || t.Applicable(sys);
+            });
+        if (selected.Count == 0)
+        {
+            SetStatus("Выбранные настройки уже возвращены или недоступны.", detectError: false);
             return;
         }
 

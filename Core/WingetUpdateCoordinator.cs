@@ -7,7 +7,12 @@ using System.Collections.Concurrent;
 
 namespace Merno.Core;
 
-internal sealed record UpdateListResult(bool WingetAvailable, List<Apps.WingetUpdate>? Updates, DateTime CheckedUtc);
+internal sealed record UpdateListResult(
+    bool WingetAvailable,
+    List<Apps.WingetUpdate>? Updates,
+    DateTime CheckedUtc,
+    bool IsPartial = false,
+    long Version = 0);
 
 internal readonly record struct DescriptionFetchResult(bool Ok, string? Description)
 {
@@ -107,18 +112,41 @@ internal sealed class WingetUpdateCoordinator : IDisposable
     public static string BuildDescriptionKey(string wingetId, string? version) =>
         $"{(wingetId ?? "").Trim().ToLowerInvariant()}@{(version ?? "").Trim().ToLowerInvariant()}";
 
+    public long ListVersion
+    {
+        get
+        {
+            lock (_listLock) return _listVersion;
+        }
+    }
+
+    public bool IsListResultCurrent(UpdateListResult? result)
+    {
+        if (result == null) return false;
+        lock (_listLock)
+            return result.Version > 0 && result.Version == _listVersion;
+    }
+
     public UpdateListResult? TryGetCachedList()
     {
         lock (_listLock) return _cachedList;
     }
 
-    public void SetCachedUpdates(bool wingetAvailable, List<Apps.WingetUpdate>? updates)
+    public void SetCachedUpdates(bool wingetAvailable, List<Apps.WingetUpdate>? updates, bool isPartial = false)
     {
         lock (_listLock)
         {
             _listVersion++;
+            // Detach any in-flight list request so new readers never attach to a stale query.
+            _inFlightListTask = null;
+            _inFlightIsForce = false;
             _cachedList = updates != null || !wingetAvailable
-                ? new UpdateListResult(wingetAvailable, updates == null ? null : new List<Apps.WingetUpdate>(updates), DateTime.UtcNow)
+                ? new UpdateListResult(
+                    wingetAvailable,
+                    updates == null ? null : new List<Apps.WingetUpdate>(updates),
+                    DateTime.UtcNow,
+                    isPartial,
+                    _listVersion)
                 : null;
         }
     }
@@ -128,6 +156,9 @@ internal sealed class WingetUpdateCoordinator : IDisposable
         lock (_listLock)
         {
             _listVersion++;
+            // Detach any in-flight list request so subsequent readers start a fresh query.
+            _inFlightListTask = null;
+            _inFlightIsForce = false;
             _cachedList = null;
         }
     }
@@ -183,11 +214,12 @@ internal sealed class WingetUpdateCoordinator : IDisposable
         UpdateListResult result;
         try
         {
-            result = await _fetchUpdatesAsync(CancellationToken.None).ConfigureAwait(false);
+            var fetched = await _fetchUpdatesAsync(CancellationToken.None).ConfigureAwait(false);
+            result = fetched with { Version = version };
         }
         catch
         {
-            result = new UpdateListResult(WingetAvailable: true, Updates: null, CheckedUtc: DateTime.UtcNow);
+            result = new UpdateListResult(WingetAvailable: true, Updates: null, CheckedUtc: DateTime.UtcNow, Version: version);
         }
 
         lock (_listLock)
@@ -260,7 +292,7 @@ internal sealed class WingetUpdateCoordinator : IDisposable
 
     /// <summary>
     /// Requests a package description only while the Updates view is visible.
-    /// Coalesces duplicate (Id, Version) requests, enforces concurrency <= 3,
+    /// Coalesces duplicate (Id, Version) requests, enforces concurrency <= 2,
     /// cancels when the view is hidden, discards stale responses, and caches only successful results.
     /// </summary>
     public async Task<DescriptionLoadOutcome> RequestDescriptionAsync(
@@ -437,8 +469,8 @@ internal sealed class WingetUpdateCoordinator : IDisposable
         Task.Run(() =>
         {
             bool wg = Apps.WingetAvailable();
-            List<Apps.WingetUpdate>? updates = wg ? Apps.Updates() : null;
-            return new UpdateListResult(wg, updates, DateTime.UtcNow);
+            var scan = wg ? Apps.ScanUpdates() : null;
+            return new UpdateListResult(wg, scan?.Updates, DateTime.UtcNow, scan?.IsPartial ?? false);
         }, ct);
 
     private static async Task<DescriptionFetchResult> DefaultFetchDescriptionAsync(string id, string version, CancellationToken ct)
@@ -465,6 +497,330 @@ internal sealed class WingetUpdateCoordinator : IDisposable
     }
 }
 
+internal readonly record struct UpdateRowBounds(double Top, double Bottom, bool IsRowVisible);
+
+internal sealed class UpdateDescriptionTarget
+{
+    internal sealed class PendingSlot
+    {
+        private readonly object _gate = new();
+        private bool _cancelRequested;
+        private bool _completed;
+        private Action? _cancelAction;
+
+        public bool IsCancelRequested
+        {
+            get { lock (_gate) return _cancelRequested; }
+        }
+
+        public bool AttachCancelAction(Action cancelAction)
+        {
+            lock (_gate)
+            {
+                if (_cancelRequested || _completed)
+                    return false;
+                _cancelAction = cancelAction;
+                return true;
+            }
+        }
+
+        public void Complete()
+        {
+            lock (_gate)
+            {
+                _completed = true;
+                _cancelAction = null;
+            }
+        }
+
+        public void Cancel()
+        {
+            Action? action;
+            lock (_gate)
+            {
+                if (_cancelRequested) return;
+                _cancelRequested = true;
+                action = _completed ? null : _cancelAction;
+                _cancelAction = null;
+            }
+
+            action?.Invoke();
+        }
+    }
+
+    public UpdateDescriptionTarget(string id, string version, Action<string> applyDescription)
+    {
+        Id = (id ?? "").Trim();
+        Version = (version ?? "").Trim();
+        Key = WingetUpdateCoordinator.BuildDescriptionKey(Id, Version);
+        ApplyDescription = applyDescription ?? throw new ArgumentNullException(nameof(applyDescription));
+    }
+
+    public string Id { get; }
+    public string Version { get; }
+    public string Key { get; }
+    public Action<string> ApplyDescription { get; }
+    internal bool Resolved { get; set; }
+    internal PendingSlot? Slot { get; set; }
+    internal Task? PendingTask { get; set; }
+}
+
+/// <summary>
+/// Viewport-aware scheduler for winget release-highlight descriptions.
+/// Requests descriptions only for rows inside the visible viewport plus a small scroll buffer,
+/// cancels pending loads when rows leave the viewport or the tab is hidden,
+/// applies cached entries immediately, and allows retries after transient failures.
+/// </summary>
+internal sealed class UpdateDescriptionViewportLoader
+{
+    public const double DefaultViewportBufferPx = 120.0;
+
+    private readonly WingetUpdateCoordinator _coordinator;
+    private readonly double _bufferPx;
+    private readonly object _lock = new();
+    private readonly List<UpdateDescriptionTarget> _targets = new();
+    private long _generation;
+
+    public UpdateDescriptionViewportLoader(
+        WingetUpdateCoordinator coordinator,
+        double bufferPx = DefaultViewportBufferPx)
+    {
+        _coordinator = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
+        _bufferPx = Math.Max(0, bufferPx);
+    }
+
+    public int TargetCount
+    {
+        get
+        {
+            lock (_lock) return _targets.Count;
+        }
+    }
+
+    public static bool IsWithinViewport(
+        UpdateRowBounds row,
+        double viewportTop,
+        double viewportHeight,
+        double bufferPx = DefaultViewportBufferPx)
+    {
+        if (!row.IsRowVisible || viewportHeight <= 0 || row.Bottom <= row.Top)
+            return false;
+        double pad = Math.Max(0, bufferPx);
+        return row.Bottom > viewportTop - pad && row.Top < viewportTop + viewportHeight + pad;
+    }
+
+    public void Reset(IEnumerable<UpdateDescriptionTarget>? targets = null)
+    {
+        List<UpdateDescriptionTarget.PendingSlot> slotsToCancel;
+        lock (_lock)
+        {
+            slotsToCancel = DetachAllSlotsLocked();
+            _targets.Clear();
+            _generation++;
+            if (targets != null)
+                _targets.AddRange(targets);
+        }
+
+        foreach (var slot in slotsToCancel)
+            slot.Cancel();
+    }
+
+    public void CancelAllPending()
+    {
+        List<UpdateDescriptionTarget.PendingSlot> slotsToCancel;
+        lock (_lock)
+            slotsToCancel = DetachAllSlotsLocked();
+
+        foreach (var slot in slotsToCancel)
+            slot.Cancel();
+    }
+
+    public IReadOnlyList<Task> SyncViewport(
+        double viewportTop,
+        double viewportHeight,
+        Func<int, UpdateRowBounds> getRowBounds)
+    {
+        ArgumentNullException.ThrowIfNull(getRowBounds);
+        var activeTasks = new List<Task>();
+
+        if (!_coordinator.IsUpdatesViewVisible || viewportHeight <= 0)
+        {
+            CancelAllPending();
+            return activeTasks;
+        }
+
+        UpdateDescriptionTarget[] snapshot;
+        long gen;
+        lock (_lock)
+        {
+            if (_targets.Count == 0) return activeTasks;
+            snapshot = _targets.ToArray();
+            gen = _generation;
+        }
+
+        long session = _coordinator.UpdatesViewSession;
+        var slotsToCancel = new List<UpdateDescriptionTarget.PendingSlot>();
+        var immediateApplies = new List<(Action<string> Apply, string Text)>();
+        var toStart = new List<(UpdateDescriptionTarget Target, UpdateDescriptionTarget.PendingSlot Slot)>();
+
+        for (int i = 0; i < snapshot.Length; i++)
+        {
+            var target = snapshot[i];
+            var bounds = getRowBounds(i);
+            bool inRange = IsWithinViewport(bounds, viewportTop, viewportHeight, _bufferPx);
+
+            lock (_lock)
+            {
+                if (gen != _generation)
+                    break;
+                if (target.Resolved)
+                    continue;
+
+                if (!inRange)
+                {
+                    if (target.Slot != null)
+                    {
+                        slotsToCancel.Add(target.Slot);
+                        target.Slot = null;
+                        target.PendingTask = null;
+                    }
+                    continue;
+                }
+
+                if (_coordinator.TryGetCachedDescription(target.Id, target.Version, out var cached))
+                {
+                    if (target.Slot != null)
+                    {
+                        slotsToCancel.Add(target.Slot);
+                        target.Slot = null;
+                        target.PendingTask = null;
+                    }
+                    target.Resolved = true;
+                    if (!string.IsNullOrWhiteSpace(cached))
+                        immediateApplies.Add((target.ApplyDescription, cached));
+                    continue;
+                }
+
+                if (target.PendingTask != null && !target.PendingTask.IsCompleted)
+                {
+                    activeTasks.Add(target.PendingTask);
+                    continue;
+                }
+
+                var slot = new UpdateDescriptionTarget.PendingSlot();
+                target.Slot = slot;
+                toStart.Add((target, slot));
+            }
+        }
+
+        foreach (var slot in slotsToCancel)
+            slot.Cancel();
+
+        foreach (var (apply, text) in immediateApplies)
+        {
+            if (_coordinator.IsUpdatesViewVisible && _coordinator.UpdatesViewSession == session && IsGenerationCurrent(gen))
+                apply(text);
+        }
+
+        foreach (var (target, slot) in toStart)
+        {
+            var task = LoadTargetAsync(target, slot, gen, session);
+            lock (_lock)
+            {
+                if (ReferenceEquals(target.Slot, slot))
+                    target.PendingTask = task;
+            }
+            activeTasks.Add(task);
+        }
+
+        return activeTasks;
+    }
+
+    private bool IsGenerationCurrent(long expectedGen)
+    {
+        lock (_lock) return _generation == expectedGen;
+    }
+
+    private List<UpdateDescriptionTarget.PendingSlot> DetachAllSlotsLocked()
+    {
+        var slots = new List<UpdateDescriptionTarget.PendingSlot>();
+        foreach (var t in _targets)
+        {
+            if (t.Slot != null)
+            {
+                slots.Add(t.Slot);
+                t.Slot = null;
+                t.PendingTask = null;
+            }
+        }
+        return slots;
+    }
+
+    private async Task LoadTargetAsync(
+        UpdateDescriptionTarget target,
+        UpdateDescriptionTarget.PendingSlot slot,
+        long expectedGen,
+        long expectedSession)
+    {
+        using var cts = new CancellationTokenSource();
+        if (!slot.AttachCancelAction(() =>
+            {
+                try { cts.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }))
+        {
+            lock (_lock)
+            {
+                if (ReferenceEquals(target.Slot, slot))
+                {
+                    target.Slot = null;
+                    target.PendingTask = null;
+                }
+            }
+            return;
+        }
+
+        try
+        {
+            var outcome = await _coordinator.RequestDescriptionAsync(target.Id, target.Version, ct: cts.Token);
+            if (slot.IsCancelRequested ||
+                cts.IsCancellationRequested ||
+                !_coordinator.IsUpdatesViewVisible ||
+                _coordinator.UpdatesViewSession != expectedSession)
+            {
+                return;
+            }
+
+            if (outcome.Applied)
+            {
+                bool shouldApply = false;
+                lock (_lock)
+                {
+                    if (_generation == expectedGen && !target.Resolved)
+                    {
+                        target.Resolved = true;
+                        shouldApply = !string.IsNullOrWhiteSpace(outcome.Description);
+                    }
+                }
+                if (shouldApply)
+                    target.ApplyDescription(outcome.Description!);
+            }
+        }
+        finally
+        {
+            slot.Complete();
+            lock (_lock)
+            {
+                if (ReferenceEquals(target.Slot, slot))
+                {
+                    target.Slot = null;
+                    target.PendingTask = null;
+                }
+            }
+        }
+    }
+}
+
 internal enum UpgradeItemOutcome
 {
     VerifiedSucceeded,
@@ -473,7 +829,9 @@ internal enum UpgradeItemOutcome
     Failed,
     Stuck,
     NotStarted,
-    Skipped
+    Skipped,
+    Cancelled,
+    InstallerWaitCancelled
 }
 
 internal sealed record UpgradeItemResult(
@@ -497,7 +855,13 @@ internal sealed record UpgradeBatchResult(
     string StatusText,
     bool IsErrorStatus,
     string LogSummary,
-    bool InstallerMayBeRunning = false);
+    bool InstallerMayBeRunning = false)
+{
+    public IReadOnlyList<Apps.WingetUpdate> AlreadyUpToDate { get; init; } = Array.Empty<Apps.WingetUpdate>();
+    public int AlreadyUpToDateCount => AlreadyUpToDate.Count;
+    public bool HasActualUpdates => VerifiedSucceeded.Count > 0;
+    public bool HasNoErrors => IsFullSuccess;
+}
 
 /// <summary>
 /// Deterministic upgrade batch execution and post-upgrade verification evaluator.
@@ -506,6 +870,21 @@ internal sealed record UpgradeBatchResult(
 /// </summary>
 internal static class UpgradeBatchRunner
 {
+    public const string AlreadyUpToDateText = "Уже актуально";
+
+    public static (QState State, string? Note)? GetQueueRowUpdate(UpgradeItemResult item, bool installerMayBeRunning) =>
+        item.Outcome switch
+        {
+            UpgradeItemOutcome.VerifiedSucceeded => (QState.Done, null),
+            UpgradeItemOutcome.Stuck => (QState.Fail, $"версия осталась {item.Update.From}"),
+            UpgradeItemOutcome.TimedOut => (QState.Unverified, "установщик не завершился за отведённое время"),
+            UpgradeItemOutcome.InstallerWaitCancelled => (QState.Unverified, Sh.InstallerWaitCancelled),
+            UpgradeItemOutcome.UnverifiedSucceeded => (QState.Unverified, "не удалось проверить версию"),
+            UpgradeItemOutcome.Cancelled => (QState.Cancelled, "Отменено"),
+            UpgradeItemOutcome.NotStarted when !installerMayBeRunning => (QState.Cancelled, "остановлено"),
+            UpgradeItemOutcome.Skipped => (QState.Skipped, AlreadyUpToDateText),
+            _ => null
+        };
     public static List<Apps.WingetUpdate> PrepareBatch(IEnumerable<Apps.WingetUpdate>? requested)
     {
         var deduped = new List<Apps.WingetUpdate>();
@@ -601,14 +980,16 @@ internal static class UpgradeBatchRunner
             try { result = upgradeItem(u); }
             catch { result = QState.Fail; }
 
-            if (result == QState.Unverified)
+            if (result is QState.Unverified or QState.InstallerWaitCancelled)
                 installerMayBeRunning = true;
 
             statesById[u.Id] = result;
             var uiState = result == QState.Done ? QState.Verifying : result;
             string? note = result switch
             {
-                QState.Skipped => "Нет более новой версии",
+                QState.Skipped => AlreadyUpToDateText,
+                QState.Cancelled => "Отменено",
+                QState.InstallerWaitCancelled => Sh.InstallerWaitCancelled,
                 QState.Unverified => "Установщик не завершился за отведённое время",
                 _ => null
             };
@@ -671,6 +1052,7 @@ internal static class UpgradeBatchRunner
         var failed = new List<Apps.WingetUpdate>();
         var stuck = new List<Apps.WingetUpdate>();
         var skipped = new List<Apps.WingetUpdate>();
+        var cancelled = new List<Apps.WingetUpdate>();
         var actualNotStarted = new List<Apps.WingetUpdate>();
         bool stuckChanged = false;
 
@@ -694,9 +1076,17 @@ internal static class UpgradeBatchRunner
                 continue;
             }
 
-            if (st == QState.Unverified)
+            if (st == QState.Cancelled)
             {
-                items.Add(new UpgradeItemResult(u, UpgradeItemOutcome.TimedOut, label));
+                cancelled.Add(u);
+                items.Add(new UpgradeItemResult(u, UpgradeItemOutcome.Cancelled, label));
+                continue;
+            }
+
+            if (st is QState.Unverified or QState.InstallerWaitCancelled)
+            {
+                items.Add(new UpgradeItemResult(u, st == QState.Unverified
+                    ? UpgradeItemOutcome.TimedOut : UpgradeItemOutcome.InstallerWaitCancelled, label));
                 continue;
             }
 
@@ -743,6 +1133,7 @@ internal static class UpgradeBatchRunner
             !installerMayBeRunning &&
             verificationAvailable &&
             actualNotStarted.Count == 0 &&
+            cancelled.Count == 0 &&
             failed.Count == 0 &&
             stuck.Count == 0 &&
             unverifiedSucceeded.Count == 0 &&
@@ -760,15 +1151,25 @@ internal static class UpgradeBatchRunner
         }
         else if (installerMayBeRunning)
         {
-            isErrorStatus = true;
-            var timedOut = string.Join(", ", items.Where(x => x.Outcome == UpgradeItemOutcome.TimedOut).Select(x => x.DisplayLabel));
-            statusText = actualNotStarted.Count > 0
-                ? $"Предыдущий установщик мог не завершиться ({timedOut}). Остальные пропущены: {JoinLabels(actualNotStarted)}"
-                : $"Установщик не завершился за отведённое время ({timedOut}). Проверь его перед новым запуском";
+            var waitingCancelled = items.Any(x => x.Outcome == UpgradeItemOutcome.InstallerWaitCancelled);
+            isErrorStatus = !waitingCancelled || failed.Count > 0;
+            if (waitingCancelled)
+                statusText = Sh.InstallerWaitCancelled;
+            else
+            {
+                var timedOut = string.Join(", ", items.Where(x => x.Outcome == UpgradeItemOutcome.TimedOut).Select(x => x.DisplayLabel));
+                statusText = actualNotStarted.Count > 0
+                    ? $"Предыдущий установщик мог не завершиться ({timedOut}). Остальные пропущены: {JoinLabels(actualNotStarted)}"
+                    : $"Установщик не завершился за отведённое время ({timedOut}). Проверь его перед новым запуском";
+            }
             if (unverifiedSucceeded.Count > 0)
                 statusText += $". Не проверены версии: {JoinLabels(unverifiedSucceeded)}";
+            if (skipped.Count > 0)
+                statusText += $". {AlreadyUpToDateText}: {JoinLabels(skipped)}";
             if (failed.Count > 0) statusText += $". Не получилось обновить: {JoinLabels(failed)}";
-            logSummary = $"Обновление программ прервано по тайм-ауту: запущено {started.Count} из {ordered.Count}. {statusText}";
+            logSummary = waitingCancelled
+                ? $"Обновление программ: запущено {started.Count} из {ordered.Count}. {statusText}"
+                : $"Обновление программ прервано по тайм-ауту: запущено {started.Count} из {ordered.Count}. {statusText}";
         }
         else if (started.Count == 0)
         {
@@ -780,65 +1181,136 @@ internal static class UpgradeBatchRunner
         else if (!verificationAvailable)
         {
             isErrorStatus = failed.Count > 0;
+            string skippedStatusPart = skipped.Count > 0 ? $". {AlreadyUpToDateText}: {JoinLabels(skipped)}" : "";
+            string skippedLogPart = skipped.Count > 0 ? $", уже актуально {skipped.Count}: {JoinLabels(skipped)}" : "";
             if (failed.Count == 0 && actualNotStarted.Count == 0)
             {
-                statusText = ordered.Count == 1
-                    ? $"Обновление «{labelById[ordered[0].Id]}» завершено, но проверить версию не получилось"
-                    : $"Обновление завершено ({unverifiedSucceeded.Count} из {ordered.Count}), но проверить версии не получилось";
+                if (skipped.Count > 0)
+                    statusText = $"Обновление завершено (не удалось проверить версию: {JoinLabels(unverifiedSucceeded)}). {AlreadyUpToDateText}: {JoinLabels(skipped)}";
+                else
+                    statusText = ordered.Count == 1
+                        ? $"Обновление «{labelById[ordered[0].Id]}» завершено, но проверить версию не получилось"
+                        : $"Обновление завершено ({unverifiedSucceeded.Count} из {ordered.Count}), но проверить версии не получилось";
             }
             else if (failed.Count == 0)
             {
-                statusText = $"Обновление остановлено (запущено {started.Count} из {ordered.Count}), но проверить версии не получилось. Остались: {JoinLabels(actualNotStarted)}";
+                statusText = $"Обновление остановлено (запущено {started.Count} из {ordered.Count}), но проверить версии не получилось{skippedStatusPart}. Остались: {JoinLabels(actualNotStarted)}";
             }
             else if (actualNotStarted.Count == 0)
             {
-                statusText = unverifiedSucceeded.Count > 0
+                statusText = (unverifiedSucceeded.Count > 0
                     ? $"Не получилось обновить: {JoinLabels(failed)}. Для остальных ({unverifiedSucceeded.Count}) проверить версии не получилось"
-                    : $"Не получилось обновить: {JoinLabels(failed)}. Проверить итоговые версии также не получилось";
+                    : $"Не получилось обновить: {JoinLabels(failed)}. Проверить итоговые версии также не получилось") + skippedStatusPart;
             }
             else
             {
-                statusText = $"Обновление остановлено: не получилось обновить {JoinLabels(failed)}, проверить версии не получилось. Остались: {JoinLabels(actualNotStarted)}";
+                statusText = $"Обновление остановлено: не получилось обновить {JoinLabels(failed)}, проверить версии не получилось{skippedStatusPart}. Остались: {JoinLabels(actualNotStarted)}";
             }
 
-            logSummary = $"Обновление программ: запущено {started.Count} из {ordered.Count}, без проверки версий: {unverifiedSucceeded.Count}, ошибок: {failed.Count}, не запущено: {actualNotStarted.Count}. Проверка версий недоступна.";
+            logSummary = $"Обновление программ: запущено {started.Count} из {ordered.Count}, без проверки версий: {unverifiedSucceeded.Count}{skippedLogPart}, ошибок: {failed.Count}, не запущено: {actualNotStarted.Count}. Проверка версий недоступна.";
         }
         else if (isFullSuccess)
         {
-            statusText = ordered.Count == 1
-                ? $"Обновлено: {labelById[ordered[0].Id]}"
-                : $"Программы обновлены ({verifiedSucceeded.Count})";
             isErrorStatus = false;
-            logSummary = $"Обновление программ завершено: обновлено {verifiedSucceeded.Count} из {ordered.Count}.";
+            if (verifiedSucceeded.Count == 0)
+            {
+                statusText = ordered.Count == 1
+                    ? $"{AlreadyUpToDateText}: {labelById[ordered[0].Id]}"
+                    : $"{AlreadyUpToDateText} ({skipped.Count}): {JoinLabels(skipped)}";
+                logSummary = $"Обновление программ завершено: уже актуально {skipped.Count} из {ordered.Count}: {JoinLabels(skipped)}.";
+            }
+            else if (skipped.Count > 0)
+            {
+                statusText = verifiedSucceeded.Count == 1
+                    ? $"Обновлено: {JoinLabels(verifiedSucceeded)}. {AlreadyUpToDateText}: {JoinLabels(skipped)}"
+                    : $"Обновлено: {verifiedSucceeded.Count}. {AlreadyUpToDateText}: {JoinLabels(skipped)}";
+                logSummary = $"Обновление программ завершено: обновлено {verifiedSucceeded.Count} из {ordered.Count}, уже актуально {skipped.Count}: {JoinLabels(skipped)}.";
+            }
+            else
+            {
+                statusText = ordered.Count == 1
+                    ? $"Обновлено: {labelById[ordered[0].Id]}"
+                    : $"Программы обновлены ({verifiedSucceeded.Count})";
+                logSummary = $"Обновление программ завершено: обновлено {verifiedSucceeded.Count} из {ordered.Count}.";
+            }
         }
         else if (failed.Count == 0 && stuck.Count == 0)
         {
-            string rest = JoinLabels(actualNotStarted);
-            statusText = $"Остановлено: обновлено {verifiedSucceeded.Count} из {ordered.Count}. Остались: {rest}";
-            isErrorStatus = false;
-            logSummary = $"Обновление программ остановлено: обновлено {verifiedSucceeded.Count} из {ordered.Count} (запущено {started.Count}). Остались: {rest}.";
+            if (cancelled.Count > 0 && verifiedSucceeded.Count == 0 && skipped.Count == 0 && actualNotStarted.Count == 0)
+            {
+                statusText = ordered.Count == 1
+                    ? $"Обновление «{labelById[ordered[0].Id]}» отменено"
+                    : $"Обновление отменено: {JoinLabels(cancelled)}";
+                isErrorStatus = false;
+                logSummary = $"Обновление программ отменено: {JoinLabels(cancelled)}.";
+            }
+            else if (cancelled.Count > 0)
+            {
+                var parts = new List<string>();
+                if (verifiedSucceeded.Count > 0) parts.Add($"Обновлено: {verifiedSucceeded.Count}");
+                if (skipped.Count > 0) parts.Add(parts.Count == 0 ? $"{AlreadyUpToDateText}: {JoinLabels(skipped)}" : $"уже актуально: {JoinLabels(skipped)}");
+                parts.Add($"отменено: {JoinLabels(cancelled)}");
+                if (actualNotStarted.Count > 0) parts.Add($"остались: {JoinLabels(actualNotStarted)}");
+                statusText = string.Join(", ", parts);
+                isErrorStatus = false;
+                string summaryHead = verifiedSucceeded.Count == 0 && skipped.Count > 0
+                    ? $"уже актуально {skipped.Count} из {ordered.Count}: {JoinLabels(skipped)}"
+                    : $"обновлено {verifiedSucceeded.Count} из {ordered.Count}" + (skipped.Count > 0 ? $", уже актуально {skipped.Count}: {JoinLabels(skipped)}" : "");
+                logSummary = $"Обновление программ: {summaryHead}, отменено: {JoinLabels(cancelled)}" +
+                             (actualNotStarted.Count > 0 ? $", не запущено: {JoinLabels(actualNotStarted)}." : ".");
+            }
+            else
+            {
+                string rest = JoinLabels(actualNotStarted);
+                isErrorStatus = false;
+                if (skipped.Count > 0 && verifiedSucceeded.Count == 0)
+                {
+                    statusText = $"Остановлено: уже актуально {skipped.Count} из {ordered.Count}: {JoinLabels(skipped)}. Остались: {rest}";
+                    logSummary = $"Обновление программ остановлено: уже актуально {skipped.Count} из {ordered.Count}: {JoinLabels(skipped)} (запущено {started.Count}). Остались: {rest}.";
+                }
+                else if (skipped.Count > 0)
+                {
+                    statusText = $"Остановлено: обновлено {verifiedSucceeded.Count} из {ordered.Count}, уже актуально {skipped.Count}: {JoinLabels(skipped)}. Остались: {rest}";
+                    logSummary = $"Обновление программ остановлено: обновлено {verifiedSucceeded.Count} из {ordered.Count}, уже актуально {skipped.Count}: {JoinLabels(skipped)} (запущено {started.Count}). Остались: {rest}.";
+                }
+                else
+                {
+                    statusText = $"Остановлено: обновлено {verifiedSucceeded.Count} из {ordered.Count}. Остались: {rest}";
+                    logSummary = $"Обновление программ остановлено: обновлено {verifiedSucceeded.Count} из {ordered.Count} (запущено {started.Count}). Остались: {rest}.";
+                }
+            }
         }
         else if (failed.Count == 0)
         {
             var parts = new List<string>();
             if (actualNotStarted.Count > 0) parts.Add("Остановлено.");
             if (verifiedSucceeded.Count > 0) parts.Add($"Обновлено: {verifiedSucceeded.Count}.");
+            if (skipped.Count > 0) parts.Add($"{AlreadyUpToDateText}: {JoinLabels(skipped)}.");
             parts.Add($"{JoinLabels(stuck)}: обнови в самой программе.");
+            if (cancelled.Count > 0) parts.Add($"Отменено: {JoinLabels(cancelled)}.");
             if (actualNotStarted.Count > 0) parts.Add($"Остались: {JoinLabels(actualNotStarted)}.");
             statusText = string.Join(" ", parts).TrimEnd('.');
             isErrorStatus = false;
-            logSummary = $"Обновление программ: запущено {started.Count} из {ordered.Count}, обновлено {verifiedSucceeded.Count}, требуют ручного обновления: {JoinLabels(stuck)}" +
+            logSummary = $"Обновление программ: запущено {started.Count} из {ordered.Count}, обновлено {verifiedSucceeded.Count}" +
+                         (skipped.Count > 0 ? $", уже актуально {skipped.Count}: {JoinLabels(skipped)}" : "") +
+                         $", требуют ручного обновления: {JoinLabels(stuck)}" +
+                         (cancelled.Count > 0 ? $", отменено: {JoinLabels(cancelled)}" : "") +
                          (actualNotStarted.Count > 0 ? $", не запущено: {JoinLabels(actualNotStarted)}." : ".");
         }
         else
         {
             var parts = new List<string> { "Не получилось обновить: " + JoinLabels(failed) };
             if (stuck.Count > 0) parts.Add("Обнови вручную: " + JoinLabels(stuck));
+            if (skipped.Count > 0) parts.Add($"{AlreadyUpToDateText}: " + JoinLabels(skipped));
+            if (cancelled.Count > 0) parts.Add("Отменено: " + JoinLabels(cancelled));
             if (actualNotStarted.Count > 0) parts.Add("Остались: " + JoinLabels(actualNotStarted));
             statusText = string.Join(". ", parts);
             isErrorStatus = true;
-            logSummary = $"Обновление программ: запущено {started.Count} из {ordered.Count}, обновлено {verifiedSucceeded.Count}, ошибок: {JoinLabels(failed)}" +
+            logSummary = $"Обновление программ: запущено {started.Count} из {ordered.Count}, обновлено {verifiedSucceeded.Count}" +
+                         (skipped.Count > 0 ? $", уже актуально {skipped.Count}: {JoinLabels(skipped)}" : "") +
+                         $", ошибок: {JoinLabels(failed)}" +
                          (stuck.Count > 0 ? $", требуют ручного обновления: {JoinLabels(stuck)}" : "") +
+                         (cancelled.Count > 0 ? $", отменено: {JoinLabels(cancelled)}" : "") +
                          (actualNotStarted.Count > 0 ? $", не запущено: {JoinLabels(actualNotStarted)}." : ".");
         }
 
@@ -858,7 +1330,10 @@ internal static class UpgradeBatchRunner
             StatusText: statusText,
             IsErrorStatus: isErrorStatus,
             LogSummary: logSummary,
-            InstallerMayBeRunning: installerMayBeRunning);
+            InstallerMayBeRunning: installerMayBeRunning)
+        {
+            AlreadyUpToDate = skipped
+        };
     }
 
     private static bool SetStuckEntry(IDictionary<string, string> map, string id, string fromVersion)

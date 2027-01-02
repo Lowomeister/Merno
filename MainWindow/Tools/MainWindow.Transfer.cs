@@ -74,9 +74,97 @@ public partial class MainWindow
              "Не переносятся: оформление (тема и значок), лимит скорости, автозагрузка Merno и свои панели «Быстрого доступа», их нужно настроить отдельно.");
     }
 
-    private async Task ImportTransferAsync()
+    internal sealed record TransferTweakExecutionResult(
+        int AppliedCount,
+        int SkippedCount,
+        int FailedCount,
+        int ProcessedCount,
+        bool RebootRequired);
+
+    private Func<bool, Task>? _transferImportExecutorForTest;
+
+    internal Func<bool, Task>? TransferImportExecutorForTest
     {
-        if (ShouldEnqueue) { EnqueueOrRun("Загрузка настроек из файла", ImportTransferAsync, "transfer:import"); return; }
+        get => _transferImportExecutorForTest;
+        set => _transferImportExecutorForTest = value;
+    }
+
+    internal Task ImportTransferForTestAsync() => ImportTransferAsync();
+
+    internal static TransferTweakExecutionResult ApplyTransferTweaks(
+        IReadOnlyList<Tweak> tweaks,
+        Func<Tweak, bool> isApplied,
+        Action<Tweak> apply,
+        Func<(bool Continue, int Index)> beginStep,
+        Action<int, QState, string?> setState,
+        Action<Tweak, Exception>? onError = null)
+    {
+        int applied = 0, skipped = 0, failed = 0, processed = 0;
+        bool rebootRequired = false;
+
+        foreach (var t in tweaks)
+        {
+            var (canContinue, index) = beginStep();
+            if (!canContinue) break;
+            try
+            {
+                if (isApplied(t))
+                {
+                    skipped++;
+                    setState(index, QState.Skipped, "Уже применено");
+                }
+                else
+                {
+                    apply(t);
+                    applied++;
+                    if (t.Reboot) rebootRequired = true;
+                    setState(index, QState.Done, null);
+                }
+                processed++;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                processed++;
+                onError?.Invoke(t, ex);
+                setState(index, QState.Fail, "Не удалось применить");
+            }
+        }
+
+        return new TransferTweakExecutionResult(applied, skipped, failed, processed, rebootRequired);
+    }
+
+    internal static string BuildTransferSummaryMessage(
+        bool stopped,
+        int processed,
+        int totalSteps,
+        int tweaksApplied,
+        int tweaksPlanned,
+        bool noWinget,
+        int appsInstalled,
+        IReadOnlyList<string> appsFailed,
+        int menuHidden,
+        int menuFailed,
+        bool rebootRequired) =>
+        (stopped ? $"Перенос остановлен. Обработано {processed} из {totalSteps}.\n" : "") +
+        $"Применено настроек: {tweaksApplied} из {tweaksPlanned}.\n" +
+        (noWinget
+            ? "Программы не установлены. Скачай «Установщик приложения» из Microsoft Store.\n"
+            : $"Установлено программ: {appsInstalled}." + (appsFailed.Count > 0 ? " Не удалось: " + string.Join(", ", appsFailed) + "." : "") + "\n") +
+        $"Скрыто пунктов меню: {menuHidden}." + (menuFailed > 0 ? $" Не удалось скрыть: {menuFailed}." : "") +
+        (menuHidden > 0 && stopped ? "\nЧтобы меню обновилось, перезапусти Проводник." : "") +
+        (rebootRequired ? "\nМожет потребоваться перезагрузка компьютера." : "");
+
+    private Task ImportTransferAsync() =>
+        SubmitOrExecuteAsync("Загрузка настроек из файла", ExecuteImportTransferAsync, "transfer:import");
+
+    private async Task ExecuteImportTransferAsync()
+    {
+        if (_transferImportExecutorForTest != null)
+        {
+            await _transferImportExecutorForTest(_drainingQueue);
+            return;
+        }
         if (_ctx.S == null) { SetStatus("Подожди пару секунд, Merno ещё загружается"); return; }
         var dlg = new Microsoft.Win32.OpenFileDialog { Filter = Transfer.Filter };
         if (dlg.ShowDialog(this) != true) return;
@@ -96,6 +184,7 @@ public partial class MainWindow
 
         var (tweaks, apps, menu) = plan;
         if (tweaks.Count + apps.Count + menu.Count == 0) { Info("В файле нет доступных изменений для этого компьютера."); return; }
+        if (apps.Count > 0 && BlockedByWinInstall("Перенеси программы")) return;
         bool needsRp = RestorePointPolicy.ShouldCreate(RestorePointOperation.TransferImport);
         var lines = plan.Actions.ToList();
         var preview = string.Join("\n", lines.Select(line => "• " + line));
@@ -111,6 +200,7 @@ public partial class MainWindow
         }
 
         int tOk = 0, hidden = 0, menuFail = 0; var aOk = new List<string>(); var aFail = new List<string>(); bool noWinget = false;
+        bool rebootRequired = false;
         int step = 0, processed = 0;
         QueueStart("Перенос", lines);
         var stop = QueueStopToken;
@@ -132,30 +222,16 @@ public partial class MainWindow
                 using var backupSession = Backup.Session();
                 try
                 {
-                    foreach (var t in tweaks)
-                    {
-                        if (!BeginStep(out int index)) break;
-                        try
-                        {
-                            if (t.IsApplied(_ctx))
-                            {
-                                QueueSet(index, QState.Skipped, "Уже применено");
-                            }
-                            else
-                            {
-                                t.Apply(_ctx);
-                                tOk++;
-                                QueueSet(index, QState.Done);
-                            }
-                            processed++;
-                        }
-                        catch (Exception ex)
-                        {
-                            processed++;
-                            Log.Warn($"Перенос, настройка {t.Id}: {ex.GetType().Name}");
-                            QueueSet(index, QState.Fail, "Не удалось применить");
-                        }
-                    }
+                    var tweakResult = ApplyTransferTweaks(
+                        tweaks,
+                        isApplied: t => t.IsApplied(_ctx),
+                        apply: t => t.Apply(_ctx),
+                        beginStep: () => BeginStep(out int idx) ? (true, idx) : (false, -1),
+                        setState: (idx, state, note) => QueueSet(idx, state, note),
+                        onError: (t, ex) => Log.Warn($"Перенос, настройка {t.Id}: {ex.GetType().Name}"));
+                    tOk = tweakResult.AppliedCount;
+                    processed += tweakResult.ProcessedCount;
+                    rebootRequired = tweakResult.RebootRequired;
                 }
                 finally
                 {
@@ -219,12 +295,18 @@ public partial class MainWindow
         if (!ran) return;
 
         bool stopped = stop.IsCancellationRequested;
-        var msg = (stopped ? $"Перенос остановлен. Обработано {processed} из {lines.Count}.\n" : "") +
-                  $"Применено настроек: {tOk} из {tweaks.Count}.\n" +
-                  (noWinget ? "Программы не установлены. Скачай «Установщик приложения» из Microsoft Store.\n" : $"Установлено программ: {aOk.Count}." + (aFail.Count > 0 ? " Не удалось: " + string.Join(", ", aFail) + "." : "") + "\n") +
-                  $"Скрыто пунктов меню: {hidden}." + (menuFail > 0 ? $" Не удалось скрыть: {menuFail}." : "") +
-                  (hidden > 0 && stopped ? "\nЧтобы меню обновилось, перезапусти Проводник." : "") +
-                  (tOk > 0 && tweaks.Any(t => t.Reboot) ? "\nМожет потребоваться перезагрузка компьютера." : "");
+        var msg = BuildTransferSummaryMessage(
+            stopped,
+            processed,
+            lines.Count,
+            tOk,
+            tweaks.Count,
+            noWinget,
+            aOk.Count,
+            aFail,
+            hidden,
+            menuFail,
+            rebootRequired);
         if (stopped || tOk != tweaks.Count || aFail.Count > 0 || menuFail > 0) Warn(msg, "Перенос"); else Info(msg, "Перенос");
         _appsBuilt = false;
         await BuildTweaksAsync();

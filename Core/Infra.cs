@@ -163,6 +163,9 @@ public static class Sh
 {
     /// <summary>Вывод Run, если программа не уложилась во время (код -1).</summary>
     public const string TimedOut = "Программа не ответила вовремя. Результат неизвестен.";
+    /// <summary>Вывод RunStream/RunCancellable, если пользователь отменил операцию (код -1).</summary>
+    public const string Cancelled = "Операция отменена.";
+    internal const string InstallerWaitCancelled = "Ожидание отменено. Установщик может ещё работать.";
 
     private static Encoding? _oem;
     // Нативные утилиты (powercfg, sc, net, dism…) пишут в OEM-кодировке консоли (cp866 в русской Windows).
@@ -347,17 +350,24 @@ public static class Sh
     /// <summary>Запуск программы с построчным выводом (UTF-8): каждая строка сразу уходит в onLine (фон-поток).
     /// Строки делятся и по «\r» — так затёртые «крутилки» не склеиваются с текстом.</summary>
     public static (int Code, string Output) RunStream(string? file, string? args, Action<string>? onLine, int timeoutMs = 600_000) =>
+        RunStream(file, args, onLine, timeoutMs, CancellationToken.None);
+
+    internal static (int Code, string Output) RunStream(string? file, string? args, Action<string>? onLine, int timeoutMs,
+        CancellationToken ct, Func<bool>? installerStarted = null) =>
         WingetRequests.IsWinget(file)
-            ? WingetRequests.Shared.Run(file!, args ?? "", timeoutMs, true, ms => RunStreamCore(file, args, null, onLine, ms), onLine != null)
-            : RunStreamCore(file, args, stdin: null, onLine, timeoutMs);
+            ? WingetRequests.Shared.Run(file!, args ?? "", timeoutMs, true,
+                ms => RunStreamCore(file, args, null, onLine, ms, ct: ct, installerStarted: installerStarted), onLine != null, ct: ct)
+            : RunStreamCore(file, args, stdin: null, onLine, timeoutMs, ct: ct, installerStarted: installerStarted);
 
     internal static (int Code, string Output) PSInstall(UpdateStop signal, string script, int timeoutMs,
         Action<string>? onLine = null) =>
         RunStreamCore(Resolve("powershell.exe"), PsStdinCommand,
             PowerShellScript(signal.Script + script, stream: true), onLine, timeoutMs, signal);
 
-    private static (int Code, string Output) RunStreamCore(string? file, string? args, string? stdin, Action<string>? onLine, int timeoutMs, UpdateStop? installer = null)
+    private static (int Code, string Output) RunStreamCore(string? file, string? args, string? stdin, Action<string>? onLine,
+        int timeoutMs, UpdateStop? installer = null, CancellationToken ct = default, Func<bool>? installerStarted = null)
     {
+        if (ct.IsCancellationRequested) return (-1, Cancelled);
         file = Resolve(file);
         if (file == null) return (-1, "Программа недоступна или её путь небезопасен.");
         Process? owned = null;
@@ -381,7 +391,8 @@ public static class Sh
             var p = owned = Process.Start(psi);
             if (p == null) return (-1, "не удалось запустить " + System.IO.Path.GetFileName(file));
             var outTask = BoundedOutput.ReadAsync(p.StandardOutput, onLine == null ? null : line => Volatile.Read(ref onLine)?.Invoke(line));
-            var errTask = BoundedOutput.ReadAsync(p.StandardError, installer == null ? onLine : null);
+            var errTask = BoundedOutput.ReadAsync(p.StandardError,
+                installer == null && onLine != null ? line => Volatile.Read(ref onLine)?.Invoke(line) : null);
             ObserveReadFailure(outTask);
             ObserveReadFailure(errTask);
             if (stdin != null)
@@ -394,9 +405,21 @@ public static class Sh
                     catch (IOException ex) { Log.Skip($"Вход процесса закрыт (0x{ex.HResult:X8})."); }
                 }
             }
-            bool exited = p.WaitForExit(timeoutMs);
+            bool exited = WaitForExitWithCancel(p, timeoutMs, ct);
             if (!exited)
             {
+                if (ct.IsCancellationRequested)
+                {
+                    Interlocked.Exchange(ref onLine, null);
+                    if (installerStarted?.Invoke() == true)
+                    {
+                        _ = SystemOperation.FinishInstallerAsync(p);
+                        owned = null;
+                        return (-1, InstallerWaitCancelled);
+                    }
+                    StopTimedOutProcess(p, file);
+                    return (-1, Cancelled);
+                }
                 if (installer != null)
                 {
                     Interlocked.Exchange(ref onLine, null);

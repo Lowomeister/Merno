@@ -44,11 +44,16 @@ public partial class MainWindow
     private string _qTitle = "";
     private bool _qRunning, _qWired, _qCard;   // _qCard — очередь программ: есть карточка в «Программах»
     private bool _qCanStop;
+    private bool _qCanCancelCurrent;
+    private bool _qSkippingCurrent;
     private bool _qWasStopped;
+    private readonly object _qCancelLock = new();
     private CancellationTokenSource? _qStopCts;
+    private CancellationTokenSource? _qSkipCts;
     private CancellationToken QueueStopToken { get; set; }
     private bool _qStop => QueueStopToken.IsCancellationRequested;
     private string _qDetail = "";
+    private double? _qStepDownloadPercent;
     private Func<List<string>, Task>? _qRetry;
     private int _qGen;
     private DispatcherTimer? _progressClock;
@@ -75,6 +80,8 @@ public partial class MainWindow
         if (_qWired) return;
         _qWired = true;
         InitRequestQueue();
+        BtnInstBarCancel.Click += (_, e) => { e.Handled = true; RequestQueueStop(); };
+        BtnInstPopSkip.Click += (_, _) => RequestQueueSkipCurrent();
         BtnInstPopStop.Click += (_, _) => RequestQueueStop();
         // 4 раза в секунду: короткая анимация каждого шага перетекает в следующий, полоса едет непрерывно.
         _progressClock = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(250) };
@@ -84,9 +91,7 @@ public partial class MainWindow
             _progressClock?.Stop();
             _qBarHideTimer?.Stop();
             _qBarHideTimer = null;
-            var cts = _qStopCts;
-            _qStopCts = null;
-            if (cts != null) { try { cts.Cancel(); } catch { } try { cts.Dispose(); } catch { } }
+            CancelAndDisposeQueueTokens();
         };
         StatusBar.SizeChanged += (_, _) => UpdateStatusBarLayout();
         Loaded += (_, _) => UpdateStatusBarLayout();
@@ -101,6 +106,7 @@ public partial class MainWindow
         InstPop.Closed += (_, _) => closedAt = DateTime.Now;
         InstBar.MouseLeftButtonUp += (_, e) =>
         {
+            if (IsInsideElement(e.OriginalSource as DependencyObject, BtnInstBarCancel)) return;
             e.Handled = true;
             bool canOpen = (_progressShowsQueue && !CardShown) || _requestQueue.Count > 0;
             if (!canOpen) return;   // в «Программах» список программ уже в карточке справа
@@ -110,60 +116,136 @@ public partial class MainWindow
         };
     }
 
+    private static bool IsInsideElement(DependencyObject? source, DependencyObject target)
+    {
+        for (var cur = source; cur != null;)
+        {
+            if (ReferenceEquals(cur, target)) return true;
+            cur = cur is Visual || cur is System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(cur)
+                : LogicalTreeHelper.GetParent(cur);
+        }
+        return false;
+    }
+
     /// <summary>Карточка справа сейчас на экране: очередь программ, открыты «Программы» и правая колонка не скрыта.</summary>
     private bool CardShown => _qCard && PageApps.IsVisible && !PageApps.SideHidden;
 
+    private void CancelAndDisposeQueueTokens()
+    {
+        lock (_qCancelLock)
+        {
+            if (_qStopCts != null) { try { _qStopCts.Cancel(); } catch { } try { _qStopCts.Dispose(); } catch { } _qStopCts = null; }
+            if (_qSkipCts != null) { try { _qSkipCts.Cancel(); } catch { } try { _qSkipCts.Dispose(); } catch { } _qSkipCts = null; }
+        }
+    }
+
     private void DisposeQueueStopCts()
     {
-        var old = _qStopCts;
-        _qStopCts = null;
-        if (old != null)
+        lock (_qCancelLock)
         {
-            try { old.Dispose(); } catch { }
+            if (_qStopCts != null) { try { _qStopCts.Dispose(); } catch { } _qStopCts = null; }
+            if (_qSkipCts != null) { try { _qSkipCts.Dispose(); } catch { } _qSkipCts = null; }
         }
+    }
+
+    /// <summary>Создаёт токен отмены для текущего элемента очереди (срабатывает и при «Отмена», и при «Пропустить текущую»).</summary>
+    private CancellationTokenSource BeginQueueItemToken()
+    {
+        lock (_qCancelLock)
+        {
+            if (_qSkipCts != null) { try { _qSkipCts.Dispose(); } catch { } }
+            _qSkipCts = new CancellationTokenSource();
+            var stopToken = QueueStopToken;
+            return stopToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(stopToken, _qSkipCts.Token)
+                : CancellationTokenSource.CreateLinkedTokenSource(_qSkipCts.Token);
+        }
+    }
+
+    private void EndQueueItemToken()
+    {
+        lock (_qCancelLock)
+        {
+            if (_qSkipCts != null) { try { _qSkipCts.Dispose(); } catch { } _qSkipCts = null; }
+        }
+    }
+
+    private bool HasRemainingQueueItemsAfterCurrent() =>
+        _q != null && _q.Count > 1 && _q.Any(x => x.State == QState.Wait);
+
+    private void RequestQueueSkipCurrent()
+    {
+        if (!_qRunning || !_qCanCancelCurrent || _qStop || _qSkippingCurrent || !HasRemainingQueueItemsAfterCurrent()) return;
+        _qSkippingCurrent = true;
+        lock (_qCancelLock)
+        {
+            try { _qSkipCts?.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        BtnInstPopSkip.IsEnabled = false;
+        BtnInstPopSkip.Content = "Пропускаю…";
+        SyncUpgradeCancelButtons();
+        SetStatus("Пропускаю текущую загрузку…", detectError: false);
+        RenderInstAll();
     }
 
     private void RequestQueueStop()
     {
         if (!_qRunning || !_qCanStop || _qStop) return;
-        try { _qStopCts?.Cancel(); } catch (ObjectDisposedException) { }
+        lock (_qCancelLock)
+        {
+            try { _qStopCts?.Cancel(); } catch (ObjectDisposedException) { }
+            try { _qSkipCts?.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        BtnInstBarCancel.IsEnabled = false;
+        BtnInstBarCancel.Content = "Отменяю…";
+        BtnInstPopSkip.IsEnabled = false;
         BtnInstPopStop.IsEnabled = false;
-        BtnInstPopStop.Content = "Остановлю после текущей";
+        BtnInstPopStop.Content = _qCanCancelCurrent ? "Отменяю…" : "Остановлю после текущей";
+        SyncUpgradeCancelButtons();
         if (_frView == FrView.Running && _frStopButton != null)
         {
             _frStopButton.IsEnabled = false;
             _frStopButton.Content = "Остановка после текущего действия…";
         }
-        SetStatus("Очередь остановится после завершения текущей задачи");
+        SetStatus(_qCanCancelCurrent
+            ? "Отменяю текущую операцию…"
+            : "Очередь остановится после завершения текущей задачи", detectError: false);
         RenderInstAll();
     }
 
     /// <summary>Новая очередь (из потока окна) — для любого массового действия: полоска внизу будет всегда.
     /// card — это программы: ещё и карточка в «Программах»; retry — чем повторить для неудавшихся (null — кнопки нет);
-    /// canStop — можно ли остановить очередь между шагами (по умолчанию true при более чем одном пункте).</summary>
+    /// canStop — можно ли остановить очередь между шагами (по умолчанию true при более чем одном пункте);
+    /// canCancelCurrent — можно ли немедленно отменить текущее скачивание/установку (включает кнопку «Отмена» в нижней панели).</summary>
     private readonly System.Threading.AsyncLocal<int?> _queueOperation = new();
-    private void QueueStart(string title, IEnumerable<string> names, Func<List<string>, Task>? retry = null, bool card = false, bool? canStop = null, bool canStopSingle = false)
+    private void QueueStart(string title, IEnumerable<string> names, Func<List<string>, Task>? retry = null, bool card = false, bool? canStop = null, bool canStopSingle = false, bool canCancelCurrent = false)
     {
         _q = names.Select(n => new QItem { Name = n, State = QState.Wait }).ToList();
         if (_q.Count == 0)
         {
             _q = null;
             _qCanStop = false;
+            _qCanCancelCurrent = false;
+            _qSkippingCurrent = false;
             _qWasStopped = false;
+            _qStepDownloadPercent = null;
             QueueStopToken = CancellationToken.None;
             DisposeQueueStopCts();
             return;
         }
-        var prevCts = _qStopCts;
-        _qStopCts = new CancellationTokenSource();
-        QueueStopToken = _qStopCts.Token;
-        if (prevCts != null)
+        lock (_qCancelLock)
         {
-            try { prevCts.Dispose(); } catch { }
+            if (_qStopCts != null) { try { _qStopCts.Dispose(); } catch { } }
+            if (_qSkipCts != null) { try { _qSkipCts.Dispose(); } catch { } _qSkipCts = null; }
+            _qStopCts = new CancellationTokenSource();
+            QueueStopToken = _qStopCts.Token;
         }
         _qTitle = title; _qRunning = true; _qWasStopped = false;
-        _qCanStop = canStop ?? (canStopSingle || _q.Count > 1);
-        _qDetail = ""; _qRetry = retry; _qCard = card; _qGen++;
+        _qCanCancelCurrent = canCancelCurrent;
+        _qSkippingCurrent = false;
+        _qCanStop = canStop ?? (canCancelCurrent || canStopSingle || _q.Count > 1);
+        _qDetail = ""; _qStepDownloadPercent = null; _qRetry = retry; _qCard = card; _qGen++;
         _queueOperation.Value = _qGen;
         _qStartedUtc = DateTime.UtcNow;
         _qStepStartedUtc = DateTime.UtcNow;
@@ -177,11 +259,15 @@ public partial class MainWindow
 
     /// <summary>Массовое действие целиком: очередь внизу, работа в фоне (Busy), пункт за пунктом.
     /// work — для одного пункта, возвращает успех и причину неудачи. false — не запущено (Merno занят).</summary>
-    private async Task<bool> QueueRun<T>(string title, string busyText, IList<T> items, Func<T, string> name, Func<T, (bool Ok, string? Note)> work,
-                                         List<string>? failed = null, List<string>? incomplete = null)
+    private Task<bool> QueueRun<T>(string title, string busyText, IList<T> items, Func<T, string> name, Func<T, (bool Ok, string? Note)> work,
+                                   List<string>? failed = null, List<string>? incomplete = null) =>
+        QueueRun(title, busyText, items, name, (item, _) => work(item), canCancelCurrent: false, failed, incomplete);
+
+    private async Task<bool> QueueRun<T>(string title, string busyText, IList<T> items, Func<T, string> name, Func<T, CancellationToken, (bool Ok, string? Note)> work,
+                                         bool canCancelCurrent, List<string>? failed = null, List<string>? incomplete = null)
     {
         if (_busy) { SetStatus("Дождись завершения текущего действия"); return false; }
-        QueueStart(title, items.Select(name), canStop: items.Count > 1);
+        QueueStart(title, items.Select(name), canStop: canCancelCurrent || items.Count > 1, canCancelCurrent: canCancelCurrent);
         var stopToken = QueueStopToken;
         var states = new QState[items.Count];
         bool ran = await Busy(busyText, () =>
@@ -191,12 +277,19 @@ public partial class MainWindow
                 if (stopToken.IsCancellationRequested || _qStop) break;
                 states[i] = QState.Now;
                 QueueSet(i, QState.Now);
+                using var itemCts = canCancelCurrent ? BeginQueueItemToken() : null;
                 try
                 {
-                    var (ok, note) = work(items[i]);
+                    var (ok, note) = work(items[i], itemCts?.Token ?? stopToken);
                     states[i] = ok ? QState.Done : QState.Fail;
                     if (!ok && failed != null) lock (failed) failed.Add(name(items[i]));
                     QueueSet(i, states[i], note);
+                }
+                catch (OperationCanceledException) when (canCancelCurrent && (itemCts?.IsCancellationRequested == true || stopToken.IsCancellationRequested))
+                {
+                    states[i] = QState.Cancelled;
+                    QueueSet(i, QState.Cancelled, "Отменено");
+                    if (stopToken.IsCancellationRequested || _qStop) break;
                 }
                 catch (Exception ex)
                 {
@@ -205,12 +298,16 @@ public partial class MainWindow
                     Log.Warn($"{name(items[i])}: {ex.Message}");
                     QueueSet(i, QState.Fail, ForPerson(ex));
                 }
+                finally
+                {
+                    if (canCancelCurrent) EndQueueItemToken();
+                }
             }
         });
         if (incomplete != null)
         {
             for (int i = 0; i < items.Count; i++)
-                if (states[i] is QState.Wait or QState.Now or QState.Stopped) incomplete.Add(name(items[i]));
+                if (states[i] is QState.Wait or QState.Now or QState.Stopped or QState.Cancelled) incomplete.Add(name(items[i]));
         }
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);   // дождаться последних QueueSet
         QueueFinish();
@@ -238,7 +335,7 @@ public partial class MainWindow
             if (generation != _qGen || _q == null || i < 0 || i >= _q.Count) return;
             var was = _q[i].State;
             _q[i].State = st; _q[i].Note = note;
-            if (st == QState.Now) { _qDetail = ""; _qStepStartedUtc = at; }
+            if (st == QState.Now) { _qDetail = ""; _qStepDownloadPercent = null; _qSkippingCurrent = false; _qStepStartedUtc = at; }
             else if (was == QState.Now && st is QState.Done or QState.Fail or QState.Verifying) RecordQueueStep(at);
             RenderInstAll();
         }));
@@ -266,7 +363,7 @@ public partial class MainWindow
         }
         bool stoppedNow = _qStop || _q.Any(x => x.State is QState.Stopped or QState.Cancelled);
         _qWasStopped = stoppedNow;
-        _qRunning = false; _qCanStop = false; _qDetail = ""; _qBarHidden = false;
+        _qRunning = false; _qCanStop = false; _qCanCancelCurrent = false; _qSkippingCurrent = false; _qDetail = ""; _qStepDownloadPercent = null; _qBarHidden = false;
         QueueStopToken = CancellationToken.None;
         DisposeQueueStopCts();
         if (_qAvgStepSeconds is double avg && _qStepSamples > 0) _qPaceByTitle[_qTitle] = avg;
@@ -307,6 +404,16 @@ public partial class MainWindow
         _qDetail = p;
         RenderStatusProgress();
         if (CardShown && _instNowText != null) _instNowText.Text = QueueCardText(NowLine());
+        if (InstPop.IsOpen) RenderInstPop();
+    }
+
+    private void QueueDownloadPercent(double? pct)
+    {
+        if (!_qRunning) return;
+        double? clamped = pct is double v ? Math.Clamp(v, 0, 100) : null;
+        if (_qStepDownloadPercent == clamped) return;
+        _qStepDownloadPercent = clamped;
+        RenderStatusProgress();
         if (InstPop.IsOpen) RenderInstPop();
     }
 
@@ -372,6 +479,7 @@ public partial class MainWindow
         {
             _progressShowsQueue = false;
             InstBar.Visibility = Visibility.Collapsed;
+            BtnInstBarCancel.Visibility = Visibility.Collapsed;
             InstProgressBar.Visibility = Visibility.Collapsed;
             InstProgressBar.IsActive = false;
             _progressClock?.Stop();
@@ -379,6 +487,7 @@ public partial class MainWindow
             return;
         }
 
+        if (!queueActive) BtnInstBarCancel.Visibility = Visibility.Collapsed;
         InstBar.Visibility = Visibility.Visible;
         InstProgressBar.Visibility = Visibility.Visible;
         if (!_progressShowsQueue && _requestQueue.Count == 0 && InstPop.IsOpen) InstPop.IsOpen = false;
@@ -428,18 +537,30 @@ public partial class MainWindow
         double fraction = 0;
         TimeSpan stepElapsed = DateTime.UtcNow - _qStepStartedUtc;
         if (_qRunning && currentIndex >= 0)
-            fraction = StatusProgressMath.CurrentFraction(stepElapsed, _qAvgStepSeconds);
+        {
+            if (_qStepDownloadPercent is double dlPct)
+                fraction = Math.Clamp(dlPct / 100.0 * 0.90, 0, 0.90);
+            else
+                fraction = StatusProgressMath.CurrentFraction(stepElapsed, _qAvgStepSeconds);
+        }
 
         double units = Math.Min(q.Count, processed + fraction);
         double percent = units * 100.0 / q.Count;
         if (_qRunning) percent = Math.Min(99, percent);
 
         TimeSpan? eta = null;
-        double? estimateSeconds = currentIndex >= 0
-            ? StatusProgressMath.EffectiveStepSeconds(stepElapsed, _qAvgStepSeconds)
-            : _qAvgStepSeconds;
-        if (_qRunning && estimateSeconds is > 0)
-            eta = StatusProgressMath.RemainingByAverage(Math.Max(0, q.Count - processed - fraction), estimateSeconds);
+        if (_qRunning && q.Count == 1 && _qStepDownloadPercent is double singlePct and > 0)
+        {
+            eta = StatusProgressMath.RemainingByRate(singlePct, 100, stepElapsed);
+        }
+        else
+        {
+            double? estimateSeconds = currentIndex >= 0
+                ? StatusProgressMath.EffectiveStepSeconds(stepElapsed, _qAvgStepSeconds)
+                : _qAvgStepSeconds;
+            if (_qRunning && estimateSeconds is > 0)
+                eta = StatusProgressMath.RemainingByAverage(Math.Max(0, q.Count - processed - fraction), estimateSeconds);
+        }
 
         return new QueueProgressView(percent, eta, processed, failed, waiting, currentIndex, skipped, unverified);
     }
@@ -450,7 +571,8 @@ public partial class MainWindow
         var view = BuildQueueProgress();
         int n = _q.Count;
         bool running = _qRunning;
-        bool estimating = running && _qAvgStepSeconds is not > 0;
+        bool hasDownloadPct = running && _qStepDownloadPercent is >= 0;
+        bool estimating = running && _qAvgStepSeconds is not > 0 && !hasDownloadPct;
 
         InstProgressBar.IsIndeterminate = estimating;
         InstProgressBar.IsActive = running && !estimating;
@@ -479,6 +601,14 @@ public partial class MainWindow
             TimeSpan waited = DateTime.UtcNow - _qStartedUtc;
             InstEta.Text = "· " + (running ? StatusProgressMath.FormatEtaOrElapsed(view.Eta, waited) : QueueOutcomeText(view, _qWasStopped));
             InstProgressBar.GoTo(view.Percent, animate: true);
+        }
+
+        bool showCancel = running && _qCanCancelCurrent;
+        BtnInstBarCancel.Visibility = showCancel ? Visibility.Visible : Visibility.Collapsed;
+        if (showCancel)
+        {
+            BtnInstBarCancel.Content = _qStop ? "Отменяю…" : "Отмена";
+            BtnInstBarCancel.IsEnabled = !_qStop;
         }
 
         if (running && _busy)
@@ -632,6 +762,7 @@ public partial class MainWindow
                     InstPopList.Children.Clear();
                     _instPopGen = -1;
                 }
+                BtnInstPopSkip.Visibility = Visibility.Collapsed;
                 BtnInstPopStop.Visibility = Visibility.Collapsed;
                 RenderPendingQueuePopup();
             }
@@ -653,7 +784,8 @@ public partial class MainWindow
         }
 
         InstPopBar.ClearValue(Control.ForegroundProperty);
-        bool estimating = _qRunning && _qAvgStepSeconds is not > 0;
+        bool hasDownloadPct = _qRunning && _qStepDownloadPercent is >= 0;
+        bool estimating = _qRunning && _qAvgStepSeconds is not > 0 && !hasDownloadPct;
         InstPopBar.IsIndeterminate = estimating;
         InstPopBar.IsActive = _qRunning && !estimating;
         if (!_qRunning)
@@ -664,11 +796,20 @@ public partial class MainWindow
         InstPopBar.GoTo(estimating ? 0 : view.Percent, animate: !estimating);
 
         SyncInstPopRows(_q);
+        bool canSkip = _qRunning && _qCanCancelCurrent && HasRemainingQueueItemsAfterCurrent() && !_qStop;
+        BtnInstPopSkip.Visibility = canSkip ? Visibility.Visible : Visibility.Collapsed;
+        if (canSkip)
+        {
+            BtnInstPopSkip.Content = _qSkippingCurrent ? "Пропускаю…" : "Пропустить текущую";
+            BtnInstPopSkip.IsEnabled = !_qSkippingCurrent;
+        }
         bool canStop = _qRunning && _qCanStop;
         BtnInstPopStop.Visibility = canStop ? Visibility.Visible : Visibility.Collapsed;
         if (canStop)
         {
-            BtnInstPopStop.Content = _qStop ? "Остановлю после текущей" : "Остановить после текущей";
+            BtnInstPopStop.Content = _qCanCancelCurrent
+                ? (_qStop ? "Отменяю…" : (_q.Count > 1 ? "Отменить всё" : "Отменить"))
+                : (_qStop ? "Остановлю после текущей" : "Остановить после текущей");
             BtnInstPopStop.IsEnabled = !_qStop;
         }
         RenderPendingQueuePopup();
@@ -824,9 +965,18 @@ public partial class MainWindow
         var btns = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
         if (_qRunning)
         {
+            if (_qCanCancelCurrent && HasRemainingQueueItemsAfterCurrent() && !_qStop)
+            {
+                var skip = new Button { Content = _qSkippingCurrent ? "Пропускаю…" : "Пропустить текущую", Style = (Style)FindResource("GhostCompact"), IsEnabled = !_qSkippingCurrent, Margin = new Thickness(0, 0, 8, 4) };
+                skip.Click += (_, _) => RequestQueueSkipCurrent();
+                btns.Children.Add(skip);
+            }
             if (_qCanStop)
             {
-                var stop = new Button { Content = _qStop ? "Остановлю после текущей" : "Остановить после текущей", Style = (Style)FindResource("ActionNeutral"), IsEnabled = !_qStop, Margin = new Thickness(0, 0, 8, 0) };
+                string stopLabel = _qCanCancelCurrent
+                    ? (_qStop ? "Отменяю…" : (_q.Count > 1 ? "Отменить всё" : "Отменить"))
+                    : (_qStop ? "Остановлю после текущей" : "Остановить после текущей");
+                var stop = new Button { Content = stopLabel, Style = (Style)FindResource("ActionNeutral"), IsEnabled = !_qStop, Margin = new Thickness(0, 0, 8, 4) };
                 stop.Click += (_, _) => RequestQueueStop();
                 btns.Children.Add(stop);
             }

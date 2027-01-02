@@ -261,4 +261,50 @@ public class WingetUxTests
     {
         Assert.Equal(expected, Apps.IsSafeAppBundleId(id));
     }
+
+    [Theory]
+    [InlineData("Downloading https://github.com/obsproject/obs-studio/releases/download/33.1.0/OBS-Studio-33.1.0-Windows-x64-Installer.exe", "https://github.com/obsproject/obs-studio/releases/download/33.1.0/OBS-Studio-33.1.0-Windows-x64-Installer.exe")]
+    [InlineData("Скачивание https://example.com/setup.exe", "https://example.com/setup.exe")]
+    [InlineData("Downloading...", null)]
+    [InlineData("", null)]
+    public void ExtractUrlFromLine_ParsesDownloadUrl(string line, string? expected)
+    {
+        Assert.Equal(expected, Apps.ExtractUrlFromLine(line));
+    }
+
+    [Fact]
+    public void SelectDeliveryOptimizationProgress_MatchesUrlFilenameAndForegroundFallback()
+    {
+        var entries = new[]
+        {
+            new Apps.DoFileEntry(50_000_000, 100_000_000, Status: 0, SourceUrl: "https://windowsupdate.microsoft.com/kb.cab", IsBackground: true),
+            new Apps.DoFileEntry(104_857_600, 209_715_200, Status: 0, SourceUrl: "https://release-assets.githubusercontent.com/OBS-Studio-33.1.0-Windows-x64-Installer.exe?sig=1", IsBackground: false)
+        };
+
+        var matched = Apps.SelectDeliveryOptimizationProgress(
+            entries,
+            "https://github.com/obsproject/obs-studio/releases/download/33.1.0/OBS-Studio-33.1.0-Windows-x64-Installer.exe");
+        Assert.NotNull(matched);
+        Assert.Equal(104_857_600, matched!.Value.DownloadedBytes);
+        Assert.Equal(209_715_200, matched.Value.TotalBytes);
+        Assert.Equal(50.0, matched.Value.Percent!.Value, precision: 2);
+
+        // Fallback picks active foreground download even when URL is absent.
+        var fallback = Apps.SelectDeliveryOptimizationProgress(entries, null);
+        Assert.NotNull(fallback);
+        Assert.Equal(104_857_600, fallback!.Value.DownloadedBytes);
+
+        // Background-only downloads are ignored when no URL matches.
+        var bgOnly = Apps.SelectDeliveryOptimizationProgress(entries.Take(1), null);
+        Assert.Null(bgOnly);
+    }
+
+    [Fact]
+    public void DescribeWingetError_ExplainsInUseError()
+    {
+        string? msg = Apps.DescribeWingetError(-1978334959);
+        Assert.NotNull(msg);
+        Assert.Contains("используются", msg!, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(Apps.DescribeWingetError(0));
+    }
 }

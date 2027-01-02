@@ -3,7 +3,7 @@
 
 namespace Merno.Core;
 
-internal enum QState { Wait, Now, Done, Fail, Stopped, Skipped, Cancelled, Verifying, Unverified }
+internal enum QState { Wait, Now, Done, Fail, Stopped, Skipped, Cancelled, Verifying, Unverified, InstallerWaitCancelled }
 
 /// <summary>Общие ключи очереди и правило подтверждения для обновлений программ.</summary>
 internal static class AppUpdateBatch

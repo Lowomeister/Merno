@@ -38,6 +38,7 @@ public partial class MainWindow
         _runtimeBuilt = false;
         _storeBuilt = false;
         _updLast = null;
+        _updListIsPartial = false;
         _updUiDirty = true;
         _updateCoordinator.InvalidateUpdatesCache();
     }

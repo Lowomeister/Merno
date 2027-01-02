@@ -260,17 +260,26 @@ public partial class MainWindow
 
     private Task SearchAppsAsync(CancellationToken ct) => SearchAppsCoreAsync(AppSearch.Text.Trim(), ct);
 
-    private async Task SearchAppsCoreAsync(string querySnapshot, CancellationToken ct)
+    private Task SearchAppsCoreAsync(string querySnapshot, CancellationToken ct)
+    {
+        var q = (querySnapshot ?? "").Trim();
+        if (_searchBox == null) { SetStatus("Подожди, список ещё загружается"); return Task.CompletedTask; }
+        if (q.Length == 0) { _searchBox.Children.Clear(); return Task.CompletedTask; }   // пустой запрос + «Найти» = скрыть результаты
+        if (q.Length < 2) { SetStatus("Введи хотя бы две буквы"); return Task.CompletedTask; }
+        if (ShouldEnqueue)
+        {
+            EnqueueSnapshot($"Поиск: {q}", "apps:search", q, new[] { q }, s => ExecuteSearchAppsAsync(s, CancellationToken.None));
+            return Task.CompletedTask;
+        }
+        return ExecuteSearchAppsAsync(q, ct);
+    }
+
+    private async Task ExecuteSearchAppsAsync(string querySnapshot, CancellationToken ct)
     {
         var q = (querySnapshot ?? "").Trim();
         if (_searchBox == null) { SetStatus("Подожди, список ещё загружается"); return; }
-        if (q.Length == 0) { _searchBox.Children.Clear(); return; }   // пустой запрос + «Найти» = скрыть результаты
+        if (q.Length == 0) { _searchBox.Children.Clear(); return; }
         if (q.Length < 2) { SetStatus("Введи хотя бы две буквы"); return; }
-        if (ShouldEnqueue)
-        {
-            EnqueueOrRunSnapshot($"Поиск: {q}", "apps:search", q, new[] { q }, s => SearchAppsCoreAsync(s, CancellationToken.None));
-            return;
-        }
         int sgen = ++_appsSearchGen;
         _searchBox.Children.Clear();
         var head = new DockPanel { Margin = new Thickness(0, 22, 0, 2) };
@@ -387,6 +396,9 @@ public partial class MainWindow
                 if (!await Busy("Готовлю установку программ…", () => r = WingetSetup.Install(s => Dispatcher.BeginInvoke(new Action(() => SetStatus(s, detectError: false)))))) return;
                 if (!r.Ok) { Warn(r.Error ?? "Не удалось включить установку программ."); return; }
                 Apps.ResetWinget();
+                _updLast = null;
+                _updListIsPartial = false;
+                _updUiDirty = true;
                 _updateCoordinator.InvalidateUpdatesCache();
                 SetStatus("Установка программ включена");
                 _appsBuilt = false; _runtimeBuilt = false; _storeBuilt = false;
@@ -417,6 +429,33 @@ public partial class MainWindow
         });
     }
 
+    private void OnAppProgressPercent(double? pct)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_updRunning && _updProgBar != null && pct is double p)
+                _updProgBar.Value = _updItemIndex + Math.Clamp(p / 100.0 * 0.90, 0, 0.90);
+            if (_qRunning) QueueDownloadPercent(pct);
+        });
+    }
+
+    private void SyncUpgradeCancelButtons()
+    {
+        if (!_updRunning) return;
+        if (_updSkipBtn != null)
+        {
+            bool canSkip = HasRemainingQueueItemsAfterCurrent() && !_qStop;
+            _updSkipBtn.Visibility = canSkip ? Visibility.Visible : Visibility.Collapsed;
+            _updSkipBtn.Content = _qSkippingCurrent ? "Пропускаю…" : "Пропустить";
+            _updSkipBtn.IsEnabled = !_qSkippingCurrent && !_qStop;
+        }
+        if (_updCancelBtn != null)
+        {
+            _updCancelBtn.Content = _qStop ? "Отменяю…" : "Отмена";
+            _updCancelBtn.IsEnabled = !_qStop;
+        }
+    }
+
     // ---------- обновления установленных программ (PageAppUpdates) ----------
     internal int _appUpdatesCount;
     partial void OnAppUpdatesCountChanged(int count);
@@ -427,19 +466,33 @@ public partial class MainWindow
     private bool _updUiDirty;
     private bool _updCoordinatorWired;
     private readonly WingetUpdateCoordinator _updateCoordinator = new();
-    private readonly List<(Apps.WingetUpdate Update, TextBlock Target)> _updDescriptionTargets = new();
+    private UpdateDescriptionViewportLoader? _updDescLoader;
+    private readonly List<(Border Row, TextBlock Target, Apps.WingetUpdate Update)> _updDescriptionRows = new();
     private readonly HashSet<string> _updSel = new(StringComparer.OrdinalIgnoreCase);   // Id отмеченных; новые — отмечены
     private readonly HashSet<string> _updSeen = new(StringComparer.OrdinalIgnoreCase);
     private List<Apps.WingetUpdate> _updCurrent = new();
     private ProgressBar _updProgBar = null!;
     private TextBlock _updProgText = null!;
+    private Button? _updCancelBtn;
+    private Button? _updSkipBtn;
+    private int _updItemIndex;
     private string _updStep = "";
 
     private void EnsureUpdatesCoordinatorHooked()
     {
         if (_updCoordinatorWired) return;
         _updCoordinatorWired = true;
-        Closed += (_, _) => _updateCoordinator.Dispose();
+        _updDescLoader ??= new UpdateDescriptionViewportLoader(_updateCoordinator);
+        if (AppUpdScroll != null)
+        {
+            AppUpdScroll.ScrollChanged += OnAppUpdScrollChanged;
+            AppUpdScroll.SizeChanged += OnAppUpdSizeChanged;
+        }
+        Closed += (_, _) =>
+        {
+            _updDescLoader?.Reset();
+            _updateCoordinator.Dispose();
+        };
     }
 
     private void OnAppUpdatesVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -447,15 +500,33 @@ public partial class MainWindow
         EnsureUpdatesCoordinatorHooked();
         bool visible = PageAppUpdates.IsVisible;
         _updateCoordinator.SetUpdatesViewVisible(visible);
-        if (!visible || _updRunning) return;
-
-        if (_updLast != null && !_updUiDirty && AppUpdList.Children.Count > 0 && !_updateCoordinator.IsListCheckInFlight)
+        if (!visible)
         {
-            StartVisibleUpdateDescriptions(_appUpdBuildGen);
+            _updDescLoader?.CancelAllPending();
+            return;
+        }
+        if (_updRunning) return;
+
+        if (_updLast != null && !_updUiDirty && AppUpdList.Children.Count > 0 && !_updateCoordinator.IsListCheckInFlight &&
+            (_updateCoordinator.ListVersion == 0 || _updateCoordinator.TryGetCachedList() != null))
+        {
+            ScheduleVisibleUpdateDescriptions(_appUpdBuildGen);
             return;
         }
 
         _ = BuildUpdatesCardAsync(forceRefresh: false);
+    }
+
+    private void OnAppUpdScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (_isClosed || !PageAppUpdates.IsVisible || _updRunning) return;
+        SyncVisibleUpdateDescriptions(_appUpdBuildGen);
+    }
+
+    private void OnAppUpdSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_isClosed || !PageAppUpdates.IsVisible || _updRunning) return;
+        SyncVisibleUpdateDescriptions(_appUpdBuildGen);
     }
 
     private void OnAppUpdCheckClick(object sender, RoutedEventArgs e) => _ = BuildUpdatesCardAsync(forceRefresh: true);
@@ -499,18 +570,27 @@ public partial class MainWindow
             AppsUpdBar.Children.Clear();
             AppUpdList.Children.Clear();
             _updCurrent = new();
-            _updDescriptionTargets.Clear();
+            _updDescriptionRows.Clear();
+            _updDescLoader?.Reset();
             if (forceRefresh)
                 _updateCoordinator.ResetUpdatesViewSession();
 
-            List<Apps.WingetUpdate>? all = !forceRefresh && !_updateCoordinator.IsListCheckInFlight ? _updLast : null;
-            bool wingetAvailable = _wingetOk;
+            var cachedSnapshot = !forceRefresh && !_updateCoordinator.IsListCheckInFlight
+                ? _updateCoordinator.TryGetCachedList()
+                : null;
+            bool hasCachedResult = cachedSnapshot != null && (cachedSnapshot.Updates != null || !cachedSnapshot.WingetAvailable);
+            List<Apps.WingetUpdate>? all = hasCachedResult
+                ? cachedSnapshot!.Updates
+                : (!forceRefresh && !_updateCoordinator.IsListCheckInFlight && _updateCoordinator.ListVersion == 0 ? _updLast : null);
+            bool isPartial = hasCachedResult ? cachedSnapshot!.IsPartial : (all != null && _updListIsPartial);
+            bool wingetAvailable = hasCachedResult ? cachedSnapshot!.WingetAvailable : _wingetOk;
+            long? listVersionSnapshot = hasCachedResult ? cachedSnapshot!.Version : null;
             // Значки обновлений сверяются с установленными программами и пакетами Appx: берём уже готовый
             // список, а если его нет — загружаем в фоне, чтобы не оставлять обновления без значков.
             List<InstalledApp>? installed = _unLoaded ? _unApps : Uninstall.TryGetCachedList();
             Task<List<InstalledApp>>? installedTask = installed == null ? Task.Run(() => Uninstall.List()) : null;
 
-            if (all == null && (queryIfMissing || forceRefresh || _updateCoordinator.IsListCheckInFlight))
+            if (!hasCachedResult && all == null && (queryIfMissing || forceRefresh || _updateCoordinator.IsListCheckInFlight))
             {
                 AppUpdSub.Text = "Проверяю обновления…";
                 AppUpdSub.Foreground = B("Sub");
@@ -519,9 +599,19 @@ public partial class MainWindow
                 AppUpdList.Children.Add(new TextBlock { Text = "Проверяю доступные обновления…", Foreground = B("Sub"), Margin = new Thickness(2, 4, 0, 0) });
 
                 var listResult = await _updateCoordinator.GetUpdatesAsync(forceRefresh: forceRefresh);
-                if (gen != _appUpdBuildGen) return;
+                if (_isClosed || _updRunning || gen != _appUpdBuildGen)
+                    return;
+                if (!_updateCoordinator.IsListResultCurrent(listResult))
+                {
+                    _updUiDirty = true;
+                    if (PageAppUpdates.IsVisible && (_updateCoordinator.TryGetCachedList() != null || _updateCoordinator.IsListCheckInFlight))
+                        _ = BuildUpdatesCardAsync(forceRefresh: false);
+                    return;
+                }
                 wingetAvailable = listResult.WingetAvailable;
                 all = listResult.Updates;
+                isPartial = listResult.IsPartial;
+                listVersionSnapshot = listResult.Version;
                 _wingetOk = wingetAvailable;
                 _homeWingetAvailable = wingetAvailable;
                 _homeUpdCheckedOnce = true;
@@ -530,12 +620,14 @@ public partial class MainWindow
             if (installedTask != null)
             {
                 installed = await installedTask;
-                if (gen != _appUpdBuildGen) return;
+                if (_isClosed || _updRunning || gen != _appUpdBuildGen) return;
+                if (listVersionSnapshot.HasValue && _updateCoordinator.ListVersion != listVersionSnapshot.Value) return;
             }
 
             if (!wingetAvailable)
             {
                 _updLast = null;
+                _updListIsPartial = false;
                 _updUiDirty = false;
                 _appUpdatesCount = 0;
                 OnAppUpdatesCountChanged(0);
@@ -550,6 +642,7 @@ public partial class MainWindow
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
             AppUpdList.Children.Clear();
             _updLast = all;
+            _updListIsPartial = isPartial;
 
             // Filter stuck, ignored apps, and skipped versions (a newer/different version supersedes a skipped version).
             var stuckMap = _settings.UpdStuck ??= new();
@@ -560,13 +653,16 @@ public partial class MainWindow
             if (all != null)
             {
                 bool dirty = false;
-                foreach (var k in stuckMap.Keys.ToList())
-                    if (!all.Any(u => u.Id.Equals(k, StringComparison.OrdinalIgnoreCase) && u.From == stuckMap[k]))
-                    {
-                        stuckMap.Remove(k);
-                        dirty = true;
-                    }
-                if (Apps.PruneStaleSkippedVersions(skippedMap, all) > 0) dirty = true;
+                if (!isPartial)
+                {
+                    foreach (var k in stuckMap.Keys.ToList())
+                        if (!all.Any(u => u.Id.Equals(k, StringComparison.OrdinalIgnoreCase) && u.From == stuckMap[k]))
+                        {
+                            stuckMap.Remove(k);
+                            dirty = true;
+                        }
+                    if (Apps.PruneStaleSkippedVersions(skippedMap, all) > 0) dirty = true;
+                }
                 if (dirty) _settings.Save();
 
                 var filtered = Apps.FilterUpdates(all, stuckMap, ignoredList, skippedMap);
@@ -581,8 +677,10 @@ public partial class MainWindow
             {
                 _updUiDirty = false;
                 RenderUpdatesEmpty(
-                    list == null ? "Не получилось проверить обновления. Попробуй через минуту." : "Доступных через установщик обновлений не найдено.",
-                    warn: list == null);
+                    list == null ? "Не получилось проверить обновления. Попробуй через минуту." :
+                    isPartial ? "В доступных источниках обновлений не найдено. Проверены не все источники." :
+                    "Доступных через установщик обновлений не найдено.",
+                    warn: list == null || isPartial);
                 AddStuck(stuck, installed, catalogById);
                 AddIgnoredAndSkippedSection(installed, catalogById);
                 if (PageHome.IsVisible) RenderHomeUpdates();
@@ -592,7 +690,7 @@ public partial class MainWindow
             _updCurrent = list;
             // новые программы в списке — сразу отмечены; снятые галочки помним
             foreach (var u in list) if (_updSeen.Add(u.Id)) _updSel.Add(u.Id);
-            _updSel.IntersectWith(list.Select(u => u.Id));
+            if (!isPartial) _updSel.IntersectWith(list.Select(u => u.Id));
 
             var checks = new List<CheckBox>();
             var headRow = new DockPanel { Margin = new Thickness(2, 2, 2, 8) };
@@ -631,8 +729,8 @@ public partial class MainWindow
             void Refresh()
             {
                 int n = list.Count(u => _updSel.Contains(u.Id));
-                AppUpdSub.Text = $"Найдено обновлений: {list.Count}";
-                AppUpdSub.Foreground = B("Sub");
+                AppUpdSub.Text = $"Найдено обновлений: {list.Count}" + (isPartial ? " · проверены не все источники" : "");
+                AppUpdSub.Foreground = B(isPartial ? "Warn" : "Sub");
                 countLabel.Text = $"{n} ИЗ {list.Count}";
                 BtnAppUpdAll.Content = n == 0 ? "Обновить все" : n == list.Count ? $"Обновить все ({n})" : $"Обновить отмеченные ({n})";
                 BtnAppUpdAll.IsEnabled = n > 0;
@@ -648,6 +746,7 @@ public partial class MainWindow
             };
 
             var surface = MakeGroupedSurface(out var stack);
+            var descTargets = new List<UpdateDescriptionTarget>();
             foreach (var u in list)
             {
                 var upd = u;
@@ -767,7 +866,11 @@ public partial class MainWindow
                 }
                 else
                 {
-                    _updDescriptionTargets.Add((upd, noteTb));
+                    _updDescriptionRows.Add((row, noteTb, upd));
+                    descTargets.Add(new UpdateDescriptionTarget(
+                        upd.Id,
+                        upd.To,
+                        desc => ApplyReleaseHighlight(noteTb, desc, gen)));
                 }
                 if (!string.IsNullOrWhiteSpace(u.Id))
                 {
@@ -789,13 +892,14 @@ public partial class MainWindow
             }
             UpdateGroupDividers(stack);
             AppUpdList.Children.Add(surface);
+            _updDescLoader?.Reset(descTargets);
 
             Refresh();
             AddStuck(stuck, installed, catalogById);
             AddIgnoredAndSkippedSection(installed, catalogById);
             _updUiDirty = false;
             if (PageAppUpdates.IsVisible)
-                StartVisibleUpdateDescriptions(gen);
+                ScheduleVisibleUpdateDescriptions(gen);
             if (PageHome.IsVisible)
                 RenderHomeUpdates();
         }
@@ -813,13 +917,14 @@ public partial class MainWindow
     }
 
     private List<Apps.WingetUpdate>? _updLast;   // последний ответ winget (null — не ответил)
+    private bool _updListIsPartial;
 
     /// <summary>Блок «winget не может обновить»: программа после «обновления» осталась той же версии.</summary>
     private void AddStuck(List<Apps.WingetUpdate>? stuck, List<InstalledApp>? installed, Dictionary<string, AppItem> catalogById)
     {
         // скрытые пользователем («✕») — не показываем, пока у программы не выйдет другая версия (To)
         var hidden = _settings.UpdStuckHidden ??= new(StringComparer.OrdinalIgnoreCase);
-        if (_updLast != null)   // winget ответил — забываем скрытое для программ, которые больше не «застряли»
+        if (_updLast != null && !_updListIsPartial)   // забываем скрытое только после полной проверки
         foreach (var k in hidden.Keys.ToList())
             if (stuck == null || !stuck.Any(u => u.Id.Equals(k, StringComparison.OrdinalIgnoreCase) && u.To == hidden[k])) { hidden.Remove(k); _settings.Save(); }
         stuck = stuck?.Where(u => !hidden.Any(kv => kv.Key.Equals(u.Id, StringComparison.OrdinalIgnoreCase) && kv.Value == u.To)).ToList();
@@ -884,44 +989,65 @@ public partial class MainWindow
         AppUpdList.Children.Add(surface);
     }
 
-    private void StartVisibleUpdateDescriptions(int expectedGen)
+    private void ScheduleVisibleUpdateDescriptions(int expectedGen)
     {
-        if (_isClosed || !PageAppUpdates.IsVisible || expectedGen != _appUpdBuildGen || _updDescriptionTargets.Count == 0)
+        if (_isClosed || !PageAppUpdates.IsVisible || expectedGen != _appUpdBuildGen || _updDescriptionRows.Count == 0)
             return;
 
-        var targets = _updDescriptionTargets.ToList();
-        foreach (var (upd, noteTb) in targets)
-            _ = LoadReleaseHighlightIntoAsync(upd, noteTb, expectedGen);
+        Dispatcher.BeginInvoke(
+            new Action(() => SyncVisibleUpdateDescriptions(expectedGen)),
+            System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
-    private async Task LoadReleaseHighlightIntoAsync(Apps.WingetUpdate u, TextBlock target, int expectedGen)
+    private void SyncVisibleUpdateDescriptions(int expectedGen)
     {
-        try
-        {
-            var outcome = await _updateCoordinator.RequestDescriptionAsync(u.Id, u.To);
-            if (_isClosed || !outcome.Applied || string.IsNullOrWhiteSpace(outcome.Description)) return;
-            if (!PageAppUpdates.IsVisible || expectedGen != _appUpdBuildGen) return;
-            target.Text = outcome.Description;
-            target.ToolTip = outcome.Description;
-            target.Visibility = Visibility.Visible;
-        }
-        catch (Exception ex) { Log.Skip($"Не удалось показать описание обновления ({ex.GetType().Name})."); }
+        if (_isClosed || !PageAppUpdates.IsVisible || _updRunning || expectedGen != _appUpdBuildGen)
+            return;
+        if (_updDescLoader == null || _updDescriptionRows.Count == 0 || AppUpdScroll == null)
+            return;
+        if (!AppUpdScroll.IsVisible || AppUpdScroll.ViewportHeight <= 0)
+            return;
+
+        _updDescLoader.SyncViewport(
+            viewportTop: 0,
+            viewportHeight: AppUpdScroll.ViewportHeight,
+            getRowBounds: index =>
+            {
+                if (index < 0 || index >= _updDescriptionRows.Count)
+                    return default;
+                var row = _updDescriptionRows[index].Row;
+                // Measure the row container itself, NEVER the initially-Collapsed description TextBlock.
+                if (!row.IsVisible || row.ActualHeight <= 0 || !AppUpdScroll.IsAncestorOf(row))
+                    return default;
+                var topLeft = row.TranslatePoint(new Point(0, 0), AppUpdScroll);
+                return new UpdateRowBounds(topLeft.Y, topLeft.Y + row.ActualHeight, IsRowVisible: true);
+            });
     }
 
-    private async Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
+    private void ApplyReleaseHighlight(TextBlock target, string description, int expectedGen)
+    {
+        if (_isClosed || !PageAppUpdates.IsVisible || expectedGen != _appUpdBuildGen) return;
+        if (string.IsNullOrWhiteSpace(description)) return;
+        target.Text = description;
+        target.ToolTip = description;
+        target.Visibility = Visibility.Visible;
+    }
+
+    private Task RunUpgradesAsync(List<Apps.WingetUpdate> list)
     {
         var snapshot = UpgradeBatchRunner.PrepareBatch(list);
+        if (snapshot.Count == 0) return Task.CompletedTask;
+        return SubmitOrExecuteSnapshotAsync(
+            snapshot.Count == 1 ? $"Обновление {snapshot[0].Name}" : $"Обновление программ ({snapshot.Count})",
+            "apps:upgrade",
+            snapshot,
+            snapshot.Select(u => u.Id),
+            ExecuteUpgradesAsync);
+    }
+
+    private async Task ExecuteUpgradesAsync(List<Apps.WingetUpdate> snapshot)
+    {
         if (snapshot.Count == 0) return;
-        if (ShouldEnqueue)
-        {
-            EnqueueOrRunSnapshot(
-                snapshot.Count == 1 ? $"Обновление {snapshot[0].Name}" : $"Обновление программ ({snapshot.Count})",
-                "apps:upgrade",
-                snapshot,
-                snapshot.Select(u => u.Id),
-                RunUpgradesAsync);
-            return;
-        }
         if (BlockedByWinInstall("Обнови программы")) return;
 
         // Re-check applicability against latest known updates so items already upgraded while queued are not re-run.
@@ -936,7 +1062,8 @@ public partial class MainWindow
                 snapshot.Where(u => latestById.ContainsKey(u.Id)).Select(u => latestById[u.Id]));
             if (applicable.Count == 0)
             {
-                SetStatus("Выбранные программы уже обновлены", detectError: false);
+                SetStatus(_updListIsPartial ? "Выбранные программы отсутствуют в неполном списке обновлений" :
+                    "Выбранные программы уже обновлены", detectError: false);
                 await BuildUpdatesCardAsync(forceRefresh: false);
                 return;
             }
@@ -949,15 +1076,48 @@ public partial class MainWindow
         BtnAppUpdAll.IsEnabled = false;
         foreach (var el in AppUpdList.Children.OfType<UIElement>()) el.IsEnabled = false;
         _updProgBar = new ProgressBar { Height = 6, Minimum = 0, Maximum = applicable.Count, Value = 0, Margin = new Thickness(0, 0, 0, 8), Foreground = B("Accent"), Background = B("Surface2"), BorderThickness = new Thickness(0) };
-        _updProgText = new TextBlock { Style = (Style)FindResource("SubText"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Text = "Начинаю…", Margin = new Thickness(0, 0, 0, 12) };
-        AppUpdList.Children.Insert(0, _updProgText);
+        _updProgText = new TextBlock { Style = (Style)FindResource("SubText"), FontSize = 13, TextWrapping = TextWrapping.Wrap, Text = "Начинаю…", VerticalAlignment = VerticalAlignment.Center };
+        var updProgRow = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var updActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        DockPanel.SetDock(updActions, Dock.Right);
+        _updSkipBtn = applicable.Count > 1
+            ? new Button
+            {
+                Content = "Пропустить",
+                Style = (Style)FindResource("GhostCompact"),
+                Margin = new Thickness(0, 0, 6, 0),
+                Padding = new Thickness(10, 4, 10, 4),
+                ToolTip = "Отменить текущую загрузку и перейти к следующей программе"
+            }
+            : null;
+        if (_updSkipBtn != null)
+        {
+            _updSkipBtn.Click += (_, _) => RequestQueueSkipCurrent();
+            updActions.Children.Add(_updSkipBtn);
+        }
+        _updCancelBtn = new Button
+        {
+            Content = "Отмена",
+            Style = (Style)FindResource("ActionNeutral"),
+            Padding = new Thickness(12, 4, 12, 4),
+            MinHeight = 28,
+            ToolTip = applicable.Count > 1 ? "Отменить текущую загрузку и остановить обновления" : "Отменить обновление"
+        };
+        _updCancelBtn.Click += (_, _) => RequestQueueStop();
+        updActions.Children.Add(_updCancelBtn);
+        updProgRow.Children.Add(updActions);
+        updProgRow.Children.Add(_updProgText);
+        AppUpdList.Children.Insert(0, updProgRow);
         AppUpdList.Children.Insert(0, _updProgBar);
+        _updItemIndex = 0;
         _updRunning = true;
+        _updDescLoader?.CancelAllPending();
         bool ran = false;
         UpgradeBatchResult? batchResult = null;
+        Apps.UpdateScan? postScan = null;
         var stuckWorkingCopy = new Dictionary<string, string>(_settings.UpdStuck ?? new(), StringComparer.OrdinalIgnoreCase);
 
-        QueueStart("Обновление", applicable.Select(u => u.Name));
+        QueueStart("Обновление", applicable.Select(u => u.Name), canCancelCurrent: true);
         var stop = QueueStopToken;
         try
         {
@@ -965,27 +1125,37 @@ public partial class MainWindow
             {
                 batchResult = UpgradeBatchRunner.RunItems(
                     applicable,
-                    upgradeItem: Apps.UpgradeItem,
+                    upgradeItem: u =>
+                    {
+                        using var itemCts = BeginQueueItemToken();
+                        try { return Apps.UpgradeItem(u, itemCts.Token); }
+                        finally { EndQueueItemToken(); }
+                    },
                     isStopRequested: () => stop.IsCancellationRequested || _qStop,
-                    verifyPostUpdates: Apps.Updates,
+                    verifyPostUpdates: () => (postScan = Apps.ScanUpdates()).ForVerification,
                     stuckMap: stuckWorkingCopy,
                     onItemStarting: (i, u) =>
                     {
                         QueueSet(i, QState.Now);
                         Dispatcher.Invoke(() =>
                         {
+                            _updItemIndex = i;
                             _updStep = applicable.Count > 1 ? $"{i + 1} из {applicable.Count}" : "";
                             _updProgBar.Value = i;
                             _updProgText.Text = (_updStep.Length > 0 ? _updStep + " · " : "") + u.Name + ": начинаю";
+                            SyncUpgradeCancelButtons();
                         });
                     },
-                    onItemState: (i, _, state, note) => QueueSet(i, state, note),
+                    onItemState: (i, _, state, note) =>
+                        QueueSet(i, state == QState.InstallerWaitCancelled ? QState.Unverified : state, note),
                     onVerifying: startedCount =>
                     {
                         Dispatcher.Invoke(() =>
                         {
                             _updProgBar.Value = startedCount;
                             _updProgText.Text = "Проверяю, что обновилось…";
+                            if (_updSkipBtn != null) _updSkipBtn.Visibility = Visibility.Collapsed;
+                            if (_updCancelBtn != null) _updCancelBtn.IsEnabled = false;
                         });
                     });
 
@@ -993,29 +1163,9 @@ public partial class MainWindow
                 {
                     for (int i = 0; i < batchResult.Items.Count; i++)
                     {
-                        var item = batchResult.Items[i];
-                        switch (item.Outcome)
-                        {
-                            case UpgradeItemOutcome.VerifiedSucceeded:
-                                QueueSet(i, QState.Done);
-                                break;
-                            case UpgradeItemOutcome.Stuck:
-                                QueueSet(i, QState.Fail, $"версия осталась {item.Update.From}");
-                                break;
-                            case UpgradeItemOutcome.TimedOut:
-                                QueueSet(i, QState.Unverified, "установщик не завершился за отведённое время");
-                                break;
-                            case UpgradeItemOutcome.UnverifiedSucceeded:
-                                QueueSet(i, QState.Unverified, "не удалось проверить версию");
-                                break;
-                            case UpgradeItemOutcome.NotStarted:
-                                if (!batchResult.InstallerMayBeRunning)
-                                    QueueSet(i, QState.Cancelled, "остановлено");
-                                break;
-                            case UpgradeItemOutcome.Skipped:
-                                QueueSet(i, QState.Skipped, "Нет более новой версии");
-                                break;
-                        }
+                        var rowUpdate = UpgradeBatchRunner.GetQueueRowUpdate(batchResult.Items[i], batchResult.InstallerMayBeRunning);
+                        if (rowUpdate is { } u)
+                            QueueSet(i, u.State, u.Note);
                     }
                 }
             });
@@ -1024,6 +1174,8 @@ public partial class MainWindow
         {
             _updRunning = false;
             _updStep = "";
+            _updCancelBtn = null;
+            _updSkipBtn = null;
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
             QueueFinish();
         }
@@ -1044,26 +1196,30 @@ public partial class MainWindow
         foreach (var stuckItem in batchResult.Items.Where(x => x.Outcome == UpgradeItemOutcome.Stuck))
             Log.Warn($"{stuckItem.DisplayLabel}: установщик сообщил об успехе, но версия осталась {stuckItem.Update.From}. Обнови в самой программе");
 
-        if (batchResult.IsFullSuccess)
+        if (batchResult.IsFullSuccess && batchResult.HasActualUpdates)
             Log.Ok(batchResult.LogSummary);
-        else
+        else if (batchResult.IsErrorStatus || (!batchResult.VerificationAvailable && !batchResult.InstallerMayBeRunning))
             Log.Warn(batchResult.LogSummary);
+        else
+            Log.Skip(batchResult.LogSummary);
 
         if (batchResult.Started.Count > 0 && (batchResult.InstallerMayBeRunning ||
             batchResult.PostUpdates != null || !batchResult.VerificationAvailable))
         {
-            _updLast = batchResult.PostUpdates;
+            _updLast = postScan?.Updates;
+            _updListIsPartial = postScan?.IsPartial ?? false;
             _updUiDirty = true;
-            if (batchResult.PostUpdates != null)
+            if (_updLast != null)
             {
-                _updateCoordinator.SetCachedUpdates(wingetAvailable: true, batchResult.PostUpdates);
+                _updateCoordinator.SetCachedUpdates(wingetAvailable: true, _updLast, _updListIsPartial);
                 await BuildUpdatesCardAsync(forceRefresh: false);
             }
             else
             {
                 _updateCoordinator.InvalidateUpdatesCache();
                 _updCurrent = new();
-                _updDescriptionTargets.Clear();
+                _updDescriptionRows.Clear();
+                _updDescLoader?.Reset();
                 _updUiDirty = false;
                 BtnAppUpdCheck.IsEnabled = true;
                 RenderUpdatesEmpty(batchResult.InstallerMayBeRunning
@@ -1320,24 +1476,31 @@ public partial class MainWindow
                 MinWidth = actionBtnMinWidth,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            inst.Click += async (_, _) =>
-            {
-                if (!await RunSingleAppInstallAsync(a, inst, installLabel, selectableSet, canAuto)) return;
-                if (showUninstall || removable)
+            inst.Click += (_, _) => Fire(() => RunSingleAppInstallAsync(
+                a,
+                inst,
+                installLabel,
+                selectableSet,
+                canAuto,
+                onInstalled: () =>
                 {
                     track?.RemoveAll(x => x.App == a);
-                    var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
-                    if (!card) next.BorderThickness = row.BorderThickness;
-                    SwapRow(row, next);
-                }
-                else
-                {
-                    state.Text = "Установлено";
-                    state.Visibility = Visibility.Visible;
-                    inst.Visibility = Visibility.Collapsed;
-                    track?.RemoveAll(x => x.App == a);
-                }
-            };
+                    if (showUninstall || removable)
+                    {
+                        if (row.Parent != null)
+                        {
+                            var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
+                            if (!card) next.BorderThickness = row.BorderThickness;
+                            SwapRow(row, next);
+                        }
+                    }
+                    else
+                    {
+                        state.Text = "Установлено";
+                        state.Visibility = Visibility.Visible;
+                        inst.Visibility = Visibility.Collapsed;
+                    }
+                }), $"Установка {a.name}");
             btns.Children.Add(inst);
             // для «Установить всё нужное»: отметить строку установленной снаружи
             track?.Add((a, () => { state.Text = "Установлено"; state.Visibility = Visibility.Visible; inst.Visibility = Visibility.Collapsed; }));
@@ -1618,41 +1781,94 @@ public partial class MainWindow
             });
     }
 
+    private sealed record SingleAppInstallRequest(
+        AppItem App,
+        Button? TriggerBtn,
+        string RestoreLabel,
+        HashSet<string>? SelectableSet,
+        bool CanAuto,
+        Action? OnInstalled);
+
     /// <summary>Устанавливает программу из каталога или winget (в т.ч. из глобального поиска) через общую очередь и повышение прав.</summary>
     internal Task<bool> InstallAppFromSearchAsync(AppItem app, Button? triggerBtn = null) =>
         RunSingleAppInstallAsync(app, triggerBtn, triggerBtn?.Content?.ToString() ?? "Установить");
 
-    private async Task<bool> RunSingleAppInstallAsync(AppItem a, Button? triggerBtn, string restoreLabel, HashSet<string>? selectableSet = null, bool canAuto = true)
+    private Task<bool> RunSingleAppInstallAsync(
+        AppItem a,
+        Button? triggerBtn,
+        string restoreLabel,
+        HashSet<string>? selectableSet = null,
+        bool canAuto = true,
+        Action? onInstalled = null)
     {
-        if (ShouldEnqueue)
-        {
-            EnqueueOrRun(
-                $"Установка {a.name}",
-                () => RunSingleAppInstallAsync(a, triggerBtn, restoreLabel, selectableSet, canAuto),
-                TaskQueue.BuildKey("apps:install", new[] { CatalogAppTargetId(a) }));
-            return false;
-        }
+        var req = new SingleAppInstallRequest(a, triggerBtn, restoreLabel, selectableSet, canAuto, onInstalled);
+        return SubmitOrExecuteSnapshotAsync(
+            $"Установка {a.name}",
+            "apps:install",
+            req,
+            new[] { CatalogAppTargetId(a) },
+            ExecuteSingleAppInstallAsync,
+            queuedResult: false);
+    }
+
+    private async Task<bool> ExecuteSingleAppInstallAsync(SingleAppInstallRequest req)
+    {
+        var a = req.App;
+        var triggerBtn = req.TriggerBtn;
+        var restoreLabel = req.RestoreLabel;
+        var selectableSet = req.SelectableSet;
+        bool canAuto = req.CanAuto;
+
         if (BlockedByWinInstall("Установи программу")) return false;
         try
         {
+            if (_drainingQueue)
+            {
+                bool alreadyInstalled = await Task.Run(() => Apps.Installed(new[] { a }, onDisk: false, forceAppxRefresh: true).Contains(a.name));
+                if (alreadyInstalled)
+                {
+                    OnAppRowInstalledChanged(a, selectableSet, installed: true, canAuto: canAuto);
+                    if (triggerBtn != null) { triggerBtn.Content = "Установлено"; triggerBtn.IsEnabled = false; }
+                    req.OnInstalled?.Invoke();
+                    SetStatus($"«{a.name}» уже установлена", detectError: false);
+                    return true;
+                }
+                if (!Ask($"Установить «{a.name}»?", $"Установка {a.name}", MessageBoxImage.Question, "Установить"))
+                    return false;
+            }
+
             if (triggerBtn != null) { triggerBtn.IsEnabled = false; triggerBtn.Content = "Устанавливаю…"; }
             (bool Ok, string? Message) r = (false, "");
-            QueueStart("Установка", new[] { a.name }, card: a.tab == null);
+            bool cancelled = false;
+            QueueStart("Установка", new[] { a.name }, card: a.tab == null, canCancelCurrent: true);
             QueueSet(0, QState.Now);
-            bool ran = await Busy($"Устанавливаю {a.name}…", () => r = Apps.Install(a));
-            if (ran) QueueSet(0, r.Ok ? QState.Done : QState.Fail, r.Ok ? null : r.Message);
+            bool ran = await Busy($"Устанавливаю {a.name}…", () =>
+            {
+                using var itemCts = BeginQueueItemToken();
+                try { r = Apps.Install(a, itemCts.Token); }
+                catch (OperationCanceledException) when (itemCts.IsCancellationRequested)
+                {
+                    cancelled = true;
+                    r = (false, Sh.Cancelled);
+                }
+                finally { EndQueueItemToken(); }
+            });
+            if (cancelled) QueueSet(0, QState.Cancelled, "Отменено");
+            else if (ran) QueueSet(0, r.Ok ? QState.Done : QState.Fail, r.Ok ? null : r.Message);
             else QueueSet(0, QState.Fail, "Операция не выполнена");
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
             QueueFinish();
-            if (!ran)
+            if (!ran || cancelled)
             {
                 if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
+                if (cancelled) SetStatus($"Установка «{a.name}» отменена", detectError: false);
                 return false;
             }
             if (r.Ok)
             {
                 OnAppRowInstalledChanged(a, selectableSet, installed: true, canAuto: canAuto);
                 if (triggerBtn != null) { triggerBtn.Content = "Установлено"; triggerBtn.IsEnabled = false; }
+                req.OnInstalled?.Invoke();
                 return true;
             }
             if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }

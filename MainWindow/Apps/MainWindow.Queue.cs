@@ -16,10 +16,19 @@ namespace Merno;
 /// </summary>
 public partial class MainWindow
 {
-    private readonly TaskQueue _requestQueue = new();
+    private TaskQueue? _requestQueueField;
+    private TaskQueue _requestQueue => _requestQueueField ??= new TaskQueue();
     private bool _drainingQueue;
+    private bool _runningRequest;
     private bool _queueUiWired;
     private string _renderedPendingQueueSig = "";
+
+    // Minimal internal test hooks to exercise the real MainWindow queue path without launching WPF UI or system commands.
+    private bool _queueTestManualDrain;
+    private int _queueTestDrainScheduleCount;
+    private Action<string, bool>? _queueTestStatusSink;
+    private Action<string>? _queueTestErrorSink;
+    private Action<Func<Task>, string>? _queueTestFireOverride;
 
     private void InitRequestQueue()
     {
@@ -29,34 +38,39 @@ public partial class MainWindow
             BtnClearQueue.Click += (_, _) => ClearRequestQueue();
     }
 
-    private bool HasPendingOrActiveTasks => HasActiveTasks || _requestQueue.Count > 0;
-    private bool ShouldEnqueue => _busy || _drainingQueue || _requestQueue.Count > 0;
+    private bool HasPendingOrActiveTasks => HasActiveTasks || _runningRequest || _drainingQueue || _requestQueue.Count > 0;
 
     /// <summary>
-    /// Runs <paramref name="work"/> immediately if Merno is idle; otherwise adds it to the FIFO queue.
+    /// True while Merno is busy, executing a queued-pattern request, draining the FIFO queue,
+    /// or already has pending tasks waiting in the queue.
+    /// External entry points check this via SubmitOrExecute*/EnqueueOrRun*; execution methods
+    /// invoked by the queue MUST NEVER check ShouldEnqueue or re-enqueue themselves.
+    /// </summary>
+    private bool ShouldEnqueue => _busy || _runningRequest || _drainingQueue || _requestQueue.Count > 0;
+
+    /// <summary>
+    /// Runs <paramref name="executor"/> immediately if Merno is idle; otherwise adds it to the FIFO queue.
+    /// <paramref name="executor"/> must execute the already-captured request directly and must never re-enqueue itself.
     /// Returns true if started immediately, false if queued or skipped as a duplicate.
     /// </summary>
-    private bool EnqueueOrRun(string title, Func<Task> work, string? key = null, Action? onCancel = null, bool showBalloon = false)
+    private bool EnqueueOrRun(string title, Func<Task> executor, string? key = null, Action? onCancel = null, bool showBalloon = false)
     {
         if (!ShouldEnqueue)
         {
-            Fire(work, title);
+            _runningRequest = true;
+            try
+            {
+                LaunchImmediateQueuedWork(title, () => RunImmediateQueuedWorkClaimedAsync(executor));
+            }
+            catch
+            {
+                _runningRequest = false;
+                throw;
+            }
             return true;
         }
 
-        var result = _requestQueue.Enqueue(title, work, key, onCancel);
-        if (result.Duplicate)
-        {
-            string msg = $"«{title}» уже в очереди";
-            if (showBalloon) Balloon(msg, title);
-            else SetStatus(msg, detectError: false);
-            return false;
-        }
-
-        RenderRequestQueueUi();
-        string queuedMsg = $"В очереди (#{result.Position}): {title}";
-        if (showBalloon) Balloon(queuedMsg, title);
-        else SetStatus(queuedMsg, detectError: false);
+        EnqueuePendingRequest(title, executor, key, onCancel, showBalloon);
         return false;
     }
 
@@ -65,20 +79,207 @@ public partial class MainWindow
         EnqueueOrRun(title, () => { work(); return Task.CompletedTask; }, key, onCancel, showBalloon);
 
     /// <summary>
-    /// Submits an already-snapshotted request with a normalized operation+targets deduplication key,
-    /// routing both immediate and queued execution through one unified handler.
+    /// Submits an already-snapshotted fire-and-forget request with a normalized operation+targets deduplication key,
+    /// routing both immediate and queued execution through one execution-only handler.
     /// </summary>
     private bool EnqueueOrRunSnapshot<TRequest>(
         string title,
         string operation,
         TRequest snapshot,
         IEnumerable<string>? targetIds,
-        Func<TRequest, Task> unifiedHandler,
+        Func<TRequest, Task> executor,
         Action? onCancel = null,
         bool showBalloon = false)
     {
         string key = TaskQueue.BuildKey(operation, targetIds);
-        return EnqueueOrRun(title, () => unifiedHandler(snapshot), key, onCancel, showBalloon);
+        return EnqueueOrRun(title, () => executor(snapshot), key, onCancel, showBalloon);
+    }
+
+    /// <summary>
+    /// Awaitable intake/execution boundary for async handlers.
+    /// Runs <paramref name="executor"/> immediately when idle (holding external-request protection until completion),
+    /// or enqueues <paramref name="executor"/> in FIFO order when busy/draining/pending.
+    /// <paramref name="executor"/> MUST NEVER check <see cref="ShouldEnqueue"/> or re-enqueue itself.
+    /// Returns true if executed immediately, false if queued or skipped as a duplicate.
+    /// </summary>
+    private Task<bool> SubmitOrExecuteAsync(
+        string title,
+        Func<Task> executor,
+        string? key = null,
+        Action? onCancel = null,
+        bool showBalloon = false)
+    {
+        if (!ShouldEnqueue)
+            return RunImmediateQueuedWorkAsync(executor);
+
+        EnqueuePendingRequest(title, executor, key, onCancel, showBalloon);
+        return Task.FromResult(false);
+    }
+
+    /// <summary>
+    /// Awaitable intake/execution boundary for snapshotted async handlers with operation+targets deduplication.
+    /// Captures the immutable snapshot before calling this method; <paramref name="executor"/> must run execution only.
+    /// </summary>
+    private Task<bool> SubmitOrExecuteSnapshotAsync<TRequest>(
+        string title,
+        string operation,
+        TRequest snapshot,
+        IEnumerable<string>? targetIds,
+        Func<TRequest, Task> executor,
+        Action? onCancel = null,
+        bool showBalloon = false)
+    {
+        string key = TaskQueue.BuildKey(operation, targetIds);
+        return SubmitOrExecuteAsync(title, () => executor(snapshot), key, onCancel, showBalloon);
+    }
+
+    /// <summary>
+    /// Awaitable intake/execution boundary for snapshotted async handlers that return a value when executed immediately.
+    /// When queued or deduplicated, returns <paramref name="queuedResult"/>.
+    /// </summary>
+    private async Task<TResult> SubmitOrExecuteSnapshotAsync<TRequest, TResult>(
+        string title,
+        string operation,
+        TRequest snapshot,
+        IEnumerable<string>? targetIds,
+        Func<TRequest, Task<TResult>> executor,
+        TResult queuedResult,
+        Action? onCancel = null,
+        bool showBalloon = false)
+    {
+        if (!ShouldEnqueue)
+            return await RunImmediateQueuedWorkAsync(() => executor(snapshot));
+
+        string key = TaskQueue.BuildKey(operation, targetIds);
+        EnqueuePendingRequest(title, () => (Task)executor(snapshot), key, onCancel, showBalloon);
+        return queuedResult;
+    }
+
+    /// <summary>
+    /// Enqueues a snapshotted execution-only handler when the caller already verified <see cref="ShouldEnqueue"/>
+    /// (for non-exclusive immediate operations such as debounced catalog search).
+    /// </summary>
+    private TaskQueueEnqueueResult EnqueueSnapshot<TRequest>(
+        string title,
+        string operation,
+        TRequest snapshot,
+        IEnumerable<string>? targetIds,
+        Func<TRequest, Task> executor,
+        Action? onCancel = null,
+        bool showBalloon = false)
+    {
+        string key = TaskQueue.BuildKey(operation, targetIds);
+        return EnqueuePendingRequest(title, () => executor(snapshot), key, onCancel, showBalloon);
+    }
+
+    private TaskQueueEnqueueResult EnqueuePendingRequest(
+        string title,
+        Func<Task> executor,
+        string? key = null,
+        Action? onCancel = null,
+        bool showBalloon = false)
+    {
+        var result = _requestQueue.Enqueue(title, executor, key, onCancel);
+        if (result.Duplicate)
+        {
+            ReportQueueStatus($"«{title}» уже в очереди", title, showBalloon);
+            return result;
+        }
+
+        RenderRequestQueueUi();
+        ReportQueueStatus($"В очереди (#{result.Position}): {title}", title, showBalloon);
+        if (!_busy && !_runningRequest && !_drainingQueue)
+            ScheduleQueueDrain();
+        return result;
+    }
+
+    private void LaunchImmediateQueuedWork(string title, Func<Task> work)
+    {
+        if (_queueTestFireOverride != null)
+        {
+            _queueTestFireOverride(work, title);
+            return;
+        }
+        Fire(work, title);
+    }
+
+    private Task<bool> RunImmediateQueuedWorkAsync(Func<Task> executor)
+    {
+        _runningRequest = true;
+        return RunImmediateQueuedWorkClaimedWithResultAsync(executor);
+    }
+
+    private async Task<bool> RunImmediateQueuedWorkClaimedWithResultAsync(Func<Task> executor)
+    {
+        try
+        {
+            await executor();
+            return true;
+        }
+        finally
+        {
+            _runningRequest = false;
+            RenderRequestQueueUi();
+            if (!_busy && !_drainingQueue && _requestQueue.Count > 0)
+                ScheduleQueueDrain();
+        }
+    }
+
+    private async Task RunImmediateQueuedWorkClaimedAsync(Func<Task> executor)
+    {
+        try
+        {
+            await executor();
+        }
+        finally
+        {
+            _runningRequest = false;
+            RenderRequestQueueUi();
+            if (!_busy && !_drainingQueue && _requestQueue.Count > 0)
+                ScheduleQueueDrain();
+        }
+    }
+
+    private Task<TResult> RunImmediateQueuedWorkAsync<TResult>(Func<Task<TResult>> executor)
+    {
+        _runningRequest = true;
+        return RunImmediateQueuedWorkClaimedAsync(executor);
+    }
+
+    private async Task<TResult> RunImmediateQueuedWorkClaimedAsync<TResult>(Func<Task<TResult>> executor)
+    {
+        try
+        {
+            return await executor();
+        }
+        finally
+        {
+            _runningRequest = false;
+            RenderRequestQueueUi();
+            if (!_busy && !_drainingQueue && _requestQueue.Count > 0)
+                ScheduleQueueDrain();
+        }
+    }
+
+    private void ReportQueueStatus(string message, string title, bool showBalloon)
+    {
+        if (_queueTestStatusSink != null)
+        {
+            _queueTestStatusSink(message, showBalloon);
+            return;
+        }
+        if (showBalloon) Balloon(message, title);
+        else SetStatus(message, detectError: false);
+    }
+
+    private void ReportQueueError(string message)
+    {
+        if (_queueTestErrorSink != null)
+        {
+            _queueTestErrorSink(message);
+            return;
+        }
+        SetError(message);
     }
 
     /// <summary>
@@ -87,21 +288,28 @@ public partial class MainWindow
     /// </summary>
     private void ScheduleQueueDrain()
     {
-        if (_requestQueue.Count == 0 || _drainingQueue) return;
+        if (_requestQueue.Count == 0 || _drainingQueue || _runningRequest) return;
+        if (_queueTestManualDrain)
+        {
+            _queueTestDrainScheduleCount++;
+            return;
+        }
         Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (!_busy && !_drainingQueue && _requestQueue.Count > 0)
+            if (!_busy && !_drainingQueue && !_runningRequest && _requestQueue.Count > 0)
                 Fire(DrainNextQueuedTaskAsync, "Очередь задач");
         }), DispatcherPriority.Background);
     }
 
-    private async Task DrainNextQueuedTaskAsync()
+    private Task DrainNextQueuedTaskAsync() => DrainNextQueuedTaskCoreAsync();
+
+    private async Task<bool> DrainNextQueuedTaskCoreAsync()
     {
-        if (_busy || _drainingQueue) return;
-        if (!_requestQueue.TryDequeue(out var title, out _, out var work, out _) || work == null)
+        if (_busy || _drainingQueue || _runningRequest) return false;
+        if (!_requestQueue.TryDequeue(out _, out _, out var work, out _) || work == null)
         {
             RenderRequestQueueUi();
-            return;
+            return false;
         }
 
         _drainingQueue = true;
@@ -109,17 +317,19 @@ public partial class MainWindow
         try
         {
             await work();
+            return true;
         }
         catch (Exception ex)
         {
             Log.Warn($"Очередь задач: {ex.GetType().Name} (0x{ex.HResult:X8})");
-            SetError("Не удалось выполнить задачу из очереди.");
+            ReportQueueError("Не удалось выполнить задачу из очереди.");
+            return true;
         }
         finally
         {
             _drainingQueue = false;
             RenderRequestQueueUi();
-            if (!_busy && _requestQueue.Count > 0)
+            if (!_busy && !_runningRequest && _requestQueue.Count > 0)
                 ScheduleQueueDrain();
         }
     }
@@ -128,7 +338,7 @@ public partial class MainWindow
     {
         if (_requestQueue.Remove(id, out var title))
         {
-            SetStatus($"Убрано из очереди: {title}", detectError: false);
+            ReportQueueStatus($"Убрано из очереди: {title}", title, showBalloon: false);
             RenderRequestQueueUi();
         }
     }
@@ -138,10 +348,73 @@ public partial class MainWindow
         int removed = _requestQueue.Clear();
         if (removed > 0)
         {
-            SetStatus($"Очередь очищена ({removed})", detectError: false);
+            ReportQueueStatus($"Очередь очищена ({removed})", "Очередь задач", showBalloon: false);
             RenderRequestQueueUi();
         }
     }
+
+    internal static MainWindow CreateQueueTestWindow(
+        Action<string, bool>? statusSink = null,
+        Action<string>? errorSink = null,
+        Action<Func<Task>, string>? fireOverride = null)
+    {
+        var window = (MainWindow)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainWindow));
+        GC.SuppressFinalize(window);
+        window._requestQueueField = new TaskQueue();
+        window._queueTestManualDrain = true;
+        window._queueTestStatusSink = statusSink ?? (static (_, _) => { });
+        window._queueTestErrorSink = errorSink ?? (static _ => { });
+        window._queueTestFireOverride = fireOverride;
+        return window;
+    }
+
+    internal bool QueueBusyForTest { get => _busy; set => _busy = value; }
+    internal bool QueueDrainingForTest => _drainingQueue;
+    internal bool QueueRunningRequestForTest => _runningRequest;
+    internal bool QueueShouldEnqueueForTest => ShouldEnqueue;
+    internal int QueuePendingCountForTest => _requestQueue.Count;
+    internal int QueueDrainScheduleCountForTest => _queueTestDrainScheduleCount;
+    internal IReadOnlyList<TaskQueueSnapshotItem> QueueSnapshotForTest() => _requestQueue.Snapshot();
+    internal void QueueRemoveForTest(long id) => RemoveQueuedTask(id);
+    internal void QueueClearForTest() => ClearRequestQueue();
+    internal Task<bool> DrainNextQueuedTaskForTestAsync() => DrainNextQueuedTaskCoreAsync();
+
+    internal async Task<int> DrainQueuedTasksWithCapForTestAsync(int maxPasses)
+    {
+        int passes = 0;
+        while (passes < maxPasses && await DrainNextQueuedTaskCoreAsync())
+            passes++;
+        return passes;
+    }
+
+    internal Task<bool> SubmitOrExecuteForTestAsync(
+        string title,
+        Func<Task> executor,
+        string? key = null,
+        Action? onCancel = null,
+        bool showBalloon = false) =>
+        SubmitOrExecuteAsync(title, executor, key, onCancel, showBalloon);
+
+    internal Task<bool> SubmitOrExecuteSnapshotForTestAsync<TRequest>(
+        string title,
+        string operation,
+        TRequest snapshot,
+        IEnumerable<string>? targetIds,
+        Func<TRequest, Task> executor,
+        Action? onCancel = null,
+        bool showBalloon = false) =>
+        SubmitOrExecuteSnapshotAsync(title, operation, snapshot, targetIds, executor, onCancel, showBalloon);
+
+    internal Task<TResult> SubmitOrExecuteSnapshotForTestAsync<TRequest, TResult>(
+        string title,
+        string operation,
+        TRequest snapshot,
+        IEnumerable<string>? targetIds,
+        Func<TRequest, Task<TResult>> executor,
+        TResult queuedResult,
+        Action? onCancel = null,
+        bool showBalloon = false) =>
+        SubmitOrExecuteSnapshotAsync(title, operation, snapshot, targetIds, executor, queuedResult, onCancel, showBalloon);
 
     private void RenderRequestQueueUi()
     {

@@ -24,7 +24,7 @@ public partial class MainWindow
     private bool BlockedByWinInstall(string what)
     {
         if (!_winInstalling && !SystemOperation.InstallerFinishing) return false;
-        Info($"Сейчас устанавливаются обновления Windows или драйверы. {what} после её окончания: иначе установка оборвётся на середине.", "Подожди");
+        Info($"Предыдущий установщик ещё работает. {what} после его завершения.", "Подожди");
         return true;
     }
     private List<WinPending> _winPending = new();

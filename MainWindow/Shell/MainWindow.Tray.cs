@@ -260,11 +260,13 @@ public partial class MainWindow
     }
 
     /// <summary>Действие из трея: в фоне (окно может быть скрыто), результат — уведомлением.</summary>
-    private async void TrayRun(string title, string status, Func<string> work)
+    private void TrayRun(string title, string status, Func<string> work) =>
+        EnqueueOrRun(title, () => ExecuteTrayRunAsync(title, status, work), $"tray:{title}", showBalloon: true);
+
+    private async Task ExecuteTrayRunAsync(string title, string status, Func<string> work, Action? onCompletedOnUi = null, Func<bool>? isErrorResult = null)
     {
         try
         {
-            if (_busy) { EnqueueOrRunSync(title, () => TrayRun(title, status, work), $"tray:{title}", showBalloon: true); return; }
             Log.Head("Трей: " + title);
             string? msg = null;
             Exception? workErr = null;
@@ -283,52 +285,106 @@ public partial class MainWindow
                 Balloon(errText, title);
                 return;
             }
-            SetStatus(msg ?? "Готово");
+
+            onCompletedOnUi?.Invoke();
+            string finalMsg = msg ?? "Готово";
+            if (isErrorResult?.Invoke() == true) SetError(finalMsg);
+            else SetStatus(finalMsg, detectError: false);
             Balloon(msg ?? "Не получилось. Попробуй ещё раз.", title);
         }
         catch (Exception ex) { Log.Warn($"Трей ({title}): {ex.Message}"); }
     }
 
-    private void TrayRecycle()
+    private void TrayRecycle() =>
+        EnqueueOrRun("Очистка корзины", ExecuteTrayRecycleAsync, "tray:recycle", showBalloon: true);
+
+    private async Task ExecuteTrayRecycleAsync()
     {
-        if (_busy) { EnqueueOrRunSync("Очистка корзины", TrayRecycle, "tray:recycle", showBalloon: true); return; }
         bool confirmed = IsVisible
             ? Ask("Удалённое из корзины не вернуть. Очистить?", "Корзина", MessageBoxImage.Warning, "Очистить")
             : MessageBox.Show("Удалённое из корзины не вернуть. Очистить корзину на всех дисках?", "Корзина · Merno",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
         if (!confirmed) return;
 
-        TrayRun("Корзина", "Очищаю корзину…", () =>
-        {
-            var t = Cleaner.Targets().First(x => x.Recycle);
-            long beforeSize = Cleaner.Measure(t);
-            var outcome = Cleaner.CleanDetailed(t);
-            if (outcome.Failed)
-                return outcome.Message ?? "Не удалось очистить корзину.";
-            long reported = outcome.Freed > 0 ? outcome.Freed : beforeSize;
-            Log.Ok("Корзина очищена" + (reported > 0 ? $": {Sh.Size(reported)}" : ""));
-            return reported > 0 ? $"Корзина очищена. Освобождено {Sh.Size(reported)}." : "Корзина уже пустая.";
-        });
+        var target = _clean.FirstOrDefault(x => x.Recycle) ?? Cleaner.Targets().First(x => x.Recycle);
+        CleanBatchSummary? summary = null;
+        IReadOnlyList<string> affectedIds = Array.Empty<string>();
+
+        await ExecuteTrayRunAsync(
+            "Корзина",
+            "Очищаю корзину…",
+            () =>
+            {
+                var (s, affected, msg) = CleanBatchRunner.RunTrayRecycle(
+                    target,
+                    Cleaner.MeasureRecycleBinEstimate,
+                    c => Cleaner.CleanDetailed(c),
+                    (c, ex) => Log.Warn($"Трей ({c.Id}): {ex.GetType().Name}"));
+                summary = s;
+                affectedIds = affected;
+                LogTrayCleanSummary("Корзина", s);
+                return msg;
+            },
+            onCompletedOnUi: () =>
+            {
+                if (summary == null || affectedIds.Count == 0) return;
+                bool cleanedRecycle = summary.SucceededCount > 0;
+                var affectedTargets = InvalidateCleanCategoriesAfterChanges(affectedIds, cleanedRecycle: cleanedRecycle, refreshVisibleUi: true);
+                if (affectedTargets.Count > 0)
+                    Fire(() => RefreshCleanupAdviceAsync(affectedTargets), "Очистка: советы");
+                Fire(UpdateCleanDiskAsync, "Диск");
+            },
+            isErrorResult: () => summary is { FailedCount: > 0 });
     }
 
     private void TrayQuickClean()
     {
         const string title = "Очистка временных файлов";
-        if (_busy) { EnqueueOrRunSync(title, TrayQuickClean, "tray:quickclean", showBalloon: true); return; }
-        TrayRun(title, "Очищаю временные файлы и кэш обновлений…", QuickClean);
+        EnqueueOrRun(title, ExecuteTrayQuickCleanAsync, "tray:quickclean", showBalloon: true);
     }
 
-    /// <summary>Безопасные пункты очистки по умолчанию — без корзины, долгой очистки компонентов Windows и остатков программ (их лучше видеть в «Очистке»).</summary>
-    private static string QuickClean()
+    private async Task ExecuteTrayQuickCleanAsync()
     {
-        long freed = 0;
-        foreach (var c in Cleaner.Targets().Where(x => x.Default && !x.Recycle && !x.Dism && !x.Leftovers))
-        {
-            try { freed += Math.Max(0, Cleaner.Clean(c)); }
-            catch (Exception ex) { Log.Warn($"{c.Name}: {ex.Message}"); }
-        }
-        Log.Ok($"Быстрая очистка: освобождено {Sh.Size(freed)}");
-        return $"Очистка завершена. Освобождено {Sh.Size(freed)}.";
+        const string title = "Очистка временных файлов";
+        var catalog = _clean.Count > 0 ? _clean : Cleaner.Targets();
+        CleanBatchSummary? summary = null;
+        IReadOnlyList<string> affectedIds = Array.Empty<string>();
+
+        await ExecuteTrayRunAsync(
+            title,
+            "Очищаю временные файлы и кэш обновлений…",
+            () =>
+            {
+                var (s, affected, msg) = CleanBatchRunner.RunTrayQuickClean(
+                    catalog,
+                    c => Cleaner.CleanDetailed(c),
+                    (c, ex) => Log.Warn($"Трей ({c.Id}): {ex.GetType().Name}"));
+                summary = s;
+                affectedIds = affected;
+                LogTrayCleanSummary("Быстрая очистка", s);
+                return msg;
+            },
+            onCompletedOnUi: () =>
+            {
+                if (summary == null || affectedIds.Count == 0) return;
+                var affectedTargets = InvalidateCleanCategoriesAfterChanges(affectedIds, cleanedRecycle: false, refreshVisibleUi: true);
+                if (affectedTargets.Count > 0)
+                    Fire(() => RefreshCleanupAdviceAsync(affectedTargets), "Очистка: советы");
+                Fire(UpdateCleanDiskAsync, "Диск");
+            },
+            isErrorResult: () => summary is { FailedCount: > 0 });
+    }
+
+    private static void LogTrayCleanSummary(string heading, CleanBatchSummary summary)
+    {
+        foreach (var line in summary.LogLines)
+            Log.Write(line);
+        if (summary.FailedCount > 0)
+            Log.Warn($"{heading}: {summary.BannerText}");
+        else if (!summary.IsFullSuccess)
+            Log.Skip($"{heading}: {summary.BannerText}");
+        else
+            Log.Ok($"{heading}: {summary.BannerText}");
     }
 
     private void ToggleAutostart(bool on)

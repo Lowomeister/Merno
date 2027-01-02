@@ -26,21 +26,21 @@ public partial class MainWindow
         _cleanPreviewChevrons.Clear();
     }
 
-    private void InvalidateCleanPreviewCache(IEnumerable<string>? ids = null)
+    private void InvalidateCleanPreviewCache(IEnumerable<string>? ids = null, bool cancelScans = true)
     {
         if (ids == null)
         {
-            _cleanScans.CancelAll();
+            if (cancelScans) _cleanScans.InvalidateAll();
             _cleanPreviewCache.Clear();
             return;
         }
 
-        foreach (var id in ids)
-        {
-            if (string.IsNullOrWhiteSpace(id)) continue;
-            _cleanScans.Cancel(id, previewOnly: true);
+        var idList = ids.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (idList.Length == 0) return;
+
+        if (cancelScans) _cleanScans.Invalidate(idList);
+        foreach (var id in idList)
             _cleanPreviewCache.Remove(id);
-        }
     }
 
     private void RefreshExpandedCleanPreviews()
@@ -157,53 +157,90 @@ public partial class MainWindow
         };
     }
 
-    // Размер и крупнейшие файлы получаем за один обход.
+    // Размер и крупнейшие файлы получаем за один обход через общую очередь и контроль полноты/версии.
     private Task ScanCleanTargetAsync(CleanTarget c, bool measuring) =>
-        _cleanScans.RunAsync(c.Id, measuring, async token =>
-        {
-            CleanPreviewResult? result = null;
-            try
+        _cleanScans.RunScopedAsync(
+            c.Id,
+            measuring ? CleanScanScopes.DiskMeasure : CleanScanScopes.DiskPreview,
+            requiresComplete: false,
+            async token =>
             {
-                result = await Task.Run(() => CleanPreview.Preview(c, ct: token, maxScanFiles: CleanPreview.DefaultMaxScanFiles), token);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-            {
-                Log.Warn($"Предпросмотр очистки ({c.Id}): {ex.GetType().Name}");
-            }
-
-            token.ThrowIfCancellationRequested();
-            if (_isClosed) return;
-            c.Size = result == null || c.Dism ? -1 : result.TotalBytes;
-            if (c.Leftovers) c.Count = result?.TotalCount ?? 0;
-            if (result?.ScanTruncated == true) _cleanScanTruncated.Add(c.Id);
-            else _cleanScanTruncated.Remove(c.Id);
-            if (result != null)
-            {
-                var measuredAt = DateTime.Now;
-                _cleanMeasuredAt[c.Id] = measuredAt;
-                _cleanPreviewCache[c.Id] = (measuredAt, result);
-            }
-            else
-            {
-                _cleanMeasuredAt.TryRemove(c.Id, out _);
-                _cleanPreviewCache.Remove(c.Id);
-            }
-
-            SetCleanSize(c);
-            HighlightBiggestClean();
-            UpdateCleanSummary(allowAnimation: false);
-            if (!_cleanExpandedIds.Contains(c.Id) || !_cleanPreviewPanels.TryGetValue(c.Id, out var panel)) return;
-            if (result != null)
-                RenderCleanPreviewResult(c, panel, result);
-            else
-                panel.Child = new TextBlock
+                long version = _cleanScans.GetVersion(c.Id);
+                CleanPreviewResult? result = null;
+                try
                 {
-                    Text = "Не удалось получить список файлов для предпросмотра.",
-                    FontSize = 12,
-                    Foreground = B("Warn"),
-                    TextWrapping = TextWrapping.Wrap
-                };
-        });
+                    result = await Task.Run(() => CleanPreview.Preview(c, ct: token, maxScanFiles: CleanPreview.DefaultMaxScanFiles), token);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                {
+                    Log.Warn($"Предпросмотр очистки ({c.Id}): {ex.GetType().Name}");
+                }
+
+                token.ThrowIfCancellationRequested();
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_isClosed || token.IsCancellationRequested || !PageClean.IsVisible) return;
+
+                    if (result != null)
+                    {
+                        bool sizeUnavailable = c.Dism || result.SizeUnavailable;
+                        if (!_cleanScans.TryPublish(
+                            c.Id,
+                            version,
+                            sizeUnavailable ? -1 : result.TotalBytes,
+                            c.Leftovers ? result.TotalCount : c.Count,
+                            isComplete: !result.ScanTruncated && !sizeUnavailable,
+                            preview: result,
+                            out var effective,
+                            ct: token,
+                            sizeUnavailable: sizeUnavailable))
+                        {
+                            return;
+                        }
+
+                        c.Size = effective.SizeUnavailable || c.Dism ? -1 : effective.Bytes;
+                        if (c.Leftovers) c.Count = effective.Count;
+                        if (effective.IsComplete || effective.SizeUnavailable) _cleanScanTruncated.Remove(c.Id);
+                        else _cleanScanTruncated.Add(c.Id);
+
+                        _cleanMeasuredAt[c.Id] = effective.MeasuredAt;
+                        if (effective.Preview != null)
+                            _cleanPreviewCache[c.Id] = (effective.MeasuredAt, effective.Preview);
+                    }
+                    else
+                    {
+                        if (_cleanScans.GetVersion(c.Id) != version) return;
+                        if (_cleanScans.TryGetSnapshot(c.Id, out var existing) && existing is { IsComplete: true, Bytes: >= 0 })
+                        {
+                            // Preserve existing complete size if only preview refresh failed.
+                            c.Size = existing.Bytes;
+                            _cleanScanTruncated.Remove(c.Id);
+                        }
+                        else
+                        {
+                            c.Size = -1;
+                            _cleanScanTruncated.Remove(c.Id);
+                            _cleanMeasuredAt.TryRemove(c.Id, out _);
+                            _cleanPreviewCache.Remove(c.Id);
+                        }
+                    }
+
+                    SetCleanSize(c);
+                    HighlightBiggestClean();
+                    UpdateCleanSummary(allowAnimation: false);
+                    if (!_cleanExpandedIds.Contains(c.Id) || !_cleanPreviewPanels.TryGetValue(c.Id, out var panel)) return;
+                    if (result != null)
+                        RenderCleanPreviewResult(c, panel, result);
+                    else
+                        panel.Child = new TextBlock
+                        {
+                            Text = "Не удалось получить список файлов для предпросмотра.",
+                            FontSize = 12,
+                            Foreground = B("Warn"),
+                            TextWrapping = TextWrapping.Wrap
+                        };
+                });
+            });
 
     private void RenderCleanPreviewResult(CleanTarget c, Border panel, CleanPreviewResult result)
     {

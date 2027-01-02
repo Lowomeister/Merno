@@ -171,7 +171,7 @@ public class FirstRunRunnerTests
         {
             "Точка восстановления создана",
             "Оптимизация: применено настроек 1 из 1",
-            "Внешний вид и очистка: выполнено 2 из 2",
+            "Внешний вид и встроенные приложения: выполнено 2 из 2",
             "Базовые компоненты: установлено 1 из 1",
             "Программы: установлено 2 из 2",
             "Драйверы из Windows Update: установлено 1",
@@ -284,7 +284,7 @@ public class FirstRunRunnerTests
         Assert.True(result.NeedsReboot);
 
         Assert.Contains("Оптимизация: применено настроек 1 из 2", result.DoneLines);
-        Assert.Contains("Внешний вид и очистка: без новых изменений (уже применено: 1)", result.DoneLines);
+        Assert.Contains("Внешний вид и встроенные приложения: без новых изменений (уже применено: 1)", result.DoneLines);
         Assert.Contains("Базовые компоненты: установлено 1 из 1", result.DoneLines);
         Assert.Contains("Программы: установлено 1 из 2", result.DoneLines);
 

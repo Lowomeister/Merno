@@ -218,7 +218,7 @@
                                 <RadioButton x:Name="HomeTabOpt" Style="{StaticResource SubTab}" GroupName="homeTabs" Content="Обзор" IsChecked="True"
                                              ToolTip="Состояние системы, рекомендации и быстрые действия"/>
                                 <RadioButton x:Name="HomeTabFirst" Style="{StaticResource SubTab}" GroupName="homeTabs" Content="Мастер настройки"
-                                             ToolTip="Оптимизация, внешний вид и очистка, компоненты и программы, драйверы и обновления"/>
+                                             ToolTip="Оптимизация, внешний вид и встроенные приложения, компоненты и программы, драйверы и обновления"/>
                             </StackPanel>
                         </Border>
 
@@ -418,7 +418,7 @@
                             <StackPanel>
                                 <TextBlock Text="Настройка Windows" Style="{StaticResource H2}"/>
                                 <TextBlock Style="{StaticResource SubText}" Margin="0,4,0,8" TextWrapping="Wrap"
-                                           Text="По шагам: оптимизация, внешний вид и очистка, компоненты и программы, драйверы и обновления. Пока не нажмёшь «Начать настройку», ничего не меняется."/>
+                                           Text="По шагам: оптимизация, внешний вид и встроенные приложения, компоненты и программы, драйверы и обновления. Пока не нажмёшь «Начать настройку», ничего не меняется."/>
                             </StackPanel>
                         </Border>
                         <Border x:Name="Wizard" Visibility="Collapsed">
@@ -978,7 +978,7 @@
                     <Border BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,14">
                         <StackPanel Orientation="Horizontal">
                             <RadioButton x:Name="FrTabOpt" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Обзор" ToolTip="Состояние системы, рекомендации и быстрые действия"/>
-                            <RadioButton x:Name="FrTabFirst" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Мастер настройки" Margin="0" ToolTip="Оптимизация, внешний вид и очистка, компоненты и программы, драйверы и обновления"/>
+                            <RadioButton x:Name="FrTabFirst" Style="{StaticResource SubTab}" GroupName="frTabs" Content="Мастер настройки" Margin="0" ToolTip="Оптимизация, внешний вид и встроенные приложения, компоненты и программы, драйверы и обновления"/>
                         </StackPanel>
                     </Border>
                     <TextBlock Text="Настройка после переустановки Windows" Style="{StaticResource H1}"/>
@@ -2430,6 +2430,10 @@
                                 <TextBlock x:Name="QueueBadgeText" Foreground="{StaticResource Accent}" FontSize="12"
                                            FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </Border>
+                            <Button x:Name="BtnInstBarCancel" Content="Отмена" Style="{StaticResource GhostCompact}"
+                                    Margin="10,0,0,0" Padding="8,2" MinHeight="24" FontSize="12"
+                                    VerticalAlignment="Center" Visibility="Collapsed"
+                                    ToolTip="Отменить текущую загрузку или обновление"/>
                             <StackPanel x:Name="InstToggle" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
                                 <TextBlock Text="Список" Foreground="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
                                 <TextBlock Text="&#xE76C;" FontFamily="{StaticResource Icons}" FontSize="9" Foreground="{StaticResource Sub}"
@@ -2463,8 +2467,13 @@
                                 <ScrollViewer MaxHeight="280" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <StackPanel x:Name="InstPopList"/>
                                 </ScrollViewer>
-                                <Button x:Name="BtnInstPopStop" Content="Остановить после текущей" Style="{StaticResource ActionNeutral}"
-                                        HorizontalAlignment="Right" Margin="0,10,0,0" Padding="10,4" FontSize="12" Visibility="Collapsed"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                                    <Button x:Name="BtnInstPopSkip" Content="Пропустить текущую" Style="{StaticResource GhostCompact}"
+                                            Margin="0,0,8,0" Padding="10,4" FontSize="12" Visibility="Collapsed"
+                                            ToolTip="Отменить текущую загрузку и перейти к следующей программе"/>
+                                    <Button x:Name="BtnInstPopStop" Content="Остановить после текущей" Style="{StaticResource ActionNeutral}"
+                                            Padding="10,4" FontSize="12" Visibility="Collapsed"/>
+                                </StackPanel>
                                 <Border x:Name="PendingQueuePanel" Visibility="Collapsed" Margin="0,10,0,0" Padding="0,10,0,0"
                                         BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0">
                                     <StackPanel>

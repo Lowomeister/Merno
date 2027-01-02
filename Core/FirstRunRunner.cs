@@ -913,7 +913,7 @@ public static class FirstRunRunner
         if (optRan && plan.ModeTweaks.Count > 0)
             doneLines.Add(FormatTweaksDoneLine("Оптимизация", "применено настроек", optOk, optSkipped, plan.ModeTweaks.Count));
         if (lookRan && plan.LookTweaks.Count + plan.DebloatTweaks.Count > 0)
-            doneLines.Add(FormatTweaksDoneLine("Внешний вид и очистка", "выполнено", lookOk, lookSkipped, plan.LookTweaks.Count + plan.DebloatTweaks.Count));
+            doneLines.Add(FormatTweaksDoneLine("Внешний вид и встроенные приложения", "выполнено", lookOk, lookSkipped, plan.LookTweaks.Count + plan.DebloatTweaks.Count));
         if (rtRan && plan.Runtimes.Count > 0)
             doneLines.Add($"Базовые компоненты: установлено {rtOk.Count} из {plan.Runtimes.Count}");
         if (appsRan && plan.Apps.Count > 0)

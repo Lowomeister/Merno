@@ -51,6 +51,16 @@ internal static class Wmi
         catch { return fallback; }
     }
 
+    public static ulong ULong(ManagementBaseObject row, string property, ulong fallback = 0)
+    {
+        try
+        {
+            var value = row[property];
+            return value == null ? fallback : Convert.ToUInt64(value, System.Globalization.CultureInfo.InvariantCulture);
+        }
+        catch { return fallback; }
+    }
+
     public static bool? Bool(ManagementBaseObject row, string property)
     {
         try
