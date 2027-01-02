@@ -92,6 +92,8 @@ public partial class MainWindow
             _qBarHideTimer?.Stop();
             _qBarHideTimer = null;
             CancelAndDisposeQueueTokens();
+            CancelAppSearchDebounce();
+            _appsSearchCoordinator.CancelCurrent();
         };
         StatusBar.SizeChanged += (_, _) => UpdateStatusBarLayout();
         Loaded += (_, _) => UpdateStatusBarLayout();
@@ -197,6 +199,22 @@ public partial class MainWindow
             try { _qStopCts?.Cancel(); } catch (ObjectDisposedException) { }
             try { _qSkipCts?.Cancel(); } catch (ObjectDisposedException) { }
         }
+        if (_appInstallQueue.IsSessionRunning)
+        {
+            _appInstallQueue.ClearPending();
+            if (_q != null)
+            {
+                foreach (var it in _q)
+                {
+                    if (it.State == QState.Wait)
+                    {
+                        it.State = QState.Cancelled;
+                        it.Note = "Отменено";
+                    }
+                }
+            }
+            SyncAppInstallCardStates();
+        }
         BtnInstBarCancel.IsEnabled = false;
         BtnInstBarCancel.Content = "Отменяю…";
         BtnInstPopSkip.IsEnabled = false;
@@ -254,6 +272,18 @@ public partial class MainWindow
         _qBarHidden = false;
         ResetProgressBar();
         if (!card) { InstCard.Visibility = Visibility.Collapsed; _instNowText = null; }
+        RenderInstAll();
+    }
+
+    /// <summary>Appends newly queued items to the active progress queue without restarting it.</summary>
+    private void QueueAppend(IEnumerable<string> names)
+    {
+        if (!_qRunning || _q == null) return;
+        var added = names.Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        if (added.Count == 0) return;
+        foreach (var n in added)
+            _q.Add(new QItem { Name = n, State = QState.Wait });
+        if (_q.Count > 1) _qCanStop = true;
         RenderInstAll();
     }
 
@@ -385,7 +415,7 @@ public partial class MainWindow
             if (!_isClosed && gen == _qGen && !_qRunning)
             {
                 _qBarHidden = true;
-                InstPop.IsOpen = false;
+                if (_requestQueue.Count == 0) InstPop.IsOpen = false;
                 RenderStatusProgress();
             }
         };
@@ -471,10 +501,12 @@ public partial class MainWindow
         bool queueActive = _qRunning && _q != null && _q.Count > 0;
         bool activityActive = _busy && !queueActive;
         bool queueDone = !queueActive && !activityActive && _q != null && _q.Count > 0 && !_qBarHidden;
+        bool pendingRequests = !queueActive && !activityActive && !queueDone && _requestQueue.Count > 0;
 
         if (queueActive) { _progressShowsQueue = true; RenderQueueBar(); }
         else if (activityActive) { _progressShowsQueue = false; RenderActivityBar(); }
         else if (queueDone) { _progressShowsQueue = true; RenderQueueBar(); }
+        else if (pendingRequests) { _progressShowsQueue = false; RenderPendingOnlyBar(); }
         else
         {
             _progressShowsQueue = false;
@@ -489,7 +521,9 @@ public partial class MainWindow
 
         if (!queueActive) BtnInstBarCancel.Visibility = Visibility.Collapsed;
         InstBar.Visibility = Visibility.Visible;
-        InstProgressBar.Visibility = Visibility.Visible;
+        InstProgressBar.Visibility = pendingRequests && !_runningRequest && !_drainingQueue
+            ? Visibility.Collapsed
+            : Visibility.Visible;
         if (!_progressShowsQueue && _requestQueue.Count == 0 && InstPop.IsOpen) InstPop.IsOpen = false;
         bool canList = (_progressShowsQueue && !CardShown) || _requestQueue.Count > 0;
         InstToggle.Visibility = canList ? Visibility.Visible : Visibility.Collapsed;
@@ -502,6 +536,19 @@ public partial class MainWindow
             if (_progressClock != null && !_progressClock.IsEnabled) _progressClock.Start();
         }
         else _progressClock?.Stop();
+    }
+
+    private void RenderPendingOnlyBar()
+    {
+        InstTitle.Text = "Очередь задач";
+        InstCount.Text = "";
+        InstCount.Visibility = Visibility.Collapsed;
+        InstPercent.Visibility = Visibility.Collapsed;
+        InstEta.Text = "";
+        InstProgressBar.ClearValue(Control.ForegroundProperty);
+        InstProgressBar.IsIndeterminate = _runningRequest || _drainingQueue;
+        InstProgressBar.IsActive = false;
+        InstProgressBar.GoTo(0, animate: false);
     }
 
     private void OnProgressClockTick()
@@ -744,7 +791,7 @@ public partial class MainWindow
 
     private void RenderInstPop()
     {
-        if (_q == null || _q.Count == 0)
+        if (_q == null || _q.Count == 0 || (!_qRunning && _qBarHidden))
         {
             if (_requestQueue.Count > 0)
             {

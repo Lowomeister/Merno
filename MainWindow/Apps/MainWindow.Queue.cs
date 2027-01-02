@@ -38,7 +38,7 @@ public partial class MainWindow
             BtnClearQueue.Click += (_, _) => ClearRequestQueue();
     }
 
-    private bool HasPendingOrActiveTasks => HasActiveTasks || _runningRequest || _drainingQueue || _requestQueue.Count > 0;
+    private bool HasPendingOrActiveTasks => HasActiveTasks || _runningRequest || _drainingQueue || _requestQueue.Count > 0 || _appInstallQueue.IsSessionRunning || _appInstallQueue.PendingCount > 0;
 
     /// <summary>
     /// True while Merno is busy, executing a queued-pattern request, draining the FIFO queue,

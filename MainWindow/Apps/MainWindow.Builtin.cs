@@ -75,7 +75,10 @@ public partial class MainWindow
     }
 
     // ---------- встроенные и приложения Windows (объединённый список без дублей) ----------
-    private readonly Dictionary<BuiltinApp, CheckBox> _builtinChecks = new();
+    private readonly Dictionary<string, CheckBox> _winAppChecks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _winAppSel = new(StringComparer.OrdinalIgnoreCase);
+    private List<WinAppEntry> _winAppEntries = new();
+    private bool _winAppBatchGuard;
     private int _winAppsFilter; // 0 = Все, 1 = Установлены, 2 = Удалены
     private bool? _winStorePresent;
     private bool _winStoreChecking;
@@ -91,6 +94,170 @@ public partial class MainWindow
         public AppItem? StoreApp;
         public bool Installed;
         public string SearchTag = "";
+    }
+
+    private static string WinAppKey(WinAppEntry entry)
+    {
+        if (entry.Builtin != null)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.Builtin.TweakId))
+                return "builtin:tweak:" + entry.Builtin.TweakId;
+            if (entry.Builtin.Pkgs.Length > 0 && !string.IsNullOrWhiteSpace(entry.Builtin.Pkgs[0]))
+                return "builtin:pkg:" + entry.Builtin.Pkgs[0];
+            return "builtin:name:" + entry.Builtin.Name;
+        }
+        if (entry.StoreApp != null)
+        {
+            if (!string.IsNullOrWhiteSpace(entry.StoreApp.winget))
+                return "store:winget:" + entry.StoreApp.winget;
+            if (!string.IsNullOrWhiteSpace(entry.StoreApp.match))
+                return "store:match:" + entry.StoreApp.match;
+            return "store:name:" + entry.StoreApp.name;
+        }
+        return "entry:" + entry.Name;
+    }
+
+    private void UpdateBuiltinSelBar()
+    {
+        int n = _winAppSel.Count;
+        if (UnSelDock != null)
+        {
+            UnSelDock.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+            UnDockCount.Text = $"Отмечено: {n}";
+            BtnUnDockRemove.Content = n > 0 ? $"Удалить ({n})" : "Удалить";
+            SetOwn(BtnUnDockRemove, n > 0);
+        }
+    }
+
+    private void ClearBuiltinSelection()
+    {
+        _winAppBatchGuard = true;
+        try
+        {
+            _winAppSel.Clear();
+            foreach (var cb in _winAppChecks.Values)
+                cb.IsChecked = false;
+        }
+        finally { _winAppBatchGuard = false; }
+        UpdateBuiltinSelBar();
+    }
+
+    private async Task BatchUninstallBuiltinAsync()
+    {
+        var entries = _winAppEntries.Count > 0 ? _winAppEntries : BuildUnifiedWindowsApps();
+        var selectedKeys = entries
+            .Where(e => e.Installed && (e.Builtin != null || e.StoreApp != null) && _winAppSel.Contains(WinAppKey(e)))
+            .Select(WinAppKey)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (selectedKeys.Length == 0)
+        {
+            Info("Среди отмеченных нет приложений, которые можно удалить.");
+            return;
+        }
+        await SubmitOrExecuteSnapshotAsync(
+            $"Удаление приложений Windows ({selectedKeys.Length})",
+            "builtin:batch",
+            selectedKeys,
+            selectedKeys,
+            ExecuteBatchUninstallBuiltinAsync);
+    }
+
+    private async Task ExecuteBatchUninstallBuiltinAsync(string[] selectedKeys)
+    {
+        if (BlockedByWinInstall("Удали приложения")) return;
+        var keySet = new HashSet<string>(selectedKeys, StringComparer.OrdinalIgnoreCase);
+        var entries = BuildUnifiedWindowsApps();
+        var todo = entries
+            .Where(e => e.Installed && (e.Builtin != null || e.StoreApp != null) && keySet.Contains(WinAppKey(e)))
+            .ToList();
+        if (todo.Count == 0)
+        {
+            foreach (var k in keySet) _winAppSel.Remove(k);
+            UpdateBuiltinSelBar();
+            Info("Среди отмеченных нет приложений, которые можно удалить.");
+            return;
+        }
+
+        var danger = todo.Where(e => e.Builtin?.Danger != null).ToList();
+        bool needsRp = todo.Any(e => e.Builtin?.TweakId != null && TweakById(e.Builtin.TweakId)?.CanRevert == false)
+            && RestorePointPolicy.ShouldCreate(RestorePointOperation.IrreversibleBuiltinRemove);
+        string targetList = "\n\n" + string.Join("\n", todo.Select(e => "• " + e.Name));
+        string text = (todo.Count == 1
+                ? $"Удалить «{todo[0].Name}»?"
+                : $"Удалить {todo.Count} {Plural(todo.Count, "приложение", "приложения", "приложений")}?") +
+            "\n\nУдаление нельзя отменить в «Откате изменений». Многие приложения Windows позже можно вернуть из Microsoft Store." +
+            (todo.Count > 1 ? targetList : "");
+        bool confirmed = danger.Count > 0
+            ? MernoDialog(
+                text,
+                "Удаление приложений",
+                "Удалить",
+                "Отмена",
+                true,
+                B("Bad"),
+                string.Join("\n\n", danger.Select(e => $"{e.Name}: {e.Builtin!.Danger}")))
+            : Ask(text, "Удаление приложений", MessageBoxImage.Warning, "Удалить");
+        if (!confirmed) return;
+
+        if (needsRp)
+        {
+            var (proceed, _) = await EnsureRestorePointAdminAsync("Удаление встроенных приложений", askUser: true);
+            if (!proceed) return;
+        }
+
+        var apps = _unApps.ToList();
+        var failed = new List<string>();
+        var failReasons = new List<string>();
+        var stopped = new List<string>();
+        var processedKeys = new List<string>();
+        int i = 0;
+        QueueStart("Удаление приложений", todo.Select(e => e.Name));
+        var stop = QueueStopToken;
+        foreach (var entry in todo)
+        {
+            if (stop.IsCancellationRequested || _qStop)
+            {
+                for (int j = i; j < todo.Count; j++)
+                    stopped.Add(todo[j].Name);
+                break;
+            }
+            i++;
+            (bool Ok, string? Error) r = (false, null);
+            var st = todo.Count > 1 ? $"Удаляю {entry.Name} ({i} из {todo.Count})…" : $"Удаляю {entry.Name}…";
+            QueueSet(i - 1, QState.Now);
+            bool ran = await Busy(st, () =>
+            {
+                if (entry.Builtin != null)
+                    r = entry.Builtin.TweakId != null ? RemoveViaTweak(entry.Builtin.TweakId) : Uninstall.RemoveBuiltin(entry.Builtin, apps);
+                else if (entry.StoreApp != null)
+                    r = Apps.Uninstall(entry.StoreApp);
+            });
+            if (!ran) { QueueFinish(); return; }
+            processedKeys.Add(WinAppKey(entry));
+            QueueSet(i - 1, r.Ok ? QState.Done : QState.Fail, r.Error);
+            if (!r.Ok)
+            {
+                failed.Add(entry.Name);
+                if (!string.IsNullOrWhiteSpace(r.Error)) failReasons.Add($"{entry.Name}: {r.Error}");
+                Log.Warn($"Удаление «{entry.Name}»: {r.Error}");
+            }
+        }
+        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        QueueFinish();
+        foreach (var k in processedKeys) _winAppSel.Remove(k);
+        InvalidateProgramCaches();
+        Apps.InvalidateAppxCache();
+        await BuildUninstallAsync(force: true);
+        if (failed.Count > 0)
+        {
+            Warn(failReasons.Count > 0
+                ? string.Join("\n", failReasons.Take(4))
+                : "Не получилось удалить: " + string.Join(", ", failed) + ". Попробуй после перезагрузки.");
+        }
+        SetStatus(FormatBatchStatus(
+            todo.Count == 1 ? $"«{todo[0].Name}» удалено" : $"Удалено приложений: {todo.Count}",
+            todo.Count, failed, stopped));
     }
 
     private Tweak? TweakById(string id) => _tweaks.FirstOrDefault(t => t.Id == id);
@@ -159,7 +326,7 @@ public partial class MainWindow
 
     private void RenderBuiltin()
     {
-        _builtinChecks.Clear();
+        _winAppChecks.Clear();
         _unGroups.Clear();
 
         if (_winStorePresent == null && !_winStoreChecking)
@@ -201,11 +368,15 @@ public partial class MainWindow
         }
 
         var allEntries = BuildUnifiedWindowsApps();
+        _winAppEntries = allEntries;
+        var installedKeys = allEntries.Where(e => e.Installed && (e.Builtin != null || e.StoreApp != null))
+            .Select(WinAppKey)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _winAppSel.IntersectWith(installedKeys);
         int totalCnt = allEntries.Count;
         int instCnt = allEntries.Count(e => e.Installed);
         int remCnt = totalCnt - instCnt;
 
-        // LastChildFill = false: иначе последняя кнопка растягивается на всю оставшуюся ширину строки.
         var topBar = new DockPanel { Margin = new Thickness(0, 2, 0, 12), LastChildFill = false };
         var filterBox = new Border { Style = (Style)FindResource("SegBox"), VerticalAlignment = VerticalAlignment.Center };
         var filterPanel = new StackPanel { Orientation = Orientation.Horizontal };
@@ -221,19 +392,7 @@ public partial class MainWindow
         filterBox.Child = filterPanel;
         DockPanel.SetDock(filterBox, Dock.Left);
         topBar.Children.Add(filterBox);
-
-        var delSel = new Button { Content = "Удалить выбранные", Style = (Style)FindResource("Primary"), IsEnabled = false, VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(delSel, Dock.Right);
-        topBar.Children.Add(delSel);
         UnList.Children.Add(topBar);
-
-        void Upd()
-        {
-            int n = _builtinChecks.Values.Count(c => c.IsChecked == true);
-            delSel.IsEnabled = n > 0;
-            delSel.Content = n > 0 ? $"Удалить выбранные ({n})" : "Удалить выбранные";
-        }
-        delSel.Click += (_, _) => Fire(() => RemoveBuiltinAsync(_builtinChecks.Where(kv => kv.Value.IsChecked == true).Select(kv => kv.Key).ToList()), "Приложения Windows");
 
         var filtered = _winAppsFilter switch
         {
@@ -250,6 +409,7 @@ public partial class MainWindow
                 Foreground = B("Sub"),
                 Margin = new Thickness(2, 8, 0, 0)
             });
+            UpdateBuiltinSelBar();
             return;
         }
 
@@ -277,13 +437,30 @@ public partial class MainWindow
                     DockPanel.SetDock(del, Dock.Right);
                     dp.Children.Add(del);
 
-                    if (item.Builtin != null)
+                    if (item.Builtin != null || item.StoreApp != null)
                     {
-                        var cb = new CheckBox { Style = (Style)FindResource("Check"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
-                        cb.Checked += (_, _) => Upd(); cb.Unchecked += (_, _) => Upd();
+                        string key = WinAppKey(item);
+                        var cb = new CheckBox
+                        {
+                            Style = (Style)FindResource("Check"),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(0, 0, 10, 0),
+                            IsChecked = _winAppSel.Contains(key),
+                            ToolTip = "Отметить для удаления нескольких приложений"
+                        };
+                        cb.Checked += (_, _) =>
+                        {
+                            _winAppSel.Add(key);
+                            if (!_winAppBatchGuard) UpdateBuiltinSelBar();
+                        };
+                        cb.Unchecked += (_, _) =>
+                        {
+                            _winAppSel.Remove(key);
+                            if (!_winAppBatchGuard) UpdateBuiltinSelBar();
+                        };
                         DockPanel.SetDock(cb, Dock.Left);
                         dp.Children.Add(cb);
-                        _builtinChecks[item.Builtin] = cb;
+                        _winAppChecks[key] = cb;
                         AttachRowCheckboxToggle(row, cb);
                     }
                 }
@@ -348,6 +525,7 @@ public partial class MainWindow
 
         if (!string.IsNullOrWhiteSpace(UnFilter?.Text))
             FilterUninstall();
+        UpdateBuiltinSelBar();
     }
 
     /// <summary>Значок строки «Приложений Windows»: у установленных берём логотип пакета (работает без сети),

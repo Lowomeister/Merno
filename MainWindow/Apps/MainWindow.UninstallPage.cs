@@ -282,14 +282,21 @@ public partial class MainWindow
         if (!_unLoaded) return;
         bool builtin = UnViewBuiltin.IsChecked == true;
         UnSortBox.Visibility = builtin ? Visibility.Collapsed : Visibility.Visible;
-        UnSelCard.Visibility = builtin ? Visibility.Collapsed : Visibility.Visible;   // у встроенных своя панель «Удалить выбранные»
+        UnSelCard.Visibility = builtin ? Visibility.Collapsed : Visibility.Visible;
         if (!builtin && ResortUninstallInPlace())
         {
+            if (BtnUnDockRemove != null) SetOwn(BtnUnDockRemove, true);
             UpdateUnSelBar();
             return;
         }
         UnList.Children.Clear(); _unSizeTb.Clear(); _unChecks.Clear(); _unGroups.Clear(); _unRowByApp.Clear(); _unSourceGroups.Clear();
-        if (builtin) { RenderBuiltin(); ApplyFilter(UnFilter, UnFilterHint, UnList); return; }
+        if (builtin)
+        {
+            RenderBuiltin();
+            ApplyFilter(UnFilter, UnFilterHint, UnList);
+            UpdateBuiltinSelBar();
+            return;
+        }
         _unSel.IntersectWith(_unApps.Where(x => !x.System).Select(UnKey));   // удалённое из выбора уходит
         // встроенные приложения из своего списка показываем только в своём разделе — без повторов
         var builtinPkgs = new HashSet<string>(Uninstall.Builtin.SelectMany(x => x.Pkgs), StringComparer.OrdinalIgnoreCase);
@@ -434,6 +441,7 @@ public partial class MainWindow
             UnList.Children.Add(surface);
         }
         RenderOrphanEntriesSection(firstGroup);
+        if (BtnUnDockRemove != null) SetOwn(BtnUnDockRemove, true);
         UpdateUnSelBar();
         FilterUninstall();   // повторно применить фильтр к новому списку
     }

@@ -165,6 +165,7 @@ public static class Sh
     public const string TimedOut = "Программа не ответила вовремя. Результат неизвестен.";
     /// <summary>Вывод RunStream/RunCancellable, если пользователь отменил операцию (код -1).</summary>
     public const string Cancelled = "Операция отменена.";
+    internal const string InstallerStillRunning = "Время ожидания истекло. Установщик может ещё работать. Проверь результат перед повтором.";
     internal const string InstallerWaitCancelled = "Ожидание отменено. Установщик может ещё работать.";
 
     private static Encoding? _oem;
@@ -225,6 +226,28 @@ public static class Sh
         return WingetRequests.IsWinget(file) ? TimeoutAction.StopProcess : TimeoutAction.StopTree;
     }
 
+    private static void StopProcess(Process process, bool entireProcessTree)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: entireProcessTree);
+            if (!process.WaitForExit(2000)) Log.Warn("Процесс не подтвердил завершение после остановки.");
+        }
+        catch (InvalidOperationException) when (process.HasExited) { /* завершился до вызова Kill */ }
+        catch (Exception ex) when (entireProcessTree)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: false);
+                if (!process.WaitForExit(2000)) Log.Warn("Процесс не подтвердил завершение после остановки.");
+            }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            catch (Exception innerEx) { Log.Warn($"Не удалось остановить процесс ({innerEx.GetType().Name})."); }
+            Log.Skip($"Остановка дерева процессов: {ex.GetType().Name}");
+        }
+        catch (Exception ex) { Log.Warn($"Не удалось остановить процесс ({ex.GetType().Name})."); }
+    }
+
     private static void StopTimedOutProcess(Process process, string file)
     {
         var action = OnTimeout(file);
@@ -233,14 +256,8 @@ public static class Sh
             Log.Warn("Превышено время ожидания. Обслуживание Windows может ещё выполняться.");
             return;
         }
-        // У дочернего MSI/EXE может идти запись файлов. Останавливаем только сам winget.
-        try
-        {
-            process.Kill(entireProcessTree: action == TimeoutAction.StopTree);
-            if (!process.WaitForExit(2000)) Log.Warn("Процесс не подтвердил завершение после тайм-аута.");
-        }
-        catch (InvalidOperationException) when (process.HasExited) { /* завершился до вызова Kill */ }
-        catch (Exception ex) { Log.Warn($"Не удалось остановить процесс после тайм-аута ({ex.GetType().Name})."); }
+        // У дочернего MSI/EXE может идти запись файлов. По умолчанию для winget останавливаем только сам winget.
+        StopProcess(process, entireProcessTree: action == TimeoutAction.StopTree);
     }
 
     private static void ObserveReadFailure(Task task) =>
@@ -289,7 +306,8 @@ public static class Sh
             }
             if (!WaitForExitWithCancel(p, timeoutMs, ct))
             {
-                StopTimedOutProcess(p, file);
+                if (ct.IsCancellationRequested) StopProcess(p, entireProcessTree: true);
+                else StopTimedOutProcess(p, file);
                 return (-1, ct.IsCancellationRequested ? "Отменено." : TimedOut);
             }
             // Чтение потоков ограничено ожиданием ниже; дочерний процесс мог унаследовать pipe.
@@ -327,6 +345,46 @@ public static class Sh
         }
     }
 
+    private static bool WaitForExitWithCancelAndIdle(
+        Process process,
+        int timeoutMs,
+        CancellationToken ct,
+        int idleTimeoutMs,
+        Func<long> getLastActivityTick)
+    {
+        if (idleTimeoutMs <= 0)
+            return WaitForExitWithCancel(process, timeoutMs, ct);
+        if (ct.IsCancellationRequested) return false;
+
+        long deadline = Environment.TickCount64 + Math.Max(1, (long)timeoutMs);
+        while (true)
+        {
+            long now = Environment.TickCount64;
+            long totalRemaining = deadline - now;
+            if (totalRemaining <= 0) return false;
+
+            long lastActivity = getLastActivityTick();
+            long idleElapsed = Math.Max(0, now - lastActivity);
+            long idleRemaining = idleTimeoutMs - idleElapsed;
+            if (idleRemaining <= 0) return false;
+
+            int sliceMs = (int)Math.Min(Math.Min(totalRemaining, idleRemaining), int.MaxValue);
+            try
+            {
+                using var sliceCts = ct.CanBeCanceled
+                    ? CancellationTokenSource.CreateLinkedTokenSource(ct)
+                    : new CancellationTokenSource();
+                sliceCts.CancelAfter(Math.Max(1, sliceMs));
+                process.WaitForExitAsync(sliceCts.Token).GetAwaiter().GetResult();
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                if (ct.IsCancellationRequested) return false;
+            }
+        }
+    }
+
     private const string PsStdinCommand =
         "-NoProfile -NonInteractive -Command \"& { [Console]::InputEncoding=[Text.Encoding]::UTF8; $s=[Console]::In.ReadToEnd(); & ([ScriptBlock]::Create($s)) }\"";
 
@@ -353,11 +411,14 @@ public static class Sh
         RunStream(file, args, onLine, timeoutMs, CancellationToken.None);
 
     internal static (int Code, string Output) RunStream(string? file, string? args, Action<string>? onLine, int timeoutMs,
-        CancellationToken ct, Func<bool>? installerStarted = null) =>
+        CancellationToken ct, Func<bool>? installerStarted = null, int idleTimeoutMs = 0, Func<long>? getLastActivityTick = null) =>
         WingetRequests.IsWinget(file)
             ? WingetRequests.Shared.Run(file!, args ?? "", timeoutMs, true,
-                ms => RunStreamCore(file, args, null, onLine, ms, ct: ct, installerStarted: installerStarted), onLine != null, ct: ct)
-            : RunStreamCore(file, args, stdin: null, onLine, timeoutMs, ct: ct, installerStarted: installerStarted);
+                ms => RunStreamCore(file, args, null, onLine, ms, ct: ct, installerStarted: installerStarted,
+                    idleTimeoutMs: idleTimeoutMs, getLastActivityTick: getLastActivityTick),
+                onLine != null, ct: ct)
+            : RunStreamCore(file, args, stdin: null, onLine, timeoutMs, ct: ct, installerStarted: installerStarted,
+                idleTimeoutMs: idleTimeoutMs, getLastActivityTick: getLastActivityTick);
 
     internal static (int Code, string Output) PSInstall(UpdateStop signal, string script, int timeoutMs,
         Action<string>? onLine = null) =>
@@ -365,7 +426,8 @@ public static class Sh
             PowerShellScript(signal.Script + script, stream: true), onLine, timeoutMs, signal);
 
     private static (int Code, string Output) RunStreamCore(string? file, string? args, string? stdin, Action<string>? onLine,
-        int timeoutMs, UpdateStop? installer = null, CancellationToken ct = default, Func<bool>? installerStarted = null)
+        int timeoutMs, UpdateStop? installer = null, CancellationToken ct = default, Func<bool>? installerStarted = null,
+        int idleTimeoutMs = 0, Func<long>? getLastActivityTick = null)
     {
         if (ct.IsCancellationRequested) return (-1, Cancelled);
         file = Resolve(file);
@@ -390,9 +452,18 @@ public static class Sh
             ProcessEnvironment.Configure(psi);
             var p = owned = Process.Start(psi);
             if (p == null) return (-1, "не удалось запустить " + System.IO.Path.GetFileName(file));
-            var outTask = BoundedOutput.ReadAsync(p.StandardOutput, onLine == null ? null : line => Volatile.Read(ref onLine)?.Invoke(line));
+            long lastOutputTick = Environment.TickCount64;
+            void RecordOutput(string line, bool forward)
+            {
+                Volatile.Write(ref lastOutputTick, Environment.TickCount64);
+                if (forward) Volatile.Read(ref onLine)?.Invoke(line);
+            }
+            var outTask = BoundedOutput.ReadAsync(p.StandardOutput,
+                onLine == null && idleTimeoutMs <= 0 ? null : line => RecordOutput(line, forward: onLine != null));
             var errTask = BoundedOutput.ReadAsync(p.StandardError,
-                installer == null && onLine != null ? line => Volatile.Read(ref onLine)?.Invoke(line) : null);
+                (installer == null && onLine != null) || idleTimeoutMs > 0
+                    ? line => RecordOutput(line, forward: installer == null && onLine != null)
+                    : null);
             ObserveReadFailure(outTask);
             ObserveReadFailure(errTask);
             if (stdin != null)
@@ -405,7 +476,17 @@ public static class Sh
                     catch (IOException ex) { Log.Skip($"Вход процесса закрыт (0x{ex.HResult:X8})."); }
                 }
             }
-            bool exited = WaitForExitWithCancel(p, timeoutMs, ct);
+            long EffectiveActivityTick()
+            {
+                long t = Volatile.Read(ref lastOutputTick);
+                if (getLastActivityTick != null)
+                {
+                    long ext = getLastActivityTick();
+                    if (ext > t) t = ext;
+                }
+                return t;
+            }
+            bool exited = WaitForExitWithCancelAndIdle(p, timeoutMs, ct, idleTimeoutMs, EffectiveActivityTick);
             if (!exited)
             {
                 if (ct.IsCancellationRequested)
@@ -417,7 +498,7 @@ public static class Sh
                         owned = null;
                         return (-1, InstallerWaitCancelled);
                     }
-                    StopTimedOutProcess(p, file);
+                    StopProcess(p, entireProcessTree: true);
                     return (-1, Cancelled);
                 }
                 if (installer != null)
@@ -429,8 +510,18 @@ public static class Sh
                     Log.Warn("Превышено время ожидания. Установщик завершает текущее действие.");
                     return (-1, TimedOut);
                 }
+                // Ничего не выводящий установщик может продолжать запись. Сохраняем
+                // процесс и блокировку до его выхода, как при отмене ожидания.
+                if (installerStarted?.Invoke() == true)
+                {
+                    Interlocked.Exchange(ref onLine, null);
+                    _ = SystemOperation.FinishInstallerAsync(p);
+                    owned = null;
+                    Log.Warn(InstallerStillRunning);
+                    return (-1, TimedOut);
+                }
                 StopTimedOutProcess(p, file);
-                if (WingetRequests.IsWinget(file)) return (-1, TimedOut);
+                if (WingetRequests.IsWinget(file) || idleTimeoutMs > 0) return (-1, TimedOut);
             }
             try { Task.WaitAll(new[] { outTask, errTask }, 5000); }
             catch (AggregateException ex) { Log.Warn($"Ошибка чтения вывода процесса ({ex.GetBaseException().GetType().Name})."); }

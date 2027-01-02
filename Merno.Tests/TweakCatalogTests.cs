@@ -26,8 +26,8 @@ public class TweakCatalogTests
 
     [Theory]
     [InlineData("uac_quiet")]
-    [InlineData("defender_off")]
     [InlineData("smartscreen_off")]
+    [InlineData("defender_off")]
     [InlineData("vbs_off")]
     public void Отключение_защиты_спрашивает_дважды_и_не_входит_в_режимы(string id)
     {

@@ -1043,12 +1043,13 @@ public partial class MainWindow
             });
         }
 
-        // defender_off и vbs_off
-        bool isDefender = id == "defender_off";
+        // defender_off, defender_remove и vbs_off
+        bool isDefenderRemove = id == "defender_remove";
+        bool isDefenderOff = id == "defender_off";
         var shieldIcon = SceneGlyph("\uE83D", 26, B("Ok"));
         var titleTb = new TextBlock
         {
-            Text = isDefender ? "Защитник Windows" : "Изоляция ядра (VBS)",
+            Text = isDefenderOff || isDefenderRemove ? "Защитник Windows" : "Изоляция ядра (VBS)",
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = B("Text")
@@ -1066,10 +1067,28 @@ public partial class MainWindow
             VerticalAlignment = VerticalAlignment.Center,
             Child = knob
         };
+        var removePillText = new TextBlock
+        {
+            Text = "Установлен",
+            FontSize = 10,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = B("Ok")
+        };
+        var removePill = new Border
+        {
+            Background = TintBrush("Ok", 0x22),
+            BorderBrush = TintBrush("Ok", 0x77),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(8, 3, 8, 3),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = removePillText
+        };
 
         var secDp = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(toggleTrack, Dock.Right);
-        secDp.Children.Add(toggleTrack);
+        UIElement rightControl = isDefenderRemove ? removePill : toggleTrack;
+        DockPanel.SetDock(rightControl, Dock.Right);
+        secDp.Children.Add(rightControl);
         var leftStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         leftStack.Children.Add(shieldIcon);
         var txtStack = new StackPanel { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -1092,13 +1111,27 @@ public partial class MainWindow
         return (root, (after, animate) =>
         {
             string tone = after ? "Bad" : "Ok";
+            shieldIcon.Text = isDefenderRemove && after ? "\uE74D" : "\uE83D";
             shieldIcon.Foreground = B(tone);
             secCard.BorderBrush = TintBrush(tone, 0x88);
-            toggleTrack.Background = after ? TintBrush("Bad", 0x44) : B("Ok");
-            AnimDouble(knobT, TranslateTransform.XProperty, after ? 0 : 16, animate, 240);
-            stateTb.Text = isDefender
-                ? (after ? "Выключен · высокий риск без антивируса" : "Активна защита в реальном времени")
-                : (after ? "Отключена · ниже защита; часть античитов может не работать" : "Целостность памяти включена");
+            if (isDefenderRemove)
+            {
+                removePillText.Text = after ? "Удалён" : "Установлен";
+                removePillText.Foreground = B(tone);
+                removePill.Background = TintBrush(tone, 0x22);
+                removePill.BorderBrush = TintBrush(tone, 0x88);
+                stateTb.Text = after
+                    ? "Удалён навсегда · брандмауэр Windows работает"
+                    : "Установлен · службы и защита активны";
+            }
+            else
+            {
+                toggleTrack.Background = after ? TintBrush("Bad", 0x44) : B("Ok");
+                AnimDouble(knobT, TranslateTransform.XProperty, after ? 0 : 16, animate, 240);
+                stateTb.Text = isDefenderOff
+                    ? (after ? "Глубоко отключён · можно вернуть откатом" : "Активна защита в реальном времени")
+                    : (after ? "Отключена · ниже защита; часть античитов может не работать" : "Целостность памяти включена");
+            }
             stateTb.Foreground = B(tone);
         });
     }

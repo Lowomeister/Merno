@@ -233,58 +233,83 @@ public partial class MainWindow
     }
 
     private CancellationTokenSource? _appsSearchDebounceCts;
-    private int _appsSearchGen;
+    private AppSearchCoordinator? _appsSearchCoordinatorField;
+    private AppSearchCoordinator _appsSearchCoordinator => _appsSearchCoordinatorField ??= new AppSearchCoordinator();
+
+    private void CancelAppSearchDebounce()
+    {
+        var prev = _appsSearchDebounceCts;
+        _appsSearchDebounceCts = null;
+        if (prev == null) return;
+        try { prev.Cancel(); } catch (ObjectDisposedException) { }
+        try { prev.Dispose(); } catch (ObjectDisposedException) { }
+    }
+
+    internal static bool ResetShortAppSearch(string query, AppSearchCoordinator coordinator, Action clearResults)
+    {
+        if (query.Length >= 2) return false;
+        coordinator.CancelCurrent();
+        clearResults();
+        return true;
+    }
+
+    private void ClearAppSearchResults() => _searchBox?.Children.Clear();
 
     private async void OnAppSearchTextChanged()
     {
-        _appsSearchDebounceCts?.Cancel();
-        _appsSearchDebounceCts?.Dispose();
-        _appsSearchDebounceCts = null;
-        if (_searchBox == null) return;
+        CancelAppSearchDebounce();
         string q = AppSearch.Text.Trim();
-        if (q.Length == 0) { _appsSearchGen++; _searchBox.Children.Clear(); return; }
-        if (q.Length < 2) return;
-        var cts = new CancellationTokenSource();
-        var token = cts.Token;
-        _appsSearchDebounceCts = cts;
+        if (ResetShortAppSearch(q, _appsSearchCoordinator, ClearAppSearchResults) || _searchBox == null) return;
+        _appsSearchDebounceCts = new CancellationTokenSource();
+        var token = _appsSearchDebounceCts.Token;
         try
         {
             await Task.Delay(450, token);
             if (!_isClosed && !token.IsCancellationRequested && _wingetOk)
-                await SearchAppsAsync(token);
+                await SearchAppsCoreAsync(AppSearch.Text.Trim(), fromDebounce: true);
         }
         catch (OperationCanceledException) { }
     }
 
-    private Task SearchAppsAsync() => SearchAppsCoreAsync(AppSearch.Text.Trim(), CancellationToken.None);
-
-    private Task SearchAppsAsync(CancellationToken ct) => SearchAppsCoreAsync(AppSearch.Text.Trim(), ct);
-
-    private Task SearchAppsCoreAsync(string querySnapshot, CancellationToken ct)
+    private Task SearchAppsAsync()
     {
-        var q = (querySnapshot ?? "").Trim();
-        if (_searchBox == null) { SetStatus("Подожди, список ещё загружается"); return Task.CompletedTask; }
-        if (q.Length == 0) { _searchBox.Children.Clear(); return Task.CompletedTask; }   // пустой запрос + «Найти» = скрыть результаты
-        if (q.Length < 2) { SetStatus("Введи хотя бы две буквы"); return Task.CompletedTask; }
-        if (ShouldEnqueue)
-        {
-            EnqueueSnapshot($"Поиск: {q}", "apps:search", q, new[] { q }, s => ExecuteSearchAppsAsync(s, CancellationToken.None));
-            return Task.CompletedTask;
-        }
-        return ExecuteSearchAppsAsync(q, ct);
+        CancelAppSearchDebounce();
+        return SearchAppsCoreAsync(AppSearch.Text.Trim(), fromDebounce: false);
     }
 
-    private async Task ExecuteSearchAppsAsync(string querySnapshot, CancellationToken ct)
+    private async Task SearchAppsCoreAsync(string querySnapshot, bool fromDebounce)
     {
         var q = (querySnapshot ?? "").Trim();
+        if (ResetShortAppSearch(q, _appsSearchCoordinator, ClearAppSearchResults))
+        {
+            if (!fromDebounce && q.Length > 0) SetStatus("Введи хотя бы две буквы");
+            return;
+        }
         if (_searchBox == null) { SetStatus("Подожди, список ещё загружается"); return; }
-        if (q.Length == 0) { _searchBox.Children.Clear(); return; }
-        if (q.Length < 2) { SetStatus("Введи хотя бы две буквы"); return; }
-        int sgen = ++_appsSearchGen;
+
+        using var runCts = new CancellationTokenSource();
+        var start = _appsSearchCoordinator.TryBegin(q, runCts);
+        if (start.Kind != AppSearchStartKind.Started) return;
+
+        int sgen = start.Generation;
+        var ct = runCts.Token;
+        try
+        {
+            await ExecuteSearchAppsAsync(start.Query, sgen, ct);
+        }
+        finally
+        {
+            _appsSearchCoordinator.Complete(sgen);
+        }
+    }
+
+    private async Task ExecuteSearchAppsAsync(string q, int sgen, CancellationToken ct)
+    {
+        if (_searchBox == null || ct.IsCancellationRequested || !_appsSearchCoordinator.IsCurrent(sgen)) return;
         _searchBox.Children.Clear();
         var head = new DockPanel { Margin = new Thickness(0, 22, 0, 2) };
         var close = new Button { Content = "Скрыть результаты", VerticalAlignment = VerticalAlignment.Center };
-        close.Click += (_, _) => { _appsSearchDebounceCts?.Cancel(); _appsSearchGen++; _searchBox.Children.Clear(); AppSearch.Text = ""; };
+        close.Click += (_, _) => { CancelAppSearchDebounce(); _appsSearchCoordinator.CancelCurrent(); _searchBox.Children.Clear(); AppSearch.Text = ""; };
         DockPanel.SetDock(close, Dock.Right); head.Children.Add(close);
         var headText = new TextBlock { Style = (Style)FindResource("H2"), FontSize = 18 };
         head.Children.Add(headText);
@@ -304,8 +329,9 @@ public partial class MainWindow
             _searchBox.Children.Add(new TextBlock { Text = "Похожие программы:",
                                                     Style = (Style)FindResource("SubText"), Margin = new Thickness(0, 2, 0, 8) });
             HashSet<string> ia = new();
-            await Task.Run(() => ia = Apps.Installed(alt), ct);
-            if (ct.IsCancellationRequested || sgen != _appsSearchGen) return;
+            try { await Task.Run(() => ia = Apps.Installed(alt), ct); }
+            catch (OperationCanceledException) { return; }
+            if (ct.IsCancellationRequested || !_appsSearchCoordinator.IsCurrent(sgen)) return;
             var altSurface = MakeGroupedSurface(out var altStack);
             foreach (var a in alt) altStack.Children.Add(AppRow(a, ia.Contains(a.name), "Подробнее", showUninstall: true, grouped: true));
             UpdateGroupDividers(altStack);
@@ -323,17 +349,17 @@ public partial class MainWindow
             spinRow.Children.Add(new TextBlock { Text = $"Ищу «{q}» в каталоге программ…", Foreground = B("Sub"), VerticalAlignment = VerticalAlignment.Center });
             _searchBox.Children.Add(spinRow);
             HashSet<string> trusted = new();
-            try { await Task.Run(() => { found = Apps.Search(q) ?? new(); trusted = Apps.TrustedIds() ?? new(); }, ct); }
+            try { await Task.Run(() => { found = Apps.Search(q, ct) ?? new(); trusted = Apps.TrustedIds() ?? new(); }, ct); }
             catch (OperationCanceledException) { return; }
             catch (Exception ex)
             {
-                if (sgen != _appsSearchGen) return;
+                if (ct.IsCancellationRequested || !_appsSearchCoordinator.IsCurrent(sgen)) return;
                 Log.Warn($"Поиск программ: {ex.GetType().Name}");
                 _searchBox.Children.Clear();
                 _searchBox.Children.Add(new TextBlock { Text = "Поиск не удался. Проверь интернет и попробуй ещё раз.", Foreground = B("Warn"), Margin = new Thickness(0, 16, 0, 0) });
                 return;
             }
-            if (ct.IsCancellationRequested || sgen != _appsSearchGen) return;
+            if (ct.IsCancellationRequested || !_appsSearchCoordinator.IsCurrent(sgen)) return;
             foreach (var a in found) a.trusted = a.winget != null && trusted.Contains(a.winget);
             found = AppCatalog.WingetSearchResults(found, _ctx.S);
             _searchBox.Children.Clear();
@@ -359,7 +385,7 @@ public partial class MainWindow
         HashSet<string> inst = new();
         try { await Task.Run(() => { foreach (var a in apps) a.match ??= (a.name ?? "").Length >= 4 ? a.name : null; inst = Apps.Installed(apps); }, ct); }
         catch (OperationCanceledException) { return; }
-        if (ct.IsCancellationRequested || sgen != _appsSearchGen) return;
+        if (ct.IsCancellationRequested || !_appsSearchCoordinator.IsCurrent(sgen)) return;
         var searchSurface = MakeGroupedSurface(out var searchStack);
         foreach (var a in found) searchStack.Children.Add(AppRow(a, inst.Contains(a.name), "Подробнее", showUninstall: true, grouped: true));
         UpdateGroupDividers(searchStack);
@@ -1476,31 +1502,33 @@ public partial class MainWindow
                 MinWidth = actionBtnMinWidth,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            Action onInstalled = () =>
+            {
+                track?.RemoveAll(x => x.App == a);
+                if (showUninstall || removable)
+                {
+                    if (row.Parent != null)
+                    {
+                        var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
+                        if (!card) next.BorderThickness = row.BorderThickness;
+                        SwapRow(row, next);
+                    }
+                }
+                else
+                {
+                    state.Text = "Установлено";
+                    state.Visibility = Visibility.Visible;
+                    inst.Visibility = Visibility.Collapsed;
+                }
+            };
+            RegisterAppInstallButton(inst, a, installLabel, selectableSet, canAuto, onInstalled);
             inst.Click += (_, _) => Fire(() => RunSingleAppInstallAsync(
                 a,
                 inst,
                 installLabel,
                 selectableSet,
                 canAuto,
-                onInstalled: () =>
-                {
-                    track?.RemoveAll(x => x.App == a);
-                    if (showUninstall || removable)
-                    {
-                        if (row.Parent != null)
-                        {
-                            var next = AppRow(a, true, siteLabel, track, installLabel, removable, showUninstall, selectableSet, register, grouped, compactSingleLine, card);
-                            if (!card) next.BorderThickness = row.BorderThickness;
-                            SwapRow(row, next);
-                        }
-                    }
-                    else
-                    {
-                        state.Text = "Установлено";
-                        state.Visibility = Visibility.Visible;
-                        inst.Visibility = Visibility.Collapsed;
-                    }
-                }), $"Установка {a.name}");
+                onInstalled: onInstalled), $"Установка {a.name}");
             btns.Children.Add(inst);
             // для «Установить всё нужное»: отметить строку установленной снаружи
             track?.Add((a, () => { state.Text = "Установлено"; state.Visibility = Visibility.Visible; inst.Visibility = Visibility.Collapsed; }));
@@ -1781,15 +1809,124 @@ public partial class MainWindow
             });
     }
 
-    private sealed record SingleAppInstallRequest(
-        AppItem App,
-        Button? TriggerBtn,
-        string RestoreLabel,
-        HashSet<string>? SelectableSet,
-        bool CanAuto,
-        Action? OnInstalled);
+    private AppInstallQueueState? _appInstallQueueField;
+    private AppInstallQueueState _appInstallQueue => _appInstallQueueField ??= new AppInstallQueueState();
+    private List<WeakReference<Button>>? _appInstallButtonsField;
+    private List<WeakReference<Button>> _appInstallButtons => _appInstallButtonsField ??= new();
+    private System.Runtime.CompilerServices.ConditionalWeakTable<Button, AppInstallButtonBinding>? _appInstallButtonDataField;
+    private System.Runtime.CompilerServices.ConditionalWeakTable<Button, AppInstallButtonBinding> _appInstallButtonData => _appInstallButtonDataField ??= new();
 
-    /// <summary>Устанавливает программу из каталога или winget (в т.ч. из глобального поиска) через общую очередь и повышение прав.</summary>
+    private sealed class AppInstallButtonBinding
+    {
+        public required string TargetId { get; init; }
+        public required AppItem App { get; init; }
+        public required string RestoreLabel { get; init; }
+        public HashSet<string>? SelectableSet { get; init; }
+        public bool CanAuto { get; init; }
+        public Action? OnInstalled { get; init; }
+        public bool Installed { get; set; }
+    }
+
+    private void RegisterAppInstallButton(
+        Button btn,
+        AppItem app,
+        string restoreLabel,
+        HashSet<string>? selectableSet,
+        bool canAuto,
+        Action? onInstalled)
+    {
+        string targetId = CatalogAppTargetId(app);
+        if (string.IsNullOrWhiteSpace(targetId)) return;
+        bool alreadyTracked = _appInstallButtonData.TryGetValue(btn, out _);
+        var binding = new AppInstallButtonBinding
+        {
+            TargetId = targetId,
+            App = app,
+            RestoreLabel = restoreLabel,
+            SelectableSet = selectableSet,
+            CanAuto = canAuto,
+            OnInstalled = onInstalled
+        };
+        _appInstallButtonData.AddOrUpdate(btn, binding);
+        if (!alreadyTracked) _appInstallButtons.Add(new WeakReference<Button>(btn));
+        ApplyInstallButtonVisualState(btn, binding);
+    }
+
+    private void ApplyInstallButtonVisualState(Button btn, AppInstallButtonBinding binding)
+    {
+        if (binding.Installed) return;
+        switch (_appInstallQueue.GetState(binding.TargetId))
+        {
+            case AppInstallItemState.Installing:
+                btn.IsEnabled = false;
+                btn.Content = "Устанавливаю…";
+                break;
+            case AppInstallItemState.Queued:
+                btn.IsEnabled = false;
+                btn.Content = "В очереди";
+                break;
+            default:
+                btn.IsEnabled = true;
+                btn.Content = binding.RestoreLabel;
+                break;
+        }
+    }
+
+    private void SyncAppInstallCardStates()
+    {
+        if (_isClosed) return;
+        for (int i = _appInstallButtons.Count - 1; i >= 0; i--)
+        {
+            if (!_appInstallButtons[i].TryGetTarget(out var btn) ||
+                !_appInstallButtonData.TryGetValue(btn, out var binding))
+            {
+                _appInstallButtons.RemoveAt(i);
+                continue;
+            }
+            ApplyInstallButtonVisualState(btn, binding);
+        }
+    }
+
+    private void HandleCatalogAppInstalled(AppItem app, string targetId)
+    {
+        if (_isClosed) return;
+        if (!string.IsNullOrWhiteSpace(app.name) && _appSel.Remove(app.name))
+        {
+            if (_appChecks.TryGetValue(app.name, out var cb)) cb.IsChecked = false;
+        }
+
+        bool updatedSelectable = false;
+        for (int i = _appInstallButtons.Count - 1; i >= 0; i--)
+        {
+            if (!_appInstallButtons[i].TryGetTarget(out var btn) ||
+                !_appInstallButtonData.TryGetValue(btn, out var binding))
+            {
+                _appInstallButtons.RemoveAt(i);
+                continue;
+            }
+            if (!string.Equals(binding.TargetId, targetId, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            binding.Installed = true;
+            btn.Content = "Установлено";
+            btn.IsEnabled = false;
+            OnAppRowInstalledChanged(binding.App, binding.SelectableSet, installed: true, binding.CanAuto);
+            updatedSelectable = true;
+            binding.OnInstalled?.Invoke();
+        }
+
+        if (!updatedSelectable)
+            OnAppRowInstalledChanged(app, selectableSet: null, installed: true, canAuto: true);
+    }
+
+    private void CancelPendingAppInstallsFromRequestQueue()
+    {
+        if (_appInstallQueue.IsSessionRunning) return;
+        _appInstallQueue.ClearPending();
+        SyncAppInstallCardStates();
+    }
+
+    /// <summary>Устанавливает программу из каталога или winget (в т.ч. из глобального поиска) через общую живую очередь установки.</summary>
     internal Task<bool> InstallAppFromSearchAsync(AppItem app, Button? triggerBtn = null) =>
         RunSingleAppInstallAsync(app, triggerBtn, triggerBtn?.Content?.ToString() ?? "Установить");
 
@@ -1801,85 +1938,295 @@ public partial class MainWindow
         bool canAuto = true,
         Action? onInstalled = null)
     {
-        var req = new SingleAppInstallRequest(a, triggerBtn, restoreLabel, selectableSet, canAuto, onInstalled);
-        return SubmitOrExecuteSnapshotAsync(
-            $"Установка {a.name}",
-            "apps:install",
-            req,
-            new[] { CatalogAppTargetId(a) },
-            ExecuteSingleAppInstallAsync,
-            queuedResult: false);
+        if (a == null) return Task.FromResult(false);
+        if (triggerBtn != null)
+            RegisterAppInstallButton(triggerBtn, a, restoreLabel, selectableSet, canAuto, onInstalled);
+        return EnqueueCatalogAppInstallsAsync(new[] { a }, askBatchConfirm: false);
     }
 
-    private async Task<bool> ExecuteSingleAppInstallAsync(SingleAppInstallRequest req)
+    private async Task<bool> EnqueueCatalogAppInstallsAsync(
+        IReadOnlyList<AppItem> items,
+        bool askBatchConfirm = false,
+        string? batchConfirmText = null)
     {
-        var a = req.App;
-        var triggerBtn = req.TriggerBtn;
-        var restoreLabel = req.RestoreLabel;
-        var selectableSet = req.SelectableSet;
-        bool canAuto = req.CanAuto;
+        if (items == null || items.Count == 0) return false;
+        if (BlockedByWinInstall(items.Count == 1 ? "Установи программу" : "Установи программы")) return false;
 
-        if (BlockedByWinInstall("Установи программу")) return false;
-        try
+        var candidates = new List<AppItem>(items.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int alreadyActiveOrQueued = 0;
+        foreach (var app in items)
         {
-            if (_drainingQueue)
+            if (app == null) continue;
+            string id = CatalogAppTargetId(app);
+            if (string.IsNullOrWhiteSpace(id) || !seen.Add(id)) continue;
+            if (_appInstallQueue.GetState(id) != AppInstallItemState.Idle)
             {
-                bool alreadyInstalled = await Task.Run(() => Apps.Installed(new[] { a }, onDisk: false, forceAppxRefresh: true).Contains(a.name));
-                if (alreadyInstalled)
-                {
-                    OnAppRowInstalledChanged(a, selectableSet, installed: true, canAuto: canAuto);
-                    if (triggerBtn != null) { triggerBtn.Content = "Установлено"; triggerBtn.IsEnabled = false; }
-                    req.OnInstalled?.Invoke();
-                    SetStatus($"«{a.name}» уже установлена", detectError: false);
-                    return true;
-                }
-                if (!Ask($"Установить «{a.name}»?", $"Установка {a.name}", MessageBoxImage.Question, "Установить"))
-                    return false;
+                alreadyActiveOrQueued++;
+                continue;
             }
+            candidates.Add(app);
+        }
 
-            if (triggerBtn != null) { triggerBtn.IsEnabled = false; triggerBtn.Content = "Устанавливаю…"; }
-            (bool Ok, string? Message) r = (false, "");
-            bool cancelled = false;
-            QueueStart("Установка", new[] { a.name }, card: a.tab == null, canCancelCurrent: true);
-            QueueSet(0, QState.Now);
-            bool ran = await Busy($"Устанавливаю {a.name}…", () =>
+        if (candidates.Count == 0)
+        {
+            if (alreadyActiveOrQueued > 0)
             {
-                using var itemCts = BeginQueueItemToken();
-                try { r = Apps.Install(a, itemCts.Token); }
-                catch (OperationCanceledException) when (itemCts.IsCancellationRequested)
-                {
-                    cancelled = true;
-                    r = (false, Sh.Cancelled);
-                }
-                finally { EndQueueItemToken(); }
-            });
-            if (cancelled) QueueSet(0, QState.Cancelled, "Отменено");
-            else if (ran) QueueSet(0, r.Ok ? QState.Done : QState.Fail, r.Ok ? null : r.Message);
-            else QueueSet(0, QState.Fail, "Операция не выполнена");
-            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
-            QueueFinish();
-            if (!ran || cancelled)
-            {
-                if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
-                if (cancelled) SetStatus($"Установка «{a.name}» отменена", detectError: false);
-                return false;
+                string msg = items.Count == 1
+                    ? (_appInstallQueue.GetState(CatalogAppTargetId(items[0])) == AppInstallItemState.Installing
+                        ? $"«{items[0].name}» уже устанавливается"
+                        : $"«{items[0].name}» уже в очереди на установку")
+                    : "Выбранные программы уже устанавливаются или стоят в очереди.";
+                SetStatus(msg, detectError: false);
             }
-            if (r.Ok)
-            {
-                OnAppRowInstalledChanged(a, selectableSet, installed: true, canAuto: canAuto);
-                if (triggerBtn != null) { triggerBtn.Content = "Установлено"; triggerBtn.IsEnabled = false; }
-                req.OnInstalled?.Invoke();
-                return true;
-            }
-            if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
-            Info(string.IsNullOrEmpty(r.Message) ? "Не получилось установить программу." : r.Message);
             return false;
         }
-        catch (Exception ex)
+
+        if (askBatchConfirm)
         {
-            Log.Warn($"{a.name}: {ex.Message}");
-            if (triggerBtn != null) { triggerBtn.IsEnabled = true; triggerBtn.Content = restoreLabel; }
+            string prompt = string.IsNullOrWhiteSpace(batchConfirmText)
+                ? $"Установить отмеченные программы ({candidates.Count})?\n\nУстановка может занять несколько минут. Установятся только отмеченные программы."
+                  + BatchTargets(candidates.Select(a => a.name))
+                : batchConfirmText;
+            if (!Ask(prompt, "Merno", MessageBoxImage.Question, "Установить"))
+                return false;
+            if (BlockedByWinInstall("Установи программы")) return false;
+        }
+
+        var enq = _appInstallQueue.Enqueue(candidates, CatalogAppTargetId);
+        if (enq.Added.Count == 0)
+        {
+            if (enq.DuplicateCount > 0)
+                SetStatus(candidates.Count == 1
+                    ? $"«{candidates[0].name}» уже в очереди на установку"
+                    : "Выбранные программы уже устанавливаются или стоят в очереди.", detectError: false);
             return false;
+        }
+
+        bool selChanged = false;
+        foreach (var entry in enq.Added)
+        {
+            if (entry.App.tab == null && !string.IsNullOrWhiteSpace(entry.App.name) && _appSel.Remove(entry.App.name))
+            {
+                selChanged = true;
+                if (_appChecks.TryGetValue(entry.App.name, out var cb)) cb.IsChecked = false;
+            }
+        }
+        if (selChanged) UpdateSelBars();
+
+        SyncAppInstallCardStates();
+
+        if (enq.AlreadyRunning)
+        {
+            QueueAppend(enq.Added.Select(x => x.App.name));
+            SetStatus(enq.Added.Count == 1
+                ? $"Добавлено в очередь установки: {enq.Added[0].App.name}"
+                : $"Добавлено в очередь установки программ: {enq.Added.Count}", detectError: false);
+            return true;
+        }
+
+        if (_requestQueue.ContainsKey("apps:install-session"))
+        {
+            SetStatus(enq.Added.Count == 1
+                ? $"Добавлено в очередь установки: {enq.Added[0].App.name}"
+                : $"Добавлено в очередь установки программ: {enq.Added.Count}", detectError: false);
+            return true;
+        }
+
+        return await SubmitOrExecuteAsync(
+            enq.Added.Count == 1 ? $"Установка {enq.Added[0].App.name}" : $"Установка программ ({enq.Added.Count})",
+            DrainAppInstallSessionAsync,
+            key: "apps:install-session",
+            onCancel: CancelPendingAppInstallsFromRequestQueue);
+    }
+
+    private async Task DrainAppInstallSessionAsync()
+    {
+        if (BlockedByWinInstall("Установи программы"))
+        {
+            _appInstallQueue.ClearPending();
+            SyncAppInstallCardStates();
+            return;
+        }
+
+        if (!_appInstallQueue.TryBeginSession()) return;
+
+        var initialNames = _appInstallQueue.SnapshotPendingNames();
+        if (initialNames.Count == 0)
+        {
+            _appInstallQueue.EndSession();
+            return;
+        }
+
+        var failed = new List<string>();
+        var failedApps = new List<AppItem>();
+        var incomplete = new List<string>();
+        int totalProcessed = 0;
+        int installedCount = 0;
+        bool anyCatalogInstalled = false;
+        string? lastAppName = null;
+        string? lastFailMessage = null;
+        bool lastCancelled = false;
+        bool installerStillRunning = false;
+        int itemIndex = 0;
+
+        Task RetrySessionFailedAsync(List<string> retryNames)
+        {
+            var retrySet = new HashSet<string>(retryNames, StringComparer.OrdinalIgnoreCase);
+            var targets = failedApps.Where(a => retrySet.Contains(a.name)).ToList();
+            return targets.Count > 0
+                ? EnqueueCatalogAppInstallsAsync(targets, askBatchConfirm: true)
+                : RetryInstallAsync(retryNames);
+        }
+
+        QueueStart("Установка", initialNames, RetrySessionFailedAsync, card: true, canCancelCurrent: true);
+        var stop = QueueStopToken;
+        bool ranAny = false;
+        try
+        {
+            while (!_isClosed && !stop.IsCancellationRequested)
+            {
+                bool ran = await Busy("Устанавливаю программы…", () =>
+                {
+                    while (!stop.IsCancellationRequested && _appInstallQueue.TryDequeueNext(out var entry) && entry != null)
+                    {
+                        int idx = Interlocked.Increment(ref itemIndex) - 1;
+                        var app = entry.App;
+                        totalProcessed++;
+                        lastAppName = app.name;
+                        QueueSet(idx, QState.Now);
+                        Dispatcher.BeginInvoke(new Action(SyncAppInstallCardStates));
+                        using var itemCts = BeginQueueItemToken();
+                        try
+                        {
+                            var r = Apps.Install(app, itemCts.Token);
+                            if (r.Ok)
+                            {
+                                installedCount++;
+                                if (app.tab == null) anyCatalogInstalled = true;
+                                QueueSet(idx, QState.Done);
+                                Dispatcher.BeginInvoke(new Action(() => HandleCatalogAppInstalled(app, entry.TargetId)));
+                            }
+                            else if (r.Message == Sh.InstallerStillRunning)
+                            {
+                                installerStillRunning = true;
+                                QueueSet(idx, QState.Unverified, r.Message);
+                                break;
+                            }
+                            else
+                            {
+                                failed.Add(app.name);
+                                failedApps.Add(app);
+                                lastFailMessage = r.Message;
+                                QueueSet(idx, QState.Fail, r.Message);
+                            }
+                        }
+                        catch (OperationCanceledException) when (SystemOperation.InstallerFinishing)
+                        {
+                            installerStillRunning = true;
+                            QueueSet(idx, QState.Unverified, Sh.InstallerWaitCancelled);
+                            break;
+                        }
+                        catch (OperationCanceledException) when (itemCts.IsCancellationRequested || stop.IsCancellationRequested)
+                        {
+                            lastCancelled = true;
+                            incomplete.Add(app.name);
+                            QueueSet(idx, QState.Cancelled, "Отменено");
+                            if (stop.IsCancellationRequested)
+                            {
+                                var remaining = _appInstallQueue.ClearPending();
+                                foreach (var rem in remaining) incomplete.Add(rem.App.name);
+                                break;
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            failed.Add(app.name);
+                            failedApps.Add(app);
+                            lastFailMessage = ForPerson(ex);
+                            Log.Warn($"{app.name}: {ex.Message}");
+                            QueueSet(idx, QState.Fail, lastFailMessage);
+                        }
+                        finally
+                        {
+                            _appInstallQueue.CompleteActive();
+                            EndQueueItemToken();
+                            Dispatcher.BeginInvoke(new Action(SyncAppInstallCardStates));
+                        }
+                    }
+                });
+                ranAny |= ran;
+
+                if (!ran || stop.IsCancellationRequested || installerStillRunning)
+                {
+                    if (installerStillRunning) _qRetry = null;
+                    var leftover = _appInstallQueue.ClearPending();
+                    foreach (var rem in leftover) incomplete.Add(rem.App.name);
+                    _appInstallQueue.EndSession();
+                    break;
+                }
+
+                if (_appInstallQueue.TryEndSessionIfEmpty())
+                    break;
+            }
+        }
+        finally
+        {
+            if (_appInstallQueue.IsSessionRunning)
+            {
+                var leftover = _appInstallQueue.ClearPending();
+                foreach (var rem in leftover) incomplete.Add(rem.App.name);
+                _appInstallQueue.EndSession();
+            }
+            if (_q != null && stop.IsCancellationRequested)
+            {
+                var knownIncomplete = new HashSet<string>(incomplete, StringComparer.OrdinalIgnoreCase);
+                foreach (var it in _q)
+                {
+                    if (it.State is QState.Cancelled or QState.Wait or QState.Stopped && knownIncomplete.Add(it.Name))
+                        incomplete.Add(it.Name);
+                }
+            }
+            int queueTotal = _q?.Count ?? totalProcessed;
+            if (queueTotal > totalProcessed) totalProcessed = queueTotal;
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            QueueFinish();
+            SyncAppInstallCardStates();
+        }
+
+        if (_isClosed || !ranAny) return;
+
+        if (installedCount > 0 && anyCatalogInstalled && _appsBuilt)
+        {
+            if (_searchBox == null || _searchBox.Children.Count == 0)
+            {
+                _appsBuilt = false;
+                await BuildAppsAsync();
+            }
+            else
+            {
+                UpdateSelBars();
+                if (_wingetOk) _ = BuildUpdatesCardAsync(forceRefresh: true);
+            }
+        }
+
+        if (installerStillRunning)
+            SetStatus($"Очередь остановлена. Установщик «{lastAppName}» может ещё работать. Проверь результат перед повтором.", detectError: false);
+        else if (totalProcessed == 1 && lastAppName != null)
+        {
+            if (lastCancelled && failed.Count == 0)
+                SetStatus($"Установка «{lastAppName}» отменена", detectError: false);
+            else if (failed.Count == 1)
+            {
+                SetStatus($"Не получилось установить «{lastAppName}»");
+                Info(string.IsNullOrEmpty(lastFailMessage) ? "Не получилось установить программу." : lastFailMessage);
+            }
+            else if (installedCount == 1)
+                SetStatus($"Установлено: {lastAppName}");
+        }
+        else if (totalProcessed > 1)
+        {
+            SetStatus(FormatBatchStatus("Установка программ завершена", totalProcessed, failed, incomplete));
         }
     }
 

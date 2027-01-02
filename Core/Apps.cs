@@ -678,7 +678,7 @@ public static class Apps
             if (code == 0 || code == -1978335189 || code == -1978335135) continue;
             if (code == -1978334967) { Log.Ok($"{a.name}: установлено, заработает после перезагрузки"); continue; }
             if (code == -1 && outp == Sh.TimedOut)
-                return (false, "Время ожидания истекло. Установщик может ещё работать. Проверь результат перед повтором.");
+                return (false, SystemOperation.InstallerFinishing ? Sh.InstallerStillRunning : "Время ожидания истекло. Проверь результат перед повтором.");
             string? reason = DescribeWingetError(code);
             Log.Warn(reason != null ? $"{a.name}: {reason} (код {code})" : $"{a.name}: установить не получилось (код {code})");
             return (false, reason != null
@@ -945,9 +945,11 @@ public static class Apps
         return ok ? SelectDeliveryOptimizationProgress(entries, expectedUrl) : null;
     }
 
+    private const int WingetIdleTimeoutMs = 900_000;
+
     /// <summary>winget с отчётом о ходе работы (события Progress и ProgressPercent раз в секунду) и поддержкой отмены.</summary>
     static (int Code, string Output, bool Cancelled, bool InstallStarted) WingetLive(string name, string args, int timeoutMs,
-        CancellationToken ct = default, bool keepInstallerOnCancel = false)
+        CancellationToken ct = default)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var started = DateTime.Now.AddSeconds(-2);
@@ -956,10 +958,18 @@ public static class Apps
         bool installing = false;
         string? downloadUrl = null;
         int reporting = 0;
+        long lastActivityTick = Environment.TickCount64;
+        long lastDownloadedBytes = 0;
         string tmp = Path.Combine(ProcessEnvironment.TempDirectory, "WinGet");
         void EmitPercent(double? pct)
         {
             try { ProgressPercent?.Invoke(pct); } catch { }
+        }
+        void TouchDownloadBytes(long bytes)
+        {
+            if (bytes <= Volatile.Read(ref lastDownloadedBytes)) return;
+            Volatile.Write(ref lastDownloadedBytes, bytes);
+            Volatile.Write(ref lastActivityTick, Environment.TickCount64);
         }
         void Report()
         {
@@ -976,6 +986,7 @@ public static class Apps
                     var doInfo = QueryDeliveryOptimizationProgress(Volatile.Read(ref downloadUrl));
                     if (doInfo is DownloadProgressInfo info && info.DownloadedBytes > 0)
                     {
+                        TouchDownloadBytes(info.DownloadedBytes);
                         size = FormatDownloadProgress(info);
                         EmitPercent(info.Percent);
                     }
@@ -990,7 +1001,11 @@ public static class Apps
                                     .Where(f => f.LastWriteTime >= started && f.DirectoryName?.Contains(@"\cache", StringComparison.OrdinalIgnoreCase) != true)
                                     .Select(f => f.Length).DefaultIfEmpty(0).Max()
                                 : 0;
-                            if (bytes > 0) size = $" ({bytes / 1048576.0:0.#} МБ)";
+                            if (bytes > 0)
+                            {
+                                TouchDownloadBytes(bytes);
+                                size = $" ({bytes / 1048576.0:0.#} МБ)";
+                            }
                         }
                         catch { }
                     }
@@ -1011,6 +1026,7 @@ public static class Apps
         {
             var r = Sh.RunStream(Exe, args, line =>
             {
+                Volatile.Write(ref lastActivityTick, Environment.TickCount64);
                 var l = line.Trim();
                 if (l.StartsWith("Downloading", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Скачивание", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Загрузка", StringComparison.OrdinalIgnoreCase))
                 {
@@ -1030,7 +1046,11 @@ public static class Apps
                 }
                 else if (l.StartsWith("Found ", StringComparison.OrdinalIgnoreCase) || l.StartsWith("Найдено", StringComparison.OrdinalIgnoreCase))
                     Volatile.Write(ref stage, "нашёл, начинаю");
-            }, timeoutMs, ct, installerStarted: keepInstallerOnCancel ? () => Volatile.Read(ref installing) : null);
+            }, timeoutMs, ct,
+                // Неизвестный этап (например, другой язык winget) считаем установкой.
+                installerStarted: () => Volatile.Read(ref installing) || !Volatile.Read(ref downloading),
+                idleTimeoutMs: WingetIdleTimeoutMs,
+                getLastActivityTick: () => Volatile.Read(ref lastActivityTick));
             bool cancelled = ct.IsCancellationRequested && r.Code == -1 && r.Output is Sh.Cancelled or Sh.InstallerWaitCancelled;
             if (!cancelled && r.Code != 0 && r.Code != -1978335189)
                 Log.Skip($"    winget: код {r.Code}");
@@ -1518,7 +1538,7 @@ public static class Apps
             return QState.Cancelled;
         }
 
-        var (code, output, cancelled, _) = WingetLive(u.Name, BuildUpgradeArguments(u), 7_200_000, stop, keepInstallerOnCancel: true);
+        var (code, output, cancelled, _) = WingetLive(u.Name, BuildUpgradeArguments(u), 7_200_000, stop);
         if (cancelled)
         {
             bool waitingCancelled = output == Sh.InstallerWaitCancelled;
@@ -2279,12 +2299,14 @@ public static class Apps
     }
 
     /// <summary>Поиск в официальном каталоге winget. Возвращает до 30 программ.</summary>
-    public static List<AppItem> Search(string query)
+    public static List<AppItem> Search(string query, CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
         var res = new List<AppItem>();
         var q = Regex.Replace(query ?? "", "[\"'`&|<>^%]", " ").Trim();
         if (q.Length < 2 || Banned(q)) return res;
-        var (_, outp) = Sh.Run(Exe, $"search \"{q}\" --source winget --accept-source-agreements --disable-interactivity", 90_000);
+        var (_, outp) = Sh.RunCancellable(Exe, $"search \"{q}\" --source winget --accept-source-agreements --disable-interactivity", 90_000, quiet: true, ct);
+        ct.ThrowIfCancellationRequested();
         // у winget крутилка пишет «\r - \r» — берём текст после последнего \r в каждой строке
         var lines = outp.Replace("\r\n", "\n").Split('\n').Select(l => l.Contains('\r') ? l[(l.LastIndexOf('\r') + 1)..] : l).ToList();
         int dash = lines.FindIndex(l => Regex.IsMatch(l.Trim(), "^-{10,}$"));
@@ -2869,5 +2891,252 @@ public static class Apps
         // wsreset -i ставит Store в фоне — ждём до 3 минут
         for (int i = 0; i < 36; i++) { if (StorePresent(force: true) == true) { InvalidateAppxCache(); return true; } Thread.Sleep(5000); }
         return false;
+    }
+}
+
+internal enum AppSearchStartKind
+{
+    Empty,
+    TooShort,
+    DuplicateInFlight,
+    Started
+}
+
+internal readonly record struct AppSearchStartResult(AppSearchStartKind Kind, int Generation, string Query);
+
+/// <summary>
+/// Tracks interactive app-catalog search state independently from install queues:
+/// ignores duplicate requests for the same in-flight query and immediately cancels
+/// any superseded search when a new query or reset arrives.
+/// </summary>
+internal sealed class AppSearchCoordinator
+{
+    private readonly object _lock = new();
+    private string? _activeQuery;
+    private Action? _cancelActive;
+    private int _generation;
+
+    public string? ActiveQuery
+    {
+        get { lock (_lock) return _activeQuery; }
+    }
+
+    public int Generation
+    {
+        get { lock (_lock) return _generation; }
+    }
+
+    public AppSearchStartResult TryBegin(string? rawQuery, CancellationTokenSource runCts)
+    {
+        ArgumentNullException.ThrowIfNull(runCts);
+        string q = (rawQuery ?? "").Trim();
+        if (q.Length == 0)
+        {
+            CancelCurrent();
+            return new AppSearchStartResult(AppSearchStartKind.Empty, Generation, "");
+        }
+        if (q.Length < 2)
+            return new AppSearchStartResult(AppSearchStartKind.TooShort, Generation, q);
+
+        Action? previousCancel;
+        int gen;
+        lock (_lock)
+        {
+            if (_cancelActive != null && string.Equals(_activeQuery, q, StringComparison.OrdinalIgnoreCase))
+                return new AppSearchStartResult(AppSearchStartKind.DuplicateInFlight, _generation, q);
+
+            previousCancel = _cancelActive;
+            _activeQuery = q;
+            gen = ++_generation;
+            _cancelActive = () =>
+            {
+                try { runCts.Cancel(); }
+                catch (ObjectDisposedException) { }
+            };
+        }
+
+        previousCancel?.Invoke();
+        return new AppSearchStartResult(AppSearchStartKind.Started, gen, q);
+    }
+
+    public bool IsCurrent(int generation)
+    {
+        lock (_lock) return _generation == generation;
+    }
+
+    public void CancelCurrent()
+    {
+        Action? previousCancel;
+        lock (_lock)
+        {
+            _generation++;
+            _activeQuery = null;
+            previousCancel = _cancelActive;
+            _cancelActive = null;
+        }
+        previousCancel?.Invoke();
+    }
+
+    public void Complete(int generation)
+    {
+        lock (_lock)
+        {
+            if (_generation != generation) return;
+            _activeQuery = null;
+            _cancelActive = null;
+        }
+    }
+}
+
+internal enum AppInstallItemState
+{
+    Idle,
+    Queued,
+    Installing
+}
+
+internal sealed record AppInstallEntry(string TargetId, AppItem App);
+
+internal sealed record AppInstallEnqueueResult(List<AppInstallEntry> Added, int DuplicateCount, bool AlreadyRunning);
+
+/// <summary>
+/// Thread-safe live appendable queue for catalog app installations.
+/// Deduplicates targets against both the currently installing app and pending queued apps,
+/// supporting seamless live appending from single clicks and multi-select batches.
+/// </summary>
+internal sealed class AppInstallQueueState
+{
+    private readonly object _lock = new();
+    private readonly List<AppInstallEntry> _pending = new();
+    private readonly HashSet<string> _queuedIds = new(StringComparer.OrdinalIgnoreCase);
+    private string? _activeTargetId;
+    private bool _sessionRunning;
+
+    public bool IsSessionRunning
+    {
+        get { lock (_lock) return _sessionRunning; }
+    }
+
+    public string? ActiveTargetId
+    {
+        get { lock (_lock) return _activeTargetId; }
+    }
+
+    public int PendingCount
+    {
+        get { lock (_lock) return _pending.Count; }
+    }
+
+    public AppInstallItemState GetState(string? targetId)
+    {
+        if (string.IsNullOrWhiteSpace(targetId)) return AppInstallItemState.Idle;
+        string normalized = targetId.Trim();
+        lock (_lock)
+        {
+            if (string.Equals(_activeTargetId, normalized, StringComparison.OrdinalIgnoreCase))
+                return AppInstallItemState.Installing;
+            if (_queuedIds.Contains(normalized))
+                return AppInstallItemState.Queued;
+            return AppInstallItemState.Idle;
+        }
+    }
+
+    public AppInstallEnqueueResult Enqueue(IEnumerable<AppItem> items, Func<AppItem, string> targetIdSelector)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(targetIdSelector);
+
+        var added = new List<AppInstallEntry>();
+        int duplicates = 0;
+        bool alreadyRunning;
+        lock (_lock)
+        {
+            alreadyRunning = _sessionRunning;
+            foreach (var app in items)
+            {
+                if (app == null) continue;
+                string id = (targetIdSelector(app) ?? "").Trim();
+                if (id.Length == 0) continue;
+                if (string.Equals(_activeTargetId, id, StringComparison.OrdinalIgnoreCase) || !_queuedIds.Add(id))
+                {
+                    duplicates++;
+                    continue;
+                }
+                var entry = new AppInstallEntry(id, app);
+                _pending.Add(entry);
+                added.Add(entry);
+            }
+        }
+        return new AppInstallEnqueueResult(added, duplicates, alreadyRunning);
+    }
+
+    public bool TryBeginSession()
+    {
+        lock (_lock)
+        {
+            if (_sessionRunning || _pending.Count == 0) return false;
+            _sessionRunning = true;
+            return true;
+        }
+    }
+
+    public List<string> SnapshotPendingNames()
+    {
+        lock (_lock) return _pending.Select(x => x.App.name).ToList();
+    }
+
+    public bool TryDequeueNext(out AppInstallEntry? entry)
+    {
+        lock (_lock)
+        {
+            if (_pending.Count == 0)
+            {
+                _activeTargetId = null;
+                entry = null;
+                return false;
+            }
+            entry = _pending[0];
+            _pending.RemoveAt(0);
+            _queuedIds.Remove(entry.TargetId);
+            _activeTargetId = entry.TargetId;
+            return true;
+        }
+    }
+
+    public void CompleteActive()
+    {
+        lock (_lock) _activeTargetId = null;
+    }
+
+    public List<AppInstallEntry> ClearPending()
+    {
+        lock (_lock)
+        {
+            if (_pending.Count == 0) return new List<AppInstallEntry>();
+            var removed = new List<AppInstallEntry>(_pending);
+            _pending.Clear();
+            _queuedIds.Clear();
+            return removed;
+        }
+    }
+
+    public bool TryEndSessionIfEmpty()
+    {
+        lock (_lock)
+        {
+            if (_pending.Count > 0) return false;
+            _activeTargetId = null;
+            _sessionRunning = false;
+            return true;
+        }
+    }
+
+    public void EndSession()
+    {
+        lock (_lock)
+        {
+            _activeTargetId = null;
+            _sessionRunning = false;
+        }
     }
 }

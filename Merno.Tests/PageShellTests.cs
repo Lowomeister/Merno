@@ -166,4 +166,65 @@ public class PageShellTests
             }
         });
     }
+
+    [Fact]
+    public void NarrowWidthWithSideHiddenStaysViewportBound()
+    {
+        RunOnSta(() =>
+        {
+            var host = new Grid();
+            var (shell, _, _, _) = CreateSampleShell(Visibility.Visible, sideHidden: true);
+            host.Children.Add(shell);
+
+            var window = new Window
+            {
+                Width = 640,
+                Height = 600,
+                Left = -20000,
+                Top = 0,
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Content = host
+            };
+            try
+            {
+                window.Show();
+                PumpDispatcher();
+
+                // With SideHidden=true at narrow width (<760), PageShell must stay viewport-bound
+                // so FloatingDock overlays remain pinned to the bottom of the viewport.
+                Assert.True(shell.IsBuilt);
+                Assert.False(shell.IsWholePageScrolling);
+                Assert.Equal(ShellMode.Normal, shell.Mode);
+                Assert.Equal(ScrollBarVisibility.Disabled, shell.OuterScrollVisibility);
+                Assert.True(shell.TopRowHeight.IsStar);
+                Assert.True(shell.BodyRowHeight.IsStar);
+
+                // Showing the side rail at narrow width transitions cleanly to whole-page scrolling.
+                shell.SideHidden = false;
+                PumpDispatcher();
+
+                Assert.True(shell.IsWholePageScrolling);
+                Assert.Equal(ShellMode.Narrow, shell.Mode);
+                Assert.Equal(ScrollBarVisibility.Auto, shell.OuterScrollVisibility);
+                Assert.True(shell.TopRowHeight.IsAuto);
+                Assert.True(shell.BodyRowHeight.IsAuto);
+
+                // Hiding the side rail again restores viewport-bound layout.
+                shell.SideHidden = true;
+                PumpDispatcher();
+
+                Assert.False(shell.IsWholePageScrolling);
+                Assert.Equal(ShellMode.Normal, shell.Mode);
+                Assert.Equal(ScrollBarVisibility.Disabled, shell.OuterScrollVisibility);
+                Assert.True(shell.TopRowHeight.IsStar);
+                Assert.True(shell.BodyRowHeight.IsStar);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
 }

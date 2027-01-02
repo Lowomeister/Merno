@@ -24,7 +24,7 @@ public class RegEntry
     public string? Tweak { get; set; }
 }
 
-/// <summary>Нереестровое изменение твика: kind = task | powerundo | powerscheme | hibernate.</summary>
+/// <summary>Нереестровое изменение твика: kind = task | taskoff | powerundo | powerscheme | hibernate | defender | defender_svc.</summary>
 public class TweakExtra
 {
     public string? Tweak { get; set; }
@@ -344,9 +344,7 @@ public static class Backup
         }
         if (e.Hive == "HKCU" && Eq(e.Path, @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32") && e.Name == "") return true;
         if (e.Hive == "HKCU" && Eq(e.Path, @"Software\Microsoft\DirectX\UserGpuPreferences") && Eq(e.Name, "DirectXUserGlobalSettings")) return true;
-        if (e.Hive == "HKLM" && (Eq(e.Path, @"SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection") &&
-            new[] { "DisableRealtimeMonitoring", "DisableBehaviorMonitoring", "DisableOnAccessProtection", "DisableScanOnRealtimeEnable", "DisableIOAVProtection" }.Contains(e.Name, StringComparer.OrdinalIgnoreCase) ||
-            Eq(e.Path, @"SOFTWARE\Policies\Microsoft\Windows Defender\Spynet") && new[] { "SpynetReporting", "SubmitSamplesConsent" }.Contains(e.Name, StringComparer.OrdinalIgnoreCase))) return true;
+        if (DefenderControl.IsAllowedDefenderPolicy(e.Hive, e.Path, e.Name)) return true;
         const string approved = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
         if (new[] { "Run", "Run32", "StartupFolder" }.Any(end => Eq(e.Path, approved + end))) return true;
         // «Убрать из автозагрузки»: запись Run/RunOnce возвращается при откате
@@ -381,7 +379,29 @@ public static class Backup
         return false;
     }
 
+    internal static bool EntryAllowed(TweakExtra? extra)
+    {
+        if (extra == null || string.IsNullOrWhiteSpace(extra.Kind)) return false;
+        return extra.Kind switch
+        {
+            "task" or "taskoff" => TaskOk(extra.Value),
+            "powerundo" => PowerUndoOk(extra.Value),
+            "powerscheme" => NameOk(extra.Value),
+            "hibernate" => extra.Value == "on",
+            "defender" => !string.IsNullOrWhiteSpace(extra.Value),
+            "defender_svc" => DefenderControl.IsValidServicesSnapshot(extra.Value),
+            _ => false
+        };
+    }
+
     public static void RecordDefender() => AddExtra("defender", DefenderSnapshot.Capture());
+    internal static void RecordDefenderSnapshot(string json) => AddExtra("defender", json);
+    internal static void RecordDefenderServices(string json)
+    {
+        if (!DefenderControl.IsValidServicesSnapshot(json))
+            throw new InvalidDataException("Некорректный снимок служб Защитника Windows.");
+        AddExtra("defender_svc", json);
+    }
 
     static bool RestoreEntry(RegEntry e)
     {
@@ -701,7 +721,7 @@ public static class Backup
         return false;
     }
 
-    private static string ExtraId(TweakExtra x) => x.Kind is "powerscheme" or "hibernate" or "defender" ? x.Kind :
+    private static string ExtraId(TweakExtra x) => x.Kind is "powerscheme" or "hibernate" or "defender" or "defender_svc" ? x.Kind :
         x.Kind == "powerundo" ? System.Text.RegularExpressions.Regex.Replace(x.Value ?? "", @"\s\d+$", "") : x.Kind + "|" + x.Value;
 
     private static bool RestoreWithService(RegEntry entry)
@@ -754,17 +774,26 @@ public static class Backup
         return false;
     }
 
-    private static bool RestoreExtra(TweakExtra item) => item.Kind switch
+    private static bool RestoreExtra(TweakExtra item)
     {
-        "task" => TaskOk(item.Value) && Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{item.Value}\" /Enable", 20_000).Code == 0,
-        "taskoff" => TaskOk(item.Value) && Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{item.Value}\" /Disable", 20_000).Code == 0,
-        "powerundo" => PowerUndoOk(item.Value) && Sh.Run(Sh.Sys32("powercfg.exe"), item.Value).Code == 0 &&
-            Sh.Run(Sh.Sys32("powercfg.exe"), "/setactive SCHEME_CURRENT").Code == 0,
-        "powerscheme" => NameOk(item.Value) && Sh.Run(Sh.Sys32("powercfg.exe"), $"/setactive {item.Value}").Code == 0,
-        "hibernate" => item.Value == "on" && Sh.Run(Sh.Sys32("powercfg.exe"), "/hibernate on").Code == 0,
-        "defender" => DefenderSnapshot.Restore(item.Value!),
-        _ => false
-    };
+        if (!EntryAllowed(item))
+        {
+            Log.Warn($"Откат пропущен (действие не разрешено): {item?.Kind}");
+            return false;
+        }
+        return item.Kind switch
+        {
+            "task" => TaskOk(item.Value) && Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{item.Value}\" /Enable", 20_000).Code == 0,
+            "taskoff" => TaskOk(item.Value) && Sh.Run(Sh.Sys32("schtasks.exe"), $"/Change /TN \"{item.Value}\" /Disable", 20_000).Code == 0,
+            "powerundo" => PowerUndoOk(item.Value) && Sh.Run(Sh.Sys32("powercfg.exe"), item.Value).Code == 0 &&
+                Sh.Run(Sh.Sys32("powercfg.exe"), "/setactive SCHEME_CURRENT").Code == 0,
+            "powerscheme" => NameOk(item.Value) && Sh.Run(Sh.Sys32("powercfg.exe"), $"/setactive {item.Value}").Code == 0,
+            "hibernate" => item.Value == "on" && Sh.Run(Sh.Sys32("powercfg.exe"), "/hibernate on").Code == 0,
+            "defender" => DefenderSnapshot.Restore(item.Value!),
+            "defender_svc" => DefenderControl.RestoreServicesAndTasks(item.Value!),
+            _ => false
+        };
+    }
 
     internal static BackupData ReadData(string file) => Normalize(JsonSerializer.Deserialize<BackupData>(File.ReadAllText(file))
         ?? throw new InvalidDataException("Запись отката повреждена."));
@@ -798,10 +827,8 @@ public static class Backup
         // Known Do-based tweaks that modify registry without declaring RegOp entries.
         AddMap(regMap, SeenId("HKCU", @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32", ""), "classic_menu");
         AddMap(regMap, SeenId("HKCU", @"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings"), "windowed_opt");
-        foreach (var name in new[] { "DisableRealtimeMonitoring", "DisableBehaviorMonitoring", "DisableOnAccessProtection", "DisableScanOnRealtimeEnable", "DisableIOAVProtection" })
-            AddMap(regMap, SeenId("HKLM", @"SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection", name), "defender_off");
-        foreach (var name in new[] { "SpynetReporting", "SubmitSamplesConsent" })
-            AddMap(regMap, SeenId("HKLM", @"SOFTWARE\Policies\Microsoft\Windows Defender\Spynet", name), "defender_off");
+        foreach (var policy in DefenderControl.PolicyValues)
+            AddMap(regMap, SeenId(policy.Hive, policy.Path, policy.Name), "defender_off");
 
         return (regMap, taskMap);
     });
@@ -851,7 +878,7 @@ public static class Backup
                 "powerundo" => "usb_pcie_power",
                 "powerscheme" => "power_high",
                 "hibernate" => "hibernate_off",
-                "defender" => "defender_off",
+                "defender" or "defender_svc" => "defender_off",
                 _ => data.Tweaks.Count == 1 ? data.Tweaks[0] : null
             };
         }

@@ -89,6 +89,10 @@ public class PageShell : Grid
     internal bool IsBuilt => _built;
     internal int BuildCount { get; private set; }
     internal Visibility? RailHostVisibility => _railHost?.Visibility;
+    internal bool IsWholePageScrolling => _whole;
+    internal ScrollBarVisibility? OuterScrollVisibility => _sv?.VerticalScrollBarVisibility;
+    internal GridLength BodyRowHeight => _rBody.Height;
+    internal GridLength TopRowHeight => _rTop.Height;
 
     // У страниц со своей прокруткой раскладка живёт во внутренней сетке _g внутри _sv.
     // Обычно _sv не прокручивает (колонки прокручиваются сами); в узком окне прокручивает всю страницу целиком —
@@ -328,11 +332,11 @@ public class PageShell : Grid
         if (_host is ScrollViewer) total -= 14;   // место под полосу прокрутки
         if (total <= 0) return;
 
-        var mode = total < NarrowBelow ? ShellMode.Narrow : total < WideFrom ? ShellMode.Normal : ShellMode.Wide;
+        bool noSide = _sideHidden || _railHost == null;
+        var mode = total < NarrowBelow && !noSide ? ShellMode.Narrow : total < WideFrom ? ShellMode.Normal : ShellMode.Wide;
         bool compact = total < CompactBelow;
         bool narrow = mode == ShellMode.Narrow;
-        bool noSide = _sideHidden || _railHost == null;
-        bool whole = narrow && _sv != null;
+        bool whole = narrow && !noSide && _sv != null;
 
         double minSide = 240;
         double maxSide = Math.Max(minSide, Math.Min(560, total - 380));
@@ -377,7 +381,7 @@ public class PageShell : Grid
 
         if (modeChanged || noSideChanged)
         {
-            _rTop.Height = narrow ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+            _rTop.Height = narrow && !noSide ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
             _rUnder.Height = narrow && !noSide ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
         }
 

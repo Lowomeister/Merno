@@ -103,6 +103,7 @@ public partial class MainWindow
 
     private void UpdateUnSelBar()
     {
+        if (UnViewBuiltin?.IsChecked == true) { UpdateBuiltinSelBar(); return; }
         if (_unSelCount != null)
         {
             _unSelCount.Text = _unSel.Count == 0 ? UnSelHint : $"Отмечено: {_unSel.Count}";
@@ -114,10 +115,15 @@ public partial class MainWindow
             UnSelDock.Visibility = _unSel.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             UnDockCount.Text = $"Отмечено: {_unSel.Count}";
             BtnUnDockRemove.Content = $"Удалить ({_unSel.Count})";
+            SetOwn(BtnUnDockRemove, _unSel.Count > 0);
         }
     }
 
-    private Task BatchUninstallAsync() => RequestBatchUninstallAsync(_unSel.ToArray());
+    private async Task BatchUninstallAsync()
+    {
+        if (UnViewBuiltin?.IsChecked == true) { await BatchUninstallBuiltinAsync(); return; }
+        await RequestBatchUninstallAsync(_unSel.ToArray());
+    }
 
     private Task RequestBatchUninstallAsync(string[] selectedKeys)
     {
@@ -322,6 +328,7 @@ public partial class MainWindow
 
     private void OnUnDockClearClick(object sender, RoutedEventArgs e)
     {
+        if (UnViewBuiltin?.IsChecked == true) { ClearBuiltinSelection(); return; }
         SetAllSelected(_unChecks, _unSel, false);
         _unSel.Clear();
         UpdateUnSelBar();
@@ -362,12 +369,36 @@ public partial class MainWindow
             return Task.CompletedTask;
         }
 
+        if (install)
+            return RequestBatchAppsInstallAsync(snapshot);
+
         return SubmitOrExecuteSnapshotAsync(
-            install ? $"Массовая установка программ ({snapshot.Length})" : $"Массовое удаление программ ({snapshot.Length})",
-            install ? "batch:apps:install" : "batch:apps:remove",
-            new BatchSelectionRequest(install, snapshot),
+            $"Массовое удаление программ ({snapshot.Length})",
+            "batch:apps:remove",
+            new BatchSelectionRequest(false, snapshot),
             snapshot,
             ExecuteBatchAppsAsync);
+    }
+
+    private async Task RequestBatchAppsInstallAsync(string[] selectedNames)
+    {
+        var nameSet = new HashSet<string>(selectedNames, StringComparer.OrdinalIgnoreCase);
+        if (nameSet.Count == 0)
+        {
+            Info("Среди отмеченных нет программ для автоматической установки. Нажми «Сайт», чтобы скачать их вручную.");
+            return;
+        }
+        if (BlockedByWinInstall("Установи программы")) return;
+        var todo = _appsAll
+            .Where(a => nameSet.Contains(a.name) && !_appsInstalled.Contains(a.name) && AutoInstallable(a))
+            .ToList();
+        if (todo.Count == 0)
+        {
+            Info("Среди отмеченных нет программ для автоматической установки. Нажми «Сайт», чтобы скачать их вручную.");
+            return;
+        }
+
+        await EnqueueCatalogAppInstallsAsync(todo, askBatchConfirm: true);
     }
 
     private async Task ExecuteBatchAppsAsync(BatchSelectionRequest request)

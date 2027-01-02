@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Lowomeister/Merno/releases/latest"><strong>⬇ Скачать Merno-Setup.exe</strong></a>
+  <a href="https://github.com/Lowomeister/Merno/releases/latest/download/Merno-Setup.exe"><strong>⬇ Скачать Merno-Setup.exe</strong></a>
   &nbsp;·&nbsp;
   <a href="#что-умеет">Что умеет</a>
   &nbsp;·&nbsp;
@@ -79,8 +79,8 @@
 
 ## Как начать
 
-1. **[Скачай `Merno-Setup.exe`](https://github.com/Lowomeister/Merno/releases/latest)** с GitHub Releases и запусти.
-2. **Выбери папку** (по умолчанию `Program Files\Merno`) и открой Merno. Права админа (UAC) программа спросит один раз при запуске.
+1. **[Скачай `Merno-Setup.exe`](https://github.com/Lowomeister/Merno/releases/latest/download/Merno-Setup.exe)** (прямая загрузка последнего выпуска) и запусти.
+2. При желании измени папку установки и нажми **«Установить Merno»**. Установщик сам проверит наличие более новой версии на GitHub, поставит её и сразу откроет программу. Права админа (UAC) понадобятся один раз.
 3. Жми **«Проверить»**, **«Почему тормозит»** или запускай **«Мастер настройки»**. Пока ты сам не подтвердишь, ничего в системе не меняется.
 
 > **Что нужно:** 64-битная Windows 10 или 11 и интернет для загрузок. Для `winget` нужна Windows 10 1809+. .NET уже внутри установщика. Портативной версии нет.

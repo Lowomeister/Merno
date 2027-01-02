@@ -494,40 +494,41 @@
                         <TextBlock x:Name="SearchHint" Text="Поиск настроек" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13" VerticalAlignment="Center" Margin="40,0,0,0"/>
                     </Grid>
                 </DockPanel>
-                <ScrollViewer x:Name="TweakWorkbenchScroll" local:PageShell.Part="Main"
-                              VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
-                              Margin="0,0,0,12">
-                    <Grid x:Name="TweakWorkbenchGrid">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition x:Name="TweakSplitColLeft" Width="1.1*"/>
-                            <ColumnDefinition x:Name="TweakSplitColGap" Width="18"/>
-                            <ColumnDefinition x:Name="TweakSplitColRight" Width="0.9*" MinWidth="400"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition x:Name="TweakSplitRowTop" Height="*"/>
-                            <RowDefinition x:Name="TweakSplitRowGap" Height="0"/>
-                            <RowDefinition x:Name="TweakSplitRowBottom" Height="0"/>
-                        </Grid.RowDefinitions>
+                <Grid local:PageShell.Part="Main">
+                    <ScrollViewer x:Name="TweakWorkbenchScroll"
+                                  VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                  Margin="0,0,0,12">
+                        <Grid x:Name="TweakWorkbenchGrid">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="TweakSplitColLeft" Width="1.1*"/>
+                                <ColumnDefinition x:Name="TweakSplitColGap" Width="18"/>
+                                <ColumnDefinition x:Name="TweakSplitColRight" Width="0.9*" MinWidth="400"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition x:Name="TweakSplitRowTop" Height="*"/>
+                                <RowDefinition x:Name="TweakSplitRowGap" Height="0"/>
+                                <RowDefinition x:Name="TweakSplitRowBottom" Height="0"/>
+                            </Grid.RowDefinitions>
 
-                        <!-- Левая колонка: список настроек Windows -->
-                        <ScrollViewer x:Name="TweakScroll" Grid.Row="0" Grid.Column="0"
-                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                      Padding="0,0,10,0">
-                            <local:FlowColumns x:Name="TweakList" Margin="0,0,0,20" VerticalAlignment="Top"/>
-                        </ScrollViewer>
+                            <!-- Левая колонка: список настроек Windows -->
+                            <ScrollViewer x:Name="TweakScroll" Grid.Row="0" Grid.Column="0"
+                                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                          Padding="0,0,10,0">
+                                <local:FlowColumns x:Name="TweakList" Margin="0,0,0,84" VerticalAlignment="Top"/>
+                            </ScrollViewer>
 
-                        <GridSplitter x:Name="TweakSplitter" Grid.Row="0" Grid.Column="1" Style="{StaticResource PanelSplitter}"
-                                      HorizontalAlignment="Center" VerticalAlignment="Stretch" Width="12"
-                                      ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="False"
-                                      Panel.ZIndex="100" ToolTip="Потяните, чтобы изменить ширину панелей"/>
+                            <GridSplitter x:Name="TweakSplitter" Grid.Row="0" Grid.Column="1" Style="{StaticResource PanelSplitter}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Stretch" Width="12"
+                                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="False"
+                                          Panel.ZIndex="100" ToolTip="Потяните, чтобы изменить ширину панелей"/>
 
-                        <!-- Правая колонка: инспектор с интерактивным предпросмотром и панелью изменений -->
-                        <Border x:Name="TweakInspectorCard" Grid.Row="0" Grid.Column="2"
-                                Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                CornerRadius="8" SnapsToDevicePixels="True">
-                            <ScrollViewer x:Name="TweakInspectorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                          Padding="16,16,12,18">
-                                <StackPanel Margin="0,0,4,0">
+                            <!-- Правая колонка: инспектор с интерактивным предпросмотром и панелью изменений -->
+                            <Border x:Name="TweakInspectorCard" Grid.Row="0" Grid.Column="2"
+                                    Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    CornerRadius="8" SnapsToDevicePixels="True">
+                                <ScrollViewer x:Name="TweakInspectorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                              Padding="16,16,12,18">
+                                    <StackPanel Margin="0,0,4,66">
                                     <!-- 1. Интерактивный предпросмотр настройки -->
                                     <StackPanel>
                                         <DockPanel>
@@ -617,11 +618,20 @@
                                             <Button x:Name="PMin" Style="{StaticResource ListBtn}"/>
                                         </StackPanel>
                                     </StackPanel>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </Border>
-                    </Grid>
-                </ScrollViewer>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Border>
+                        </Grid>
+                    </ScrollViewer>
+                    <Border x:Name="TweakSelDock" Style="{StaticResource FloatingDock}" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="TweakDockCount" Foreground="{StaticResource Text}" FontSize="13" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" Margin="0,0,14,0"/>
+                            <Button x:Name="BtnTweakDockReset" Content="Сбросить" Style="{StaticResource Ghost}" Margin="0,0,8,0"/>
+                            <Button x:Name="BtnTweakDockApply" Content="Применить" Style="{StaticResource Primary}"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </local:PageShell>
 
             <!-- ОЧИСТКА -->
@@ -1756,40 +1766,41 @@
                         <TextBlock x:Name="MenuSearchHint" Text="Поиск пунктов" IsHitTestVisible="False" Foreground="{StaticResource Sub}" Opacity="0.7" FontSize="13" VerticalAlignment="Center" Margin="40,0,0,0"/>
                     </Grid>
                 </DockPanel>
-                <ScrollViewer x:Name="MenuWorkbenchScroll" local:PageShell.Part="Main"
-                              VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
-                              Margin="0,0,0,12">
-                    <Grid x:Name="MenuWorkbenchGrid">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition x:Name="MenuSplitColLeft" Width="1.1*"/>
-                            <ColumnDefinition x:Name="MenuSplitColGap" Width="18"/>
-                            <ColumnDefinition x:Name="MenuSplitColRight" Width="0.9*" MinWidth="400"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition x:Name="MenuSplitRowTop" Height="*"/>
-                            <RowDefinition x:Name="MenuSplitRowGap" Height="0"/>
-                            <RowDefinition x:Name="MenuSplitRowBottom" Height="0"/>
-                        </Grid.RowDefinitions>
+                <Grid local:PageShell.Part="Main">
+                    <ScrollViewer x:Name="MenuWorkbenchScroll"
+                                  VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                  Margin="0,0,0,12">
+                        <Grid x:Name="MenuWorkbenchGrid">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="MenuSplitColLeft" Width="1.1*"/>
+                                <ColumnDefinition x:Name="MenuSplitColGap" Width="18"/>
+                                <ColumnDefinition x:Name="MenuSplitColRight" Width="0.9*" MinWidth="400"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition x:Name="MenuSplitRowTop" Height="*"/>
+                                <RowDefinition x:Name="MenuSplitRowGap" Height="0"/>
+                                <RowDefinition x:Name="MenuSplitRowBottom" Height="0"/>
+                            </Grid.RowDefinitions>
 
-                        <!-- Левая колонка: список пунктов контекстного меню -->
-                        <ScrollViewer x:Name="MenuListScroll" Grid.Row="0" Grid.Column="0"
-                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                      Padding="0,0,10,0">
-                            <local:FlowColumns x:Name="MenuList" Margin="0,0,0,20" VerticalAlignment="Top"/>
-                        </ScrollViewer>
+                            <!-- Левая колонка: список пунктов контекстного меню -->
+                            <ScrollViewer x:Name="MenuListScroll" Grid.Row="0" Grid.Column="0"
+                                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                          Padding="0,0,10,0">
+                                <local:FlowColumns x:Name="MenuList" Margin="0,0,0,84" VerticalAlignment="Top"/>
+                            </ScrollViewer>
 
-                        <GridSplitter x:Name="MenuSplitter" Grid.Row="0" Grid.Column="1" Style="{StaticResource PanelSplitter}"
-                                      HorizontalAlignment="Center" VerticalAlignment="Stretch" Width="12"
-                                      ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="False"
-                                      Panel.ZIndex="100" ToolTip="Потяните, чтобы изменить ширину панелей"/>
+                            <GridSplitter x:Name="MenuSplitter" Grid.Row="0" Grid.Column="1" Style="{StaticResource PanelSplitter}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Stretch" Width="12"
+                                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="False"
+                                          Panel.ZIndex="100" ToolTip="Потяните, чтобы изменить ширину панелей"/>
 
-                        <!-- Правая колонка: широкий инспектор с живым предпросмотром сверху и компактным управлением -->
-                        <Border x:Name="MenuInspectorCard" Grid.Row="0" Grid.Column="2"
-                                Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
-                                CornerRadius="8" SnapsToDevicePixels="True">
-                            <ScrollViewer x:Name="MenuInspectorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                                          Padding="16,16,12,18">
-                                <StackPanel Margin="0,0,4,0">
+                            <!-- Правая колонка: широкий инспектор с живым предпросмотром сверху и компактным управлением -->
+                            <Border x:Name="MenuInspectorCard" Grid.Row="0" Grid.Column="2"
+                                    Background="{StaticResource Side}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    CornerRadius="8" SnapsToDevicePixels="True">
+                                <ScrollViewer x:Name="MenuInspectorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                              Padding="16,16,12,18">
+                                    <StackPanel Margin="0,0,4,66">
                                     <!-- 1. Живой предпросмотр контекстного меню -->
                                     <Border x:Name="MenuPreviewCard">
                                         <StackPanel>
@@ -1996,11 +2007,20 @@
                                             <TextBlock Style="{StaticResource SubText}" FontSize="11.5" Margin="0,5,0,0" Text="Меню без пункта «Показать дополнительные параметры». Проводник перезапустится."/>
                                         </StackPanel>
                                     </Border>
-                                </StackPanel>
-                            </ScrollViewer>
-                        </Border>
-                    </Grid>
-                </ScrollViewer>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Border>
+                        </Grid>
+                    </ScrollViewer>
+                    <Border x:Name="MenuSelDock" Style="{StaticResource FloatingDock}" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="MenuDockCount" Foreground="{StaticResource Text}" FontSize="13" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" Margin="0,0,14,0"/>
+                            <Button x:Name="BtnMenuDockReset" Content="Сбросить" Style="{StaticResource Ghost}" Margin="0,0,8,0"/>
+                            <Button x:Name="BtnMenuDockApply" Content="Применить" Style="{StaticResource Primary}"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </local:PageShell>
 
             <!-- ДРАЙВЕРЫ, ОБНОВЛЕНИЯ WINDOWS, МОНИТОР -->

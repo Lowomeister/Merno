@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright © 2026 Merno contributors
 """Build an installed kit. Uses a local verified Zig compiler; never publishes or signs a release."""
+import base64
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
@@ -154,6 +156,21 @@ if STAGE in ("all", "installer"):
     # Полноценный установщик — Inno Setup (tools/installer/Merno.iss). Имя Merno.Setup.exe внутри комплекта
     # обновления не менять: Core/Updater.cs (ExtractKit) ищет именно его и запускает с --wait-pid.
     (OUT / "current.txt").write_bytes(VERSION.encode("ascii"))
+    # Export RSA public key from Core/UpdateKey.cs as Win32 BCRYPT_RSAPUBLIC_BLOB for Merno.iss
+    # (kept outside payload/ so it is never copied into {app}\versions\ or hashed by host.c).
+    update_key_cs = (ROOT / "Core" / "UpdateKey.cs").read_text(encoding="utf-8-sig")
+    mod_match = re.search(r"<Modulus>([A-Za-z0-9+/=]+)</Modulus>", update_key_cs)
+    exp_match = re.search(r"<Exponent>([A-Za-z0-9+/=]+)</Exponent>", update_key_cs)
+    if not mod_match or not exp_match:
+        raise SystemExit("Не найден открытый ключ в Core/UpdateKey.cs")
+    modulus = base64.b64decode(mod_match.group(1), validate=True)
+    exponent = base64.b64decode(exp_match.group(1), validate=True)
+    if len(modulus) < 256 or len(modulus) % 8 != 0 or not exponent:
+        raise SystemExit("Некорректный открытый ключ в Core/UpdateKey.cs")
+    # BCRYPT_RSAKEY_BLOB (LE): Magic='RSA1' (0x31415352), BitLength, cbPublicExp, cbModulus, cbPrime1=0, cbPrime2=0,
+    # immediately followed by big-endian PublicExponent and big-endian Modulus.
+    pubkey_blob = struct.pack("<6I", 0x31415352, len(modulus) * 8, len(exponent), len(modulus), 0, 0) + exponent + modulus
+    (OUT / "update-pubkey.bin").write_bytes(pubkey_blob)
     ISCC = next((p for p in (Path(os.environ.get("ProgramFiles", "")) / "Inno Setup 7/ISCC.exe",
                              Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Inno Setup 7/ISCC.exe",
                              Path(os.environ.get("ProgramFiles(x86)", "")) / "Inno Setup 7/ISCC.exe",

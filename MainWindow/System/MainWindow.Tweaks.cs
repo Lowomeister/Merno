@@ -64,17 +64,9 @@ public partial class MainWindow
         foreach (var rb in new[] { TweakFilterAll, TweakFilterChanged, TweakFilterApplied, TweakFilterRisk }) rb.Checked += (_, _) => FilterTweaks();
         NarrowToolbar(TweakFilter, searchMin: 220);
         BtnApply.Click += (_, _) => Fire(ApplyTweaksAsync, "Применение настроек");
-        BtnResetSel.Click += (_, _) =>
-        {
-            _tweakBatchGuard = true;
-            try
-            {
-                foreach (var (id, cb) in _tweakChecks)
-                    if (cb.IsEnabled) cb.IsChecked = TweakOn(id);
-            }
-            finally { _tweakBatchGuard = false; }
-            UpdateCount();
-        };
+        BtnTweakDockApply.Click += (_, _) => Fire(ApplyTweaksAsync, "Применение настроек");
+        BtnResetSel.Click += (_, _) => ResetTweakSelection();
+        BtnTweakDockReset.Click += (_, _) => ResetTweakSelection();
         TweakRollbackLink.Click += (_, _) => NavRollback.IsChecked = true;
         PageTweaks.IsVisibleChanged += (_, _) =>
         {
@@ -84,8 +76,21 @@ public partial class MainWindow
                 Fire(() => EnsureTweaksBuiltAsync(showStatusError: true), "Настройки Windows");
         };
         SetOwn(BtnApply, false);
+        SetOwn(BtnTweakDockApply, false);
         UpdatePresetButtons();
         InitTweaksPreview();
+    }
+
+    private void ResetTweakSelection()
+    {
+        _tweakBatchGuard = true;
+        try
+        {
+            foreach (var (id, cb) in _tweakChecks)
+                if (cb.IsEnabled) cb.IsChecked = TweakOn(id);
+        }
+        finally { _tweakBatchGuard = false; }
+        UpdateCount();
     }
 
     // ---------- общее для страниц-списков ----------
@@ -623,6 +628,7 @@ public partial class MainWindow
         t.CanRevert ? null
             : t.Id == "edge_remove" ? "Отменить кнопкой отката нельзя: Microsoft Edge можно установить заново вручную с сайта Microsoft."
             : t.Id == "onedrive" ? "Отменить кнопкой отката нельзя: OneDrive можно установить заново вручную с сайта Microsoft."
+            : t.Id == "defender_remove" ? "Полное удаление Защитника Windows (службы, драйверы, файлы и приложение «Безопасность Windows»). Брандмауэр Windows не затрагивается. Отменить кнопкой отката нельзя: вернуть Защитник получится только переустановкой или восстановлением Windows."
             : "Отменить кнопкой отката нельзя: часть удалённых приложений можно вернуть вручную через «Программы» → «Приложения Windows»."
     }.Where(x => !string.IsNullOrWhiteSpace(x)).Select(Typo.Nbsp));
 
@@ -631,19 +637,27 @@ public partial class MainWindow
     {
         var (on, off) = Pending();
         int n = on.Count + off.Count;
+        string summary = string.Join(" · ", new[]
+        {
+            on.Count > 0 ? $"включить: {on.Count}" : null,
+            off.Count > 0 ? $"выключить: {off.Count}" : null
+        }.Where(x => x != null));
         TweakCount.Text = n == 0
             ? "Галочка показывает состояние настройки. Отметь нужное и примени."
-            : string.Join(" · ", new[]
-            {
-                on.Count > 0 ? $"включить: {on.Count}" : null,
-                off.Count > 0 ? $"выключить: {off.Count}" : null
-            }.Where(x => x != null));
+            : summary;
         TweakRebootNote.Visibility = on.Concat(off).Any(t => t.Reboot) ? Visibility.Visible : Visibility.Collapsed;
         TweakOptions.Visibility = on.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         BtnApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
         BtnApply.Visibility = Visibility.Visible;
         SetOwn(BtnApply, n > 0);
         BtnResetSel.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (TweakSelDock != null)
+        {
+            TweakSelDock.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+            TweakDockCount.Text = n == 0 ? "" : summary.Length > 0 ? char.ToUpperInvariant(summary[0]) + summary[1..] : $"Изменено: {n}";
+            BtnTweakDockApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
+            SetOwn(BtnTweakDockApply, n > 0);
+        }
 
         foreach (var (_, cnt, items) in _tweakCats)
         {
@@ -1003,15 +1017,32 @@ public partial class MainWindow
         int total = sel.Count + undo.Count;
         if (total == 0) { SetStatus("Изменений нет"); return; }
         var irreversible = sel.Where(t => !t.CanRevert).ToList();
-        if (irreversible.Count > 0 && !Ask("Эти действия нельзя отменить кнопкой отката:\n\n" + string.Join("\n", irreversible.Select(t => "• " + t.Name)) + "\n\nПродолжить?", "Merno", MessageBoxImage.Warning, "Применить без отката")) return;
+        bool hasDefenderRemove = irreversible.Any(t => t.Id == "defender_remove");
+        string irrevBtn = hasDefenderRemove && irreversible.Count == 1
+            ? "Удалить Защитник навсегда"
+            : "Применить без отката";
+        if (irreversible.Count > 0 && !Ask(
+            "Эти действия нельзя отменить кнопкой отката:\n\n" +
+            string.Join("\n", irreversible.Select(t => "• " + t.Name)) +
+            (hasDefenderRemove ? "\n\nЗащитник Windows можно будет вернуть только переустановкой или восстановлением Windows." : "") +
+            "\n\nПродолжить?",
+            "Merno", MessageBoxImage.Warning, irrevBtn)) return;
         var risky = sel.Where(t => t.Risk == 2).ToList();
         if (risky.Count > 0 && !Ask("У этих настроек высокий риск, они снижают защиту системы или могут сломать работу отдельных программ и игр:\n\n" + string.Join("\n", risky.Select(r => "• " + r.Name)) + "\n\nВключить выбранные настройки?", "Merno", MessageBoxImage.Warning, "Включить с риском")) return;
-        // второе подтверждение для самых опасных (отключение запроса UAC): красное окно, по умолчанию — «Отмена»
+        // второе подтверждение для самых опасных (отключение запроса UAC, Защитник): красное окно, по умолчанию «Отмена»
         foreach (var t in sel)
         {
             if (t.Confirm is not string confirm) continue;
-            string confirmBtn = t.Id == "uac_quiet" ? "Отключить запрос прав" : "Отключить защиту";
-            if (!MernoDialog("Точно включить «" + t.Name + "»?", "Точно?", confirmBtn, "Отмена", true, B("Bad"), confirm)) return;
+            string confirmBtn = t.Id switch
+            {
+                "uac_quiet" => "Отключить запрос прав",
+                "defender_remove" => "Удалить Защитник навсегда",
+                _ => "Отключить защиту"
+            };
+            string confirmTitle = t.Id == "defender_remove"
+                ? "Точно выполнить «" + t.Name + "»?"
+                : "Точно включить «" + t.Name + "»?";
+            if (!MernoDialog(confirmTitle, "Точно?", confirmBtn, "Отмена", true, B("Bad"), confirm)) return;
         }
         // точка восстановления — если среди изменений есть «Осторожно»/«Риск» или необратимое действие:
         // обычные настройки и так откатываются из копии Merno, а точка — это минута ожидания и место на диске

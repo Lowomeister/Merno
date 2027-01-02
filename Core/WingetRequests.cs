@@ -11,9 +11,11 @@ internal sealed class WingetRequests : IDisposable
     internal static readonly WingetRequests Shared = new();
     internal const string UpgradeListArguments = "upgrade --accept-source-agreements --disable-interactivity";
     private readonly SemaphoreSlim _queries = new(2, 2);
+    private readonly SemaphoreSlim _searchQueries = new(2, 2);
     private readonly record struct Query(string File, string Args, bool Stream);
     private sealed record PendingQuery(long Generation, TaskCompletionSource<(int Code, string Output)> Tcs);
     private readonly Dictionary<Query, PendingQuery> _active = new();
+    private readonly Dictionary<Query, PendingQuery> _activeSearches = new();
     private long _generation;
 
     internal static bool IsWinget(string? file) =>
@@ -26,12 +28,17 @@ internal sealed class WingetRequests : IDisposable
         args == UpgradeListArguments || args == UpgradeListArguments + " --source winget" ||
         args == UpgradeListArguments + " --source msstore";
 
+    /// <summary>Интерактивный поиск в каталоге winget: изолирован от фоновых show/upgrade и не сбрасывается установкой.</summary>
+    internal static bool IsSearchQuery(string args) =>
+        args.StartsWith("search ", StringComparison.Ordinal);
+
     internal (int Code, string Output) Run(string file, string args, int timeout, bool stream,
         Func<int, (int Code, string Output)> launch, bool hasCallback = false, CancellationToken ct = default)
     {
         if (!IsQuery(args))
         {
-            // Ни до, ни после мутации запросы чтения не должны получать устаревший общий ответ.
+            // Ни до, ни после мутации фоновые запросы чтения не должны получать устаревший общий ответ.
+            // Интерактивный поиск в удалённом каталоге (_activeSearches) не зависит от локальных установок.
             lock (_active)
             {
                 _generation++;
@@ -48,62 +55,98 @@ internal sealed class WingetRequests : IDisposable
             }
         }
 
-        if (hasCallback) return RunQuery(timeout, launch, ct);
-        var key = new Query(file, args, stream);
-        bool owner;
-        long gen;
-        PendingQuery pending;
-        lock (_active)
+        bool isSearch = IsSearchQuery(args);
+        SemaphoreSlim gate = isSearch ? _searchQueries : _queries;
+        Dictionary<Query, PendingQuery> activeMap = isSearch ? _activeSearches : _active;
+
+        if (hasCallback) return RunQuery(gate, timeout, launch, ct);
+        return RunCoalescedQuery(gate, activeMap, trackGeneration: !isSearch, new Query(file, args, stream), timeout, launch, ct);
+    }
+
+    private (int Code, string Output) RunCoalescedQuery(
+        SemaphoreSlim gate,
+        Dictionary<Query, PendingQuery> activeMap,
+        bool trackGeneration,
+        Query key,
+        int timeout,
+        Func<int, (int Code, string Output)> launch,
+        CancellationToken ct)
+    {
+        long start = Environment.TickCount64;
+        while (true)
         {
-            gen = _generation;
-            if (_active.TryGetValue(key, out var existing) && existing.Generation == gen)
+            if (ct.IsCancellationRequested) return (-1, "Отменено.");
+            long elapsed = Environment.TickCount64 - start;
+            int remaining = (int)Math.Max(0, timeout - elapsed);
+            if (remaining <= 0) return (-1, Sh.TimedOut);
+
+            bool owner;
+            PendingQuery pending;
+            lock (activeMap)
             {
-                owner = false;
-                pending = existing;
+                long gen = trackGeneration ? _generation : 0;
+                if (activeMap.TryGetValue(key, out var existing) && (!trackGeneration || existing.Generation == gen))
+                {
+                    owner = false;
+                    pending = existing;
+                }
+                else
+                {
+                    owner = true;
+                    pending = new PendingQuery(gen, new(TaskCreationOptions.RunContinuationsAsynchronously));
+                    activeMap[key] = pending;
+                }
             }
-            else
+
+            if (!owner)
             {
-                owner = true;
-                pending = new PendingQuery(gen, new(TaskCreationOptions.RunContinuationsAsynchronously));
-                _active[key] = pending;
+                try
+                {
+                    if (!pending.Tcs.Task.Wait(remaining, ct))
+                        return (-1, Sh.TimedOut);
+                    return pending.Tcs.Task.GetAwaiter().GetResult();
+                }
+                catch (OperationCanceledException)
+                {
+                    if (ct.IsCancellationRequested) return (-1, "Отменено.");
+                    // Владелец отменил свой запрос, пока мы ждали: повторяем уже со своим запуском.
+                    continue;
+                }
+                catch (AggregateException ex) when (ex.InnerExceptions.All(e => e is OperationCanceledException))
+                {
+                    if (ct.IsCancellationRequested) return (-1, "Отменено.");
+                    continue;
+                }
             }
-        }
-        if (!owner)
-        {
+
+            var result = (Code: -1, Output: "Запрос winget завершился с ошибкой.");
+            bool cancelledByOwner = false;
             try
             {
-                return pending.Tcs.Task.Wait(timeout, ct)
-                    ? pending.Tcs.Task.GetAwaiter().GetResult()
-                    : (-1, Sh.TimedOut);
+                result = RunQuery(gate, remaining, launch, ct);
+                cancelledByOwner = ct.IsCancellationRequested;
+                return result;
             }
-            catch (OperationCanceledException)
+            finally
             {
-                return (-1, "Отменено.");
+                lock (activeMap)
+                {
+                    if (activeMap.TryGetValue(key, out var current) && ReferenceEquals(current, pending))
+                        activeMap.Remove(key);
+                }
+                if (cancelledByOwner)
+                    pending.Tcs.TrySetCanceled(ct);
+                else
+                    pending.Tcs.TrySetResult(result);
             }
-        }
-
-        var result = (Code: -1, Output: "Запрос winget завершился с ошибкой.");
-        try
-        {
-            result = RunQuery(timeout, launch, ct);
-            return result;
-        }
-        finally
-        {
-            lock (_active)
-            {
-                if (_active.TryGetValue(key, out var current) && ReferenceEquals(current, pending))
-                    _active.Remove(key);
-            }
-            pending.Tcs.TrySetResult(result);
         }
     }
 
-    private (int Code, string Output) RunQuery(int timeout, Func<int, (int Code, string Output)> launch, CancellationToken ct)
+    private static (int Code, string Output) RunQuery(SemaphoreSlim gate, int timeout, Func<int, (int Code, string Output)> launch, CancellationToken ct)
     {
         long start = Environment.TickCount64;
         bool acquired;
-        try { acquired = _queries.Wait(timeout, ct); }
+        try { acquired = gate.Wait(timeout, ct); }
         catch (OperationCanceledException) { return (-1, "Отменено."); }
         if (!acquired) return (-1, Sh.TimedOut);
         try
@@ -112,8 +155,12 @@ internal sealed class WingetRequests : IDisposable
             long remaining = timeout - (Environment.TickCount64 - start);
             return remaining > 0 ? launch((int)remaining) : (-1, Sh.TimedOut);
         }
-        finally { _queries.Release(); }
+        finally { gate.Release(); }
     }
 
-    public void Dispose() => _queries.Dispose();
+    public void Dispose()
+    {
+        _queries.Dispose();
+        _searchQueries.Dispose();
+    }
 }

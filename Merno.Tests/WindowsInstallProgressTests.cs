@@ -87,6 +87,26 @@ public class WindowsInstallProgressTests
         Assert.NotNull(available);
     }
 
+    [Theory]
+    [InlineData(120, 10000)]
+    [InlineData(0, 120)]
+    public async Task SilentInstallerSurvivesIdleAndTotalTimeout(int idle, int total)
+    {
+        // A harmless stand-in for a silent installer. Its natural exit signals completion.
+        var name = @"Local\MernoSilent-" + Guid.NewGuid().ToString("N");
+        using var completed = new EventWaitHandle(false, EventResetMode.ManualReset, name);
+        var result = Sh.RunStream(Sh.Sys32(@"WindowsPowerShell\v1.0\powershell.exe"),
+            $"-NoProfile -NonInteractive -Command \"Start-Sleep -Milliseconds 800; [Threading.EventWaitHandle]::OpenExisting('{name}').Set()\"",
+            null, total, CancellationToken.None, installerStarted: () => true, idleTimeoutMs: idle);
+        Assert.Equal((-1, Sh.TimedOut), result);
+        using (var blocked = SystemOperation.TryEnter()) Assert.Null(blocked);
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (SystemOperation.InstallerFinishing) await Task.Delay(20, wait.Token);
+        Assert.True(completed.WaitOne(0));
+        using var available = SystemOperation.TryEnter();
+        Assert.NotNull(available);
+    }
+
     [Fact]
     public async Task CancellingStreamWaitKeepsStartedInstallerAndBlocksOtherOperations()
     {

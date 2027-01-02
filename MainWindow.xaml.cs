@@ -328,8 +328,8 @@ public partial class MainWindow : Window
 
     private void InitActionButtons()
     {
-        _actionButtons.AddRange(new[] { BtnCheck, BtnWhySlow, BtnGo, BtnApply, BtnStartApply, BtnMenuApply, BtnClean, BtnScan, BtnRollback, BtnStartRefresh,
-                                        BtnRuntimeAll, BtnMenuReset, BtnMenuExplorer, BtnAppSearch, BtnDrvRefresh, BtnWinRefresh, BtnStartAdd, BtnUnRefresh });
+        _actionButtons.AddRange(new[] { BtnCheck, BtnWhySlow, BtnGo, BtnApply, BtnTweakDockApply, BtnStartApply, BtnMenuApply, BtnMenuDockApply, BtnClean, BtnScan, BtnRollback, BtnStartRefresh,
+                                        BtnRuntimeAll, BtnMenuReset, BtnMenuExplorer, BtnAppSearch, BtnDrvRefresh, BtnWinRefresh, BtnStartAdd, BtnUnRefresh, BtnUnDockRemove });
         SetOwn(BtnRuntimeAll, false);   // доступны после проверки
     }
 
@@ -552,7 +552,16 @@ public partial class MainWindow : Window
 
     // кнопки, выключенные по своей причине (нечего ставить, идёт поиск), не включаются обратно после занятости
     private readonly Dictionary<Button, bool> _own = new();
-    private void SetOwn(Button b, bool on) { _own[b] = on; b.IsEnabled = on && !_busy; }
+    // У панели и инспектора одинаковые правила. Поиск и очередь остаются доступны.
+    internal static bool ActionEnabled(string name, bool available, bool busy) =>
+        available && (!busy || name is not (nameof(BtnApply) or nameof(BtnTweakDockApply)
+            or nameof(BtnMenuApply) or nameof(BtnMenuDockApply)));
+
+    private void SetOwn(Button b, bool on)
+    {
+        _own[b] = on;
+        b.IsEnabled = _actionButtons.Contains(b) ? ActionEnabled(b.Name, on, _busy) : on && !_busy;
+    }
 
     private bool _sysTempsBuilt;
     private readonly NavigationHistory _history = new();
@@ -764,8 +773,8 @@ public partial class MainWindow : Window
     {
         _busy = busy;
         _busyText = busy ? (status ?? "") : "";
-        // Keep action buttons clickable so new requests can be queued instead of blocked.
-        foreach (var b in _actionButtons) b.IsEnabled = !_own.TryGetValue(b, out var own) || own;
+        foreach (var b in _actionButtons)
+            b.IsEnabled = ActionEnabled(b.Name, !_own.TryGetValue(b, out var own) || own, busy);
         BusyIcon.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         StatusDot.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;   // пока работаем — крутится значок, кружок прячем
         if (busy)

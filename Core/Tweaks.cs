@@ -377,7 +377,6 @@ public static class Catalog
                 "Microsoft.549981C3F5F10", "Microsoft.Windows.DevHome", "Microsoft.Copilot", "Microsoft.MicrosoftJournal",
                 "*Disney*", "*TikTok*", "*Instagram*", "*Facebook*", "*CandyCrush*", "*king.com*", "*Netflix*",
                 "*AmazonVideo*", "*Twitter*", "*LinkedIn*", "*Duolingo*" };
-    const string DEF_RT = @"SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection";
     internal const string HP ="8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
     const string CLASSIC = @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32";
     static RegOp D(string h, string p, string n, long v) => new(h, p, n, v);
@@ -1011,41 +1010,6 @@ foreach ($a in @({list})) {{
             Desc="Запрещает Windows автоматически ставить программы, зашитые в материнскую плату при загрузке.",
             Hint="Меняет параметр HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\DisableWpbtExecution (значение 1). Не включай, если нужна встроенная защита ноутбука или фирменные утилиты. Действует после перезагрузки.",
             Reg = { D(LM, @"SYSTEM\CurrentControlSet\Control\Session Manager", "DisableWpbtExecution", 1) } },
-        new Tweak { Id="defender_off", Cat="Защита Windows", Risk=2, Reboot=true,
-            Name="Отключить Защитник Windows (Microsoft Defender)",
-            Desc="Выключает встроенную защиту от вирусов в реальном времени.",
-            Confirm="Компьютер останется без встроенной защиты от вирусов: Защитник Windows перестанет проверять файлы, загрузки и программы. Включайте, только если у тебя установлен другой антивирус.",
-            Hint="Компьютер останется без встроенной защиты от вирусов. Если Windows не даст выключить, Merno откроет нужное окно. Выключи в нём «Защиту от подделки» и попробуй ещё раз.",
-            Test = c => c.DefenderDisabled,
-            Do = c => {
-                var def = Ctx.QueryDefenderStatus();
-                if (!def.Ok)
-                    throw new IOException("Не удалось определить состояние Защитника Windows. Изменения не внесены.");
-                bool wasOff = !def.RealTimeEnabled;
-                bool tamper = def.TamperProtected;
-                if (tamper)
-                {
-                    c.DefenderDisabled = false;
-                    Sh.Open("windowsdefender://threatsettings");
-                    throw new IOException("Включена «Защита от подделки», поэтому Windows не даёт выключить Защитник. Выключи её в открывшемся окне и нажми ещё раз. Пока ничего не изменено.");
-                }
-                Backup.RecordDefender();
-                // политики пишем и когда уже выключен — чтобы Защитник не включился сам
-                foreach (var r in new[] {
-                    D(LM, DEF_RT, "DisableRealtimeMonitoring", 1), D(LM, DEF_RT, "DisableBehaviorMonitoring", 1),
-                    D(LM, DEF_RT, "DisableOnAccessProtection", 1), D(LM, DEF_RT, "DisableScanOnRealtimeEnable", 1),
-                    D(LM, DEF_RT, "DisableIOAVProtection", 1),
-                    D(LM, @"SOFTWARE\Policies\Microsoft\Windows Defender\Spynet", "SpynetReporting", 0),
-                    D(LM, @"SOFTWARE\Policies\Microsoft\Windows Defender\Spynet", "SubmitSamplesConsent", 2) })
-                    if (!Reg.Set(r.Hive, r.Path, r.Name, r.Value, r.Kind)) throw new IOException("Не удалось сохранить политику Защитника. Исходное состояние сохранено для отката.");
-                if (wasOff) { c.DefenderDisabled = true; Log.Ok("Защитник Windows уже выключен."); return; }
-                var (defCode, defOut) = Sh.PS("Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true -MAPSReporting 0 -SubmitSamplesConsent 2 -ErrorAction Stop", 60_000);
-                if (defCode != 0) Log.Skip("Set-MpPreference: " + (string.IsNullOrWhiteSpace(defOut) ? $"код {defCode}" : defOut));
-                var after = Ctx.QueryDefenderStatus();
-                c.DefenderDisabled = after.Ok && !after.RealTimeEnabled;
-                if (c.DefenderDisabled) Log.Ok("Защитник Windows выключен.");
-                else throw new IOException("Windows не дала выключить Защитник. Исходное состояние сохранено для отката.");
-            } },
         new Tweak { Id="uac_quiet", Cat="Защита Windows", Risk=2,
             Name="Отключить запрос прав администратора (UAC)",
             Desc="Любая программа сможет получать права администратора и менять систему без твоего согласия.",
@@ -1063,6 +1027,20 @@ foreach ($a in @({list})) {{
                     Str(LM, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer", "SmartScreenEnabled", "Off") with { Cond = s => false },
                     D(CU, @"Software\Microsoft\Windows\CurrentVersion\AppHost", "EnableWebContentEvaluation", 0) with { Cond = s => false },
                     D(LM, @"SOFTWARE\Policies\Microsoft\Edge", "SmartScreenEnabled", 0) } },
+        new Tweak { Id="defender_off", Cat="Защита Windows", Risk=2, Reboot=true,
+            Name="Отключить Защитник Windows (можно вернуть)",
+            Desc="Глубоко отключает защиту в реальном времени, службы, драйверы, задачи и политики Защитника без безопасного режима. Брандмауэр Windows остаётся работать.",
+            Hint="Сначала выключи «Защиту от подделки» в Безопасности Windows. Исходное состояние сохраняется в «Откат изменений», чтобы Защитник можно было вернуть обратно.",
+            Confirm="Антивирус Windows будет глубоко отключён (службы, драйверы и задачи планировщика). Компьютер останется без встроенной защиты от вирусов. Брандмауэр Windows не затрагивается. Продолжить?",
+            Test = c => !DefenderControl.IsDefenderRemoved() && (c.DefenderDisabled || DefenderControl.IsDefenderDeepDisabled()),
+            Do = c => DefenderControl.DisableDeep(c) },
+        new Tweak { Id="defender_remove", Cat="Защита Windows", Risk=2, Reboot=true, CanRevert=false,
+            Name="Удалить Защитник Windows",
+            Desc="Полностью удаляет службы, драйверы, задачи, файлы и приложение «Безопасность Windows» без безопасного режима. Брандмауэр Windows остаётся работать. Вернуть кнопкой отката нельзя.",
+            Hint="Сначала выключи «Защиту от подделки» в Безопасности Windows. Действие необратимо: вернуть Защитник получится только переустановкой или обновлением Windows поверх. Брандмауэр Windows и Microsoft Store продолжают работать.",
+            Confirm="Защитник Windows будет удалён с компьютера навсегда (службы, драйверы, задачи, файлы и «Безопасность Windows»). Кнопкой отката вернуть его нельзя, только переустановкой Windows. Брандмауэр Windows останется работать. Требуется перезагрузка.",
+            Test = _ => DefenderControl.IsDefenderRemoved(),
+            Do = c => DefenderControl.RemovePermanently(c) },
         new Tweak { Id="edge_remove", Cat="Защита Windows", Risk=2, CanRevert=false,
             Name="Удалить Microsoft Edge",
             Desc="Сначала установи другой браузер. Кнопкой отката вернуть нельзя.",

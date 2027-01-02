@@ -83,19 +83,11 @@ public partial class MainWindow
         };
 
         BtnMenuApply.Click += (_, _) => Fire(ApplyMenuAsync, "Контекстное меню");
-        BtnMenuSelNone.Click += (_, _) =>
-        {
-            SetMenuPreviewPhaseFlag(after: true);
-            _menuBatchGuard = true;
-            try
-            {
-                foreach (var (it, cb) in _menuChecks.ToList()) cb.IsChecked = !it.Hidden;
-                _menuSel.Clear();
-            }
-            finally { _menuBatchGuard = false; }
-            UpdateMenuSummary();
-        };
+        BtnMenuDockApply.Click += (_, _) => Fire(ApplyMenuAsync, "Контекстное меню");
+        BtnMenuSelNone.Click += (_, _) => ResetMenuSelection();
+        BtnMenuDockReset.Click += (_, _) => ResetMenuSelection();
         SetOwn(BtnMenuApply, false);
+        SetOwn(BtnMenuDockApply, false);
         BtnMenuReset.Click += (_, _) => EnqueueOrRun("Сброс контекстного меню", async () =>
         {
             if (!Ask("Вернуть все скрытые пункты? Открытые папки закроются.", "Merno", MessageBoxImage.Question, "Вернуть все пункты")) return;
@@ -135,6 +127,19 @@ public partial class MainWindow
         MenuClassicCard.Visibility = Environment.OSVersion.Version.Build >= 22000 ? Visibility.Visible : Visibility.Collapsed;
         MenuClassic.Checked += (_, _) => SetClassic(true);
         MenuClassic.Unchecked += (_, _) => SetClassic(false);
+    }
+
+    private void ResetMenuSelection()
+    {
+        SetMenuPreviewPhaseFlag(after: true);
+        _menuBatchGuard = true;
+        try
+        {
+            foreach (var (it, cb) in _menuChecks.ToList()) cb.IsChecked = !it.Hidden;
+            _menuSel.Clear();
+        }
+        finally { _menuBatchGuard = false; }
+        UpdateMenuSummary();
     }
 
     /// <summary>Переключает рабочую зону страницы «Контекстное меню» между 2 колонками и стеком на узких окнах.</summary>
@@ -336,11 +341,18 @@ public partial class MainWindow
         // «Отмеченные»: кнопки появляются вместе с первой галочкой и только нужные
         // _menuSel — пункты, где галочку изменили, но ещё не применили
         int toShow = _menuSel.Count(i => i.Hidden), toHide = _menuSel.Count(i => !i.Hidden), n = _menuSel.Count;
-        MenuSelCount.Text = n == 0 ? "Галочка означает, что пункт есть в меню. Измени нужное и примени."
-            : string.Join(" · ", new[] { toShow > 0 ? $"вернуть: {toShow}" : null, toHide > 0 ? $"скрыть: {toHide}" : null }.Where(x => x != null));
+        string summary = string.Join(" · ", new[] { toShow > 0 ? $"вернуть: {toShow}" : null, toHide > 0 ? $"скрыть: {toHide}" : null }.Where(x => x != null));
+        MenuSelCount.Text = n == 0 ? "Галочка означает, что пункт есть в меню. Измени нужное и примени." : summary;
         BtnMenuApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
         SetOwn(BtnMenuApply, n > 0);
-        BtnMenuSelNone.Visibility = _menuSel.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        BtnMenuSelNone.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (MenuSelDock != null)
+        {
+            MenuSelDock.Visibility = n > 0 ? Visibility.Visible : Visibility.Collapsed;
+            MenuDockCount.Text = n == 0 ? "" : summary.Length > 0 ? char.ToUpperInvariant(summary[0]) + summary[1..] : $"Изменено: {n}";
+            BtnMenuDockApply.Content = n > 0 ? $"Применить ({n})" : "Применить";
+            SetOwn(BtnMenuDockApply, n > 0);
+        }
 
         UpdateMenuPreview(previewReason);
     }
